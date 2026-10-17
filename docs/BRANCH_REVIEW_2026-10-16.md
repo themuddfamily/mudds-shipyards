@@ -73,7 +73,7 @@ peer tests do not qualify mixed-version packages.
 
 The complete pre-cleanup branch history is preserved in the verified bundle:
 
-`/root/.cache/mudds-shipyards/branches-before-review-20261016.bundle`
+`/root/disk-cleanup-reports/2026-10-17/cache-retirement/root-artifacts/branches-before-review-20261016.bundle`
 
 The persistent review directory contains the original ref/SHA inventory, per-ref
 decisions, deletion records, reports and validation logs:
@@ -82,8 +82,18 @@ decisions, deletion records, reports and validation logs:
 
 To inspect archived branch names, use `git bundle list-heads` on the bundle. To
 restore a branch without changing the working tree, fetch its exact archived
-`refs/heads/<name>` into a new local branch. Uncommitted work remains in its
-original worktree and is not represented by the bundle.
+`refs/heads/<name>` into a new local branch. The bundle contains committed history.
+
+The subsequent cache cleanup on 17 October retired the cached checkouts after
+preserving all named refs, HEADs, reflog tips and local changes. Their recovery
+refs are under `refs/recovery/cache-2026-10-17/` in the primary repository; original
+path/ref mappings, local patches and exact modified files are recorded in
+`/root/disk-cleanup-reports/2026-10-17/cache-retirement/source-preservation/`.
+The useful Windows startup exit-race fix was completed and committed as
+`0543aadc3`; all 15 native Windows fixture cases passed. The cleanup manifests
+also map removed duplicate packages and executables to retained copies. Consult
+`/root/disk-cleanup-reports/2026-10-17/cache-retirement/summary.json` before following
+an older cache path, since some evidence and recovery artifacts have moved.
 
 ## Completed cleanup and checkpoint
 
