@@ -38,6 +38,23 @@ function Owned-Actors([string]$root) {
         ($_.CommandLine -and $_.CommandLine.Contains($root))
     } | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine)
 }
+function Get-OwnedWindowObservation($job, [Diagnostics.Process]$process) {
+    try {
+        $process.Refresh()
+        $window=$process.MainWindowHandle
+    } catch {
+        if ($job.WaitForExit(0)) { return @{status='UNAVAILABLE_AFTER_EXIT'; handle=$null; query_error=$_.Exception.Message} }
+        throw
+    }
+    # PowerShell can expose a throwing Process property getter as null when
+    # the process exits between the polling wait and the window query.
+    if ($null -eq $window) {
+        if ($job.WaitForExit(0)) { return @{status='UNAVAILABLE_AFTER_EXIT'; handle=$null} }
+        throw 'Window query unavailable while owned process is alive.'
+    }
+    if ($window.ToInt64() -ne 0) { throw 'Headless process unexpectedly reports a window.' }
+    return @{status='OBSERVED'; handle=0}
+}
 function Assert-LiveOwned($record) {
     if ($null -eq $record.pid) { return $false }
     $actor=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$record.pid)
@@ -187,8 +204,7 @@ try {
     while (-not $ownedJob.WaitForExit(100)) {
         if (Test-Path -LiteralPath (Join-Path $ownedRoot 'abort.request')) { throw 'Startup aborted by operator.' }
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw 'Startup deadline exceeded.' }
-        $proc.Refresh()
-        if (-not $proc.HasExited -and $proc.MainWindowHandle.ToInt64() -ne 0) { throw 'Headless process unexpectedly reports a window.' }
+        $result.last_window_observation=Get-OwnedWindowObservation $ownedJob $proc
     }
     # Job accounting may trail the parent exit signal briefly.
     $jobExitWatch=[Diagnostics.Stopwatch]::StartNew()
@@ -209,7 +225,10 @@ try {
     $result.user_data_path=Join-Path $environment.APPDATA 'Godot\app_userdata\Mudds Shipyards'
     if (-not (Test-Path -LiteralPath $result.user_data_path -PathType Container)) { throw 'Private Windows game data directory missing.' }
     $result.status='PASS'
-} catch { $result.status='FAIL'; $result.failure=$_.Exception.Message }
+} catch {
+    $result.status='FAIL'; $result.failure=$_.Exception.Message
+    $result.failure_detail=@{script_line_number=$_.InvocationInfo.ScriptLineNumber; position=$_.InvocationInfo.PositionMessage; script_stack_trace=$_.ScriptStackTrace; exception_type=$_.Exception.GetType().FullName}
+}
 finally {
     try {
         if ($null -ne $ownedJob) { $ownedJob.Stop(10000); $result.final_job_active_processes=$ownedJob.ActiveProcesses }

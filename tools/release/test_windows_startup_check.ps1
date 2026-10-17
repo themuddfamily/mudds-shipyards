@@ -67,6 +67,7 @@ function Invoke-Case([string]$name,[string]$artifact,[string]$expectedFailure,[b
             -not $record.private_root_removed -or -not $record.source_unchanged -or -not $record.parent_environment_preserved -or $record.final_owned_actors.Count -ne 0) {
             throw "Case $name did not fail safely: $($record | ConvertTo-Json -Depth 4)"
         }
+        if ($null -eq $record.failure_detail -or $record.failure_detail.script_line_number -le 0 -or [string]::IsNullOrEmpty($record.failure_detail.script_stack_trace)) { throw 'Failure source position/stack not retained.' }
         if ($name -eq 'failure' -and $record.exit_code -ne 7) { throw 'Nonzero fixture exit was not retained.' }
         if ($name -eq 'descendant' -and ($record.descendants_at_parent_exit -lt 1 -or $record.streams_complete_at_parent_exit -or $record.final_job_active_processes -ne 0)) { throw 'Retained-pipe descendant fixture did not prove bounded Job cleanup.' }
         [void]$results.Add(@{name=$name;status='PASS';actual_failure=$record.failure;exit_code=$record.exit_code})
@@ -120,5 +121,59 @@ try {
     [IO.File]::WriteAllText((Join-Path $TestDirectory 'malformed-abort.log'),$badOut.Result+"`n"+$badErr.Result)
     [void]$results.Add(@{name='malformed-abort-no-write';status='PASS'})
 } finally { $badAbort.Dispose() }
+# Exercise the production window probe deterministically with one harmless
+# real owned Job. Shadow only the window getter to stage the exit/query race;
+# no desktop window, game process or probabilistic replay loop is involved.
+$tokens=$null; $parseErrors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($runner,[ref]$tokens,[ref]$parseErrors)
+if ($parseErrors.Count) { throw 'Startup runner failed parsing.' }
+$definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-OwnedWindowObservation'},$true)
+if ($null -eq $definition) { throw 'Production window observation function missing.' }
+. ([scriptblock]::Create($definition.Extent.Text))
+Add-Type -Path (Join-Path $PSScriptRoot 'windows_startup_process.cs')
+$info=New-Object Diagnostics.ProcessStartInfo
+$info.FileName=Join-Path $TestDirectory 'timeout.exe'; $info.WorkingDirectory=$TestDirectory
+$info.UseShellExecute=$false; $info.CreateNoWindow=$true
+$info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+$windowJob=$null; $windowProcess=$null
+try {
+    $windowJob=New-Object WindowsStartupProcess($info,[Guid]::NewGuid().ToString('N'))
+    $windowProcess=$windowJob.Process; $windowJob.Resume()
+    if ($windowJob.WaitForExit(100)) { throw 'Window fixture exited before deterministic checks.' }
+    $observed=Get-OwnedWindowObservation $windowJob $windowProcess
+    if ($observed.status -ne 'OBSERVED' -or $observed.handle -ne 0 -or $windowJob.WaitForExit(0)) { throw 'Real live headless window observation failed.' }
+    [void]$results.Add(@{name='window-live-zero';status='PASS'})
+    $windowProcess | Add-Member -MemberType ScriptProperty -Name MainWindowHandle -Value {$null} -Force
+    $failure=$null
+    try { Get-OwnedWindowObservation $windowJob $windowProcess | Out-Null } catch { $failure=$_.Exception.Message }
+    if ($failure -notmatch 'Window query unavailable while owned process is alive' -or $windowJob.WaitForExit(0)) { throw 'Unavailable live window query did not fail conservatively.' }
+    [void]$results.Add(@{name='window-live-unavailable-refused';status='PASS'})
+    $windowProcess | Add-Member -MemberType ScriptProperty -Name MainWindowHandle -Value {[IntPtr]::new(1)} -Force
+    $failure=$null
+    try { Get-OwnedWindowObservation $windowJob $windowProcess | Out-Null } catch { $failure=$_.Exception.Message }
+    if ($failure -notmatch 'Headless process unexpectedly reports a window' -or $windowJob.WaitForExit(0)) { throw 'Nonzero live window handle did not fail.' }
+    [void]$results.Add(@{name='window-live-nonzero-refused';status='PASS'})
+    $windowProcess | Add-Member -MemberType ScriptProperty -Name MainWindowHandle -Value {
+        $script:windowJob.Stop(10000)
+        # Job accounting can reach zero before the parent handle is signaled.
+        # Stage the query race only after the runner's exit predicate is true.
+        if (-not $script:windowJob.WaitForExit(10000)) { throw 'Window fixture parent did not exit.' }
+        $null
+    } -Force
+    $observed=Get-OwnedWindowObservation $windowJob $windowProcess
+    if (-not $windowJob.WaitForExit(0) -or $observed.status -ne 'UNAVAILABLE_AFTER_EXIT' -or $null -ne $observed.handle) { throw 'Exit/query race did not retain terminal unavailable observation.' }
+    [void]$results.Add(@{name='window-exit-race-unavailable';status='PASS'})
+} finally {
+    try {
+        if ($null -ne $windowJob) {
+            try {
+                $windowJob.Stop(10000)
+                if (-not $windowJob.WaitForExit(10000) -or $windowJob.ActiveProcesses -ne 0 -or -not $windowJob.Drain(10000)) { throw 'Window fixture Job/stream cleanup failed.' }
+            } finally { $windowJob.Dispose() }
+        }
+    } finally {
+        if ($null -ne $windowProcess) { $windowProcess.Dispose() }
+    }
+}
 $results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $TestDirectory 'test-results.json') -Encoding UTF8
 Write-Output "PASS: $($results.Count) native Windows failure/abort/archive cases."
