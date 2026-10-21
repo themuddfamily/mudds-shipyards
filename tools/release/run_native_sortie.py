@@ -505,6 +505,14 @@ class CourierPilot(Pilot):
             else:
                 keys.add('Prior')
             return keys, dx, dy, align >= .997
+        if self.courier_clear is not None and self.stage == 'interceptor' and s['opponent_active']:
+            # The retained post-clear run lost its weapon wing while holding
+            # stationary. Keep the same aim/fire plan and use ordinary reverse
+            # thrust to open distance once facing the remaining defender.
+            _dx, _dy, align = self.aim(s, s['opponent'], .2)
+            if align > .9 and norm(sub(s['opponent'], s['position'])) < 130:
+                keys, dx, dy, fire = controls
+                controls = (keys - {'Prior'} | {'s'}, dx, dy, fire)
         if self.result is not None:
             require(self.courier_clear is not None, 'courier clear precedes complete home journey')
             self.result.update(completion_marker=self.MARKER, courier=self.courier_clear)

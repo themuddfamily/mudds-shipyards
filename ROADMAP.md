@@ -42,6 +42,19 @@ been defined. Do not turn test counts, commits or row counts into project progre
 
 ## Execution now
 
+**One active outcome: COURIER-CLEAR — ordinary combat standoff.**
+A fresh passive replay identifies the post-clear failure: two actual defender
+shots (one station-geometry block, one34 damage), then incoming fire disables
+the port-wing weapon section at0.12 integrity. No later shots are emitted despite
+continued fire intent. The player stays stationary throughout this combat.
+
+Use ordinary reverse thrust only after the retained Courier kill, while facing
+the live defender within130m; brake outside that boundary. Preserve existing
+mouse aim/fire thresholds, encounter limits, all actual kill receipts and the
+complete original home journey. No gameplay/weapon/AI/balance change. One full
+packaged attempt under the original300s/outer330 limits; first failure stops it.
+The diagnostic source is archived/unmerged and its owned scratch removed.
+
 **Closed production repair: Courier damageable-target admission — DONE.**
 The staged-startup regression reproduces the missing adapter, and the one-line
 late-authority attachment passes all91 existing combat integration checks.
@@ -62,7 +75,7 @@ three strict menu startups and1525-entry matching payload audit pass. Independen
 source and scoped runtime-result review GO. Checkpoint4cfa417 is merged and pushed.
 Nine stage owners terminal/18 observed process identities absent; all134 owned
 scratch entries archived, byte/mode/link verified and removed. No working branch
-or worktree was created. No next production task is active.
+or worktree was created. The separate ordinary combat plan above is now selected.
 [Runtime fix, retained full-route failure and cleanup](docs/history/ROADMAP_DELIVERIES.md#courier--late-authority-damage-adapter-fixed-full-home-open--2026-10-21).
 
 **Closed outcome: PLAY-BEACON — complete ordinary home journey — DONE.**
@@ -598,7 +611,7 @@ remain recorded. Full ordinary Hold and parent 11 remain OPEN. Native Windows,
 GPU/devices/audio/human/final gates stay NOT_RUN/open; CI stays disabled.
 [Delivery and actual limits](docs/history/ROADMAP_DELIVERIES.md#perimeter-live-branch-finished--2026-10-20).
 
-**Active production repair: 0. Courier target admission is shipped; full clear/home remains open. Prepared cards waiting on decisions: 3.**
+**Active outcome: 1 (Courier full journey, ordinary combat standoff). Courier target admission is shipped. Prepared cards waiting on decisions: 3.**
 The decisions below remain pending; they do not prevent finishing independently
 supported existing failures. No completed probe schedules an adjacent probe.
 

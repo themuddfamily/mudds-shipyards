@@ -1630,7 +1630,8 @@ class NativeSortieSafetyTests(unittest.TestCase):
         s.update(frame=s['frame']+1, phase='RETURN_TO_YARD', opponent_active=False,
                  shot_accepted=True, command_fire=True)
         # Actual command and accepted-shot invariants still belong to base.
-        pilot.update(copy.deepcopy(s), 7)
+        controls = pilot.update(copy.deepcopy(s), 7)
+        self.assertEqual(controls[0], {'Prior'})
         self.assertEqual(pilot.stage, 'return_align')
         self.assertIsNone(pilot.result)
         # Reaching the exact original terminal seam retains courier proof;
@@ -1645,6 +1646,42 @@ class NativeSortieSafetyTests(unittest.TestCase):
         self.assertEqual(pilot.result['completion_marker'], native.CourierPilot.MARKER)
         self.assertEqual(pilot.result['courier']['kill']['target_id'], 11)
         self.assertEqual(pilot.stage, 'complete')
+
+    def test_courier_postclear_reverse_standoff_preserves_aim_fire_and_scope(self):
+        pilot, s = self.courier_pilot()
+        self.courier_dispatch(pilot, s)
+        self.courier_kill(s)
+        pilot.update(copy.deepcopy(s), 6)
+        # Actual frame1752 immediately before the incoming shot disabled the
+        # stationary player's port wing in the retained post-clear capture.
+        s.update(frame=1752, position=[0., 7.58360576629639, -73.0334243774414],
+                 camera=[-6.5153546333313, 7.44235372543335, -90.2752990722656],
+                 opponent=[-7.32126617431641, 7.05169296264648, -21.5914897918701],
+                 right=[.0939915031194687, -.995539307594299, -.00819540768861771],
+                 up=[-.995421767234802, -.0938305556774139, -.01820357888937],
+                 back=[.0173533987253904, .00986886862665415, -.999800741672516],
+                 velocity=[0., 0., 0.], tuning={'mouse': .0022, 'brake': 48.},
+                 telemetry={'engine': 'ONLINE', 'hull': 78.})
+        base = native.Pilot()
+        base.identities, base.stage = pilot.identities, 'interceptor'
+        ordinary = base.update(copy.deepcopy(s), 7)
+        self.assertEqual(ordinary[0], {'Prior'})
+        self.assertTrue(ordinary[3])
+        uncleared = copy.deepcopy(pilot)
+        uncleared.courier_clear = None
+        self.assertEqual(uncleared.update(copy.deepcopy(s), 7), ordinary)
+        controls = pilot.update(copy.deepcopy(s), 7)
+        self.assertEqual(controls, ({'s'}, *ordinary[1:]))
+        # A facing defender inside the boundary gets reverse thrust; at the
+        # boundary and beyond, the exact base brake/aim/fire controls remain.
+        for distance, keys in ((129., {'s'}), (130., {'Prior'}), (131., {'Prior'}),
+                               (-60., {'Prior'})):
+            with self.subTest(distance=distance):
+                sample = copy.deepcopy(s)
+                sample['opponent'] = [sample['position'][0], sample['position'][1],
+                                      sample['position'][2] + distance]
+                ordinary = base.update(copy.deepcopy(sample), 8)
+                self.assertEqual(pilot.update(sample, 8), (keys, *ordinary[1:]))
 
     def test_courier_terminal_outcomes_cannot_substitute_for_kill(self):
         for outcome in ('escaped', 'withdrawn', 'expired', 'aborted', 'cleared'):
