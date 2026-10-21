@@ -42,6 +42,17 @@ been defined. Do not turn test counts, commits or row counts into project progre
 
 ## Execution now
 
+**One active baseline diagnosis: full Ember surface presentation integration.**
+The original matrix timed out without naming the incomplete boundary. Run the
+existing entire source suite at its original300s cap, with passive prints only
+around local presentation and all five client-survey retirement/setup scenarios.
+Preserve every assertion, loop, physical-control budget and normal peer lifecycle;
+no scenario selector, timeout extension or smaller substitute. Finish at the
+original failure/boundary or complete original result, then archive diagnostic
+source and clean owned work. This is a source baseline check, not ordinary world
+travel, final matrix or native/human qualification. No gameplay repair is assumed.
+
+
 **Closed outcome: COURIER-CLEAR — full first intercept and home journey — DONE.**
 The packaged original full contract passes **55.973s within its unchanged300s cap**:
 ordinary Start Shift/walk/board/departure and four range targets; initial defender
@@ -611,7 +622,7 @@ remain recorded. Full ordinary Hold and parent 11 remain OPEN. Native Windows,
 GPU/devices/audio/human/final gates stay NOT_RUN/open; CI stays disabled.
 [Delivery and actual limits](docs/history/ROADMAP_DELIVERIES.md#perimeter-live-branch-finished--2026-10-20).
 
-**Active outcome: 0. Courier first clear/home is closed and pushed. Prepared cards waiting on decisions: 3.**
+**Active outcome: 1 (BASE-DIAG full Ember surface integration). Courier first clear/home is closed and pushed. Prepared cards waiting on decisions: 3.**
 The decisions below remain pending; they do not prevent finishing independently
 supported existing failures. No completed probe schedules an adjacent probe.
 

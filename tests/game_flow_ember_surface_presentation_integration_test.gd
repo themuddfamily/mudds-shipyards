@@ -121,23 +121,31 @@ func _init() -> void:
 
 
 func _run() -> void:
+	print("EMBER_PRESENTATION_BOUNDARY world_identity_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	_test_network_journey_world_identity()
+	print("EMBER_PRESENTATION_BOUNDARY world_identity_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	if OS.get_cmdline_user_args().has("--journey-world-identity-only"):
 		_finish()
 		return
 	if OS.get_cmdline_user_args().has("--rime-shared-survey-client"):
 		RenderingServer.set_render_loop_enabled(false)
+		print("EMBER_PRESENTATION_BOUNDARY rime_client_scenario_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 		await _test_client_survey_retirement("rime_survey", &"rime_glacial_world")
+		print("EMBER_PRESENTATION_BOUNDARY rime_client_scenario_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 		if _failures.is_empty():
 			print("GAME_FLOW_RIME_CLIENT_SURVEY_TEST_OK (%d assertions)" % _assertions)
 			quit(0)
 		else:
 			_finish()
 		return
+	print("EMBER_PRESENTATION_BOUNDARY local_presentations_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	await _test_local_presentations()
+	print("EMBER_PRESENTATION_BOUNDARY local_presentations_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	RenderingServer.set_render_loop_enabled(false)
 	for scenario in ["retired", "local_loss", "session", "newer", "replacement"]:
+		print("EMBER_PRESENTATION_BOUNDARY client_scenario_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		await _test_client_survey_retirement(scenario)
+		print("EMBER_PRESENTATION_BOUNDARY client_scenario_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		if _hud_setup_failed:
 			break
 	_finish()
@@ -242,7 +250,9 @@ func _test_local_presentations() -> void:
 		"host_generation": 1,
 		"attachment_generation": 1,
 	}
+	print("EMBER_PRESENTATION_BOUNDARY local_flow_add_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	root.add_child(flow)
+	print("EMBER_PRESENTATION_BOUNDARY local_flow_add_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	production.set_physics_process(false)
 	await process_frame
 	await process_frame
@@ -311,7 +321,9 @@ func _test_local_presentations() -> void:
 	_check_attachment_parity(presentation_owners, false, "detached")
 	_check(director.get_semantic_audio_binding_count() == 0, "detach targets and releases the Ember semantic source")
 	_check(not bool((status_binding.call("get_snapshot") as Dictionary).attached) and not bool((hud_adapter.call("get_snapshot") as Dictionary).attached), "detach fences both retained HUD observers")
+	print("EMBER_PRESENTATION_BOUNDARY local_flow_reentry_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	root.add_child(flow)
+	print("EMBER_PRESENTATION_BOUNDARY local_flow_reentry_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames())
 	production.set_physics_process(false)
 	await process_frame
 	await process_frame
@@ -351,21 +363,37 @@ func _test_client_survey_retirement(scenario: String, world_id: StringName = &"a
 	client_view.own_world_3d = true
 	host_view.world_3d = World3D.new()
 	client_view.world_3d = World3D.new()
+	print("EMBER_PRESENTATION_BOUNDARY host_view_add_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	root.add_child(host_view)
+	print("EMBER_PRESENTATION_BOUNDARY host_view_add_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_view_add_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	root.add_child(client_view)
+	print("EMBER_PRESENTATION_BOUNDARY client_view_add_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	set_multiplayer(SceneMultiplayer.new(), host_view.get_path())
 	set_multiplayer(SceneMultiplayer.new(), client_view.get_path())
+	print("EMBER_PRESENTATION_BOUNDARY server_main_instantiate_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var server := MainScene.instantiate() as GameFlow
+	print("EMBER_PRESENTATION_BOUNDARY server_main_instantiate_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_main_instantiate_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var client := MainScene.instantiate() as GameFlow
+	print("EMBER_PRESENTATION_BOUNDARY client_main_instantiate_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	for pair: Array in [[server, "host"], [client, "client"]]:
 		var filesystem := SurveySaveFilesystem.new()
 		if scenario in ["retired", "rime_survey"] and pair[0] == server:
 			_hud_survey_filesystem = filesystem
 		var store := UserDataStore.new("user://survey-hud-%s-%s.json" % [scenario, pair[1]], filesystem)
+		print("EMBER_PRESENTATION_BOUNDARY peer_store_load_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		store.load()
+		print("EMBER_PRESENTATION_BOUNDARY peer_store_load_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+		print("EMBER_PRESENTATION_BOUNDARY peer_store_configure_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		(pair[0] as GameFlow).configure_runtime_settings_persistence(store)
+		print("EMBER_PRESENTATION_BOUNDARY peer_store_configure_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY server_main_add_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	host_view.add_child(server)
+	print("EMBER_PRESENTATION_BOUNDARY server_main_add_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_main_add_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	client_view.add_child(client)
+	print("EMBER_PRESENTATION_BOUNDARY client_main_add_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	_hud_process_tail = PeerProcessTail.new()
 	# Both Main instances currently use the default process priority (0).
 	# Derive the tail priority so their real HUD producers finish first even
@@ -375,35 +403,55 @@ func _test_client_survey_retirement(scenario: String, world_id: StringName = &"a
 	_hud_host = server
 	await process_frame
 	await physics_frame
+	print("EMBER_PRESENTATION_BOUNDARY server_start_shift_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	server.start_shift()
+	print("EMBER_PRESENTATION_BOUNDARY server_start_shift_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_start_shift_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	client.start_shift()
+	print("EMBER_PRESENTATION_BOUNDARY client_start_shift_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	server.set_process(false)
 	client.set_process(false)
 	var craft := server.get_node("HalyardCrewTransport") as HeroShip
 	var replica := client.get_node("HalyardCrewTransport") as HeroShip
 	server.player.teleport_to(Transform3D(craft.global_basis, craft.get_boarding_position()))
+	print("EMBER_PRESENTATION_BOUNDARY server_board_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	server._board_ship(craft)
+	print("EMBER_PRESENTATION_BOUNDARY server_board_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY server_pilot_wait_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var pilot_ready := await _hud_wait(func(): return server._piloting and not server._transition_busy, 12.0)
+	print("EMBER_PRESENTATION_BOUNDARY server_pilot_wait_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	_check(pilot_ready, "%s: actual Main host seats its retained Halyard pilot" % scenario)
 	var port_probe := UDPServer.new()
 	var port_ready := port_probe.listen(0, "127.0.0.1") == OK
 	var port := port_probe.get_local_port() if port_ready else 0
 	port_probe.stop()
 	server._ensure_lan_discovery().discovery_port = 0
+	print("EMBER_PRESENTATION_BOUNDARY server_host_session_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var hosted := port_ready and bool(server.host_network_session(port, 2).get("accepted", false))
+	print("EMBER_PRESENTATION_BOUNDARY server_host_session_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_join_session_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var joined := hosted and bool(client.join_network_session("127.0.0.1", port).get("accepted", false))
+	print("EMBER_PRESENTATION_BOUNDARY client_join_session_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+	print("EMBER_PRESENTATION_BOUNDARY client_admission_wait_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	var admitted := joined and await _hud_wait(func(): return client._network_client_peer_id() > 1 and not client.network_session.get_server_offer().is_empty(), 10.0)
+	print("EMBER_PRESENTATION_BOUNDARY client_admission_wait_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 	_check(admitted, "%s: two real Main sessions authenticate the client" % scenario)
 	_hud_setup_failed = not pilot_ready or not admitted
 	if pilot_ready and admitted:
 		client.player.teleport_to(Transform3D(replica.global_basis, replica.get_boarding_position()))
 		var area := replica.get_node("ShipBoardingArea") as ShipBoardingArea
+		print("EMBER_PRESENTATION_BOUNDARY client_board_request_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		var asked := client._request_network_client_boarding(replica, area)
+		print("EMBER_PRESENTATION_BOUNDARY client_board_request_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
+		print("EMBER_PRESENTATION_BOUNDARY client_board_wait_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		var boarded := bool(asked.get("accepted", false)) and await _hud_wait(func(): return client._network_client_boarding_holds(replica) and not client._transition_busy, 12.0)
+		print("EMBER_PRESENTATION_BOUNDARY client_board_wait_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 		_check(boarded, "%s: full client presents only its authenticated cabin grant" % scenario)
 		_hud_setup_failed = not boarded
 		if boarded:
+			print("EMBER_PRESENTATION_BOUNDARY client_surface_setup_begin wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 			var surface_ready := await _stage_client_survey_surface(server, client, craft, replica, area, world_id)
+			print("EMBER_PRESENTATION_BOUNDARY client_surface_setup_end wall_ms=", Time.get_ticks_msec(), " physics_frame=", Engine.get_physics_frames(), " scenario=", scenario)
 			_check(surface_ready, "%s: real exterior grant makes the client's surface context current" % scenario)
 			_hud_setup_failed = not surface_ready
 			if surface_ready:
@@ -1277,6 +1325,7 @@ func _find_marker(markers: Array[Dictionary], marker_id: StringName) -> Dictiona
 
 func _check(condition: bool, message: String) -> void:
 	_assertions += 1
+	print(("PASS: " if condition else "CHECK: ") + message)
 	if not condition:
 		_failures.append("FAIL: " + message)
 		printerr("FAIL: " + message)

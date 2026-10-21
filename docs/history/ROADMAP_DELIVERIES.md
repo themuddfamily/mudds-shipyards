@@ -20694,3 +20694,25 @@ Profile archive3281748 bytes SHA256
 830b4a0075f372a00aa65a67574ade4178dfd7d004743f1f274342dcb4dcb7c0.
 Eight protected detached worktrees untouched; main remains sole local/live remote
 branch. This full first-clear/home outcome is closed before any next selection.
+
+
+## Defense — retained critical path reviewed; no retry selected — 2026-10-21
+
+Read-only priority selection after accepted Courier4196ad0. Current main6accdb6d8;
+exact archived Defense caller0b11486e0/raw route reviewed by one bounded mapper
+and root. Deploy1144→Arrow boardpress2322=19.633s; seated2471 adds2.483s; first
+player hit2783 adds5.200s; alpha kill2944 adds2.683s. First kill therefore occurs
+about30 encounter seconds, before10.5s of still-required authored wave delays and
+remaining combat. Supported recorded post-Deploy footpath108.57m has impossible-
+perfect9.2m/s lower bound11.80s;5.2s of samples below0.35m/s includes turning and
+settling, not all removable delay. Caller also waits for physical departure AND
+16m before aiming. Eight initial-target shots include four damage hits, one miss
+and three world blocks. These facts do not demonstrate a single feasible full
+correction or safe firing pose; no claim that all possible plans are impossible.
+
+No runtime/caller edit, engine, new run, weakened waypoint/clock or task branch.
+Original34s/three waves/four player kills/payment/home/physical Reset/nextDeploy/
+UIquit/CAP300 and every prior failed cost remain. Defense stays PARKED pending a
+supported combined ordinary plan. Do not rerun merely because a minor delay is
+identified. Root instead selects the existing unresolved BASE-DIAG Ember surface
+integration row, full original test/cap, with passive boundary output only.
