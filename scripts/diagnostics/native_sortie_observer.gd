@@ -223,8 +223,14 @@ func _capture_courier_receipt() -> void:
 	if _courier_director.get_active_scenario() != EncounterScenarioDirector.SCENARIO_COURIER_INTERCEPT:
 		return
 	if _courier_dispatch_baseline.is_empty() and _courier.is_active() and _courier.get_health() > 0.0:
+		var registrations: Dictionary = _game.combat_authority.get("_registrations_by_instance")
+		var registration: Dictionary = registrations.get(_ship.get_instance_id(), {})
+		var source_id := int(registration.get("source_id", 0))
+		var source_key := "source_id:%d" % source_id if source_id > 0 else "instance_id:%d" % _ship.get_instance_id()
+		var sequences: Dictionary = _game.combat_authority.resolver.get("_last_sequence_by_source")
 		_courier_dispatch_baseline = {"frame": Engine.get_physics_frames(),
-			"source_last_sequence": _game.combat_authority.resolver.get_last_sequence(_ship),
+			"source_id": source_id, "source_key": source_key,
+			"source_last_sequence": int(sequences.get(source_key, -1)),
 			"emission_events": _courier_emission_events, "resolution_events": _courier_resolution_events,
 			"scenario_generation": generation}
 	_courier_seen_alive = _courier_seen_alive or (_courier.is_active() and _courier.get_health() > 0.0)
