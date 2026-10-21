@@ -47,6 +47,58 @@ var _crash_surface := {}
 var _fleet_details := {}
 
 
+## Observe only actual Popup lifetimes, beginning before Boot constructs Main.
+## Keep the original Home telemetry and native root callback bindings untouched.
+func _ready() -> void:
+	if not OS.get_cmdline_args().has("--native-sortie-observer=beacon-home"):
+		return
+	get_tree().node_added.connect(_trace_beacon_popup_added)
+	get_tree().node_removed.connect(_trace_beacon_popup_removed)
+
+
+func _trace_beacon_popup_added(node: Node) -> void:
+	if not node is Popup:
+		return
+	var popup := node as Popup
+	var popup_id := popup.get_instance_id()
+	var path := str(popup.get_path())
+	popup.tree_exiting.connect(_trace_beacon_popup.bind("tree_exiting", popup_id, path), CONNECT_ONE_SHOT)
+	popup.tree_exited.connect(_trace_beacon_popup.bind("tree_exited", popup_id, path), CONNECT_ONE_SHOT)
+	_trace_beacon_popup("node_added", popup_id, path)
+
+
+func _trace_beacon_popup_removed(node: Node) -> void:
+	if node is Popup:
+		_trace_beacon_popup("node_removed", node.get_instance_id(), "")
+
+
+func _trace_beacon_popup(stage: String, popup_id: int, entered_path: String) -> void:
+	if not is_inside_tree():
+		return
+	var root_window := get_tree().root
+	var popup := instance_from_id(popup_id) as Popup
+	var root_bindings: Array[Dictionary] = []
+	for signal_name: StringName in [&"focus_entered", &"tree_exited"]:
+		for connection: Dictionary in root_window.get_signal_connection_list(signal_name):
+			var callback: Callable = connection.get("callable", Callable())
+			var recipient := callback.get_object()
+			root_bindings.append({"signal": str(signal_name), "recipient_id": callback.get_object_id(),
+				"recipient_class": recipient.get_class() if is_instance_valid(recipient) else "",
+				"method": str(callback.get_method()), "custom": callback.is_custom(),
+				"hash": callback.hash(), "valid": callback.is_valid(),
+				"connected": root_window.is_connected(signal_name, callback), "flags": int(connection.get("flags", 0))})
+	var record := {"stage": stage, "popup_id": popup_id, "entered_path": entered_path,
+		"physics_frame": Engine.get_physics_frames(), "process_frame": Engine.get_process_frames(),
+		"ticks_msec": Time.get_ticks_msec(), "root_id": root_window.get_instance_id(),
+		"root_bindings": root_bindings, "valid": is_instance_valid(popup)}
+	if is_instance_valid(popup):
+		record.merge({"class": popup.get_class(), "path": str(popup.get_path()) if popup.is_inside_tree() else "",
+			"inside_tree": popup.is_inside_tree(), "parent_id": popup.get_parent().get_instance_id() if popup.get_parent() != null else 0,
+			"queued": popup.is_queued_for_deletion(), "visible": popup.visible,
+			"embedded": popup.is_embedded(), "theme": str(popup.theme_type_variation)})
+	print("BEACON_POPUP_LIFECYCLE: " + JSON.stringify(record))
+
+
 func on_startup_completed(main: Node) -> void:
 	if _ember:
 		if main is GameFlow and get_parent().call("get_main") == main:
