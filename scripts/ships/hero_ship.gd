@@ -9516,7 +9516,7 @@ func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
 				_add_rounded_box_vertex(surface_tool, points[2], inner_half, bevel, Vector2(u1, v1))
 	var built := surface_tool.commit()
 	var elapsed := Time.get_ticks_usec() - profile_started
-	var recipe := var_to_bytes([size, material.get_instance_id()]).hex_encode()
+	var recipe := var_to_bytes([size, material.get_instance_id() if material != null else 0]).hex_encode()
 	_box_profile.calls += 1
 	_box_profile.usec += elapsed
 	if _box_profile.recipes.has(recipe):
