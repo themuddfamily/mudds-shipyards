@@ -9434,7 +9434,11 @@ func _trapezoid_prism_mesh(
 	return tool.commit()
 
 
+var _box_profile := {"calls": 0, "usec": 0, "duplicate_usec": 0, "recipes": {}}
+
+
 func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
+	var profile_started := Time.get_ticks_usec()
 	var half := size * 0.5
 	var bevel := minf(0.16, minf(size.x, minf(size.y, size.z)) * 0.24)
 	bevel = maxf(bevel, 0.004)
@@ -9510,7 +9514,15 @@ func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
 				_add_rounded_box_vertex(surface_tool, points[0], inner_half, bevel, Vector2(u0, v0))
 				_add_rounded_box_vertex(surface_tool, points[3], inner_half, bevel, Vector2(u0, v1))
 				_add_rounded_box_vertex(surface_tool, points[2], inner_half, bevel, Vector2(u1, v1))
-	return surface_tool.commit()
+	var built := surface_tool.commit()
+	var elapsed := Time.get_ticks_usec() - profile_started
+	var recipe := var_to_bytes([size, material.get_instance_id()]).hex_encode()
+	_box_profile.calls += 1
+	_box_profile.usec += elapsed
+	if _box_profile.recipes.has(recipe):
+		_box_profile.duplicate_usec += elapsed
+	_box_profile.recipes[recipe] = true
+	return built
 
 
 func _add_rounded_box_vertex(
