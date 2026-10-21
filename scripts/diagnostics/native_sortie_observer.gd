@@ -41,6 +41,11 @@ var _courier_seen_alive := false
 var _courier_last_sequence := -1
 var _courier_hit: Dictionary = {}
 var _courier_kill: Dictionary = {}
+var _courier_emission_events := 0
+var _courier_resolution_events := 0
+var _courier_last_emission_frame := -1
+var _courier_last_resolution: Dictionary = {}
+var _courier_dispatch_baseline: Dictionary = {}
 var _spawn := Vector3.ZERO
 var _parked := Transform3D.IDENTITY
 var _tuning := {}
@@ -92,6 +97,10 @@ func on_startup_completed(main: Node) -> void:
 	if _courier_mode:
 		_courier = _game.get_node("CourierRunner") as CourierRunnerOpponent
 		_courier_director = _game.get_node("EncounterScenarios") as EncounterScenarioDirector
+		# Production has already connected its owners. These callbacks only copy
+		# actual emissions/results; they never submit, reserve, or resolve a shot.
+		_ship.projectile_fired.connect(_on_courier_player_emitted)
+		_game.combat_authority.authoritative_shot_submitted.connect(_on_courier_player_resolved)
 	_spawn = _player.global_position
 	_parked = _ship.global_transform
 	_tuning = _sortie_tuning()
@@ -106,6 +115,99 @@ func on_startup_completed(main: Node) -> void:
 				"pose": craft.global_transform, "tuning": _craft_tuning(craft)}
 
 
+func _courier_shot_context() -> Dictionary:
+	if not _courier_mode or not is_instance_valid(_courier_director) \
+			or not is_instance_valid(_courier) or not is_instance_valid(_ship) \
+			or _courier_director.get_active_scenario() != EncounterScenarioDirector.SCENARIO_COURIER_INTERCEPT:
+		return {}
+	# Do not gate on actor activity: a terminal shot deactivates its target
+	# synchronously before the authority emits its result and the ship signal
+	# reaches this observer. State/outcome identify the exact observed window.
+	return {"frame": Engine.get_physics_frames(), "source_entity_id": _ship.get_instance_id(),
+		"director_id": _courier_director.get_instance_id(), "actor_id": _courier.get_instance_id(),
+		"scenario_generation": _courier_director.get_scenario_generation(),
+		"scenario": str(_courier_director.get_active_scenario()),
+		"state": str(_courier_director.get_state()), "outcome": str(_courier_director.get_outcome()),
+		"active": _courier.is_active(), "escape_progress": _courier_director.get_escape_progress(),
+		"courier_position": _v(_courier.global_position), "courier_health": _courier.get_health()}
+
+
+func _on_courier_player_emitted(origin: Vector3, direction: Vector3) -> void:
+	var event := _courier_shot_context()
+	if event.is_empty():
+		return
+	_courier_emission_events += 1
+	_courier_last_emission_frame = Engine.get_physics_frames()
+	# This observer was connected after GameFlow's synchronous handler. Its
+	# returned result also exposes early authority refusals that do not emit the
+	# authoritative_shot_submitted signal. This is diagnostic, never acceptance.
+	var returned := _game.get_last_player_shot_result()
+	var returned_source: Object = returned.get("source_entity")
+	event.merge({"event": "emitted", "emission_event": _courier_emission_events,
+		"resolution_events": _courier_resolution_events, "origin": _v(origin), "direction": _v(direction),
+		"emission_result": {"accepted": bool(returned.get("accepted", false)),
+			"resolved": bool(returned.get("resolved", false)), "status": str(returned.get("status", &"")),
+			"reason": str(returned.get("reason", "")), "source_id": int(returned.get("source_id", 0)),
+			"source_entity_id": returned_source.get_instance_id() if is_instance_valid(returned_source) else 0,
+			"last_sequence": int(returned.get("last_sequence", -1))}})
+	print("NATIVE_COURIER_SHOT: " + JSON.stringify(event))
+
+
+func _on_courier_player_resolved(request: ShotRequest, result: Dictionary) -> void:
+	if request == null or request.source_entity != _ship:
+		return
+	var event := _courier_shot_context()
+	if event.is_empty():
+		return
+	# The production callback has not assigned get_last_player_shot_result()
+	# yet. Read this actual callback payload, including rejected requests whose
+	# last_sequence can remain stale, instead of polling that retained getter.
+	_courier_resolution_events += 1
+	var collider: Object = result.get("collider")
+	var target: Object = result.get("target_entity")
+	var source: Object = result.get("source_entity")
+	var position: Vector3 = result.get("position", Vector3.INF)
+	event.merge({"event": "resolved", "resolution_event": _courier_resolution_events,
+		"emission_events": _courier_emission_events,
+		"request_source_id": request.source_id, "weapon_id": str(request.weapon_id),
+		"sequence": request.sequence, "last_sequence": int(result.get("last_sequence", -1)),
+		"origin": _v(request.origin), "direction": _v(request.direction), "range": request.range,
+		"request_damage": request.damage,
+		"result_source_entity_id": source.get_instance_id() if is_instance_valid(source) else 0,
+		"accepted": bool(result.get("accepted", false)), "resolved": bool(result.get("resolved", false)),
+		"status": str(result.get("status", &"")), "reason": str(result.get("reason", "")),
+		"hit": bool(result.get("hit", false)), "damaged": bool(result.get("damaged", false)),
+		"collider_id": collider.get_instance_id() if is_instance_valid(collider) else 0,
+		"collider_path": str((collider as Node).get_path()) if is_instance_valid(collider) and collider is Node and (collider as Node).is_inside_tree() else "",
+		"target_id": target.get_instance_id() if is_instance_valid(target) else 0,
+		"position": _v(position) if position.is_finite() else [],
+		"distance": float(result.get("distance", 0.0)),
+		"applied_damage": float(result.get("applied_damage", 0.0)),
+		"remaining_health": float(result.get("remaining_health", -1.0)),
+		"destroyed": bool(result.get("destroyed", false))})
+	_courier_last_resolution = event.duplicate(true)
+	print("NATIVE_COURIER_SHOT: " + JSON.stringify(event))
+
+
+func _courier_weapon_observation() -> Dictionary:
+	var components: Array = []
+	var model := _ship.get_component_damage()
+	if model != null:
+		var ledger := model.get_ledger_snapshot()
+		for component: Dictionary in ledger.get("components", []):
+			components.append({"id": str(component.get("component_id", &"")),
+				"health": float(component.get("current_health", -1.0)),
+				"maximum_health": float(component.get("maximum_health", -1.0))})
+	var command := _ship.get_last_ship_command()
+	return {"emission_events": _courier_emission_events, "resolution_events": _courier_resolution_events,
+		"dispatch_baseline": _courier_dispatch_baseline.duplicate(true),
+		"last_emission_frame": _courier_last_emission_frame,
+		"command_fire_without_emission_this_frame": command != null and command.fire \
+			and _courier_last_emission_frame != Engine.get_physics_frames(),
+		"fire_status": _ship.get_weapon_fire_status(), "modifiers": _ship.get_operational_modifiers(),
+		"components": components, "last_resolution": _courier_last_resolution.duplicate(true)}
+
+
 ## Retain only scalar production receipts, before the output cadence gate.
 ## A generation reset cannot re-admit the previous generation's last shot.
 func _capture_courier_receipt() -> void:
@@ -117,8 +219,14 @@ func _capture_courier_receipt() -> void:
 		_courier_seen_alive = false
 		_courier_hit = {}
 		_courier_kill = {}
+		_courier_dispatch_baseline = {}
 	if _courier_director.get_active_scenario() != EncounterScenarioDirector.SCENARIO_COURIER_INTERCEPT:
 		return
+	if _courier_dispatch_baseline.is_empty() and _courier.is_active() and _courier.get_health() > 0.0:
+		_courier_dispatch_baseline = {"frame": Engine.get_physics_frames(),
+			"source_last_sequence": _game.combat_authority.resolver.get_last_sequence(_ship),
+			"emission_events": _courier_emission_events, "resolution_events": _courier_resolution_events,
+			"scenario_generation": generation}
 	_courier_seen_alive = _courier_seen_alive or (_courier.is_active() and _courier.get_health() > 0.0)
 	var shot := _game.get_last_player_shot_result()
 	var sequence := int(shot.get("last_sequence", -1))
@@ -163,6 +271,7 @@ func _courier_observation() -> Dictionary:
 		"health": _courier.get_health(), "maximum_health": _courier.maximum_health,
 		"seen_alive": _courier_seen_alive,
 		"hit": _courier_hit.duplicate(true), "kill": _courier_kill.duplicate(true),
+		"weapon": _courier_weapon_observation(),
 	}
 
 
