@@ -4429,8 +4429,8 @@ func _ordinary_sleep_client(baseline: Dictionary) -> bool:
 					return false
 			elif stage == "wake":
 				await _ordinary_press(&"interact")
-				if not await _ordinary_boundary(func(): return not _player.is_sleeping() and not _player.is_seated()
-					and _ordinary_supported_cabin(), 8.0, "ordinary wake press restores the same supported local Player and controls"):
+				if not await _ordinary_boundary(func(): return (not _player.is_sleeping() and not _player.is_seated()
+					and _ordinary_supported_cabin()), 8.0, "ordinary wake press restores the same supported local Player and controls"):
 					return false
 				var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
 				if not _ordinary_require(bunk.is_available() and not bunk.is_reserved_for(_player)
