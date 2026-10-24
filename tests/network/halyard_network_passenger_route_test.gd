@@ -3418,7 +3418,7 @@ func _ordinary_passenger_loss_host_current(baseline: Dictionary) -> bool:
 		and int(_ordinary_pilot_loss_events.transport_peer_disconnected) == 1
 		and int(_ordinary_pilot_loss_events.adapter_peer_disconnected) == 1
 		and int(_ordinary_pilot_loss_events.server_disconnected) == 0 and int(_ordinary_pilot_loss_events.session_stopped) == 0
-		and _ordinary_pilot_is_current(pilot) and _craft.get_command_source() == helm
+		and _ordinary_passenger_loss_authoritative_pilot_current(pilot) and _craft.get_command_source() == helm
 		and int(commands.get("pilot_count", -1)) == 1
 		and int((commands.get("audit", {}) as Dictionary).get("resets", -1)) == int(_ordinary_passenger_loss_retained.helm_resets)
 		and current.ownership == baseline.ownership and current.pilot_seat == baseline.pilot_seat
@@ -3437,6 +3437,50 @@ func _ordinary_passenger_loss_host_current(baseline: Dictionary) -> bool:
 		and _ordinary_publication(avatar).is_empty()
 		and _player.get_instance_id() == _ordinary_player_id and _game.phase == GameFlow.Phase.INTRO
 		and not _player.is_seated() and not _player.is_control_enabled())
+
+
+func _ordinary_passenger_loss_authoritative_pilot_current(peer: int) -> bool:
+	# After the other peer leaves, the original pilot is the sole remaining peer and
+	# receives no echo. Check the live authority wire, not its last-send cache.
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var publication := _ordinary_publication(avatar)
+	var wire := publication.get("wire", {}) as Dictionary
+	var initial := _read("client.cabin")
+	var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	var occupancy := false
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == peer and held.get("avatar_id") == avatar \
+			and held.get("ship_id") == _craft.get_ship_id() and held.get("role") == &"pilot" \
+			and held.get("seat_id") == StringName("%s_pilot" % _craft.get_ship_id()):
+			occupancy = true
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var registered := _game.network_session.get_moving_interior_occupancy(avatar)
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var host_tick := int(_game.get("_network_moving_interior_server_tick"))
+	# Read the actual recipient array already populated by normal publication.
+	# Calling the recipient builder here could refresh its cache and hide staleness.
+	var recipient_cache := _game.get("_network_moving_interior_recipient_cache") as Dictionary
+	return occupancy and _craft.is_remote_piloted() and int(remote.get("peer_id", 0)) == peer \
+		and publication.get("occupant") == _craft.get_pilot_seat_anchor() and bool(publication.get("seated", false)) \
+		and int(publication.get("remote_pilot_peer_id", 0)) == peer and int(publication.get("owner_peer_id", 0)) == peer \
+		and wire.get("entity_id") == avatar and int(wire.get("entity_generation", 0)) == int(initial.get("entity_generation", -1)) \
+		and bool(publication.get("registered", false)) \
+		and bool(_game.call(&"_network_moving_interior_record_is_live", publication)) \
+		and publication.get("ship") == _craft and frame != null and publication.get("frame") == frame \
+		and frame.get_moving_frame() == _craft \
+		and int(registered.get("peer_id", 0)) == peer and registered.get("entity_id") == avatar \
+		and int(registered.get("entity_generation", 0)) == int(wire.get("entity_generation", -1)) \
+		and registered.get("frame_id") == publication.get("frame_id") \
+		and registered.get("frame_id") == wire.get("parent_frame_id") \
+		and int(registered.get("frame_generation", 0)) > 0 \
+		and int(registered.get("frame_generation", 0)) == int(wire.get("parent_frame_generation", -1)) \
+		and int(wire.get("occupancy_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED \
+		and host_tick > 0 and int(wire.get("server_tick", -1)) == host_tick \
+		and int(publication.get("seen_tick", -1)) == host_tick \
+		and peer > 1 and admitted.size() == 1 and admitted.has(peer) \
+		and not bool(publication.get("server_simulated", true)) \
+		and int(_game.get("_network_moving_interior_recipient_epoch")) == _game.network_session.get_admitted_peer_epoch() \
+		and recipient_cache.has(peer) and (recipient_cache[peer] as Array).is_empty()
 
 
 func _ordinary_passenger_loss_host(baseline: Dictionary) -> bool:
@@ -4018,8 +4062,6 @@ func _ordinary_failure_snapshot(description: String) -> Dictionary:
 			"boarding": _game.network_session.get_boarding_snapshot(),
 			"released": _read("host.passenger_loss_released"),
 			"complete": _read("host.passenger_loss_complete")}
-		if _role == "host":
-			(snapshot.passenger_loss as Dictionary)["host_current_diagnostic"] = _ordinary_passenger_loss_host_diagnostic()
 	if _ordinary_two_client_pilot_loss:
 		var old_helm: WeakRef = _ordinary_pilot_loss_retained.get("helm") as WeakRef
 		var pilot_manifest := _read("host.moving_reseat_checked")
@@ -4115,140 +4157,6 @@ func _ordinary_failure_snapshot(description: String) -> Dictionary:
 		var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
 		snapshot["crew_assignments"] = owner.get_snapshot().get("assignments", []) if owner != null else []
 	return snapshot
-
-
-func _ordinary_passenger_loss_host_diagnostic() -> Dictionary:
-	# Failure-only observation: independently evaluate native operands before
-	# the existing snapshot writer converts them to JSON. No acceptance changes.
-	var baseline := _read("host.moving_reseat_checked")
-	for key in ["owner", "helm", "body", "role_sequence", "body_releases", "helm_resets"]:
-		if not _ordinary_passenger_loss_retained.has(key):
-			return {"available": false, "missing_retained_field": key}
-	for key in ["pilot_peer", "passenger_peer", "pilot_peer_generation", "ownership", "pilot_seat", "pilot_body"]:
-		if not baseline.has(key):
-			return {"available": false, "missing_baseline_field": key}
-	for key in ["transport_peer_disconnected", "adapter_peer_disconnected", "server_disconnected", "session_stopped", "frame_unregistered", "body_exited"]:
-		if not _ordinary_pilot_loss_events.has(key):
-			return {"available": false, "missing_event_field": key}
-	var owner := _ordinary_passenger_loss_retained.owner as CrewSeatRoleAuthority
-	var helm := _ordinary_passenger_loss_retained.helm as NetworkRemotePilotCommandSource
-	var old_body := _ordinary_passenger_loss_retained.body as WeakRef
-	var simulation := _game.get_network_remote_body_simulation()
-	if not is_instance_valid(owner) or not is_instance_valid(helm) or old_body == null \
-			or not is_instance_valid(simulation) or not is_instance_valid(_ordinary_authority_adapter) \
-			or not is_instance_valid(_game.network_session):
-		return {"available": false, "owner_valid": is_instance_valid(owner), "helm_valid": is_instance_valid(helm),
-			"body_weakref_valid": old_body != null, "simulation_valid": is_instance_valid(simulation),
-			"retained_adapter_valid": is_instance_valid(_ordinary_authority_adapter),
-			"current_adapter_valid": is_instance_valid(_game.network_session)}
-	var pilot := int(baseline.pilot_peer)
-	var passenger := int(baseline.passenger_peer)
-	var avatar := GameFlow.network_client_boarding_avatar_id(passenger)
-	var current := _ordinary_manifest(pilot, passenger)
-	var commands := _game.network_session.get_remote_ship_command_snapshot()
-	var admitted := _game.network_session.get_admitted_peer_ids()
-	# Each dictionary value is evaluated independently; an earlier false clause
-	# cannot hide any later clause of the unchanged host acceptance predicate.
-	var checks := {
-		"adapter_identity": _game.network_session == _ordinary_authority_adapter,
-		"adapter_server": _ordinary_authority_adapter.is_server(),
-		"adapter_active": _ordinary_authority_adapter.is_session_active(),
-		"one_admitted_peer": admitted.size() == 1,
-		"pilot_admitted": admitted.has(pilot),
-		"pilot_generation": _ordinary_peer_generation(pilot) == int(baseline.pilot_peer_generation),
-		"transport_disconnect_once": int(_ordinary_pilot_loss_events.transport_peer_disconnected) == 1,
-		"adapter_disconnect_once": int(_ordinary_pilot_loss_events.adapter_peer_disconnected) == 1,
-		"no_server_disconnect": int(_ordinary_pilot_loss_events.server_disconnected) == 0,
-		"no_session_stop": int(_ordinary_pilot_loss_events.session_stopped) == 0,
-		"pilot_current": _ordinary_pilot_is_current(pilot),
-		"helm_identity": _craft.get_command_source() == helm,
-		"one_pilot_command_grant": int(commands.get("pilot_count", -1)) == 1,
-		"helm_resets_unchanged": int((commands.get("audit", {}) as Dictionary).get("resets", -1)) == int(_ordinary_passenger_loss_retained.helm_resets),
-		"ownership_unchanged": current.ownership == baseline.ownership,
-		"pilot_seat_unchanged": current.pilot_seat == baseline.pilot_seat,
-		"pilot_body_unchanged": current.pilot_body == baseline.pilot_body,
-		"physical_owner_identity": _craft.get_crew_role_authority() == owner,
-		"physical_assignment_empty": owner.get_assignment(passenger, avatar).is_empty(),
-		"physical_assignments_empty": (owner.get_snapshot().get("assignments", []) as Array).is_empty(),
-		"physical_intents_empty": (owner.get_snapshot().get("intents", []) as Array).is_empty(),
-		"physical_release_sequence_once": int(owner.get_snapshot().get("event_sequence", -1)) == int(_ordinary_passenger_loss_retained.role_sequence) + 1,
-		"crew_assignment_empty": _game.network_session.get_crew_assignment(passenger, avatar).is_empty(),
-		"crew_relationship_empty": _game.network_session.get_crew_moving_interior_relationship(passenger, avatar).is_empty(),
-		"crew_command_streams_empty": int(_game.network_session.get_crew_command_snapshot().get("tracked_stream_count", -1)) == 0,
-		"passenger_boarding_empty": (current.passenger_boarding as Dictionary).is_empty(),
-		"passenger_seat_empty": (current.passenger_seat as Dictionary).is_empty(),
-		"passenger_body_absent": simulation.get_body(avatar) == null,
-		"passenger_body_record_empty": simulation.get_body_record(avatar).is_empty(),
-		"original_body_freed": old_body.get_ref() == null,
-		"body_release_once": int(simulation.get_audit().get("released", -1)) == int(_ordinary_passenger_loss_retained.body_releases) + 1,
-		"frame_unregister_once": int(_ordinary_pilot_loss_events.frame_unregistered) == 1,
-		"body_exit_once": int(_ordinary_pilot_loss_events.body_exited) == 1,
-		"passenger_publication_empty": _ordinary_publication(avatar).is_empty(),
-		"original_host_player": _player.get_instance_id() == _ordinary_player_id,
-		"host_intro": _game.phase == GameFlow.Phase.INTRO,
-		"host_unseated": not _player.is_seated(),
-		"host_controls_disabled": not _player.is_control_enabled(),
-	}
-	var pilot_avatar := GameFlow.network_client_boarding_avatar_id(pilot)
-	var publication := _ordinary_publication(pilot_avatar)
-	var wire := publication.get("wire", {}) as Dictionary
-	var initial := _read("client.cabin")
-	var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
-	var occupancy := false
-	var occupancy_checks: Array[Dictionary] = []
-	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
-		var row := {"peer": int(held.get("peer_id", 0)) == pilot,
-			"avatar": held.get("avatar_id") == pilot_avatar,
-			"ship": held.get("ship_id") == _craft.get_ship_id(),
-			"role": held.get("role") == &"pilot",
-			"seat": held.get("seat_id") == StringName("%s_pilot" % _craft.get_ship_id())}
-		occupancy_checks.append({"occupancy": held, "checks": row})
-		if row.peer and row.avatar and row.ship and row.role and row.seat:
-			occupancy = true
-	var pilot_checks := {
-		"boarding_occupancy": occupancy,
-		"remote_piloted": _craft.is_remote_piloted(),
-		"remote_map_peer": int(remote.get("peer_id", 0)) == pilot,
-		"publication_pilot_anchor": publication.get("occupant") == _craft.get_pilot_seat_anchor(),
-		"publication_seated": bool(publication.get("seated", false)),
-		"publication_remote_peer": int(publication.get("remote_pilot_peer_id", 0)) == pilot,
-		"publication_owner_peer": int(publication.get("owner_peer_id", 0)) == pilot,
-		"wire_entity": wire.get("entity_id") == pilot_avatar,
-		"wire_generation": int(wire.get("entity_generation", 0)) == int(initial.get("entity_generation", -1)),
-		"published_seated_state": int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED,
-		"published_positive_tick": int(publication.get("published_tick", -1)) > 0,
-	}
-	var current_owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
-	return {"available": true, "checks": checks, "pilot_checks": pilot_checks,
-		"baseline": baseline, "current": current, "events": _ordinary_pilot_loss_events.duplicate(true),
-		"admitted_peers": admitted, "pilot_peer_generation": _ordinary_peer_generation(pilot),
-		"retained_adapter": str(_ordinary_authority_adapter.get_instance_id()),
-		"current_adapter": str(_game.network_session.get_instance_id()),
-		"retained_owner": str(owner.get_instance_id()),
-		"current_owner": str(current_owner.get_instance_id()) if is_instance_valid(current_owner) else "absent",
-		"retained_helm": _ordinary_node_identity(helm), "current_helm": _ordinary_node_identity(_craft.get_command_source()),
-		"retained_helm_audit": helm.get_audit(), "physical_owner_snapshot": owner.get_snapshot(),
-		"physical_assignment": owner.get_assignment(passenger, avatar),
-		"expected_role_sequence": int(_ordinary_passenger_loss_retained.role_sequence) + 1,
-		"retained_role_sequence": _ordinary_passenger_loss_retained.role_sequence,
-		"crew_assignment": _game.network_session.get_crew_assignment(passenger, avatar),
-		"crew_relationship": _game.network_session.get_crew_moving_interior_relationship(passenger, avatar),
-		"crew_commands": _game.network_session.get_crew_command_snapshot(), "remote_commands": commands,
-		"retained_helm_resets": _ordinary_passenger_loss_retained.helm_resets,
-		"retained_body_releases": _ordinary_passenger_loss_retained.body_releases, "body_audit": simulation.get_audit(),
-		"body_record": simulation.get_body_record(avatar), "body": _ordinary_node_identity(simulation.get_body(avatar)),
-		"original_body_alive": old_body.get_ref() != null, "passenger_publication_empty": _ordinary_publication(avatar).is_empty(),
-		"pilot_occupancies": occupancy_checks,
-		"pilot_remote_map": {"peer_id": remote.get("peer_id"), "craft": _ordinary_node_identity(remote.get("craft") as Node),
-			"source": _ordinary_node_identity(remote.get("source") as Node)},
-		"pilot_publication": {"occupant": _ordinary_node_identity(publication.get("occupant") as Node),
-			"anchor": _ordinary_node_identity(_craft.get_pilot_seat_anchor()),
-			"seated": publication.get("seated"), "remote_pilot_peer_id": publication.get("remote_pilot_peer_id"),
-			"owner_peer_id": publication.get("owner_peer_id"), "published_state": publication.get("published_state"),
-			"published_tick": publication.get("published_tick"), "wire": wire},
-		"pilot_initial_cabin": initial, "original_player_id": str(_ordinary_player_id),
-		"current_player_id": str(_player.get_instance_id()), "phase": _game.phase,
-		"player_seated": _player.is_seated(), "player_controls": _player.is_control_enabled()}
 
 
 func _ordinary_producer_state(source: ShipCommandSource) -> Dictionary:
