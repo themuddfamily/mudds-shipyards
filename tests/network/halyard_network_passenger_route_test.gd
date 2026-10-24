@@ -4465,10 +4465,11 @@ func _ordinary_sleep_client(baseline: Dictionary) -> bool:
 			"original peer consumes exact host identity, ownership, body/frame and physical posture after " + stage):
 			return false
 		if not _ordinary_require(_game.network_session == _ordinary_sleep_retained.session
-			and _game.get_network_remote_body_intent_source() == body_source and body_source.is_bound()
+			and _game.get_network_remote_body_intent_source() == body_source
+			and (not body_source.is_bound() if _role == "client" else body_source.is_bound())
 			and (_craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame) == frame
 			and (_role == "client" or frame._local_prediction_is_current(_player)),
-			"original client session, bound body source and cabin prediction frame survive " + stage):
+			"original client session, role-correct body source binding and cabin prediction frame survive " + stage):
 			return false
 		if _role == "client" and not _ordinary_require(_craft.get_local_input_source() == _ordinary_sleep_retained.local_source
 			and (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) == _ordinary_sleep_retained.helm_grant,
