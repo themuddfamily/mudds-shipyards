@@ -4445,8 +4445,8 @@ func _ordinary_sleep_client(baseline: Dictionary) -> bool:
 					return false
 			else:
 				await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
-				if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat
-					and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(), 8.0,
+				if not await _ordinary_boundary(func(): return (_game.station_interaction_candidate is ShipCrewSeat
+					and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor()), 8.0,
 					"ordinary return rediscovers the original passenger chair"):
 					return false
 				await _ordinary_press(&"interact")
