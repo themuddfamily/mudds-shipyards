@@ -151,8 +151,30 @@ This closes posting durability only. Ordinary Hold 90s/>35%/real weapons/home,
 active-combat restore, native Windows/GPU and final qualification remain open.
 [Exact result, prior failures and cleanup](docs/history/ROADMAP_DELIVERIES.md#combat-terminal-posting-persistence-accepted-20261025).
 
-No implementation card is active. Accepted comfort episodes stay closed within
-their scopes. Missing craft remain gated on their named specification decisions.
+**Active: full ordinary Perimeter Hold route** (COMBAT-PERIMETER source/package
+case; broader container remains open). Fresh normal title and original Main,
+Player, Arrow, input producer, board/director and protected core; physical walk/E
+arm/board/depart four times. For Heavy, Torpedo and Wing, wait for an actual launched
+roster, then use ordinary L landing to conclude WITHDRAWN and post the next offer;
+complete strict home/OFFLINE90/physical exit and supported walking each time.
+Fourth launch uses real weapons on the actual Hold roster (at least one resolver-
+confirmed damaged hit, no invented kill quota), survives the actual 90s with core
+strictly >35%, then strict home/OFFLINE90/exit/usable walking to next Heavy posting
+and ordinary menu quit/OS0. Actual saved postings must be 1→2→3→0, empty completion,
+no credit/debt and unchanged reward ledger. Defaults, 60Hz, time scale1 retained.
+
+One executable mode extends the existing native-sortie driver and read-only
+observer, with focused guards in the existing Python suite; no fixture writes,
+teleports, staged offer index/conclusion, clock advancement or tuning changes.
+Global inherited CAP300 includes all four journeys; no silent extension if the
+ordinary prerequisite trips are too long. Source/consumer review and local checks
+precede one isolated silent packaged trial. First unexpected validation failure
+stops for causal review; no automatic trial retry. Original18:57Z→20:12Z/75min
+includes readiness, implementation, checks/export/trial, integration/push/cleanup.
+This follows the completed posting-save prerequisite; it resets no failed Hold
+trial (none has run). Native GPU/Windows/human, repeats/network and undefined
+failure/recovery cases remain open. Accepted comfort/save results stay closed;
+missing craft remain gated on their named specification decisions.
 
 The Torrent destruction/recovery attempt remains **PARKED / not accepted**.
 A reviewed resolver correction accounted for all100 actual damage, including
