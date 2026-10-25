@@ -96,6 +96,23 @@ with the implementation pin. Until those fields are bound, no trial is allowed.
 Original300s game/360s outer and existing15s walking-goal limits remain; first
 unexpected failure stops for causal/cumulative review, no automatic retry/reset.
 
+**Frozen path/repair binding (before engines):** exact outbound deck goals are
+(0,0,13.5),(-35,0,13.5),(-35,0,22),(-48,0,22),(-48,.38,24),
+(-49,.38,26),(-51.5,.38,26),(-53,.38,27.5),(-53,.38,33.5),
+(-53,.38,40),(-42,.38,40); then(-42,.38,actual access marker world Z)
+and actual InteriorAccessMarker. Cabin goals use actual deck marker
+local(-5.05,.64,3.2),centre(0,.60,3.2),aisle(0,.60,-5.25),
+authored engineer entry(-1.35,.60,-5.25)/actual chair. Reverse the same physical
+path to the supported hub. Each goal has15s, horizontal≤.30m/vertical≤.8m and
+neutral speed≤.35m/s; actual support/identity and appropriate role state are checked.
+After the real claim, one existing .65×maximum_hull component-local damage hit
+to port_wing is an explicit fixture. Require failed integrity; raw selection/FIRE
+must begin production repair at6kits, observe its authored .4s progress, then one
+commit/receipt and improved integrity at5kits. Do not suppress passive repair.
+Input-only source run: owned private Xvfb, explicitx11/Dummy/dummy renderer/
+disabled render loop; synthetic normal input consumers, not OS/device proof.
+Import plus existing console/presenter checks precede ONE full actual route.
+
 Implementer owns only tests/jovian_solo_engineer_route_test.gd; root owns exact
 private orchestration/docs/commit/push/cleanup; independent lifecycle reviewer.
 This closes one complete solo physical-role journey, not full Jovian flight/
