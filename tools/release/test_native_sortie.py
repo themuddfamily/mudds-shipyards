@@ -4645,6 +4645,7 @@ class PatrolRelayHomeCallerTests(unittest.TestCase):
             failure_reason='', terminal_reason='')
         capture = dict(schema_version=2, activity_id=native.PatrolRelayHomePilot.ACTIVITY,
             branch_id='relay_sweep', configured_dwell_seconds=2, generation=generation,
+            started_once=generation > 0,
             activity_generation=generation, state=snapshot['state'], next_checkpoint_index=cursor,
             completed_checkpoint_count=cursor, dwell_checkpoint_index=snapshot['dwell_checkpoint_index'],
             dwell_elapsed_seconds=dwell, last_duration_seconds=snapshot['last_duration_seconds'],
@@ -4855,6 +4856,110 @@ class PatrolRelayHomeCallerTests(unittest.TestCase):
                 elif mutation == 'jump': current['position'][2] = -131
                 else: del pilot.receipts['patrol_outbound_ready']
                 with self.assertRaises(AssertionError): pilot.observe_patrol_outbound_header(current)
+
+    @classmethod
+    def platform_sample(cls, frame=1, state='idle', cursor=0, dwell=0, position=None):
+        sample = cls.sample(frame, state, cursor, dwell, position)
+        sample['mode'] = 'patrol-platform-home'
+        patrol = sample['patrol']; policy = native.PatrolPlatformHomePilot
+        patrol.update(route_path=policy.ROUTE, points=copy.deepcopy(policy.POINTS), active_id=policy.ACTIVITY)
+        for value in (patrol['snapshot'], patrol['capture']):
+            value.update(activity_id=policy.ACTIVITY, branch_id=policy.BRANCH)
+        if state != 'idle': patrol['snapshot']['current_time_seconds'] = (frame-3)/60
+        return sample
+
+    def platform_choosing(self):
+        pilot = native.PatrolPlatformHomePilot()
+        initial = self.sample(); initial['mode'] = pilot.MODE
+        initial['patrol']['selected_kind'] = 'timed_race'
+        initial['patrol']['snapshot']['attached'] = False
+        pilot.validate_observation(initial)
+        pilot.guided_result = dict(genuine_guided=True)
+        selected = self.sample(2); selected['mode'] = pilot.MODE; selected['paused'] = True
+        selected['native_keys'] = dict(escape=False, tab=False, return_key=False)
+        selected['ui'] = dict(activity_visible=True, focus_path='/Pause/PlatformSweepPatrolBranchButton',
+            focus_name='PlatformSweepPatrolBranchButton', focus_enabled=True, focus_visible=True,
+            patrol_branch='relay_sweep', platform_enabled=True, platform_visible=True)
+        pilot.beacon_stage('patrol_ui_branch', selected)
+        pilot.validate_observation(selected)
+        self.assertFalse(pilot.patrol_contract_selected)
+        keys, *_ = pilot.patrol_ui_update(selected, 1)
+        self.assertEqual(keys, {'Return'})
+        return pilot
+
+    def platform_running(self):
+        pilot = self.platform_choosing()
+        changed = self.platform_sample(3); changed['paused'] = True
+        changed['ui'] = dict(patrol_branch='platform_sweep')
+        pilot.validate_observation(changed)
+        pilot.patrol_selected = True
+        # Paused frames do not advance the activity clock; departure starts it.
+        active = self.platform_sample(4, 'active')
+        pilot.validate_observation(active)
+        return pilot
+
+    def test_platform_retains_fresh_relay_until_real_platform_return_then_freezes(self):
+        pilot = self.platform_running()
+        self.assertTrue(pilot.patrol_contract_selected)
+        self.assertEqual(pilot.receipts['patrol_platform_contract']['patrol']['snapshot']['generation'], 0)
+        self.assertEqual(pilot.patrol_active['patrol']['snapshot']['generation'], 1)
+        for wrong in ('branch', 'points', 'route'):
+            with self.subTest(wrong=wrong):
+                sample = self.platform_sample(5, 'active')
+                if wrong == 'branch': sample['patrol']['snapshot']['branch_id'] = 'relay_sweep'
+                elif wrong == 'points': sample['patrol']['points'] = copy.deepcopy(native.PatrolRelayHomePilot.POINTS)
+                else: sample['patrol']['route_path'] = native.PatrolRelayHomePilot.ROUTE
+                with self.assertRaises(AssertionError): pilot.validate_observation(sample)
+
+    def test_platform_rejects_unsolicited_or_generation_advancing_selection(self):
+        for wrong in ('no_return', 'generation', 'capture', 'points'):
+            with self.subTest(wrong=wrong):
+                pilot = self.platform_choosing()
+                sample = self.platform_sample(3); sample['paused'] = True
+                sample['ui'] = dict(patrol_branch='platform_sweep')
+                if wrong == 'no_return': pilot.ui_pending = None
+                elif wrong == 'generation': sample['patrol']['snapshot']['generation'] = 1
+                elif wrong == 'capture': sample['patrol']['capture']['branch_id'] = 'relay_sweep'
+                else: sample['patrol']['points'].reverse()
+                with self.assertRaises(AssertionError): pilot.validate_observation(sample)
+
+    def test_platform_requires_its_order_and_full_120_continuous_ticks(self):
+        pilot = self.platform_running(); point = native.PatrolPlatformHomePilot.POINTS[0]
+        for tick in range(1, 120):
+            pilot.validate_observation(self.platform_sample(tick+4, 'active', dwell=tick/60, position=point))
+        self.assertEqual(pilot.gates, [])
+        pilot.validate_observation(self.platform_sample(124, 'active', cursor=1, position=point))
+        self.assertEqual(pilot.gates[0]['occupied_ticks'], 120)
+        bad = self.platform_sample(125, 'active', cursor=2, position=native.PatrolPlatformHomePilot.POINTS[1])
+        with self.assertRaisesRegex(AssertionError, '120 continuous'): pilot.validate_observation(bad)
+
+    def test_platform_disabled_choice_cannot_accept_default_relay(self):
+        pilot = self.platform_choosing()
+        sample = pilot.raw_previous
+        pilot.ui_key = pilot.ui_pending = None
+        sample['ui']['platform_enabled'] = False
+        with self.assertRaisesRegex(AssertionError, 'actual enabled button Return'):
+            pilot.patrol_ui_update(sample, 2)
+
+    def test_platform_payment_requires_exact_platform_generation_and_callback(self):
+        sample = self.paid(); policy = native.PatrolPlatformHomePilot
+        sample['patrol'] = self.platform_sample(700, 'completed', 5)['patrol']
+        settlement = sample['settlement']
+        settlement['record']['last_receipt']['activity_id'] = policy.REWARD_ACTIVITY
+        settlement['handoff']['reward_request']['activity_id'] = policy.REWARD_ACTIVITY
+        settlement['handoff']['callback']['receipt'] = copy.deepcopy(settlement['record']['last_receipt'])
+        terminal = settlement['terminal']['activities'][0]
+        terminal.update(activity_id=policy.ACTIVITY,
+                        progress=dict(patrol_state=copy.deepcopy(sample['patrol']['capture'])))
+        policy.require_paid(sample)
+        for wrong in ('relay', 'replay', 'generation', 'callback'):
+            with self.subTest(wrong=wrong):
+                bad = copy.deepcopy(sample)
+                if wrong == 'relay': bad['patrol']['capture']['branch_id'] = 'relay_sweep'
+                elif wrong == 'replay': bad['settlement']['record']['last_receipt']['replay_allowed'] = True
+                elif wrong == 'generation': bad['settlement']['record']['last_receipt']['activity_generation'] = 2
+                else: bad['settlement']['handoff']['callback']['receipt']['activity_id'] = 'cinder_relay_patrol'
+                with self.assertRaises(AssertionError): policy.require_paid(bad)
 
 
 if __name__ == '__main__':

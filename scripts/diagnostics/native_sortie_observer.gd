@@ -27,6 +27,7 @@ var _heavy_breach := false
 var _arrow_sequence := 0
 var _race_home := false
 var _patrol_relay_home := false
+var _patrol_mode := "patrol-relay-home"
 var _beacon_entry := false
 var _beacon_mode := "beacon-entry"
 var _beacon_sequence := 0
@@ -107,7 +108,8 @@ func on_startup_completed(main: Node) -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args()
-	_patrol_relay_home = "--native-sortie-observer=patrol-relay-home" in OS.get_cmdline_args()
+	_patrol_mode = "patrol-platform-home" if "--native-sortie-observer=patrol-platform-home" in OS.get_cmdline_args() else "patrol-relay-home"
+	_patrol_relay_home = "--native-sortie-observer=" + _patrol_mode in OS.get_cmdline_args()
 	_beacon_mode = "beacon-home" if "--native-sortie-observer=beacon-home" in OS.get_cmdline_args() else ("beacon-settlement" if "--native-sortie-observer=beacon-settlement" in OS.get_cmdline_args() else "beacon-entry")
 	_beacon_entry = "--native-sortie-observer=" + _beacon_mode in OS.get_cmdline_args()
 	_beacon_entry = _beacon_entry or _race_home or _patrol_relay_home
@@ -736,12 +738,13 @@ func _race_observation() -> Dictionary:
 	var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
 	var activity_page := hud.get("_activity_selection_page") as Control
 	var relay_button := activity_page.find_child("RelaySweepPatrolBranchButton", true, false) as Button if is_instance_valid(activity_page) else null
+	var platform_button := activity_page.find_child("PlatformSweepPatrolBranchButton", true, false) as Button if is_instance_valid(activity_page) else null
 	var settlement := _beacon_settlement_observation()
 	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
 	var slot := "cinder_patrol_session" if _patrol_relay_home else "cinder_timed_race_session"
 	settlement["terminal"] = (store.get_snapshot().get(slot, {}) as Dictionary).duplicate(true) if store != null else {}
 	settlement["handoff"] = (_game.get("_last_game_flow_reward_result") as Dictionary).duplicate(true)
-	return {"mode": "patrol-relay-home" if _patrol_relay_home else "race-home", "sequence": _beacon_sequence,
+	return {"mode": _patrol_mode if _patrol_relay_home else "race-home", "sequence": _beacon_sequence,
 		"pid": OS.get_process_id(), "main_id": _game.get_instance_id(),
 		"paused": get_tree().paused, "physics_ticks": Engine.physics_ticks_per_second,
 		"time_scale": Engine.time_scale, "flight_demand": _ship.has_manual_flight_intent(),
@@ -765,6 +768,8 @@ func _race_observation() -> Dictionary:
 		"ui": {"main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
 			"activity_visible": is_instance_valid(activity_page) and activity_page.is_visible_in_tree(),
 			"patrol_branch": str(hud.get("_patrol_branch_id")),
+			"platform_visible": is_instance_valid(platform_button) and platform_button.is_visible_in_tree(),
+			"platform_enabled": is_instance_valid(platform_button) and not platform_button.disabled,
 			"relay_visible": is_instance_valid(relay_button) and relay_button.is_visible_in_tree(),
 			"relay_enabled": is_instance_valid(relay_button) and not relay_button.disabled,
 			"focus_name": str(focus.name) if is_instance_valid(focus) else "",

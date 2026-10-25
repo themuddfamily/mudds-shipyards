@@ -8,6 +8,7 @@ Use --route beacon-entry for normal Torrent departure and actual first Beacon HU
 Use --route beacon-settlement to continue through all four beacons and durable settlement.
 Use --route beacon-home to retain payment through genuine Guided combat, home dock and usable exit.
 Use --route patrol-relay-home for real pause-board relay selection, five continuous holds and home/UI exit.
+Use --route patrol-platform-home for explicit Platform selection and its authored five holds/home/UI exit.
 Use --route race-home for genuine Guided prerequisite, same-Torrent timed race, durable payment and home/UI exit.
 Use --route arrow-return-reuse for one Arrow precision hit, two home exits and normal UI quit.
 Use --route courier-withdraw-distance for actual seven-second distance withdrawal and original Guided home.
@@ -2467,12 +2468,17 @@ class PatrolRelayHomePilot(RaceHomePilot):
     MODE = 'patrol-relay-home'
     HOME_MARKER = MARKER = 'NATIVE_PATROL_RELAY_HOME_OK'
     REWARD_ACTIVITY = 'cinder_relay_patrol'
+    BRANCH = 'relay_sweep'
+    ROUTE = 'res://assets/activities/cinder_reach_checkpoint_route.tres'
+    BRANCH_BUTTON = 'RelaySweepPatrolBranchButton'
+    BUTTON_PREFIX = 'relay'
     REWARD = 'return_patrol_log_to_shipyard'
     REWARD_LABEL = 'Patrol log accepted'
 
     def __init__(self):
         super().__init__()
         self.patrol_identity = None
+        self.patrol_contract_selected = self.BRANCH == 'relay_sweep'
         self.patrol_selected = False
         self.patrol_active = None
         self.dwell_ticks = 0
@@ -2516,7 +2522,7 @@ class PatrolRelayHomePilot(RaceHomePilot):
                 and entry['state'] == 2 and entry['reward_requested'] is True
                 and entry['reward_granted'] is True
                 and entry['progress']['patrol_state'] == capture
-                and capture['schema_version'] == 2 and capture['branch_id'] == 'relay_sweep'
+                and capture['schema_version'] == 2 and capture['branch_id'] == cls.BRANCH
                 and capture['generation'] == capture['activity_generation'] == 1
                 and capture['state'] == 2 and capture['next_checkpoint_index'] == 5
                 and capture['completed_checkpoint_count'] == 5
@@ -2542,15 +2548,41 @@ class PatrolRelayHomePilot(RaceHomePilot):
             self.patrol_identity, self.settlement_identity = owners, reward_owners
         require(owners == self.patrol_identity and reward_owners == self.settlement_identity,
                 'original Main patrol and reward owners throughout')
+        # Fresh Main always owns relay, even while the default Race is selected.
+        # Only our actual enabled Platform-button Return may change this contract.
+        choosing = not self.patrol_contract_selected and snapshot['branch_id'] == self.BRANCH
+        if choosing:
+            pending = self.ui_pending
+            previous = self.raw_previous
+            require(self.stage == 'patrol_ui_branch' and self.guided_result is not None
+                    and pending is not None and pending['kind'] == 'branch'
+                    and pending['sequence'] < s['sequence']
+                    and pending['focus'].rsplit('/', 1)[-1] == self.BRANCH_BUTTON
+                    and previous is not None and previous['paused'] and s['paused']
+                    and previous['patrol']['snapshot']['state_id'] == 'idle'
+                    and previous['patrol']['snapshot']['branch_id'] == 'relay_sweep'
+                    and patrol['selected_kind'] == 'patrol'
+                    and s['ui']['patrol_branch'] == self.BRANCH
+                    and snapshot['state_id'] == 'idle'
+                    and snapshot['generation'] == snapshot['activity_generation'] == 0
+                    and capture['generation'] == capture['activity_generation'] == 0
+                    and capture['started_once'] is False,
+                    'only actual pending Platform Return changes the fresh idle relay contract')
+        selected = self.patrol_contract_selected or choosing
+        contract = type(self) if selected else PatrolRelayHomePilot
         require(snapshot['attached'] == (patrol['selected_kind'] == 'patrol')
-                and not snapshot['closed'] and snapshot['activity_id'] == self.ACTIVITY
-                and snapshot['branch_id'] == 'relay_sweep' and capture['schema_version'] == 2
-                and capture['branch_id'] == 'relay_sweep' and snapshot['dwell_seconds'] == 2
+                and not snapshot['closed'] and snapshot['activity_id'] == contract.ACTIVITY
+                and capture['activity_id'] == contract.ACTIVITY
+                and snapshot['branch_id'] == contract.BRANCH and capture['schema_version'] == 2
+                and capture['branch_id'] == contract.BRANCH and snapshot['dwell_seconds'] == 2
                 and capture['configured_dwell_seconds'] == 2
-                and patrol['route_path'] == 'res://assets/activities/cinder_reach_checkpoint_route.tres'
-                and patrol['points'] == self.POINTS and patrol['radius'] == 32
+                and patrol['route_path'] == contract.ROUTE
+                and patrol['points'] == contract.POINTS and patrol['radius'] == 32
                 and s['physics_ticks'] == 60 and s['time_scale'] == 1,
-                'actual authored relay order five 32m volumes and unchanged two-second production dwell')
+                'actual authored patrol branch and order five 32m volumes with unchanged two-second dwell')
+        if choosing:
+            self.patrol_contract_selected = True
+            self.receipts['patrol_platform_contract'] = s
         require(s['settlement']['configured'] and s['settlement']['store']['source'] == 'primary',
                 'actual configured primary production reward store')
         previous = self.raw_previous
@@ -2582,7 +2614,8 @@ class PatrolRelayHomePilot(RaceHomePilot):
             self.require_zero(s)
         else:
             require(state in ('active', 'completed') and self.guided_result is not None
-                    and self.patrol_selected and (not s['paused'] or self.home_result is not None),
+                    and self.patrol_selected and self.patrol_contract_selected
+                    and (not s['paused'] or self.home_result is not None),
                     'only ordinary selected generation-one relay patrol')
             require(patrol['selected_kind'] == 'patrol' and patrol['active_id'] == self.ACTIVITY
                     and snapshot['generation'] == snapshot['activity_generation']
@@ -2664,7 +2697,7 @@ class PatrolRelayHomePilot(RaceHomePilot):
             pending = self.ui_pending; kind = pending['kind']
             if kind == 'tab': accepted = bool(ui['focus_path']) and ui['focus_path'] != pending['focus']
             elif kind == 'select': accepted = patrol['selected_kind'] == 'patrol'
-            elif kind == 'branch': accepted = (patrol['snapshot']['branch_id'] == ui['patrol_branch'] == 'relay_sweep')
+            elif kind == 'branch': accepted = (patrol['snapshot']['branch_id'] == ui['patrol_branch'] == self.BRANCH)
             elif kind == 'resume': accepted = not s['paused']
             else: accepted = s['paused'] and ui[pending['expected']]
             require(accepted or now < pending['until'], 'ordinary patrol UI input unacknowledged: '+kind+'; no retry')
@@ -2690,9 +2723,10 @@ class PatrolRelayHomePilot(RaceHomePilot):
             return self.ui_press('Escape', s, now, 'resume')
         page, name, kind = {'patrol_ui_board':('main_visible','ActivityBoardButton','board'),
             'patrol_ui_select':('activity_visible','PatrolActivityButton','select'),
-            'patrol_ui_branch':('activity_visible','RelaySweepPatrolBranchButton','branch')}[self.stage]
+            'patrol_ui_branch':('activity_visible',self.BRANCH_BUTTON,'branch')}[self.stage]
         require(ui[page] and ui['focus_path'], 'actual visible patrol page and keyboard focus')
-        if kind == 'branch' and not ui['relay_enabled']:
+        if kind == 'branch' and not ui[self.BUTTON_PREFIX+'_enabled']:
+            require(self.BRANCH == 'relay_sweep', 'Platform choice must receive its actual enabled button Return')
             require(ui['relay_visible'] and ui['patrol_branch'] == patrol['snapshot']['branch_id'] == 'relay_sweep'
                     and patrol['selected_kind'] == 'patrol' and patrol['snapshot']['generation'] == 0,
                     'disabled authored relay choice already selects the actual fresh default relay branch')
@@ -2701,6 +2735,13 @@ class PatrolRelayHomePilot(RaceHomePilot):
             return set(), 0, 0, False
         if ui['focus_name'] == name:
             require(ui['focus_enabled'] and ui['focus_visible'], 'actual enabled visible patrol selection button')
+            if kind == 'branch' and self.BRANCH != 'relay_sweep':
+                require(ui['platform_visible'] and not self.patrol_contract_selected
+                        and patrol['selected_kind'] == 'patrol'
+                        and patrol['snapshot']['branch_id'] == ui['patrol_branch'] == 'relay_sweep'
+                        and patrol['snapshot']['state_id'] == 'idle'
+                        and patrol['snapshot']['generation'] == 0,
+                        'actual fresh selected relay precedes explicit visible Platform Return')
             return self.ui_press('Return', s, now, kind, 'activity_visible' if kind == 'board' else None)
         require(ui['focus_path'] not in self.focus_seen and len(self.focus_seen) < 64,
                 'patrol selection target reachable without cycling focus')
@@ -2722,7 +2763,8 @@ class PatrolRelayHomePilot(RaceHomePilot):
                 'patrol_outbound_far', 'patrol_flight', 'patrol_align'):
             controls = super().update(s, now)
             if self.home_result is not None:
-                self.home_result['scope'] = 'genuine Guided, actual pause-board relay selection, five continuous patrol holds, durable payment, strict home and normal UI exit'
+                self.home_result['scope'] = ('genuine Guided, actual pause-board '+self.BRANCH+' selection, '
+                                             'five continuous patrol holds, durable payment, strict home and normal UI exit')
             return controls
         self.frame = s['frame']; self.sequence = s['sequence']
         if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
@@ -2793,6 +2835,20 @@ class PatrolRelayHomePilot(RaceHomePilot):
             else: self.mouse_pending = None
         if dx or dy: self.mouse_pending = s['back'][:]
         return keys, dx, dy, False
+
+
+class PatrolPlatformHomePilot(PatrolRelayHomePilot):
+    """Same qualified journey with an explicit fresh Platform-button choice."""
+    MODE = 'patrol-platform-home'
+    HOME_MARKER = MARKER = 'NATIVE_PATROL_PLATFORM_HOME_OK'
+    ACTIVITY = 'cinder_reach_platform_patrol_route'
+    REWARD_ACTIVITY = 'cinder_platform_patrol'
+    BRANCH = 'platform_sweep'
+    ROUTE = 'res://assets/activities/cinder_reach_platform_patrol_route.tres'
+    BRANCH_BUTTON = 'PlatformSweepPatrolBranchButton'
+    BUTTON_PREFIX = 'platform'
+    POINTS = [[32, -26, -372], [16, -9, -240], [30, -46, -600],
+              [46, -44, -498], [60, -70, -700]]
 
 
 class HulkArrivalPilot(Pilot):
@@ -6972,7 +7028,7 @@ class CinderSupplyFiles(HabitatRestartFiles):
                 else: pilot.file_home = True
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False):
-    require(route in ("patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("patrol-platform-home", "patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     output.mkdir(parents=True, exist_ok=False)
@@ -7035,7 +7091,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                 result.update(arguments=args, display=env['DISPLAY'], xvfb_pid=xvfb.pid,
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
-                settlement_files = (PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
+                settlement_files = (PatrolRelayHomeFiles(profile, output) if route in ('patrol-relay-home', 'patrol-platform-home') else
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route == 'cinder-supply' else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
@@ -7071,7 +7127,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                     leg_result['window'] = hex(window)
                     desktop.focus(window)
                     pilot = HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "patrol-platform-home": PatrolPlatformHomePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -7296,8 +7352,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
-                        help='patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
+    parser.add_argument('--route', choices=('patrol-platform-home', 'patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+                        help='patrol-platform-home uses explicit Platform selection and the authored platform order through the same full patrol/home journey; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
