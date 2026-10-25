@@ -1354,6 +1354,46 @@ class NativeSortieSafetyTests(unittest.TestCase):
         self.assertEqual(p.stage, 'walk_service')
         self.assertIn('activity_board_closed', p.receipts)
 
+    def test_walk_aft_actual_resume_1407_fence_then_1408_fresh_motion(self):
+        p, initial = native.AftWalkPilot(), self.aft_observation()
+        p.validate_observation(copy.deepcopy(initial))
+        retained = copy.deepcopy(initial)
+        retained.update(frame=1388, phase='APPROACH_SHIP', velocity=[0, 0, 0])
+        retained['completed_motion'] = dict(frame=1387, start=retained['player'][:],
+                                          end=retained['player'][:], step_up={})
+        p.observed_previous = retained
+        p.stage, p.stage_started = 'console_close', 20
+        paused = copy.deepcopy(retained)
+        paused.update(paused=True, frame=1406, sequence=initial['sequence']+1)
+        p.validate_observation(paused)
+        resumed = copy.deepcopy(retained)
+        resumed.update(frame=1407, sequence=paused['sequence']+1, native_interact=False)
+        resumed['native_keys']['escape'] = True  # UI release may still be pending.
+        for mutate in (lambda x: x['player'].__setitem__(0, x['player'][0]+.001),
+                       lambda x: x['completed_motion'].update(frame=1386),
+                       lambda x: x.update(velocity=[.001, 0, 0]),
+                       lambda x: x.update(native_thrust=True),
+                       lambda x: x.update(native_interact=True)):
+            candidate, sample = copy.deepcopy(p), copy.deepcopy(resumed)
+            mutate(sample)
+            with self.subTest(mutate=mutate), self.assertRaisesRegex(AssertionError, 'quiescent resume fence'):
+                candidate.validate_observation(sample)
+        p.validate_observation(resumed)
+        self.assertEqual(p.update(resumed, 23.45), (set(), 0, 0, False))
+        self.assertTrue(p.pause_resume)
+        self.assertEqual(p.stage, 'console_close')
+        self.assertEqual(p.stage_started, 20)
+        stale = copy.deepcopy(resumed)
+        stale.update(frame=1408, sequence=resumed['sequence']+1)
+        with self.assertRaisesRegex(AssertionError, 'quiescent resume fence'):
+            copy.deepcopy(p).validate_observation(stale)
+        fresh = copy.deepcopy(stale)
+        fresh['completed_motion']['frame'] = 1407
+        p.validate_observation(fresh)
+        self.assertFalse(p.pause_resume)
+        self.assertFalse(p.resume_fence_sample)
+        self.assertEqual(p.observed_previous['frame'], 1408)
+
     def test_walk_aft_real_float32_capsule_is_nominal_and_stays_exactly_unchanged(self):
         p, s = native.AftWalkPilot(), self.aft_observation()
         # Actual float32 shape values serialized to JSON by Godot, not nominal Python literals.

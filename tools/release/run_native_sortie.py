@@ -4489,6 +4489,9 @@ class AftWalkPilot(LifeTowPilot):
         self.observations = 0
         self.last_sequence = None
         self.pause_resume = False
+        self.pause_motion = None
+        self.resume_stale_seen = self.resume_fence_sample = False
+        self.last_pause_frame = self.resume_fence_frame = None
         self.stair_support_legs = set()
         self.journey_leg = 'lower'
         self.goal_frame = self.stage_frame = None
@@ -4558,8 +4561,13 @@ class AftWalkPilot(LifeTowPilot):
                     'pause only at the actual console or completed hub return')
             require(s['player'] == self.observed_previous['player'] and not s['seated'],
                     'paused ordinary UI retains original on-foot Player pose')
+            if not self.pause_resume:
+                self.pause_motion = copy.deepcopy(self.observed_previous['completed_motion'])
+                self.resume_stale_seen = False
+            self.last_pause_frame = s['frame']
             self.pause_resume = True
             return
+        self.resume_fence_sample = False
         previous = self.observed_previous
         require(s['walk_tuning'] == self.DEFAULT_WALK and s['physics_ticks'] == 60 and s['time_scale'] == 1
                 and s['default_controls'] and s['default_sampler'] and s['tuning_unchanged']
@@ -4574,6 +4582,21 @@ class AftWalkPilot(LifeTowPilot):
                 'original offline parked Zenith and retained home without flight')
         if self.pause_resume:
             motion = s['completed_motion']
+            if s['frame']-motion['frame'] not in (0, 1):
+                require(not self.resume_stale_seen and s['frame'] == self.last_pause_frame+1
+                        and motion == self.pause_motion
+                        and s['player'] == previous['player'] == motion.get('start') == motion.get('end')
+                        and s['velocity'] == [0, 0, 0]
+                        and not any(s[key] for key in ('native_interact', 'native_thrust', 'native_fire', 'native_landing'))
+                        and not s['native_keys']['tab'] and not s['native_keys']['return']
+                        and s['phase'] == previous['phase'] and self.tap_key is None,
+                        'sole quiescent resume fence retains exact pre-pause motion and UI pose')
+                self.require_walking(s)
+                self.resume_stale_seen = self.resume_fence_sample = True
+                self.resume_fence_frame = s['frame']
+                return
+            require(not self.resume_stale_seen or s['frame'] == self.resume_fence_frame+1,
+                    'next resume sample must contain fresh physical motion')
             require(self.finite_vector(motion.get('start')) and self.finite_vector(motion.get('end'))
                     and motion['start'] == previous['player'] and motion['end'] == s['player']
                     and s['frame']-motion['frame'] in (0, 1), 'fresh resumed physical motion starts at retained UI pose')
@@ -4648,6 +4671,7 @@ class AftWalkPilot(LifeTowPilot):
         require(self.last_state is s, 'latest validated WALK-AFT observation')
         if self.stage_started is None: self.stage_started = now
         require(now-self.stage_started <= 15, 'existing 15-second native WALK-AFT stage bound')
+        if self.resume_fence_sample: return set(), 0, 0, False
         if self.stage in ('pause', 'quit_wait'): return self.ui_update(s, now)
         if self.stage in ('approach_ship', 'board'):
             return super().update(s, now)
