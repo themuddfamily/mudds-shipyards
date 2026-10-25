@@ -4404,6 +4404,340 @@ class LifeTowPilot(Pilot):
         return keys, dx, 0, False
 
 
+class AftWalkPilot(LifeTowPilot):
+    """One ordinary lower-Operations, Zenith boarding and physical hub return."""
+    MARKER = 'NATIVE_WALK_AFT_OK'
+    DOOR_PATH = 'AftJunctionStack/OperationsEntrance'
+    CONSOLE_PATH = 'AftJunctionStack/Structure/OperationsRoom/ConsoleBay02/ActivityBoardConsole'
+    # Geometry-derived centerline: .38 m capsule + .10 m observed tube + .02 m slack.
+    ROOM = (('operations_door_near', [2.2, 0, 55.5]),
+            ('operations_threshold', [2.2, 0, 58.0]),
+            ('operations_desk_south', [3.45, 0, 58.25]),
+            ('operations_desk_corner', [3.675, 0, 58.45]),
+            ('operations_chair_aisle', [4.525, 0, 61.075]),
+            ('operations_console_aisle', [4.575, 0, 62.575]),
+            ('operations_console', [6, 0, 62.575]))
+    ROOM_ARRIVAL = .05
+    ROOM_TUBE = .10
+    LOWER = LifeTowPilot.ARM_GOALS[:4] + ROOM
+    TO_ZENITH = tuple((name+'_return', point[:]) for name, point in reversed(ROOM[:-1])) + (
+        ('lower_junction_return', [0, 0, 51]),) + LifeTowPilot.ARM_GOALS[4:]
+    HOME = (('zenith_exit_clear', [14.8, 4.2, 57.2]),
+            ('zenith_wing_clear', [20.4, 4.2, 59.2]),
+            ('fleet_return_trunk', [22, 4.2, 68.3]),
+            ('fleet_return_approach', [13, 4.2, 68.3]),
+            ('fleet_return_bridge', [6, 4.2, 68.3]),
+            ('aft_return_turn', [-3.5, 4.2, 68.3]),
+            ('aft_return_upper', [-3.5, 4.2, 64.2]),
+            ('aft_return_gate', [-3.5, 4.2, 61.5]),
+            ('aft_return_stair_top', [-5.7, 4.2, 61.2]),
+            ('aft_return_stair_base', [-5.7, 0, 51]),
+            ('aft_return_lower', [0, 0, 51]),
+            ('aft_return_approach', [0, 0, 46.3]),
+            ('aft_return_spine', [0, 0, 39]),
+            ('hub_return_turn', [0, 0, 15.5]),
+            ('hub_spawn', None))
+    def arrival_radius(self):
+        return self.ROOM_ARRIVAL if self.index < len(self.route) and self.route[self.index][0].startswith('operations_') else .30
+
+    @staticmethod
+    def segment_distance(point, start, end):
+        dx, dz = end[0]-start[0], end[2]-start[2]
+        length_squared = dx*dx+dz*dz
+        fraction = max(0, min(1, ((point[0]-start[0])*dx+(point[2]-start[2])*dz)/length_squared)) if length_squared else 0
+        return math.hypot(point[0]-start[0]-fraction*dx, point[2]-start[2]-fraction*dz)
+
+    def room_segment(self):
+        if self.stage != 'walk_service': return None
+        if self.journey_leg == 'lower' and self.index >= 5:
+            return self.route[self.index-1][1], self.route[self.index][1]
+        if self.journey_leg == 'zenith' and self.index < len(self.ROOM)-1:
+            return self.ROOM[-1-self.index][1], self.route[self.index][1]
+        return None
+
+    def require_room_tube(self, point):
+        segment = self.room_segment()
+        if segment:
+            require(self.segment_distance(point, *segment) <= self.ROOM_TUBE,
+                    'observed Operations walking remains within certified .10-metre segment tube')
+
+    def walk_to(self, s, target, keys, frames):
+        # The existing native yaw/walk/brake control, with stricter room arrival only.
+        radius = self.arrival_radius()
+        if radius == .30: return super().walk_to(s, target, keys, frames)
+        speed = math.hypot(s['velocity'][0], s['velocity'][2])
+        dx, yaw, distance = self.yaw_to(s, target)
+        if distance <= radius and abs(target[1]-s['player'][1]) < .8:
+            return 0, self.settled_frames >= 15
+        tuning = s['walk_tuning']
+        commanded = tuning['sprint'] if distance > 3 else tuning['walk']
+        stopping = speed*speed/(2*tuning['deceleration']) + max(speed, commanded)*frames/60 + .10
+        if abs(yaw) < .08 and distance > radius and (speed <= .35 or distance > stopping):
+            keys.add('w')
+            if distance > 3: keys.add('Shift_L')
+        return dx, False
+
+    def ui_update(self, s, now):
+        return ArrowReturnReusePilot.ui_update(self, s, now)
+
+    def __init__(self):
+        super().__init__('life-arm')
+        self.mode, self.MARKER = 'walk-aft', 'NATIVE_WALK_AFT_OK'
+        self.quit_requested = self.disembarking_observed = False
+        self.ui_key = None
+        self.ui_until = self.ui_release_until = 0
+        self.observations = 0
+        self.last_sequence = None
+        self.pause_resume = False
+        self.stair_support_legs = set()
+        self.journey_leg = 'lower'
+        self.goal_frame = self.stage_frame = None
+        self.stage_started = None
+        self.route = list(self.LOWER)
+
+    def receipt(self, s):
+        result = super().receipt(s)
+        result.update(sequence=s['sequence'], phase=s['phase'], door=s['door'], console=s['console'],
+                      exit=s['exit'], native_interact=s['native_interact'])
+        return result
+
+    def enter(self, stage, s):
+        super().enter(stage, s)
+        self.stage_frame = s['frame']
+        self.stage_started = None
+
+    def validate_observation(self, s):
+        self.last_state, self.frame = s, s['frame']
+        require(s.get('mode') == self.mode and s.get('actors_current'), 'current WALK-AFT production actors')
+        require(self.last_sequence is None or s['sequence'] == self.last_sequence+1,
+                'every WALK-AFT observer sample retained')
+        self.last_sequence = s['sequence']
+        self.observations += 1
+        if self.initial is None:
+            require(not s['paused'] and s['phase'] == 'INTRO'
+                    and norm(sub(s['player'], s['spawn'])) < .75
+                    and math.hypot(s['spawn'][0]+8.5, s['spawn'][2]-11) < .1,
+                    'fresh ordinary Boot and authored hub spawn')
+            geometry = s['capsule_geometry']
+            require(isinstance(geometry, list) and len(geometry) == 2
+                    and all(isinstance(a, (int, float)) and not isinstance(a, bool) and math.isfinite(a)
+                            and abs(a-b) <= .000001 for a, b in zip(geometry, [.38, 1.94])),
+                    'actual initial capsule matches authored nominal geometry')
+            self.initial = s
+        initial = self.initial
+        require(all(s[k] and s[k] == initial[k] for k in
+                    ('main_id', 'world_id', 'player_id', 'capsule_id', 'shape_id', 'ship_id', 'source_id', 'seat_id',
+                     'hud_id', 'activity_page_id', 'pause_page_id', 'exit_button_id')),
+                'same current Main world Player capsule shape and original Zenith')
+        for key, path, position in (('door', self.DOOR_PATH, [2.2, 0, 57.08]),
+                                    ('console', self.CONSOLE_PATH, [6, 0, 63.7])):
+            actual, original = s[key], initial[key]
+            require(actual['id'] and actual['id'] == original['id'] and actual['path'] == path
+                    and actual['position'] == original['position']
+                    and norm(sub(actual['position'], position)) < .001,
+                    'same current authored Aft '+key)
+        stairs, original_stairs = s['stairs'], initial['stairs']
+        require(stairs == original_stairs and stairs['id'] and stairs['shape_id'] and stairs['enabled']
+                and stairs['layer'] == 1
+                and stairs['path'] == 'AftJunctionStack/Structure/Circulation/ContinuousStairRamp',
+                'same actual enabled authored staircase collision')
+        door = s['door']
+        require(not door['locked'] and door['state'] in (0, 1, 2), 'unlocked Aft door never closes')
+        if 'door_open' in self.receipts:
+            require(door['state'] == 2 and door['open'] and not door['blocked'], 'opened Aft portal stays clear')
+        elif door['state'] != 0:
+            press = self.receipts.get('door_press', {})
+            require(press.get('door', {}).get('candidate') and press['frame'] < self.frame
+                    and (s['native_interact'] or any(e['stage'] == 'door_wait' and e['pressed'] for e in self.native_edges)),
+                    'Aft opening requires actual door candidate and ordinary E')
+        if s['paused']:
+            if bool(s['native_interact']) != self.native_previous:
+                self.native_edges.append(dict(frame=self.frame, pressed=bool(s['native_interact']), stage=self.stage))
+            self.native_previous = bool(s['native_interact'])
+            require(self.stage in ('console_wait', 'console_close', 'pause', 'quit_wait'),
+                    'pause only at the actual console or completed hub return')
+            require(s['player'] == self.observed_previous['player'] and not s['seated'],
+                    'paused ordinary UI retains original on-foot Player pose')
+            self.pause_resume = True
+            return
+        previous = self.observed_previous
+        require(s['walk_tuning'] == self.DEFAULT_WALK and s['physics_ticks'] == 60 and s['time_scale'] == 1
+                and s['default_controls'] and s['default_sampler'] and s['tuning_unchanged']
+                and s['ship_tuning'] == initial['ship_tuning']
+                and s['capsule_geometry'] == initial['capsule_geometry'], 'unchanged authored movement and default native input')
+        require(s['ship_name'] == 'ZenithInterceptor' and s['ship_definition_id'] == 'zenith_b7_observed'
+                and s['engine'] == 'OFFLINE' and s['parked_exact'] and s['home_lease']
+                and s['home_berth_id'] == 'zenith_fleet_dock_berth'
+                and s['home_berth_instance_id'] == initial['home_berth_instance_id']
+                and s['home_berth_instance_id'] and not s['remote_piloted']
+                and not (s['seated'] and s['native_thrust']) and not s['native_fire'] and not s['native_landing'],
+                'original offline parked Zenith and retained home without flight')
+        if self.pause_resume:
+            motion = s['completed_motion']
+            require(self.finite_vector(motion.get('start')) and self.finite_vector(motion.get('end'))
+                    and motion['start'] == previous['player'] and motion['end'] == s['player']
+                    and s['frame']-motion['frame'] in (0, 1), 'fresh resumed physical motion starts at retained UI pose')
+            self.motion_lag = s['frame']-motion['frame']
+        else:
+            require(previous is None or s['frame'] == previous['frame']+1, 'every active physics sample retained')
+            motion = self.require_motion_epoch(s)
+        self.pause_resume = False
+        self.observe_service(s)
+        pressed = bool(s['native_interact'])
+        if pressed != self.native_previous:
+            self.native_edges.append(dict(frame=self.frame, pressed=pressed, stage=self.stage))
+        self.native_previous = pressed
+        require(s['phase'] in ('INTRO', 'APPROACH_SHIP', 'BOARDING', 'START_ENGINES', 'DISEMBARKING'),
+                'ordinary walking boarding and offline exit phases only')
+        if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
+        if s['phase'] == 'BOARDING':
+            press = self.receipts.get('board_press', {})
+            require(self.stage == 'board' and press.get('candidate') and not press.get('station_candidate')
+                    and press['frame'] < self.frame and s['transition_busy']
+                    and any(e['stage'] == 'board' and e['pressed'] for e in self.native_edges),
+                    'actual Zenith candidate and separate ordinary boarding E')
+            self.boarding_observed = True
+        if s['phase'] == 'DISEMBARKING':
+            require(self.stage == 'exit' and 'exit_press' in self.receipts and s['transition_busy']
+                    and any(e['stage'] == 'exit' and e['pressed'] for e in self.native_edges),
+                    'separate ordinary E starts physical Zenith exit')
+            self.disembarking_observed = True
+        if self.stage in ('walk_service', 'door_aim', 'door_wait', 'console_aim', 'console_wait',
+                          'console_close', 'approach_ship', 'pause', 'quit_wait'):
+            self.require_walking(s)
+            if previous and not previous['transition_busy'] and not previous['seated']:
+                step = norm(sub(s['player'], previous['player']))
+                if motion['step_up']: self.require_step_event(s, motion)
+                else: require(step <= self.DEFAULT_WALK['sprint']/60*1.25+.02, 'continuous actual walking without placement')
+                require(motion['start'] == previous['player'], 'continuous completed walking motion')
+                self.walked += step
+            self.support_colliders.add(s['support_collider'])
+            if s['support_collider'].endswith('/ContinuousStairRamp'):
+                self.stair_support_legs.add(self.journey_leg)
+        if self.stage == 'walk_service':
+            self.require_room_tube(s['player'])
+            target = self.route[self.index][1]
+            settled = math.hypot(target[0]-s['player'][0], target[2]-s['player'][2]) <= self.arrival_radius() \
+                and abs(target[1]-s['player'][1]) < .8 and math.hypot(s['velocity'][0], s['velocity'][2]) < .1
+            self.settled_frames = self.settled_frames+1 if settled else 0
+        if s['seated'] and not s['transition_busy']: self.require_pilot(s)
+        self.observed_previous = s
+
+    def start_leg(self, name, goals, s, now):
+        self.journey_leg = name
+        self.begin_walk('walk_service', [(n, s['spawn'][:] if p is None else p[:]) for n, p in goals], s)
+        self.goal_started, self.goal_frame = now, self.frame
+
+    def advance(self, s, now):
+        self.index += 1
+        self.goal_started, self.goal_frame, self.settled_frames = now, self.frame, 0
+        if self.index < len(self.route): self.enter('walk_service', s)
+        elif self.journey_leg == 'lower':
+            require(norm(sub(s['player'], [6, 0, 62.45])) <= .30,
+                    'corrected console arrival retains original .30-metre endpoint requirement')
+            self.enter('console_aim', s)
+        elif self.journey_leg == 'zenith':
+            self.board_started = now
+            self.enter('approach_ship', s)
+        else:
+            require(norm(sub(s['player'], self.initial['spawn'])) < .8, 'physical return to original hub spawn')
+            self.receipts['hub_return'] = self.receipt(s)
+            self.enter('pause', s)
+
+    def update(self, s, now):
+        require(self.last_state is s, 'latest validated WALK-AFT observation')
+        if self.stage_started is None: self.stage_started = now
+        require(now-self.stage_started <= 15, 'existing 15-second native WALK-AFT stage bound')
+        if self.stage in ('pause', 'quit_wait'): return self.ui_update(s, now)
+        if self.stage in ('approach_ship', 'board'):
+            return super().update(s, now)
+        keys, dx = set(), 0
+        if self.stage == 'boot' and s['menu_ready']:
+            self.enter('begin_shift', s); self.tap('e', now)
+        elif self.stage == 'begin_shift' and s['phase'] == 'APPROACH_SHIP' and s['supported'] and s['grounded']:
+            require(any(e['stage'] == 'begin_shift' and e['pressed'] for e in self.native_edges), 'ordinary Begin Shift E observed')
+            self.receipts['hub_start'] = self.receipt(s)
+            self.start_leg('lower', self.LOWER, s, now)
+        elif self.stage == 'walk_service':
+            require(now-self.goal_started <= 15, 'existing 15-second authored walking goal bound')
+            name, target = self.route[self.index]
+            dx, reached = self.walk_to(s, target, keys, self.frame-self.previous['frame'] if self.previous else 1)
+            if reached:
+                self.visited.append(dict(waypoint=name, **self.receipt(s)))
+                if name == 'operations_door_near': self.enter('door_aim', s)
+                else: self.advance(s, now)
+        elif self.stage in ('door_aim', 'console_aim'):
+            kind = 'door' if self.stage == 'door_aim' else 'console'
+            target = s[kind]
+            dx, yaw, _ = self.yaw_to(s, target['position'])
+            if abs(yaw) < .08 and target['candidate'] and not s['native_interact']:
+                self.tap('e', now)
+                if self.tap_key == 'e':
+                    self.receipts[kind+'_press'] = self.receipt(s)
+                    self.enter(kind+'_wait', s)
+        elif self.stage == 'door_wait' and s['door']['open'] and not s['door']['blocked']:
+            require(any(e['stage'] == 'door_wait' and e['pressed'] for e in self.native_edges), 'actual door E observed')
+            self.receipts['door_open'] = self.receipt(s); self.advance(s, now)
+        elif self.stage == 'console_wait' and s['paused']:
+            require(s['ui']['activity_visible'] and s['ui']['focus_path']
+                    and self.receipts['console_press']['console']['candidate']
+                    and any(e['stage'] == 'console_wait' and e['pressed'] for e in self.native_edges),
+                    'real Bay02 console opens ordinary Activity Board after actual E')
+            self.receipts['activity_board_open'] = dict(frame=self.frame, ui=s['ui'].copy(), console=s['console'])
+            self.tap_key = None
+            self.enter('console_close', s)
+        elif self.stage == 'console_close':
+            if not s['paused']:
+                require(not s['ui']['activity_visible'] and s['mouse_captured'] and s['control_enabled'],
+                        'ordinary UI closes and restores original walking controls')
+                self.receipts['activity_board_closed'] = self.receipt(s)
+                self.start_leg('zenith', self.TO_ZENITH, s, now)
+            else:
+                if self.ui_key:
+                    if now < self.ui_until: return {self.ui_key}, 0, 0, False
+                    self.ui_key = None; self.ui_release_until = now+.1
+                elif now >= self.ui_release_until and not any(s['native_keys'].values()):
+                    self.ui_key, self.ui_until = 'Escape', now+.08
+                    return {'Escape'}, 0, 0, False
+                return set(), 0, 0, False
+        elif self.stage == 'seated_observe':
+            if self.frame >= self.seated_frame+90 and not s['native_interact']:
+                require(self.boarding_observed, 'actual Zenith boarding before seated observation')
+                self.receipts['seated_end'] = self.receipt(s)
+                self.tap('e', now)
+                if self.tap_key == 'e':
+                    self.receipts['exit_press'] = self.receipt(s); self.enter('exit', s)
+        elif self.stage == 'exit' and s['phase'] == 'APPROACH_SHIP' and not s['transition_busy']:
+            self.require_walking(s)
+            require(self.disembarking_observed and norm(sub(s['player'], s['exit'])) < .65,
+                    'normal animation reaches actual supported Zenith exterior exit')
+            self.receipts['exited'] = self.receipt(s)
+            self.start_leg('home', self.HOME, s, now)
+        if self.tap_key is not None:
+            if now < self.tap_until or self.frame < self.tap_frame+6: keys.add(self.tap_key)
+            else:
+                self.tap_key = None; self.tap_cooldown = now+.3; self.tap_release_frame = self.frame
+        if self.mouse_pending is not None:
+            if norm(sub(s['walk_forward'], self.mouse_pending)) < .00001: dx = 0
+            else: self.mouse_pending = None
+        if dx: self.mouse_pending = s['walk_forward'][:]
+        self.previous = s
+        return keys, dx, 0, False
+
+    def finish(self, exit_code):
+        require(exit_code == 0 and self.quit_requested and self.stage == 'quit_wait'
+                and self.stair_support_legs == {'zenith', 'home'}
+                and all(k in self.receipts for k in ('door_open', 'activity_board_open', 'activity_board_closed',
+                           'board_press', 'seated_end', 'exited', 'hub_return', 'exit_ui')),
+                'full physical Aft journey and ordinary UI exit zero before success')
+        self.result = dict(completion_marker=self.MARKER, receipts=self.receipts, visited=self.visited,
+                           walked_m=self.walked, same_player_id=self.initial['player_id'],
+                           same_ship_id=self.initial['ship_id'], phases=self.phases, stages=self.stages,
+                           native_interact_edges=self.native_edges, physics_observations=self.observations,
+                           support_colliders=sorted(self.support_colliders), normal_ui_exit=True)
+        return self.result
+
+
 class HabitatRestartFiles:
     """Read the actual game-owned document; copies go only to result storage."""
     MUTABLE = {'solo_safe_recovery', 'crash_recovery', 'session_diagnostics', 'safe_start_recovery'}
@@ -7065,7 +7399,7 @@ class CinderSupplyFiles(HabitatRestartFiles):
                 else: pilot.file_home = True
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False):
-    require(route in ("patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("walk-aft", "patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     output.mkdir(parents=True, exist_ok=False)
@@ -7166,7 +7500,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                     pilot = HabitatRestartPilot(cold=bool(leg)) if restart_files else {
                         "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
-                        "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
+                        "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "walk-aft": AftWalkPilot, "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, BomberRearmPilot): pilot.expected_pid = game.pid
@@ -7176,7 +7510,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                         with (output/'game.log').open('ab') as log:
                             while pilot.result is None:
                                 if game.poll() is not None:
-                                    if isinstance(pilot, (ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
+                                    if isinstance(pilot, (AftWalkPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
                                         require(pilot.quit_requested, 'native process exits only after normal UI request')
                                         drain_game_output(game, output/'game.log')
                                         tail = (output/'game.log').read_bytes().splitlines()
@@ -7212,7 +7546,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                             received_at = time.monotonic()
                                             for observation in observations:
                                                 outbound_timing.observe(observation, received_at)
-                                        if isinstance(pilot, (BomberRearmPilot, LifeTowPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
+                                        if isinstance(pilot, (BomberRearmPilot, LifeTowPilot, AftWalkPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
                                             for observation in observations:
                                                 pilot.validate_observation(observation)
                                                 if breach_files: breach_files.observe(observation, pilot)
@@ -7389,8 +7723,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
-                        help='patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
+    parser.add_argument('--route', choices=('walk-aft', 'patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+                        help='walk-aft completes Operations door/Activity Board, offline Zenith board/exit and physical reverse stairs/hub/UI exit; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')

@@ -1235,6 +1235,152 @@ class NativeSortieSafetyTests(unittest.TestCase):
         self.arm_motion(s)
         return s
 
+    def aft_observation(self):
+        s = self.arm_observation()
+        s.update(mode='walk-aft', sequence=s['frame'], paused=False, source_id=900, seat_id=901,
+                 hud_id=906, activity_page_id=907, pause_page_id=908, exit_button_id=909,
+                 native_thrust=False, native_fire=False, native_landing=False, exit=[14, 4.2, 57.2],
+                 native_keys={'escape': False, 'tab': False, 'return': False},
+                 ui={'main_visible': False, 'activity_visible': False, 'focus_path': ''})
+        s['door'] = dict(id=902, path=native.AftWalkPilot.DOOR_PATH, position=[2.2, 0, 57.08],
+                         state=0, open=False, blocked=True, locked=False, candidate=False)
+        s['console'] = dict(id=903, path=native.AftWalkPilot.CONSOLE_PATH,
+                            position=[6, 0, 63.7], candidate=False)
+        s['stairs'] = dict(id=904, shape_id=905, enabled=True, layer=1, position=[-5.7, 2.1, 55.9],
+                           path='AftJunctionStack/Structure/Circulation/ContinuousStairRamp')
+        return s
+
+    def aft_tick(self, pilot, s, **updates):
+        s.update(updates)
+        s['sequence'] += 1
+        s['frame'] += 1
+        self.arm_motion(s, pilot.observed_previous)
+        sample = copy.deepcopy(s)
+        pilot.validate_observation(sample)
+        return pilot.update(sample, s['frame']/60)
+
+    def test_walk_aft_retains_both_console_and_real_zenith_and_wing_clear_reverse_route(self):
+        p = native.AftWalkPilot()
+        self.assertEqual(p.LOWER[:4], native.LifeTowPilot.ARM_GOALS[:4])
+        self.assertEqual(p.TO_ZENITH[-len(native.LifeTowPilot.ARM_GOALS[4:]):], native.LifeTowPilot.ARM_GOALS[4:])
+        self.assertEqual([point for _, point in p.HOME[:3]],
+                         [[14.8, 4.2, 57.2], [20.4, 4.2, 59.2], [22, 4.2, 68.3]])
+        self.assertIn(('aft_return_stair_top', [-5.7, 4.2, 61.2]), p.HOME)
+        self.assertIn(('aft_return_stair_base', [-5.7, 0, 51]), p.HOME)
+        self.assertEqual(p.HOME[-1], ('hub_spawn', None))
+        self.assertEqual(native.CAP, 300)
+        with self.assertRaises(AssertionError): p.finish(0)
+
+    def test_walk_aft_clearance_route_precision_tube_and_original_limits(self):
+        p = native.AftWalkPilot()
+        points = [[2.2, 0, 55.5], [2.2, 0, 58.0], [3.45, 0, 58.25],
+                  [3.675, 0, 58.45], [4.525, 0, 61.075],
+                  [4.575, 0, 62.575], [6, 0, 62.575]]
+        self.assertEqual([point for _, point in p.ROOM], points)
+        self.assertEqual([point for _, point in p.TO_ZENITH[:6]], list(reversed(points[:-1])))
+        self.assertLessEqual(native.norm(native.sub(points[-1], [6, 0, 62.45]))+.05, .30)
+        p.stage, p.journey_leg, p.route, p.index = 'walk_service', 'lower', list(p.LOWER), 4
+        self.assertEqual(p.arrival_radius(), .05)
+        self.assertIsNone(p.room_segment())  # Hub approach has no invented room tube.
+        p.index = 5
+        self.assertEqual(p.room_segment(), (points[0], points[1]))
+        p.require_room_tube([2.299, 0, 57])
+        with self.assertRaisesRegex(AssertionError, 'certified .10-metre segment tube'):
+            p.require_room_tube([2.301, 0, 57])
+        s = self.aft_observation()
+        s['player'] = [2.2, 0, 57.96]
+        s['velocity'] = [0, 0, 0]
+        p.settled_frames = 14
+        self.assertFalse(p.walk_to(s, points[1], set(), 1)[1])
+        p.settled_frames = 15
+        self.assertTrue(p.walk_to(s, points[1], set(), 1)[1])
+        p.journey_leg, p.route, p.index = 'zenith', list(p.TO_ZENITH), 0
+        self.assertEqual(p.room_segment(), (points[-1], points[-2]))
+        p.index = 6
+        self.assertIsNone(p.room_segment())
+        self.assertEqual(p.arrival_radius(), .30)
+        p.index = len(p.route)  # Normal craft-candidate approach follows the exhausted walking route.
+        self.assertEqual(p.arrival_radius(), .30)
+        self.assertEqual(native.CAP, 300)
+        source = Path(native.__file__).read_text()
+        aft_source = source[source.index('class AftWalkPilot('):source.index('class HabitatRestartFiles:')]
+        self.assertIn('now-self.goal_started <= 15', aft_source)
+        self.assertIn('now-self.stage_started <= 15', aft_source)
+        self.assertIn("s['velocity'][2]) < .1", aft_source)
+        self.assertIn("self.stair_support_legs == {'zenith', 'home'}", aft_source)
+        self.assertIn("self.stage == 'quit_wait'", aft_source)
+
+    def test_walk_aft_rejects_changed_named_owners_collision_and_flight(self):
+        for mutate in (lambda s: s.update(source_id=999), lambda s: s.update(player_id=999),
+                       lambda s: s.update(activity_page_id=999), lambda s: s.update(exit_button_id=999),
+                       lambda s: s['console'].update(id=999), lambda s: s['door'].update(path='ProxyDoor'),
+                       lambda s: s['stairs'].update(enabled=False), lambda s: s.update(engine='ONLINE'),
+                       lambda s: s.update(native_fire=True), lambda s: s.update(parked_exact=False)):
+            p, s = native.AftWalkPilot(), self.aft_observation()
+            p.validate_observation(copy.deepcopy(s))
+            s['sequence'] += 1; s['frame'] += 1
+            self.arm_motion(s, p.observed_previous)
+            mutate(s)
+            with self.subTest(mutate=mutate), self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_walk_aft_paused_console_sample_requires_actual_e_and_ui_and_resumes_physical_motion(self):
+        p, s = native.AftWalkPilot(), self.aft_observation()
+        p.validate_observation(copy.deepcopy(s))
+        p.stage = 'console_wait'
+        s['console']['candidate'] = True
+        p.receipts['console_press'] = p.receipt(s)
+        s.update(paused=True, native_interact=True)
+        s['ui'].update(activity_visible=True, focus_path='/ActualActivityBoard/BackButton')
+        # Exactly the minimal paused decoder: no hidden full-physics fixture fields.
+        paused_fields = ('mode', 'frame', 'sequence', 'pid', 'actors_current', 'paused', 'phase',
+                         'main_id', 'world_id', 'player_id', 'capsule_id', 'shape_id', 'ship_id',
+                         'source_id', 'seat_id', 'hud_id', 'activity_page_id', 'pause_page_id', 'exit_button_id',
+                         'player', 'position', 'seated', 'native_interact', 'native_keys', 'ui', 'door', 'console', 'stairs')
+        paused = {key: copy.deepcopy(value) for key, value in s.items() if key in paused_fields}
+        paused['sequence'] += 1; paused['frame'] += 1
+        p.validate_observation(paused)
+        p.update(paused, paused['frame']/60)
+        s = paused
+        self.assertEqual(p.stage, 'console_close')
+        self.assertIn('activity_board_open', p.receipts)
+        s['sequence'] += 1; s['frame'] += 1
+        p.validate_observation(copy.deepcopy(s))  # Pause samples need no physics getters.
+        resumed = self.aft_observation()
+        resumed.update(sequence=s['sequence'], frame=s['frame'], phase='APPROACH_SHIP', native_interact=False)
+        resumed['ui']['activity_visible'] = False
+        resumed['door'] = s['door']; resumed['console'] = s['console']
+        self.aft_tick(p, resumed)
+        self.assertEqual(p.journey_leg, 'zenith')
+        self.assertEqual(p.stage, 'walk_service')
+        self.assertIn('activity_board_closed', p.receipts)
+
+    def test_walk_aft_real_float32_capsule_is_nominal_and_stays_exactly_unchanged(self):
+        p, s = native.AftWalkPilot(), self.aft_observation()
+        # Actual float32 shape values serialized to JSON by Godot, not nominal Python literals.
+        s['capsule_geometry'] = [0.3799999952316284, 1.940000057220459]
+        p.validate_observation(copy.deepcopy(s))
+        s['sequence'] += 1; s['frame'] += 1
+        self.arm_motion(s, p.observed_previous)
+        p.validate_observation(copy.deepcopy(s))
+        s['sequence'] += 1; s['frame'] += 1
+        self.arm_motion(s, p.observed_previous)
+        s['capsule_geometry'][0] += .00000001  # Still nominal, but changed since fresh Boot.
+        with self.assertRaisesRegex(AssertionError, 'unchanged authored movement'):
+            p.validate_observation(s)
+        for malformed in ([True, 1.94], [.38, float('nan')], [.38, 1.941], [.38]):
+            candidate, initial = native.AftWalkPilot(), self.aft_observation()
+            initial['capsule_geometry'] = malformed
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(AssertionError, 'authored nominal geometry'):
+                candidate.validate_observation(initial)
+
+    def test_walk_aft_door_motion_cannot_precede_actual_candidate_press(self):
+        p, s = native.AftWalkPilot(), self.aft_observation()
+        p.validate_observation(copy.deepcopy(s))
+        s['door'].update(state=1, blocked=False)
+        s['sequence'] += 1; s['frame'] += 1
+        self.arm_motion(s, p.observed_previous)
+        with self.assertRaisesRegex(AssertionError, 'actual door candidate'): p.validate_observation(s)
+
     @staticmethod
     def arm_motion(s, previous=None, event=None, lag=1):
         s['completed_motion'] = {'frame': s['frame']-lag,
