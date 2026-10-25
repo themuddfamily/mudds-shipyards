@@ -1871,6 +1871,19 @@ func _perimeter_hold_observation() -> Dictionary:
 	core_snapshot.merge({"id": core.get_instance_id(), "damageable_id": damageable.get_instance_id(),
 		"position": _v(core.global_position), "max_health": core_snapshot.maximum_health}, true)
 	var director_core: Node3D = director.get("_perimeter_asset") as Node3D
+	# The interaction handler asks this same pure query when E is consumed.
+	# Cached idle selection can predate the last OS mouse movement.
+	var station_query := {"available": false, "frame": Engine.get_physics_frames(),
+		"process_frame": Engine.get_process_frames(), "actor_id": _player.get_instance_id(),
+		"origin": _v(_player.get_interaction_origin()), "direction": _v(_player.get_interaction_direction()),
+		"candidate_id": 0, "candidate_path": ""}
+	if not bool(result.seated) and str(result.phase) in ["APPROACH_SHIP", "COMPLETE"]:
+		var fresh_station := _game.call(&"_find_station_interaction_candidate") as Node3D
+		station_query.available = true
+		if _ember_node_current(fresh_station):
+			station_query.candidate_id = fresh_station.get_instance_id()
+			station_query.candidate_path = str(fresh_station.get_path())
+	result["station_query"] = station_query
 	result["perimeter"] = {"core": core_snapshot, "director_core_id": director_core.get_instance_id() if _ember_node_current(director_core) else 0,
 		"roster_generation": generation, "roster": roster, "hold_roster": hold_roster, "snapshot": audit}
 	if selected != null:

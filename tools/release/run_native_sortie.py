@@ -6427,7 +6427,8 @@ class PerimeterHoldPilot(HeavyBreachPilot):
 
     @staticmethod
     def receipt(s):
-        return {**HeavyBreachPilot.receipt(s), 'perimeter': copy.deepcopy(s['perimeter'])}
+        return {**HeavyBreachPilot.receipt(s), 'perimeter': copy.deepcopy(s['perimeter']),
+                'station_query': copy.deepcopy(s.get('station_query', {}))}
 
     @property
     def scenario(self):
@@ -6594,6 +6595,15 @@ class PerimeterHoldPilot(HeavyBreachPilot):
             else: self.neutral_start = None
         self.observed_previous = copy.deepcopy(s)
 
+    def walk_to(self, s, target, keys, frames):
+        off = sub(target, s['player']); off[1] = 0
+        if norm(off) <= .30 and abs(target[1]-s['player'][1]) <= .65:
+            # Brake inside the existing arrival radius without turning back
+            # toward a waypoint the walking capsule has slightly passed.
+            speed = norm([s['velocity'][0], 0, s['velocity'][2]])
+            return 0, speed <= .35
+        return HabitatLoopPilot.walk_to(self, s, target, keys, frames)
+
     def complete_home(self, s):
         b = s['breach']; next_index = (self.trip+1)%4
         require(self.terminal is not None and 'home_exit' in self.receipts and self.neutral_start is not None
@@ -6636,9 +6646,20 @@ class PerimeterHoldPilot(HeavyBreachPilot):
                     require(b['board']['offered_scenario'] == self.scenario and b['available'].get('available'), 'exact ordinary posting available')
                     self.press('e', 'arm_wait', 'arm_press', s, now)
                 elif ready: self.complete_home(s)
-            elif s['candidate'] and not s['station_candidate'] and s['boarding_distance'] <= 7 and not s['reboard_blocked']:
-                self.press('e', 'board_wait', 'board_press', s, now)
-            else: dx, _ = self.walk_to(s, s['boarding'], keys, frames)
+            elif self.stage == 'walk_ship':
+                self.enter('board_aim', s)
+        elif self.stage == 'board_aim':
+            self.require_walking(s)
+            dx, yaw, _ = self.yaw_to(s, s['boarding'])
+            if abs(yaw) < .08:
+                dx = 0
+                query = s.get('station_query', {})
+                if (norm([s['velocity'][0], 0, s['velocity'][2]]) <= .35
+                        and self.mouse_pending is None and query.get('available') is True
+                        and query.get('frame') == s['frame'] and query.get('actor_id') == s['player_id']
+                        and query.get('candidate_id') == 0 and s['candidate'] and not s['station_candidate']
+                        and s['boarding_distance'] <= 7 and not s['reboard_blocked']):
+                    self.press('e', 'board_wait', 'board_press', s, now)
         elif self.stage == 'arm_wait':
             if self.armed is not None:
                 self.begin_walk('walk_ship', [[8, .18, 6], [-8.5, .18, 6], [-8.5, .18, 13.5],

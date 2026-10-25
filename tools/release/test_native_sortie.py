@@ -4620,6 +4620,59 @@ class PerimeterHoldCallerTests(unittest.TestCase):
             bad = copy.deepcopy(after); mutate(bad)
             with self.assertRaises(AssertionError): files.require_preserved(before, bad)
 
+    def test_perimeter_waypoint_brakes_without_turning_back_inside_existing_arrival_radius(self):
+        p = native.PerimeterHoldPilot(); s = self.sample()
+        s.update(player=[-47.6658, .05193, 22.00125], velocity=[-.9, 0, .01],
+            walk_forward=[-.9995, 0, .0304], walk_right=[-.0304, 0, -.9995])
+        target = [-47.5, .18, 22]; keys = set()
+        self.assertEqual(p.walk_to(s, target, keys, 1), (0, False))
+        self.assertEqual(keys, set())
+        s['velocity'] = [0, 0, 0]
+        self.assertEqual(p.walk_to(s, target, keys, 1), (0, True))
+        s['player'][0] = -48
+        with patch.object(native.HabitatLoopPilot, 'walk_to', return_value=(15, False)) as original:
+            self.assertEqual(p.walk_to(s, target, keys, 1), (15, False))
+            original.assert_called_once_with(p, s, target, keys, 1)
+
+    @classmethod
+    def boarding_sample(cls):
+        s = cls.sample(100)
+        s.update(phase='APPROACH_SHIP', seated=False, seated_at_pilot=False, piloted=False,
+            active_ship=False, velocity=[0, 0, 0], player=[0, 0, 0], boarding=[0, 0, -3],
+            walk_forward=[0, 0, -1], walk_right=[1, 0, 0], station_seated=False,
+            game_station_seated=False, sleeping=False, control_enabled=True, capsule_enabled=True,
+            grounded=True, supported=True, support_collider='/floor', candidate=True,
+            station_candidate=False, boarding_distance=3, reboard_blocked=False,
+            station_query=dict(available=True, frame=100, actor_id=3, candidate_id=0))
+        return s
+
+    def test_boarding_press_requires_fresh_uncontested_query_stationary_aligned_input(self):
+        mutations = (lambda p,s: s['station_query'].update(available=False),
+            lambda p,s: s['station_query'].update(frame=99),
+            lambda p,s: s['station_query'].update(actor_id=99),
+            lambda p,s: s['station_query'].update(candidate_id=99),
+            lambda p,s: s.update(station_candidate=True), lambda p,s: s.update(candidate=False),
+            lambda p,s: s.update(reboard_blocked=True), lambda p,s: s.update(boarding_distance=7.1),
+            lambda p,s: s.update(velocity=[.36, 0, 0]),
+            lambda p,s: s.update(walk_forward=[1, 0, 0], walk_right=[0, 0, 1]),
+            lambda p,s: setattr(p, 'mouse_pending', s['walk_forward'][:]))
+        for mutate in mutations:
+            p = native.PerimeterHoldPilot(); p.stage = 'board_aim'; s = self.boarding_sample()
+            mutate(p,s); p.last_state = s
+            with self.subTest(mutate=mutate):
+                keys, _, _, fire = p.update(s, 100)
+                self.assertNotIn('e', keys); self.assertFalse(fire)
+                self.assertNotIn('board_press', p.receipts)
+        p = native.PerimeterHoldPilot(); p.stage = 'board_aim'; s = self.boarding_sample(); p.last_state = s
+        keys, dx, dy, fire = p.update(s, 100)
+        self.assertEqual((keys, dx, dy, fire), ({'e'}, 0, 0, False))
+        self.assertEqual(p.stage, 'board_wait')
+        self.assertEqual(p.receipts['board_press']['station_query'], s['station_query'])
+        # One genuine press retains the existing bounded wait; it does not retry.
+        p.tap_key = None; s['frame'] = 401; p.last_state = s
+        with self.assertRaisesRegex(AssertionError, 'one physical Arrow boarding, no retry'):
+            p.update(s, 106)
+
 
 class RaceHomeCallerTests(unittest.TestCase):
     """Caller rejection fixtures; only an actual package can prove the journey."""
