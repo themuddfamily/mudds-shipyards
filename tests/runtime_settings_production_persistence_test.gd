@@ -321,7 +321,7 @@ func _fire_restart_stage(writer: bool) -> void:
 
 
 # Opt-in sequential three-process qualification. The wrapper must use the same
-# fresh private XDG root, Dummy audio, and headless or isolated X11. These are
+# fresh private XDG root, Dummy audio, and headless display. These are
 # synthetic raw events consumed by actual Player physics, never physical input.
 const INTERACT_RESTART_SENTINEL := "interact_restart_fixture"
 var _interact_restart_game: GameFlow
@@ -347,16 +347,18 @@ func _run_interact_restart(args: PackedStringArray) -> void:
 	for arg: String in args:
 		if arg.begins_with("--fire-restart-") or arg.begins_with("--settings-migration-") or arg.begins_with("--settings-corrupt-"):
 			other_mode = true
-	var engine_args := OS.get_cmdline_args()
-	var dummy := engine_args.has("--audio-driver") and engine_args.find("--audio-driver") + 1 < engine_args.size() \
-		and engine_args[engine_args.find("--audio-driver") + 1] == "Dummy"
-	var isolated_display := engine_args.has("--headless")
-	var display_flag := engine_args.find("--display-driver")
-	if display_flag >= 0 and display_flag + 1 < engine_args.size():
-		isolated_display = isolated_display or (engine_args[display_flag + 1] == "x11"
-			and not OS.get_environment("DISPLAY").is_empty())
-	_check(selected.size() == 1 and not other_mode and isolated and dummy and isolated_display,
-		"one exclusive Interact worker requires Dummy audio, headless or explicit private X11, and isolated user data")
+	# As in the existing migration worker, Godot consumes driver switches before
+	# get_cmdline_args(). Check actual backends; the wrapper records explicit flags.
+	var audio_driver := AudioServer.get_driver_name()
+	var display_driver := DisplayServer.get_name()
+	print("INTERACT_RESTART_LAUNCH ", JSON.stringify({"selected": selected,
+		"other_mode": other_mode, "isolated": isolated, "private_root": private_root,
+		"user_data_dir": OS.get_user_data_dir(), "audio_driver": audio_driver,
+		"display_driver": display_driver, "engine_argv": OS.get_cmdline_args(),
+		"user_argv": args}))
+	_check(selected.size() == 1 and not other_mode and isolated
+		and audio_driver == "Dummy" and display_driver == "headless",
+		"one exclusive Interact worker requires actual Dummy audio, headless display, and isolated user data")
 	print("INTERACT_RESTART_BEGIN pid=%d modes=%s path=%s synthetic_raw_events=true physical_input=NOT_RUN" % [
 		OS.get_process_id(), str(selected), ProjectSettings.globalize_path(Adapter.DEFAULT_STORE_PATH)])
 	if _failures.is_empty():

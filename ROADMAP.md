@@ -213,6 +213,17 @@ retry or cap reset. No gameplay/graphics change is planned; current checkpoint
 1a948d9 stays playable. Existing comfort/save scopes remain accepted, Perimeter
 stays parked, missing craft remain gated on their named specs.
 
+First attempt381bfdd71 stopped before disk/Main at the worker isolation guard:
+the new guard assumed Godot retained consumed driver flags in script argv.
+Existing migration-worker source already checks actual backends. Passed import,
+default persistence and HUD rebind checks remain recorded; the16.797s failed
+roundtrip is retained, not a product failure or an expected-negative pass.
+Independent causal review supports one selected fixture correction: require
+actual Dummy/headless backends, keep exclusive-mode/private-data checks and print
+each guard input. Re-run import and the complete three-worker case on one fresh
+private profile, with unchanged300s/660s and original20:11Z→21:11Z deadline.
+No consumer, conflict, Reset, exit or proof predicate changes; no automatic retry.
+
 The Torrent destruction/recovery attempt remains **PARKED / not accepted**.
 A reviewed resolver correction accounted for all100 actual damage, including
 picket side hits; the third trial recorded the required defender's final1-point
