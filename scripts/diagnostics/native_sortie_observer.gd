@@ -21,6 +21,7 @@ const LIFE_ROUTES := {
 		"door": ^"HabitatSpine/MainAccess"},
 }
 var _cinder_supply := false
+var _hauler_supply := false
 var _supply_sequence := 0
 var _arrow := false
 var _heavy_breach := false
@@ -85,9 +86,15 @@ func on_startup_completed(main: Node) -> void:
 	_game = main as GameFlow
 	_player = _game.get_node("Player") as PlayerController
 	_spawn = _player.global_position
-	_cinder_supply = "--native-sortie-observer=cinder-supply" in OS.get_cmdline_args()
+	_hauler_supply = "--native-sortie-observer=hauler-supply" in OS.get_cmdline_args()
+	_cinder_supply = "--native-sortie-observer=cinder-supply" in OS.get_cmdline_args() or _hauler_supply
 	if _cinder_supply:
-		_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
+		if _hauler_supply:
+			for craft: HeroShip in _game.get_flyable_ships():
+				if craft is CinderCargoHauler and craft.get_ship_id() == &"cinder_cargo_hauler":
+					_ship = craft
+		else:
+			_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -1774,7 +1781,7 @@ func _cinder_supply_observation() -> Dictionary:
 				cluster = candidate
 				generation = current_generation
 	var authored_capture := CinderCargoAccess.RECOMMENDED_CLUSTER_TRANSFORM * (
-		CinderCargoAccess.BERTH_DOCK_LOCAL * CinderCargoAccess.ASSIST_CAPTURE_CENTER)
+		(CinderCargoAccess.HAULER_DOCK_LOCAL if _hauler_supply else CinderCargoAccess.BERTH_DOCK_LOCAL) * CinderCargoAccess.ASSIST_CAPTURE_CENTER)
 	var outbound_target: Vector3 = _game._cinder_authored_frame_to_world(authored_capture)
 	var cargo := {"available": false}
 	if cluster != null:
@@ -1787,8 +1794,19 @@ func _cinder_supply_observation() -> Dictionary:
 			var authority := binding.get("_cargo_authority") as CargoTransferAuthority
 			if _ember_node_current(berth) and berth.get_parent() == access:
 				var route: Array = []
-				for point: Vector3 in access.get_route_local_points():
+				var local_points := access.get_route_local_points()
+				if _hauler_supply:
+					local_points = PackedVector3Array([
+						Vector3(-21, 2.9, 0), Vector3(-21, 2.9, 10), Vector3(-24.3, 2.9, 13.75),
+						Vector3(-24.3, 3.8, 17.8), Vector3(-14.15, 3.8, 18), Vector3(-4, 3.8, 18),
+						Vector3(-2.4, 3.8, 16.7), Vector3(-1.6, 4.05, 16.166667),
+						Vector3(-0.8, 4.30, 15.633333), Vector3(0, 4.65, 15.1)])
+				var route_local: Array = []
+				for point: Vector3 in local_points:
+					route_local.append(_v(point))
 					route.append(_v(access.to_global(point)))
+				var live_dock := berth.get_dock_transform()
+				var dock_local := access.global_transform.affine_inverse() * live_dock
 				cargo = {"available": true, "cluster_id": cluster.get_instance_id(), "generation": generation,
 					"access_id": access.get_instance_id(), "attachment": access.get_attachment_generation(),
 					"berth_id": berth.get_instance_id(), "terminal_id": terminal.get_instance_id(),
@@ -1796,7 +1814,10 @@ func _cinder_supply_observation() -> Dictionary:
 					"source_entity_id": (binding.get("_cargo_source_entity") as Node).get_instance_id() if is_instance_valid(binding.get("_cargo_source_entity")) else 0,
 					"activity": activity.get_snapshot() if activity != null else {},
 					"inventory": authority.to_dictionary() if authority != null else {},
+					"destination_handle": (binding.get("_cargo_destination_handle") as Dictionary).duplicate(true),
 					"last_request": (binding.get("_last_cargo_terminal_request") as Dictionary).duplicate(true),
+					"route_local": route_local, "dock_local": _v(dock_local.origin),
+					"dock_yaw_pi": dock_local.basis.is_equal_approx(Basis(Vector3.UP, PI)),
 					"route": route, "terminal": _v(terminal.global_position + Vector3(0.0, 0.85, 0.25)),
 					"terminal_candidate": _game.station_interaction_candidate == terminal,
 					"actor_authorized": (access.get("_terminal_actor") as WeakRef) != null and (access.get("_terminal_actor") as WeakRef).get_ref() == _player,
@@ -1842,8 +1863,10 @@ func _cinder_supply_observation() -> Dictionary:
 			actual.append(event.as_text())
 		default_controls = default_controls and expected == actual
 	var command := _ship.get_last_ship_command()
-	return {"mode": "cinder-supply", "sequence": _supply_sequence, "pid": OS.get_process_id(),
+	return {"mode": "hauler-supply" if _hauler_supply else "cinder-supply", "sequence": _supply_sequence, "pid": OS.get_process_id(),
 		"frame": Engine.get_physics_frames(), "main_id": _game.get_instance_id(), "player_id": _player.get_instance_id(), "ship_id": _ship.get_instance_id(),
+		"ship_definition_id": str(_ship.get_ship_id()),
+		"production_hauler": _ship is CinderCargoHauler and _ship in _game.get_flyable_ships(),
 		"source_id": source.get_instance_id() if source != null else 0, "phase": GameFlow.Phase.keys()[_game.phase], "paused": get_tree().paused,
 		"menu_ready": StartupLoader.is_title_menu_ready(_game) and not is_instance_valid(get_parent().call("get_loading_screen")),
 		"player": _v(_player.global_position), "spawn": _v(_spawn), "velocity": _v(_player.velocity),
