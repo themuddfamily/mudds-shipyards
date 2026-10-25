@@ -27,6 +27,18 @@ var _arrow := false
 var _torrent_reuse := false
 var _torrent_damaged := false
 var _torrent_handoff := false
+var _torrent_loss := false
+var _loss_encounter: Dictionary = {}
+var _loss_first: Dictionary = {}
+var _loss_last: Dictionary = {}
+var _loss_fatal: Dictionary = {}
+var _loss_pending: Dictionary = {}
+var _loss_regenerated: Dictionary = {}
+var _loss_victory: Dictionary = {}
+var _loss_interact: Dictionary = {}
+var _loss_hit_count := 0
+var _loss_applied_damage := 0.0
+var _loss_violation := false
 var _handoff_arrow: HeroShip
 var _handoff_initial: Dictionary = {}
 var _handoff_interacts: Dictionary = {}
@@ -129,9 +141,10 @@ func on_startup_completed(main: Node) -> void:
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
+	_torrent_loss = "--native-sortie-observer=torrent-loss-recovery" in OS.get_cmdline_args()
 	_torrent_handoff = "--native-sortie-observer=torrent-arrow-handoff" in OS.get_cmdline_args()
 	_torrent_damaged = "--native-sortie-observer=torrent-damaged-return" in OS.get_cmdline_args() or _torrent_handoff
-	_torrent_reuse = "--native-sortie-observer=torrent-return-reuse" in OS.get_cmdline_args() or _torrent_damaged
+	_torrent_reuse = "--native-sortie-observer=torrent-return-reuse" in OS.get_cmdline_args() or _torrent_damaged or _torrent_loss
 	if _torrent_reuse:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args()
@@ -159,6 +172,12 @@ func on_startup_completed(main: Node) -> void:
 		_tuning = _sortie_tuning()
 		return
 	_opponent = _game.get_node("RangeOpponent") as RangeOpponent
+	if _torrent_loss:
+		_torrent_damage_authority = _game.combat_authority
+		_torrent_damage_authority.connect(&"authoritative_shot_submitted", _capture_loss_shot)
+		var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+		source.command_produced.connect(_capture_loss_interact)
+		_game.tree_exiting.connect(_disconnect_loss)
 	if _torrent_handoff:
 		_handoff_arrow = _game.get_node(^"ArrowReconShip") as HeroShip
 		for craft: HeroShip in [_ship, _handoff_arrow]:
@@ -242,6 +261,7 @@ func _exit_tree() -> void:
 	_disconnect_courier_withdraw()
 	_disconnect_torrent_damage()
 	_disconnect_handoff()
+	_disconnect_loss()
 
 
 ## Retain only scalar production receipts, before the output cadence gate.
@@ -862,6 +882,8 @@ func _physics_process(delta: float) -> void:
 			observation["damage"] = damage
 		if _torrent_handoff:
 			observation["handoff"] = _handoff_observation()
+		if _torrent_loss:
+			observation["loss"] = _loss_observation()
 	print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(observation))
 
 
@@ -1173,6 +1195,144 @@ func _disconnect_handoff() -> void:
 			source.command_produced.disconnect(callback)
 	if is_instance_valid(_game) and _game.tree_exiting.is_connected(_disconnect_handoff):
 		_game.tree_exiting.disconnect(_disconnect_handoff)
+
+
+## A separate loss life permits real failed components and the production
+## recall discontinuity. These observers copy retained facts and never ensure
+## sources, advance ledgers, reserve berths, reset actors or dispatch shots.
+func _loss_snapshot() -> Dictionary:
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var seat := _ship.get("_pilot_seat_anchor") as Node3D
+	var area := _ship.get_node_or_null(^"ShipBoardingArea") as ShipBoardingArea
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var pending_rows := _game.get("_regeneration_pending") as Dictionary
+	var pending := pending_rows.get(_ship.get_instance_id(), {}) as Dictionary
+	var reference := pending.get("ship") as WeakRef
+	var command := _ship.get_last_ship_command()
+	var token := StringName(berth.get("_reservation_token"))
+	var main_tokens := _game.get("_berth_tokens") as Dictionary
+	var main_berths := _game.get("_reserved_berth_ids") as Dictionary
+	var collision := _ship.get_landing_collision_report()
+	var physical := berth.evaluate_landing_candidate(_ship.global_transform,
+		collision.get("local_bounds", AABB()) as AABB, _ship.velocity, _ship.landing_maximum_speed)
+	var queued := source.get("_pending_commands") as Array
+	var model := _ship.get_component_damage()
+	var ledger := model.get("_ledger") as RefCounted if is_instance_valid(model) else null
+	var result := _torrent_damage_snapshot()
+	result.merge({"frame": Engine.get_physics_frames(), "now_msec": Time.get_ticks_msec(),
+		"ledger_id": ledger.get_instance_id() if is_instance_valid(ledger) else 0,
+		"native_fire": Input.is_action_pressed("fire"), "command_fire": command.fire if command != null else false,
+		"phase": GameFlow.Phase.keys()[_game.phase], "destroyed": _ship.is_destroyed(),
+		"source_id": source.get_instance_id(), "stream": source.get_stream_id(), "next_sequence": source.get_next_sequence(),
+		"pending_delivery": queued.size(), "command_neutral": command != null and command.is_neutral(),
+		"command_stream": command.stream_id if command != null else -1,
+		"command_sequence": command.sequence if command != null else -1, "source_enabled": source.is_enabled_owner(),
+		"pending": pending_rows.has(_ship.get_instance_id()), "pending_identity": reference != null and reference.get_ref() == _ship,
+		"ready_at_msec": int(pending.get("ready_at_msec", 0)), "delay_msec": GameFlow.DESTROYED_SHIP_REGENERATION_DELAY_MSEC,
+		"opponent_generation": int(_game.get("_opponent_pulse_network_generation")),
+		"opponent_spawned": bool(_game.get("_opponent_spawned")), "opponent_active": _opponent.is_active(),
+		"opponent_health": _opponent.get_health(), "guided_complete": _game.is_guided_activity_complete(),
+		"return_authorized": bool(_game.get("_guided_return_ready_for_completion")),
+		"destroyed_targets": _game.world.get_destroyed_target_count(), "guided_target_count": _game.destroyed_targets,
+		"piloted": _ship.is_piloted(), "seated": _player.is_seated(),
+		"seated_at_pilot": _ember_node_current(seat) and _player.is_seated_at(seat),
+		"reservation": bool(area.get("_has_reservation")), "player_reservation": area.get("_reservation_token") == _player,
+		"ship_camera": _ship.get_camera().current, "player_camera": _player.get_camera().current,
+		"control_enabled": _player.is_control_enabled(), "transition_busy": bool(_game.get("_transition_busy")),
+		"lease_token": str(token), "physical_home": bool(collision.get("valid", false)) and bool(physical.get("strict_dock_acceptance", false)) \
+			and _ship.global_transform.is_equal_approx(berth.get_dock_transform()) and token != &"" \
+			and berth.get_occupant() == _ship and berth.get_reservation_owner() == _ship \
+			and StringName(berth.get("_reserved_ship_id")) == _ship.get_ship_id() \
+			and StringName(main_tokens.get(_ship.get_instance_id(), &"")) == token \
+			and StringName(main_berths.get(_ship.get_instance_id(), &"")) == berth.get_berth_id(),
+		"recovery_valid": bool(_ship.get_component_recovery_report().get("valid", false)),
+		"consumed_ship_id": int(_game.get("_last_lifecycle_command_ship_instance_id")),
+		"consumed_stream": int(_game.get("_last_lifecycle_command_stream_id")),
+		"consumed_sequence": int(_game.get("_last_lifecycle_command_sequence"))})
+	return result
+
+
+func _loss_observation() -> Dictionary:
+	var snapshot := _loss_snapshot()
+	if _loss_encounter.is_empty() and _game.phase == GameFlow.Phase.INTERCEPTOR_ENGAGEMENT and _opponent.is_active():
+		_loss_encounter = snapshot.duplicate(true)
+	if not _loss_fatal.is_empty() and _loss_regenerated.is_empty() and not _ship.is_destroyed() and not bool(snapshot.pending):
+		_loss_regenerated = snapshot.duplicate(true)
+	snapshot.merge({"encounter": _loss_encounter.duplicate(true), "first_hit": _loss_first.duplicate(true),
+		"last_hit": _loss_last.duplicate(true), "fatal": _loss_fatal.duplicate(true), "first_pending": _loss_pending.duplicate(true),
+		"regenerated": _loss_regenerated.duplicate(true), "victory": _loss_victory.duplicate(true),
+		"interact": _loss_interact.duplicate(true), "hit_count": _loss_hit_count,
+		"applied_damage": _loss_applied_damage, "violation": _loss_violation})
+	return snapshot
+
+
+func _capture_loss_shot(request: ShotRequest, result: Dictionary) -> void:
+	if not _torrent_loss or not is_instance_valid(_game) or not _game.is_inside_tree() \
+			or get_parent().call("get_main") != _game or _game.combat_authority != _torrent_damage_authority:
+		return
+	if result.get("source_entity") == _ship and result.get("target_entity") == _opponent and bool(result.get("destroyed", false)):
+		if _loss_victory.is_empty():
+			_loss_victory = _courier_shot_observation(result)
+			_loss_victory.merge({"frame": Engine.get_physics_frames(), "request_matches": result.get("request") == request,
+				"snapshot": _loss_snapshot(), "remaining_health": float(result.get("remaining_health", -1.0))})
+			_loss_victory.request["damage"] = request.damage
+		return
+	if not _loss_fatal.is_empty() or result.get("target_entity") != _ship or not bool(result.get("damaged", false)):
+		return
+	var adapter := result.get("damageable") as LifecycleDamageableAdapter
+	var expected := _ship.get_node_or_null(^"AuthoritativeDamageable") as LifecycleDamageableAdapter
+	var context := adapter.get_last_hit_context() if is_instance_valid(adapter) else {}
+	var source_context := context.get("source", {}) as Dictionary
+	var point: Vector3 = result.get("position", Vector3.INF)
+	var context_point: Vector3 = context.get("position", Vector3.INF)
+	var applied := float(result.get("applied_damage", 0.0))
+	var genuine: bool = request.source_entity == _opponent and request.source_id == 2101 \
+		and request.weapon_id == &"defence_pulse_cannon" and request.damage == 11.0 \
+		and result.get("request") == request and result.get("source_entity") == _opponent \
+		and int(result.get("source_id", 0)) == 2101 and adapter == expected and is_instance_valid(adapter) \
+		and bool(result.get("accepted", false)) and bool(result.get("resolved", false)) and bool(result.get("hit", false)) \
+		and point.is_finite() and context_point.is_finite() and point == context_point \
+		and source_context.get("source_entity") == _opponent and int(source_context.get("source_id", 0)) == 2101 \
+		and source_context.get("weapon_id") == &"defence_pulse_cannon" and int(source_context.get("sequence", -1)) == request.sequence \
+		and applied > 0.0 and applied <= 11.0
+	_loss_violation = _loss_violation or not genuine
+	_loss_hit_count += 1
+	_loss_applied_damage += applied
+	var event := _courier_shot_observation(result)
+	event.merge({"frame": Engine.get_physics_frames(), "request_matches": result.get("request") == request,
+		"context_matches": genuine, "contact_finite": point.is_finite(), "applied_total": _loss_applied_damage,
+		"remaining_health": float(result.get("remaining_health", -1.0)), "snapshot": _loss_snapshot()})
+	event.request["damage"] = request.damage
+	if _loss_first.is_empty():
+		_loss_first = event.duplicate(true)
+	_loss_last = event.duplicate(true)
+	if bool(result.get("destroyed", false)):
+		_loss_fatal = event
+		_loss_pending = (event.snapshot as Dictionary).duplicate(true)
+
+
+func _capture_loss_interact(command: ShipCommand, authority_peer_id: int) -> void:
+	if not _torrent_loss or not command.interact:
+		return
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var seat := _ship.get("_pilot_seat_anchor") as Node3D
+	_loss_interact = {"frame": Engine.get_physics_frames(), "ship_id": _ship.get_instance_id(),
+		"source_id": source.get_instance_id(), "stream": command.stream_id, "sequence": command.sequence,
+		"native": Input.is_action_pressed("interact"), "current": _ember_node_current(seat) and _player.is_seated_at(seat) \
+			and _ship.is_piloted() and _game.get_active_ship() == _ship and _ship.get("_command_source") == source \
+			and source.is_enabled_owner() and authority_peer_id == source.get_authority_peer_id()}
+
+
+func _disconnect_loss() -> void:
+	if not _torrent_loss:
+		return
+	if is_instance_valid(_torrent_damage_authority) and _torrent_damage_authority.is_connected(&"authoritative_shot_submitted", _capture_loss_shot):
+		_torrent_damage_authority.disconnect(&"authoritative_shot_submitted", _capture_loss_shot)
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource if is_instance_valid(_ship) else null
+	if is_instance_valid(source) and source.command_produced.is_connected(_capture_loss_interact):
+		source.command_produced.disconnect(_capture_loss_interact)
+	if is_instance_valid(_game) and _game.tree_exiting.is_connected(_disconnect_loss):
+		_game.tree_exiting.disconnect(_disconnect_loss)
 
 
 func _sandbox_observation() -> Dictionary:
@@ -1870,7 +2030,7 @@ func _arrow_observation(torrent: bool = false) -> Dictionary:
 		and _ember_node_current(_player) and _game.player == _player \
 		and _ember_node_current(_game.world) and _ember_node_current(_ship) \
 		and _game.get_node_or_null(^"TorrentInterceptor" if torrent else ^"ArrowReconShip") == _ship
-	var result := {"mode": ("torrent-arrow-handoff" if _torrent_handoff else ("torrent-damaged-return" if _torrent_damaged else "torrent-return-reuse")) if torrent else "arrow-return-reuse", "sequence": _arrow_sequence,
+	var result := {"mode": ("torrent-loss-recovery" if _torrent_loss else ("torrent-arrow-handoff" if _torrent_handoff else ("torrent-damaged-return" if _torrent_damaged else "torrent-return-reuse"))) if torrent else "arrow-return-reuse", "sequence": _arrow_sequence,
 		"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "actors_current": current}
 	if not current:
 		return result

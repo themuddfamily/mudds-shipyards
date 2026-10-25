@@ -77,7 +77,22 @@ Only one implementation card may be active. Completed results are linked under
 [accepted work](#accepted-work--source-limits-retained), and failed attempts under
 [parked work](#parked-failures-and-dependent-work). They are not next tasks.
 The table below contains actual missing decisions.
-No implementation card is active. The existing shared Main resource/combat
+Active card: required real Torrent destruction/recall/regeneration/retry,
+16:12Z→17:12Z/60min including planning, checks and closure. Separate native route
+must run ordinary Guided through four real range targets, accept actual fatal
+defender fire, observe production recall and the monotonic2s/home-lease-gated
+regeneration, then supported walk/native reboard/fresh input stream/relaunch,
+renewed defender victory, strict assisted home/90neutral-OFFLINE ticks/physical
+exit/walk/normal UI OS0. Same actors/model; newer component generation, full hull
+and actual occupied physical home at regeneration. Retain the four cleared
+targets and pending guide; no artificial target reset or past landing record.
+Original CAP300 and existing walk/input limits; private x11/Dummy only, no game
+state/tuning mutation. Independent source review and existing local checks,
+clean export/strict startup/one guarded trial; first unexpected failure stops.
+This does not replace the parked all-nine Sandbox or close full craft/art/device
+acceptance.
+
+The existing shared Main resource/combat
 lifecycle check is accepted on79dc473a5: three retained subtree re-entry cycles,
 72assertions/70.113s/OS0/zero diagnostics, including Torrent hull/source1101,
 stale-shot rejection, retained nodes, queues and audio. [Exact source scope](docs/history/ROADMAP_DELIVERIES.md#shared-main-source-lifecycle-accepted-20261025).
