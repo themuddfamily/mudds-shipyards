@@ -396,7 +396,7 @@ func _queue_posting_save(previous_index: int) -> void:
 		"session": {"component_id": String(COMPONENT_ID), "generation_floor": _reward_generation_floor,
 			"offered_index": previous_index, "completion": {}}}
 	desired.session.offered_index = _offered_index
-	_pending_posting_save.desired = desired
+	_pending_posting_save.desired = JSON.parse_string(JSON.stringify(desired))
 	_retry_posting_save()
 
 
