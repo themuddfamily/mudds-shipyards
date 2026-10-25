@@ -41,6 +41,9 @@ var _torrent_repair_last: Dictionary = {}
 var _torrent_repair_count := 0
 var _torrent_repair_violation := false
 var _heavy_breach := false
+var _perimeter_hold := false
+var _perimeter_roster_generation := -1
+var _perimeter_roster: Array[WeakRef] = []
 var _arrow_sequence := 0
 var _race_home := false
 var _patrol_relay_home := false
@@ -115,7 +118,8 @@ func on_startup_completed(main: Node) -> void:
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
-	_heavy_breach = "--native-sortie-observer=heavy-breach" in OS.get_cmdline_args()
+	_perimeter_hold = "--native-sortie-observer=perimeter-hold" in OS.get_cmdline_args()
+	_heavy_breach = "--native-sortie-observer=heavy-breach" in OS.get_cmdline_args() or _perimeter_hold
 	if _heavy_breach:
 		_ship = _game.get_node(^"ArrowReconShip") as HeroShip
 		_parked = _ship.global_transform
@@ -727,7 +731,7 @@ func _craft_tuning(craft: HeroShip) -> Dictionary:
 
 func _physics_process(delta: float) -> void:
 	if _heavy_breach and _game != null:
-		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_heavy_breach_observation(), "", true, true))
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_perimeter_hold_observation() if _perimeter_hold else _heavy_breach_observation(), "", true, true))
 		return
 	if _ember:
 		if not _ember_started:
@@ -1827,8 +1831,80 @@ func _heavy_breach_observation() -> Dictionary:
 	return result
 
 
+## Observes actual director members and the one protected health authority.
+## Weak references retain identity through stand-down without retaining actors.
+func _perimeter_hold_observation() -> Dictionary:
+	var result := _heavy_breach_observation()
+	result["mode"] = "perimeter-hold"
+	if get_tree().paused or not bool(result.get("actors_current", false)):
+		return result
+	var director := _game.get_node_or_null(^"EncounterScenarios") as EncounterScenarioDirector
+	var core: StationDefensePerimeterAsset = _game.world.get_perimeter_hold_asset()
+	var damageable: Damageable = core.get_damageable_component() if _ember_node_current(core) else null
+	if not _ember_node_current(core) or not _ember_node_current(damageable):
+		result.actors_current = false
+		return result
+	var audit := director.get_audit_report()
+	var generation := int(audit.scenario_generation)
+	if generation != _perimeter_roster_generation:
+		_perimeter_roster_generation = generation
+		_perimeter_roster.clear()
+	var current_roster: Array = director.get("_roster")
+	if not current_roster.is_empty():
+		_perimeter_roster.clear()
+		for member: Node3D in current_roster:
+			_perimeter_roster.append(weakref(member))
+	var roster: Array[Dictionary] = []
+	for reference in _perimeter_roster:
+		roster.append(_perimeter_actor_snapshot(reference.get_ref() as Node3D))
+	var hold_roster: Array[Dictionary] = []
+	var selected: Node3D
+	for path: NodePath in [^"PerimeterPicket", ^"PerimeterPress", ^"PerimeterScatter"]:
+		var member := _game.get_node_or_null(path) as RangeOpponent
+		var snapshot := _perimeter_actor_snapshot(member)
+		hold_roster.append(snapshot)
+		if not bool(snapshot.get("current", false)):
+			result.actors_current = false
+		elif selected == null and member.is_active() and member.get_health() > 0.0:
+			selected = member
+	var core_snapshot: Dictionary = core.get_snapshot()
+	core_snapshot.merge({"id": core.get_instance_id(), "damageable_id": damageable.get_instance_id(),
+		"position": _v(core.global_position), "max_health": core_snapshot.maximum_health}, true)
+	var director_core: Node3D = director.get("_perimeter_asset") as Node3D
+	result["perimeter"] = {"core": core_snapshot, "director_core_id": director_core.get_instance_id() if _ember_node_current(director_core) else 0,
+		"roster_generation": generation, "roster": roster, "hold_roster": hold_roster, "snapshot": audit}
+	if selected != null:
+		result["target"] = _perimeter_actor_snapshot(selected)
+		result["fire_gate"] = _heavy_breach_fire_gate(selected)
+	return result
+
+
+func _perimeter_actor_snapshot(member: Node3D) -> Dictionary:
+	if not _ember_node_current(member) or not member is RangeOpponent:
+		return {"current": false, "id": 0}
+	var actor := member as RangeOpponent
+	var shape: CollisionShape3D
+	for candidate in actor.find_children("*", "CollisionShape3D", true, false):
+		if candidate is CollisionShape3D and not candidate.disabled:
+			shape = candidate
+			break
+	# A stood-down actor can have its real collision shape disabled.
+	if shape == null:
+		for candidate in actor.find_children("*", "CollisionShape3D", true, false):
+			shape = candidate as CollisionShape3D
+			break
+	return {"current": true, "id": actor.get_instance_id(), "name": str(actor.name),
+		"source_id": _game.combat_authority.get_source_id(actor),
+		"damageable_id": actor.get_node(^"AuthoritativeDamageable").get_instance_id() if actor.has_node(^"AuthoritativeDamageable") else 0,
+		"health": actor.get_health(), "max_health": actor.get_maximum_health(),
+		"maximum_health": actor.get_maximum_health(), "active": actor.is_active(),
+		"destroyed": actor.get_health() <= 0.0, "generation": int(actor.get("_activation_generation")),
+		"shape_id": shape.get_instance_id() if shape != null else 0,
+		"position": _v(actor.global_position), "aim": _v(shape.global_position if shape != null else actor.global_position)}
+
+
 ## Actual current camera/next-muzzle first contacts, never a submitted shot.
-func _heavy_breach_fire_gate(picket: StandoffPicketOpponent) -> Dictionary:
+func _heavy_breach_fire_gate(picket: Node3D) -> Dictionary:
 	var camera: Camera3D = _ship.get_camera()
 	var muzzle: Marker3D = _ship.get("_muzzle_left") as Marker3D if bool(_ship.get("_fire_from_left")) else _ship.get("_muzzle_right") as Marker3D
 	var gate: Dictionary = {"frame": Engine.get_physics_frames(), "ship_id": _ship.get_instance_id(),

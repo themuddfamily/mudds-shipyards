@@ -4483,6 +4483,144 @@ class HeavyBreachCallerTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(sample, pilot)
 
 
+class PerimeterHoldCallerTests(unittest.TestCase):
+    """Guard the executable ordinary route without launching an engine or display."""
+    @staticmethod
+    def sample(frame=1):
+        s = HeavyBreachCallerTests.sample(frame)
+        s.update(mode='perimeter-hold', phase='INTRO', guided_complete=False, world_id=7,
+            capsule_id=8, shape_id=9, berth_id=10, seat_id=11, default_controls=True,
+            tuning_unchanged=True, ship_tuning=dict(mouse=.001), walk_tuning=native.HeavyBreachPilot.DEFAULT_WALK,
+            physics_ticks=60, time_scale=1, hull=100, remote_piloted=False,
+            landed=True, parked_exact=True, lease=True, lease_token='real-home-token',
+            weapon=dict(range=480, damage=24), shot=dict(present=False), flight_demand=False,
+            settlement=dict(record=dict(receipt_serial=0, total_receipts=0, reward_counts={}, last_receipt={})))
+        s['breach'].update(objective_position=[-90, 36, -230], candidate=False, distance=40,
+            position=[8, 1, -26], last_result={}, available=dict(available=True))
+        s['breach']['board'].update(sortie_armed=False, offered_scenario='heavy_breach',
+            active_director_generation=0, armed_actor_instance_id=0,
+            reward_handoff=dict(pending_reward_generation=0, highest_reward_generation=0))
+        s['breach']['board']['director'].update(scenario_generation=0, launched=False,
+            state='idle', elapsed=0, perimeter_hold=dict(duration_seconds=90, remaining_seconds=90,
+                health_ratio=1, integrity_available=True))
+        roster = [dict(id=20+i, source_id=2200+i, damageable_id=30+i, generation=1,
+                       health=60, max_health=60, active=True) for i in range(3)]
+        s['perimeter'] = dict(core=dict(id=40, damageable_id=41, health=1000, max_health=1000,
+            destroyed=False), director_core_id=0, roster_generation=0, roster=[], hold_roster=roster)
+        return s
+
+    @classmethod
+    def holding(cls, elapsed=90):
+        p = native.PerimeterHoldPilot(); p.trip = 3
+        s = cls.sample(5500); s['phase'] = 'FREE_FLIGHT'
+        d = s['breach']['board']['director']; d.update(scenario='perimeter_hold', scenario_generation=8,
+            launched=True, state='concluded', elapsed=elapsed, outcome='cleared')
+        d['perimeter_hold'].update(remaining_seconds=max(0, 90-elapsed))
+        p.departure = dict(frame=100); p.launched = dict(frame=100); p.damaged_hit = dict(frame=200)
+        p.hold_roster = {t['id']: copy.deepcopy(t) for t in s['perimeter']['hold_roster']}
+        s['perimeter'].update(roster_generation=8, roster=copy.deepcopy(s['perimeter']['hold_roster']))
+        return p, s
+
+    def test_hold_clears_only_after_real_window_strict_core_floor_and_a_genuine_hit(self):
+        p, s = self.holding(); native.PerimeterHoldPilot.require_hold_result(p, s)
+        # Roster death is allowed; it cannot replace the actual ninety seconds.
+        for t in s['perimeter']['hold_roster']: t.update(health=0, active=False)
+        p.require_hold_result(s)
+        for mutate in (lambda p,s: s['breach']['board']['director'].update(elapsed=89.99),
+                       lambda p,s: s['perimeter']['core'].update(health=350),
+                       lambda p,s: s['breach']['board']['director']['perimeter_hold'].update(health_ratio=.35),
+                       lambda p,s: setattr(p, 'damaged_hit', None),
+                       lambda p,s: s.update(frame=5498)):
+            with self.subTest(mutate=mutate):
+                p, s = self.holding(); mutate(p,s)
+                with self.assertRaises(AssertionError): p.require_hold_result(s)
+
+    def test_real_hit_survives_selected_target_switch_and_source_unregistration(self):
+        p, s = self.holding(); s['shot'] = HeavyBreachCallerTests.shot(True)
+        p.damaged_hit = None; s['target']['id'] = 21
+        s['perimeter']['hold_roster'][0].update(health=0, active=False, source_id=0)
+        s['shot'].update(damageable_id=30)
+        p.observe_shot(s)
+        self.assertEqual(p.damaged_hit['shot']['target_entity_id'], 20)
+        self.assertIsNone(p.paid)
+        for mutate in (lambda s: s['shot'].update(target_entity_id=999),
+                       lambda s: s['shot'].update(damageable_id=999),
+                       lambda s: s['shot'].update(remaining_health=5),
+                       lambda s: s['shot']['request'].update(damage=25)):
+            with self.subTest(mutate=mutate):
+                p, s = self.holding(); p.damaged_hit = None
+                s['shot'] = HeavyBreachCallerTests.shot(True); s['shot']['damageable_id'] = 30
+                s['perimeter']['hold_roster'][0].update(health=0, active=False, source_id=0)
+                mutate(s)
+                with self.assertRaises(AssertionError): p.observe_shot(s)
+                self.assertIsNone(p.damaged_hit)
+
+    def test_original_actor_tuning_pacing_and_ledger_guards_remain_mandatory(self):
+        mutations = (lambda s: s.update(time_scale=2), lambda s: s.update(physics_ticks=120),
+            lambda s: s.update(default_controls=False), lambda s: s.update(ship_id=999),
+            lambda s: s['perimeter']['core'].update(id=999),
+            lambda s: s['settlement']['record'].update(total_receipts=1),
+            lambda s: s['breach']['board']['reward_handoff'].update(pending_reward_generation=1))
+        for mutate in mutations:
+            p = native.PerimeterHoldPilot(); p.validate_observation(self.sample())
+            s = self.sample(2); mutate(s)
+            with self.subTest(mutate=mutate), self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_first_three_sorties_never_accept_early_clear_or_unlanded_withdrawal(self):
+        for trip in range(3):
+            for outcome in ('cleared', 'expired', 'withdrawn'):
+                p = native.PerimeterHoldPilot(); initial = self.sample(); p.validate_observation(initial)
+                p.trip = trip; s = self.sample(2); s['phase'] = 'FREE_FLIGHT'
+                s['breach']['board']['director'].update(scenario=p.scenario, scenario_generation=8, outcome=outcome)
+                s['breach']['board']['offered_scenario'] = p.SCENARIOS[trip+1]
+                p.departure = p.receipt(s); p.launched = p.receipt(s)
+                with self.subTest(trip=trip, outcome=outcome), self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_fire_control_generalizes_only_to_bound_hold_sources(self):
+        c = native.BreachFireControl('perimeter_hold', (2201,))
+        for n in (1, 2):
+            s = HeavyBreachCallerTests.sample(n); s['target']['source_id'] = 2201
+            s['breach']['board']['director']['scenario'] = 'perimeter_hold'
+            self.assertFalse(c.step(s, True))
+        s = HeavyBreachCallerTests.sample(3); s['target']['source_id'] = 2201
+        s['breach']['board']['director']['scenario'] = 'perimeter_hold'
+        self.assertTrue(c.step(s, True))
+        s['target']['source_id'] = 999; self.assertFalse(c.step(s, True))
+
+    def test_absent_saved_ledger_is_preserved_without_accepting_live_credit(self):
+        empty = self.sample()['settlement']['record']
+        native.PerimeterHoldFiles.require_live_ledger({}, empty)
+        native.PerimeterHoldFiles.require_live_ledger({'game_flow_reward_store': empty}, empty)
+        for live in ({**empty, 'total_receipts': 1}, {**empty, 'reward_counts': {'credit': 1}}):
+            with self.assertRaises(AssertionError): native.PerimeterHoldFiles.require_live_ledger({}, live)
+        with self.assertRaises(AssertionError):
+            native.PerimeterHoldFiles.require_live_ledger({'game_flow_reward_store': {}}, empty)
+
+    def test_actual_heavy_launch_requires_both_picket_and_screen_before_withdrawal(self):
+        for count in (1, 2):
+            p = native.PerimeterHoldPilot(); p.validate_observation(self.sample())
+            s = self.sample(2); s['phase'] = 'FREE_FLIGHT'
+            s['breach']['board']['director'].update(scenario_generation=8, launched=True, state='running')
+            s['perimeter'].update(roster_generation=8, roster=s['perimeter']['hold_roster'][:count])
+            p.departure = p.receipt(s)
+            if count == 1:
+                with self.assertRaisesRegex(AssertionError, 'actual complete live director roster'): p.validate_observation(s)
+            else:
+                p.validate_observation(s); self.assertEqual(len(p.launched['perimeter']['roster']), 2)
+
+    def test_known_tutorial_writer_can_only_add_seen_history_and_foreign_payload_is_exact(self):
+        files = object.__new__(native.PerimeterHoldFiles)
+        before = dict(generation=1, payload=dict(unrelated=dict(value='preserved'),
+            tutorial_prompts_seen=dict(schema_version=1, seen_ids=['existing'])))
+        after = copy.deepcopy(before); after['generation'] = 2
+        after['payload']['tutorial_prompts_seen']['seen_ids'].append('activity_board_proximity')
+        files.require_preserved(before, after)
+        for mutate in (lambda d: d['payload']['tutorial_prompts_seen'].update(seen_ids=['replacement']),
+                       lambda d: d['payload']['unrelated'].update(value='changed')):
+            bad = copy.deepcopy(after); mutate(bad)
+            with self.assertRaises(AssertionError): files.require_preserved(before, bad)
+
+
 class RaceHomeCallerTests(unittest.TestCase):
     """Caller rejection fixtures; only an actual package can prove the journey."""
     @staticmethod
