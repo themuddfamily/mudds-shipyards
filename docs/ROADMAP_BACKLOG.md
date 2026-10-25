@@ -1839,8 +1839,10 @@ occupied OFFLINE dock with a usable next start, without an eleventh departure or
 payment. End through normal UI quit/actual OS0 and exact orderly-close files.
 No transform, checkpoint, kill, payment, reset or gameplay-timing injection.
 
-Compare equivalent eligible completed homes after the existing shutdown/exit/walk
-checks. Baseline is first completed race home; cycles2–10 must show zero positive
+Compare equivalent eligible completed homes after the existing shutdown/exit and
+supported-on-foot checks. The full original walk still must finish before the
+cycle is accepted; census collection does not replace its displacement/duration.
+Baseline is first completed race home; cycles2–10 must show zero positive
 growth in the Main subtree node census by built-in class and script path, flyable
 ship group count, GameFlow `ships` count, combat target `_registrations_by_instance`
 and resolver `_source_registry` sizes, ActivityDirector `_definitions`/`_activities`
