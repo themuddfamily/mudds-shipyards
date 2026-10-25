@@ -937,23 +937,55 @@ func _ordinary_route(args: PackedStringArray) -> void:
 			return
 	var commit_msec := Time.get_ticks_msec()
 	var commit_frame := Engine.get_physics_frames()
-	if not _ordinary_check(_ordinary_ship.get_engineer_repair_state().reason == &"repair_committed" and commit_msec <= repair_deadline,
-			"actual elapsed production repair commits within original two-second observation"):
-		return
-	var repair := _ordinary_ship.get_engineer_repair_state()
-	var receipt: Dictionary = repair.get("receipt", {})
-	if not _ordinary_check(int(repair.resource_units) == 5 and int(receipt.get("resource_units", -1)) == 5
-			and bool(receipt.get("accepted", false)) and receipt.get("component_id") == target
-			and model.get_component_integrity(target) > before
-			and String(hud.get("_objective_source_text")).contains("KITS 5/6"), "one real target repair improves integrity and conserves exactly one kit 6 to 5"):
-		return
+	# Freeze the immediate core outcome before allowing the parent HUD another
+	# scheduled update. A later presentation sample cannot repair a failed core.
+	var repair := _ordinary_ship.get_engineer_repair_state().duplicate(true)
+	var receipt: Dictionary = (repair.get("receipt", {}) as Dictionary).duplicate(true)
+	repair.make_read_only()
+	receipt.make_read_only()
+	var after := model.get_component_integrity(target)
+	var immediate_hud := String(hud.get("_objective_source_text"))
+	var core_predicates := {"reason_committed": repair.get("reason") == &"repair_committed",
+		"within_original_deadline": commit_msec <= repair_deadline,
+		"resource_units_five": int(repair.get("resource_units", -1)) == 5,
+		"receipt_units_five": int(receipt.get("resource_units", -1)) == 5,
+		"receipt_accepted": bool(receipt.get("accepted", false)),
+		"receipt_target": receipt.get("component_id") == target, "integrity_improved": after > before}
+	core_predicates.make_read_only()
 	print("JOVIAN_ORDINARY_REPAIR ", JSON.stringify({"pid": OS.get_process_id(), "fixture_fraction": 0.65,
-		"component_id": str(target), "before": before, "after": model.get_component_integrity(target),
+		"component_id": str(target), "before": before, "after": after,
 		"damage_frame": damage_frame, "damage_msec": damage_msec,
 		"repair_begin_frame": repair_begin_frame, "repair_begin_msec": repair_begin_msec,
 		"active_frame": active_frame, "active_msec": active_msec, "commit_frame": commit_frame, "commit_msec": commit_msec,
 		"repair_elapsed_msec": commit_msec - repair_begin_msec, "repair_elapsed_frames": commit_frame - repair_begin_frame,
-		"active": active, "committed": repair, "owner_id": owner.get_instance_id(), "assignment": assignment}))
+		"active": active, "committed": repair, "receipt": receipt, "core_predicates": core_predicates,
+		"immediate_hud": immediate_hud, "immediate_hud_kits_five": immediate_hud.contains("KITS 5/6"),
+		"owner_id": owner.get_instance_id(), "assignment": assignment}))
+	var core_ok := true
+	for predicate: bool in core_predicates.values():
+		core_ok = core_ok and predicate
+	if not _ordinary_check(core_ok, "immediate committed repair has correct reason, deadline, receipt, improved integrity and exactly one kit spent"):
+		return
+	# GameFlow updates its HUD before child Jovian physics commits. Allow exactly
+	# one completed scheduled tick for presentation; never poll core truth again.
+	await physics_frame
+	await process_frame
+	if not _ordinary_home() or not _ordinary_check(_ordinary_player.is_seated_at(anchor)
+			and owner == _ordinary_ship.get_crew_role_authority()
+			and owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID) == assignment
+			and int(_ordinary_ship.get_engineer_repair_state().resource_units) == 5
+			and not Input.is_action_pressed(&"fire") and not Input.is_action_pressed(&"interact"),
+			"single HUD freshness barrier retains same physical claim, home and five kits without another action"):
+		return
+	var refreshed_hud := String(hud.get("_objective_source_text"))
+	var hud_msec := Time.get_ticks_msec()
+	print("JOVIAN_ORDINARY_REPAIR_HUD ", JSON.stringify({"pid": OS.get_process_id(),
+		"frame": Engine.get_physics_frames(), "ticks_msec": hud_msec, "commit_frame": commit_frame,
+		"hud": refreshed_hud, "kits_five": refreshed_hud.contains("KITS 5/6"),
+		"within_original_deadline": hud_msec <= repair_deadline}))
+	if not _ordinary_check(refreshed_hud.contains("KITS 5/6") and hud_msec <= repair_deadline,
+			"actual HUD reflects five kits after one completed tick within original two-second repair deadline"):
+		return
 	await _ordinary_interact()
 	if not _ordinary_check(await _wait_until(func() -> bool: return not _ordinary_player.is_seated() and _ordinary_player.is_on_floor() and _ordinary_player.is_control_enabled(), 4.0),
 			"raw E stands on original supported cabin floor") or not _ordinary_walking():

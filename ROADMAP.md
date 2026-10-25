@@ -113,6 +113,23 @@ Input-only source run: owned private Xvfb, explicitx11/Dummy/dummy renderer/
 disabled render loop; synthetic normal input consumers, not OS/device proof.
 Import plus existing console/presenter checks precede ONE full actual route.
 
+**First trial stopped / one reviewed continuation selected:** sourcef0ddeddc8
+passes import/console/presenter. The actual59.224s route reaches all17 outward
+goals, physical claim and actual repair_committed within2s, then fails its combined
+receipt/kit/integrity/HUD assertion before logging the individual values. The
+route is not accepted; stand/return/normal exit are NOT_RUN. First raw/source/STOP
+remain immutable. Source review finds parentHUD physics runs before childrepair
+commit; no actual failed HUD value or gameplay defect is claimed.
+
+Independent causal/cumulative review selects ONE freshness-only correction: log
+and require immutable core commit/receipt/integrity/kit predicates immediately;
+then exactly one completed physics/process barrier, unchanged actor/home/claim/
+units and no new input, followed by the separate HUD KITS5/6 check within the
+original2s repair observation. No route/fixture/passive repair/limits change.
+After exact source GO, rerun import and ONE full fresh-profile34-goal journey;
+reuse unchanged console/presenter checks. All costs retain original22:48:16→
+23:48:16. A second unexpected failure ends/parks this card; no third trial.
+
 Implementer owns only tests/jovian_solo_engineer_route_test.gd; root owns exact
 private orchestration/docs/commit/push/cleanup; independent lifecycle reviewer.
 This closes one complete solo physical-role journey, not full Jovian flight/
