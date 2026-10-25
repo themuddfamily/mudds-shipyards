@@ -4469,8 +4469,8 @@ class RaceHomeCallerTests(unittest.TestCase):
             path.write_text(json.dumps(document)); files.observe(baseline, pilot)
             paid = self.paid(); paid['settlement']['store']['path'] = str(path)
             document.update(generation=2, commit=dict(id='fixture-payment'), payload={
-                'game_flow_reward_store': paid['settlement']['record'],
-                files.SLOT: paid['settlement']['terminal']})
+                'game_flow_reward_store': copy.deepcopy(paid['settlement']['record']),
+                files.SLOT: copy.deepcopy(paid['settlement']['terminal'])})
             path.write_text(json.dumps(document)); pilot.paid_state = paid
             files.observe(paid, pilot)
             pilot.settlement_result = dict(complete=True); files.observe(paid, pilot)
