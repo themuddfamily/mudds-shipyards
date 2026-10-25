@@ -33,9 +33,10 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 Start6a095bbc0. One implementer owns the existing native-sortie runner/test,
 passive observer and startup selector; root owns docs, isolated checks, integration
 and cleanup. Add `--route race-home` to the existing executable release runner.
-Normal menu/same Player/Torrent boarding/departure → actual production2s countdown
+Normal menu/same Player/Torrent Guided completion and physical exit → ordinary
+same-Torrent reboard/departure → actual production2s countdown
 → five authored32m gates in order within unchanged120s → exactly one durable
-race reward → ordinary Guided combat where required for home → original Central
+race reward → original Central
 strict dock/neutral OFFLINE/physical exit/supported walk → normal UI exit0.
 Full route CAP300/independent outer360, no teleport/phase/provider/claim/reward/
 tuning/geometry shortcut. Existing defaults/routes unchanged.
