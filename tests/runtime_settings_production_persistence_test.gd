@@ -592,8 +592,20 @@ func _migration_document() -> Dictionary:
 func _migration_boundary(schema: int, label: String) -> bool:
 	var disk: UserDataStore = Store.new(Adapter.DEFAULT_STORE_PATH)
 	if not _migration_check(bool(disk.load().accepted) and disk.get_loaded_source() == &"primary",
-			label + ": primary and existing parent/backup chain validate without repair"):
+			label + ": healthy primary loads without repair"):
 		return false
+	if disk.get_generation() > 1:
+		var backup_value: Variant = JSON.parse_string(FileAccess.get_file_as_string(Adapter.DEFAULT_STORE_PATH + ".bak"))
+		if not _migration_check(backup_value is Dictionary and Store.validate_envelope(backup_value).is_empty(),
+				label + ": existing backup envelope and payload checksum are valid"):
+			return false
+		var backup: Dictionary = backup_value as Dictionary
+		var commit: Dictionary = disk.get_commit_metadata()
+		if not _migration_check(int(commit.parent_generation) == int(backup.generation)
+				and commit.parent_id == backup.commit.id
+				and int(backup.generation) == disk.get_generation() - 1,
+				label + ": existing backup is the exact immediate generation and ID predecessor"):
+			return false
 	var payload: Dictionary = disk.get_snapshot()
 	var expected_settings: Dictionary = _migration_old if schema == 10 else _migration_current
 	if not _migration_check(_migration_equal(payload.get(Adapter.SETTINGS_PAYLOAD_KEY, {}), expected_settings)
