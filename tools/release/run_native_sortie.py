@@ -6950,6 +6950,26 @@ class CinderHaulerSupplyPilot(CinderSupplyPilot):
         [-2.4, 3.8, 16.7], [-1.6, 4.05, 16.166667],
         [-.8, 4.30, 15.633333], [0, 4.65, 15.1])
 
+    def __init__(self):
+        super().__init__()
+        self.home_alignment_started = None
+
+    def flight(self, s, target, keys):
+        if self.stage == 'home_flight':
+            now = time.monotonic()
+            if self.home_alignment_started is not None:
+                require(now-self.home_alignment_started <= 15,
+                        'ordinary Hauler home brake/hover alignment within 15 seconds')
+            if norm(sub(target, s['position'])) <= 2 and norm(s['ship_velocity']) <= .5:
+                if self.home_alignment_started is None:
+                    self.home_alignment_started = now
+                # The vertical clearance descent leaves the nose down. Hold
+                # normal brake/hover to upright without aiming back down at the
+                # nearby capture root. The caller still requires live capture.
+                keys.update({'Prior', 'h'})
+                return 0, 0, True
+        return super().flight(s, target, keys)
+
     def initial_walk_route(self, s):
         # Stop on the supported apron and aim at the actual boarding marker.
         return [point[:] for point in self.INITIAL_GOALS]

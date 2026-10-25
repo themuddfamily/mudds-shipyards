@@ -59,6 +59,13 @@ Normal gameplay unchanged means public0d77125 stays current; actual runtime chan
 require a separately proved Windows checkpoint. Whole craft/cold/repeat/native/
 final acceptance remains open.
 
+First whole trialc0c5ff2b7 FAILS at300s in home_flight (308.462s includes cleanup):
+transfer/duplicate/files/return clearance pass, but final88.255755° tilt exceeds
+unchanged75° berth capture. Root/independent causal review selects ONE Python-only
+correction: at settled capture approach use ordinary H+brake/zero mouse, bound15s,
+then L only after actual capture. Same route/CAP300/outer360/cargo120 and original
+90min cumulative clock; next unexpected failure stops without another repair.
+
 **PARKED: PLAY-PATROL[platform_sweep] — final normal quit did not finish.**
 Candidate `ff3fbab08` passed focused checks and reached all five real platform
 holds, payment, strict home, shutdown, physical exit and supported walking.

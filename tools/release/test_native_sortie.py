@@ -265,6 +265,64 @@ class NativeSortieSafetyTests(unittest.TestCase):
         offsets = ([0, 0, 0], [0, 0, 26.7], [0, 66.37, 66.7], [84, 66.37, -308.3])
         self.assertEqual(jovian, [[p+d for p, d in zip(s['home']['capture_position'], off)] for off in offsets])
 
+    def test_hauler_supply_settled_home_uprights_without_aim_or_premature_landing(self):
+        pilot = native.CinderHaulerSupplyPilot()
+        pilot.stage = 'home_flight'
+        s = dict(frame=12000, phase='FREE_FLIGHT', player=[31, 15, 83],
+                 position=[31, 15.793295, 83.4], ship_velocity=[0, 0, 0],
+                 up=[0, .030437, .999537], cargo={},
+                 home=dict(capture=False, capture_position=[31, 13.8, 83.4]))
+        pilot.last_state = s
+        with patch.object(native.time, 'monotonic', return_value=100), \
+             patch.object(native.CinderSupplyPilot, 'flight') as baseline:
+            self.assertEqual(pilot.update(s, 100), ({'Prior', 'h'}, 0, 0, False))
+            baseline.assert_not_called()
+        self.assertEqual(pilot.stage, 'home_flight')
+        self.assertEqual(pilot.home_alignment_started, 100)
+        with patch.object(native.time, 'monotonic', return_value=114):
+            self.assertEqual(pilot.update(s, 114), ({'Prior', 'h'}, 0, 0, False))
+        self.assertEqual(pilot.home_alignment_started, 100)
+        fresh = copy.deepcopy(s)
+        fresh['frame'] += 1; fresh['home']['capture'] = True
+        pilot.last_state = fresh
+        with patch.object(native.time, 'monotonic', return_value=114.5):
+            self.assertEqual(pilot.update(fresh, 114.5), ({'Prior', 'h', 'l'}, 0, 0, False))
+        self.assertEqual(pilot.stage, 'home_land')
+        self.assertIs(pilot.receipts['home_land'], fresh)
+
+    def test_hauler_supply_alignment_budget_never_resets_or_changes_other_flight(self):
+        pilot = native.CinderHaulerSupplyPilot()
+        pilot.stage = 'home_flight'
+        s = dict(position=[0, 1.99, 0], ship_velocity=[0, 0, 0])
+        with patch.object(native.time, 'monotonic', return_value=100):
+            self.assertEqual(pilot.flight(s, [0, 0, 0], set()), (0, 0, True))
+        # Losing the settled predicate does not restart the bounded hold.
+        moving = dict(position=[0, 3, 0], ship_velocity=[0, 0, 1])
+        with patch.object(native.time, 'monotonic', return_value=110), \
+             patch.object(native.CinderSupplyPilot, 'flight', return_value=(7, 8, False)) as baseline:
+            self.assertEqual(pilot.flight(moving, [0, 0, 0], set()), (7, 8, False))
+            baseline.assert_called_once()
+        self.assertEqual(pilot.home_alignment_started, 100)
+        with patch.object(native.time, 'monotonic', return_value=115.001):
+            with self.assertRaisesRegex(AssertionError, '15 seconds'):
+                pilot.flight(s, [0, 0, 0], set())
+        for stage in ('outbound_clearance', 'outbound', 'gate_return', 'home_clearance'):
+            pilot.stage = stage
+            with self.subTest(stage=stage), \
+                 patch.object(native.CinderSupplyPilot, 'flight', return_value=(7, 8, False)) as baseline:
+                self.assertEqual(pilot.flight(s, [0, 0, 0], set()), (7, 8, False))
+                baseline.assert_called_once_with(s, [0, 0, 0], set())
+        jovian = native.CinderSupplyPilot()
+        jovian.stage = 'home_flight'
+        self.assertFalse(hasattr(jovian, 'home_alignment_started'))
+        original = dict(s, camera=[0, 5, 0], right=[1, 0, 0], up=[0, 0, 1],
+                        tuning={'brake': 48})
+        keys = set()
+        with patch.object(jovian, 'aim', return_value=(27, 42, .95)) as aim:
+            self.assertEqual(jovian.flight(original, [0, 0, 0], keys), (27, 42, True))
+            aim.assert_called_once()
+        self.assertEqual(keys, {'Prior'})
+
     def test_hauler_supply_exact_source_manifest_cannot_spend_or_aggregate_jovian_stock(self):
         pilot = native.CinderHaulerSupplyPilot()
         for source, destination in ((2, 0), (1, 1)):
