@@ -5585,6 +5585,22 @@ class TorrentLossRecoveryTests(unittest.TestCase):
                 if mutation=='targets': s['destroyed_targets']=0; s['loss']['guided_target_count']=0
                 with self.assertRaises(AssertionError): p.validate_observation(s)
 
+    def test_last_target_fire_requires_release_ack_before_persistent_loss_suppression(self):
+        p,s=self.loss_case(); p.fatal=None; p.stage='interceptor'; p.last_state=s
+        s.update(phase='INTERCEPTOR_ENGAGEMENT',opponent_active=True,opponent_health=85,
+                 native_fire=True,command_fire=True)
+        self.assertEqual(p.update(s,1),({'Prior'},0,0,False))
+        self.assertFalse(p.loss_fire_released)
+        s['native_fire']=False
+        self.assertEqual(p.update(s,1.1),({'Prior'},0,0,False))
+        self.assertFalse(p.loss_fire_released)
+        s['command_fire']=False
+        self.assertFalse(p.update(s,1.2)[3])
+        self.assertTrue(p.loss_fire_released)
+        self.assertEqual(p.receipts['loss_fire_released']['frame'],s['frame'])
+        s['native_fire']=True
+        with self.assertRaisesRegex(AssertionError,'release persists'): p.update(s,1.3)
+
     def test_first_physical_completion_or_missing_loss_cannot_end_process(self):
         p=native.TorrentLossRecoveryPilot(); p.quit_requested=True; p.stage='quit_wait'
         p.guided_result={'phases':['COMPLETE']}

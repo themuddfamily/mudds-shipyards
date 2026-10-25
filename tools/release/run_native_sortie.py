@@ -6063,6 +6063,7 @@ class TorrentLossRecoveryPilot(Pilot):
         self.quit_requested = False
         self.walked = 0
         self.retry_thrust_seen = False
+        self.loss_fire_released = False
 
     def receipt(self, s):
         return {'frame': s['frame'], 'sequence': s['sequence'], 'phase': s['phase'], 'player': s['player'][:],
@@ -6257,8 +6258,15 @@ class TorrentLossRecoveryPilot(Pilot):
             self.enter('retry_walk', s)
         if self.life == 1 and self.stage == 'interceptor':
             require(s['phase'] == 'INTERCEPTOR_ENGAGEMENT' and s['opponent_active']
-                    and s['opponent_health'] == 85 and not s['command_fire'],
+                    and s['opponent_health'] == 85,
                     'real live defender remains uninjured while original Torrent is deliberately lost')
+            if not self.loss_fire_released:
+                if s['native_fire'] or s['command_fire']:
+                    return {'Prior'}, 0, 0, False
+                self.loss_fire_released = True
+                self.receipts['loss_fire_released'] = self.receipt(s)
+            require(not s['native_fire'] and not s['command_fire'],
+                    'observed player fire release persists throughout intentional first-life loss')
             dx, dy, _ = self.aim(s, s['opponent'], .2)
             return {'Prior'}, dx, dy, False
         if self.stage == 'retry_walk':
