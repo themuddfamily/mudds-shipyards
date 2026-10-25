@@ -4945,6 +4945,79 @@ class RaceRepeatCallerTests(unittest.TestCase):
         pilot.finish(0)
         self.assertEqual(pilot.result['completion_marker'], 'NATIVE_RACE_REPEAT_OK')
 
+    @staticmethod
+    def lane_flight(position, velocity=None):
+        sample = RaceRepeatCallerTests.paid()
+        sample.update(position=position[:], camera=position[:], velocity=velocity or [0, 0, 0],
+            right=[1, 0, 0], up=[0, 1, 0], back=[0, 0, -1],
+            tuning=dict(mouse=.0022, brake=48))
+        return sample
+
+    def test_real_fourth_return_corner_witness_requires_clear_lane_before_direct_home(self):
+        # Literal ordinary-route sequence25532/frame26000. Camera translation
+        # cancels in home_fly_to's camera+off aim construction.
+        sample = self.lane_flight([46.900146484375, -57.5194473266602, -629.605834960938])
+        sample.update(frame=26000, sequence=25532,
+            right=[-.327299743890762, .934086680412292, -.142678007483482],
+            up=[.939593255519867, .337734133005142, .0556799881160259],
+            back=[.100197166204453, -.115835249423981, -.988201797008514])
+        axes = [sample[k] for k in ('right', 'up', 'back')]
+        center = [sample['position'][i]+sum(v*axes[j][i] for j, v in enumerate([0, 1.05, -.3]))
+                  for i in range(3)]
+        world = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        def cross(a, b):
+            return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+        def gap(obstacle_center, size):
+            candidates = axes+world+[cross(a, b) for a in axes for b in world]
+            separations = []
+            for axis in candidates:
+                if native.norm(axis) < 1e-8: continue
+                axis = native.unit(axis)
+                hull = sum(h/2*abs(native.dot(axis, a)) for h, a in zip([4.6, 2.35, 9], axes))
+                obstacle = sum(h/2*abs(native.dot(axis, a)) for h, a in zip(size, world))
+                separations.append(abs(native.dot(native.sub(center, obstacle_center), axis))-hull-obstacle)
+            return max(separations)
+        # Actual generated far-gantry post/header; source-bound proximity, not
+        # a claim that the original observer logged get_slide_collision().
+        self.assertAlmostEqual(gap([44.5, -66, -623], [3, 23, 4]), .0008864223009936723)
+        self.assertAlmostEqual(gap([60, -53, -623], [34, 3, 4]), .00007554054928604614)
+        old = native.RaceHomePilot(); old_keys = set()
+        dx, dy, _ = old.home_fly_to(sample, [0, 2.7, -150], old_keys)
+        self.assertEqual((dx, dy, old_keys), (0, 0, {'w'}))
+        repeat = native.RaceRepeatPilot(); repeat.stage = 'beacon_home_clearance'
+        keys, dx, dy, fire = repeat.update_home(sample, 1, 1)
+        self.assertEqual(keys, {'Prior'})
+        self.assertTrue(dx or dy)
+        self.assertFalse(fire)
+        self.assertEqual(repeat.home_lane_index, 0)
+        self.assertEqual(sample['home']['range_clearance'], [0, 2.7, -150])
+
+    def test_repeat_lane_handoffs_require_each_settled_arrival_and_preserve_old_home(self):
+        pilot = native.RaceRepeatPilot(); pilot.stage = 'beacon_home_clearance'
+        inner, outer = [60, -66, -660], [60, -66, -530]
+        self.assertEqual([target for _label, target in pilot.HOME_LANE], [inner, outer])
+        for position, velocity in (([61, -66, -660], [0, 0, 0]), (inner, [0, 0, .36])):
+            pilot.update_home(self.lane_flight(position, velocity), 1, 1)
+            self.assertEqual(pilot.home_lane_index, 0)
+            self.assertNotIn('race_home_lane_inner', pilot.receipts)
+        for index, position in enumerate((inner, outer), 1):
+            sample = self.lane_flight(position)
+            self.assertEqual(pilot.update_home(sample, index+1, 1), ({'Prior'}, 0, 0, False))
+            self.assertEqual(pilot.home_lane_index, index)
+        sentinel = (set(), 1, 2, False)
+        with patch.object(native.BeaconHomePilot, 'update_home', return_value=sentinel) as inherited:
+            sample = self.lane_flight(outer)
+            self.assertEqual(pilot.update_home(sample, 4, 1), sentinel)
+            inherited.assert_called_once_with(sample, 4, 1)
+        for missing in ('race_home_lane_inner', 'race_home_lane_outer'):
+            saved = pilot.receipts.pop(missing)
+            with self.assertRaisesRegex(AssertionError, 'both settled'):
+                pilot.update_home(self.lane_flight(outer), 5, 1)
+            pilot.receipts[missing] = saved
+        self.assertEqual(native.RaceHomePilot().expected_generation, 1)
+        self.assertEqual(native.CAP, 300)
+        self.assertNotIn('HOME_LANE', native.RaceHomePilot.__dict__)
+
     def test_actual_repeat_files_capture_each_payment_and_reject_disk_divergence(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp)/'profile'; data = profile/'data'; data.mkdir(parents=True)

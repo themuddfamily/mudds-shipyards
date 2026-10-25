@@ -2475,6 +2475,9 @@ class RaceRepeatPilot(RaceHomePilot):
     MODE = 'race-repeat'
     HOME_MARKER = MARKER = 'NATIVE_RACE_REPEAT_OK'
     CYCLES = 10
+    # Existing published platform approach lane, 40m and 170m from its anchor.
+    HOME_LANE = (('race_home_lane_inner', [60, -66, -660]),
+                 ('race_home_lane_outer', [60, -66, -530]))
 
     def __init__(self):
         super().__init__()
@@ -2488,6 +2491,8 @@ class RaceRepeatPilot(RaceHomePilot):
         self.cycle_started = None
         self.process_started = None
         self.final_home = None
+        self.home_lane_index = 0
+        self.home_lane_ready = False
 
     @property
     def expected_generation(self):
@@ -2583,6 +2588,34 @@ class RaceRepeatPilot(RaceHomePilot):
         super().validate_observation(s)
         self.observe_resources(s)
 
+    def update_home(self, s, now, frames):
+        if self.stage == 'beacon_home_clearance':
+            require(s['phase'] == self.HOME_CLEARANCE_PHASE and s['piloted'] and s['seated']
+                    and not s['landed'] and s['lease_free'], 'ordinary paid flight through the published platform lane')
+            if self.home_lane_index < len(self.HOME_LANE):
+                label, target = self.HOME_LANE[self.home_lane_index]
+                keys = set()
+                if not self.home_lane_ready:
+                    off = sub(target, s['position'])
+                    _, _, align = self.aim(s, [a+b for a, b in zip(s['camera'], off)])
+                    nose_pitch = math.degrees(math.asin(max(-1, min(1, -s['back'][1]))))
+                    target_pitch = math.degrees(math.asin(max(-1, min(1, unit(off)[1]))))
+                    self.home_lane_ready = (align >= .9999 and abs(nose_pitch-target_pitch) <= .5
+                                            and norm(s['velocity']) <= .01)
+                dx, dy, reached = self.home_fly_to(s, target, keys, ready=self.home_lane_ready)
+                if reached:
+                    require(self.home_lane_index == 0 or self.HOME_LANE[0][0] in self.receipts,
+                            'settled inner platform lane precedes the outer lane')
+                    self.receipts[label] = s
+                    self.home_lane_index += 1
+                    self.home_lane_ready = self.home_braking = False
+                    keys = {'Prior'}
+                    dx = dy = 0
+                return keys, dx, dy, False
+            require(all(label in self.receipts for label, _target in self.HOME_LANE),
+                    'both settled platform lane receipts precede every original home waypoint')
+        return super().update_home(s, now, frames)
+
     def update(self, s, now):
         self.check_cycle_deadline(now)
         if self.next_start_ready and self.stage not in ('pause', 'quit_wait'):
@@ -2608,6 +2641,8 @@ class RaceRepeatPilot(RaceHomePilot):
             self.home_landing_seen = self.home_clearance_ready = False
             self.home_header_samples = []; self.home_header_crossing = None
             self.home_walked = 0
+            self.home_lane_index = 0; self.home_lane_ready = False
+            for label, _target in self.HOME_LANE: self.receipts.pop(label, None)
             self.tap_key = None; self.mouse_pending = None
             self.receipts.pop('reboard_clear', None)
             self.enter('race_reboard_release', s)
@@ -2619,7 +2654,8 @@ class RaceRepeatPilot(RaceHomePilot):
             self.completed.append({'cycle': self.cycle, 'generation': self.expected_generation,
                 'countdown': self.countdown, 'active': self.active, 'physical_gates': self.gates[:],
                 'paid': self.paid_state, 'home': {k: self.receipts[k] for k in
-                    ('home_docked', 'home_shutdown', 'home_exit', 'home_walk')},
+                    ('race_home_lane_inner', 'race_home_lane_outer',
+                     'home_docked', 'home_shutdown', 'home_exit', 'home_walk')},
                 'resources': self.resource_samples[self.cycle]})
             self.final_home = home
             if self.cycle < self.CYCLES: self.cycle_started = now
