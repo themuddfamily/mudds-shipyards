@@ -16,6 +16,9 @@ var _failures: Array[String] = []
 
 
 func _initialize() -> void:
+	if "--caption-combined-hud" in OS.get_cmdline_user_args():
+		_run_combined_hud_case()
+		return
 	_run()
 
 
@@ -43,6 +46,139 @@ func _run() -> void:
 	viewport.queue_free()
 	await process_frame
 	_finish()
+
+
+## Opt-in single production-HUD cell. The normal reusable-presenter suite and
+## registered rendered capture keep their existing scope and entry points.
+func _run_combined_hud_case() -> void:
+	var viewport := SubViewport.new()
+	viewport.name = "CaptionCombinedHUDViewport"
+	viewport.size = Vector2i(1280, 720)
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(viewport)
+	var hud_scene := load("res://scenes/ui/hud.tscn") as PackedScene
+	var hud := hud_scene.instantiate() as GameHUD
+	viewport.add_child(hud)
+	await _settle()
+	# Match the established HUD layout fixture without _begin's cursor capture.
+	hud.set("_started", true)
+	(hud.get("_intro") as Control).visible = false
+	(hud.get("_hud") as Control).visible = true
+	hud.set_mode("piloting")
+	hud.set_captions_enabled(true)
+	hud.set_ui_scale(1.6)
+	var effective := hud.layout_for_viewport(Vector2(1280.0, 720.0))
+	var speaker := "S".repeat(CaptionPresentationEvent.MAX_SPEAKER_LENGTH)
+	var body := _maximum_text()
+	var event := CaptionPresentationEvent.new(
+		&"radio.combined-hud-layout", CaptionPresentationEvent.Category.RADIO,
+		speaker, body, 12.0, 70)
+	var service := CaptionPresentationService.new()
+	var admission := service.enqueue(event)
+	var snapshot := service.get_presentation_snapshot()
+	var applied := hud.apply_caption_presentation_snapshot(snapshot)
+	await _settle()
+	var presenter := hud.get("_caption_presenter") as CaptionPresenter
+	var before := hud.get_caption_presentation_report()
+	var token_before := int(presenter.get("_layout_token"))
+	await _settle()
+	var report := hud.get_caption_presentation_report()
+	var panel_node := presenter.get_node("%PanelShell") as PanelContainer
+	var margin := presenter.get_node("%PanelMargin") as MarginContainer
+	var stack := presenter.get_node("%CaptionStack") as VBoxContainer
+	var header := presenter.get_node("%Header") as BoxContainer
+	var source := presenter.get_node("%SpeakerLabel") as Label
+	var category := presenter.get_node("%CategoryLabel") as Label
+	var text := presenter.get_node("%TextLabel") as RichTextLabel
+	var panel := report.panel_rect as Rect2
+	var safe := report.safe_rect as Rect2
+	var source_rect := report.speaker_rect as Rect2
+	var category_rect := report.category_rect as Rect2
+	var body_rect := report.text_rect as Rect2
+	var fonts := Vector3i(category.get_theme_font_size("font_size"),
+		source.get_theme_font_size("font_size"), text.get_theme_font_size("normal_font_size"))
+	var margins := Vector4i(margin.get_theme_constant("margin_left"),
+		margin.get_theme_constant("margin_top"), margin.get_theme_constant("margin_right"),
+		margin.get_theme_constant("margin_bottom"))
+	var overlays := {}
+	for field: String in ["_runtime_status_panel", "_bomber_status_panel",
+			"_semantic_transcript_panel", "_toast_panel"]:
+		var control := hud.get(field) as Control
+		overlays[field] = is_instance_valid(control) and control.is_visible_in_tree()
+	var surrounding_rects := {}
+	for field: String in ["_brand_block", "_objective_panel", "_minimap", "_help_panel",
+			"_interaction_panel", "_telemetry_panel", "_enemy_panel", "_reticle",
+			"_reticle_state_label", "_semantic_transcript_toggle"]:
+		var control := hud.get(field) as Control
+		if is_instance_valid(control) and control.is_visible_in_tree():
+			surrounding_rects[field] = control.get_global_rect()
+	var converged := token_before == int(presenter.get("_layout_token")) and before == report
+	# Emit the complete detached observation before checking any predicate: a
+	# failure must retain the actual content, intrinsic demand and safe budget.
+	print("CAPTION_COMBINED_HUD_MEASUREMENT: ", var_to_str({
+		"viewport_size": viewport.size, "requested_scale": hud.get_ui_scale(),
+		"effective_scale": effective, "stored_effective_scale": hud.get("_layout_effective_ui_scale"),
+		"host_rect": presenter.get_global_rect(), "event_valid": event.is_valid(),
+		"admission": admission, "snapshot_applied": applied, "snapshot": snapshot,
+		"applied_snapshot": hud.get_caption_presentation_snapshot(), "layout": report,
+		"category_string_length": category.text.length(), "speaker_payload_length": speaker.length(),
+		"speaker_label_length": source.text.length(), "body_length": text.text.length(),
+		"font_pixel_sizes_category_source_body": fonts, "margins_left_top_right_bottom": margins,
+		"stack_separation": stack.get_theme_constant("separation"),
+		"header_rect": header.get_global_rect(), "header_vertical": header.vertical,
+		"header_separation": header.get_theme_constant("separation"),
+		"source_lines": source.get_line_count(), "source_visible_lines": source.get_visible_line_count(),
+		"intrinsic_panel_minimum": panel_node.get_combined_minimum_size(),
+		"maximum_safe_height": report.panel_maximum_height, "token_before": token_before,
+		"token_after": presenter.get("_layout_token"), "converged": converged,
+		"foreground_visible": overlays, "surrounding_visible_rects_diagnostic_only": surrounding_rects,
+	}.duplicate(true)))
+	var expected_effective := minf(1.6, minf(1280.0 / 1180.0, 720.0 / 690.0))
+	var narrow := panel.size.x < CaptionPresenter.BASE_MIN_PANEL_WIDTH * effective
+	var expected_inset := roundi((8.0 if narrow else 20.0) * effective)
+	var predicates := [
+		[event.is_valid() and bool(admission.accepted) and applied
+			and speaker.length() == 64 and body.length() == 512
+			and snapshot == hud.get_caption_presentation_snapshot()
+			and source.text == "SOURCE · %s" % speaker and text.text == body
+			and category.text == "[RADIO]  MED · 12s",
+			"the real service accepts and the actual HUD preserves the exact combined payload"],
+		[hud.are_captions_enabled() and presenter.is_visible_in_tree()
+			and hud.get("_state_mode") == GameHUD.MODE_PILOTING
+			and not overlays.values().has(true), "the selected ordinary piloting composition is visible without foreground overlays"],
+		[is_equal_approx(hud.get_ui_scale(), 1.6) and is_equal_approx(effective, expected_effective)
+			and is_equal_approx(float(report.ui_scale), effective)
+			and is_equal_approx(float(hud.get("_layout_effective_ui_scale")), effective),
+			"the requested scale resolves through the actual gameplay HUD ceiling"],
+		[fonts == Vector3i(roundi(15.0 * effective), roundi(18.0 * effective), roundi(22.0 * effective))
+			and margins == Vector4i(roundi(28.0 * effective), expected_inset, roundi(28.0 * effective), expected_inset)
+			and stack.get_theme_constant("separation") == roundi(8.0 * effective)
+			and is_equal_approx(float(report.effective_safe_margin_bottom), 272.0 * effective),
+			"the original scaled fonts, framing and normal HUD bottom reservation remain intact"],
+		[converged, "the actual layout token and detached geometry converge"],
+		[safe.grow(0.51).encloses(panel) and panel.grow(0.51).encloses(source_rect)
+			and panel.grow(0.51).encloses(category_rect) and panel.grow(0.51).encloses(body_rect)
+			and safe.grow(0.51).encloses(source_rect) and safe.grow(0.51).encloses(category_rect)
+			and safe.grow(0.51).encloses(body_rect), "all caption channels remain inside the existing panel and safe rectangle"],
+		[not source_rect.intersects(category_rect) and not source_rect.intersects(body_rect)
+			and not category_rect.intersects(body_rect), "the category, source and body channels do not overlap"],
+		[source.get_visible_line_count() == source.get_line_count() and not source.clip_text
+			and source.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING
+			and not bool(report.text_clipped) and text.fit_content and not text.scroll_active,
+			"the complete source and body remain visible without clipping or truncation"],
+	]
+	for predicate: Array in predicates:
+		_check(bool(predicate[0]), str(predicate[1]))
+		if not bool(predicate[0]):
+			break
+	viewport.queue_free()
+	await process_frame
+	if _failures.is_empty():
+		print("CAPTION_COMBINED_HUD_TEST_OK: %d assertions" % _assertions)
+		quit(0)
+	else:
+		printerr("CAPTION_COMBINED_HUD_TEST_FAILED: %s" % "; ".join(_failures))
+		quit(1)
 
 
 func _test_pre_tree_configuration(viewport: SubViewport) -> void:
