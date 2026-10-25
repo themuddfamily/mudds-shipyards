@@ -5502,5 +5502,129 @@ class TorrentArrowHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'fresh current producer epoch'): p.update(s,1)
 
 
+class TorrentLossRecoveryTests(unittest.TestCase):
+    def loss_case(self):
+        p=native.TorrentLossRecoveryPilot(); s=TorrentReturnReuseTests().observation()
+        _, damage=TorrentDamagedReturnTests().start(); base=copy.deepcopy(damage['damage'])
+        base.update(ledger_id=94,source_id=s['source_id'],frame=1,now_msec=1,phase='INTRO',
+            destroyed=False,stream=5,next_sequence=5,pending_delivery=0,command_neutral=True,
+            command_stream=5,command_sequence=4,source_enabled=True,pending=False,pending_identity=False,
+            ready_at_msec=0,delay_msec=2000,opponent_generation=1,opponent_spawned=False,
+            opponent_active=False,opponent_health=85,guided_complete=False,return_authorized=False,
+            destroyed_targets=0,guided_target_count=0,piloted=False,seated=False,seated_at_pilot=False,
+            reservation=False,player_reservation=False,ship_camera=False,player_camera=True,
+            control_enabled=True,transition_busy=False,physical_home=True,lease_token='initial',recovery_valid=True,
+            consumed_ship_id=0,consumed_stream=-1,consumed_sequence=-1,native_fire=False,command_fire=False,
+            encounter={},first_hit={},last_hit={},fatal={},first_pending={},regenerated={},victory={},interact={},
+            hit_count=0,applied_damage=0,violation=False)
+        s.update(mode=p.MODE,loss=copy.deepcopy(base)); p.initial=copy.deepcopy(s)
+        encounter=copy.deepcopy(base); encounter.update(frame=2,phase='INTERCEPTOR_ENGAGEMENT',
+            opponent_active=True,opponent_spawned=True,piloted=True,seated=True,seated_at_pilot=True,
+            destroyed_targets=4,guided_target_count=4,physical_home=False,landed=False)
+        terminal=copy.deepcopy(base); terminal.update(frame=100,now_msec=1000,phase='APPROACH_SHIP',
+            destroyed=True,hull=0,pending=True,pending_identity=True,ready_at_msec=3000,
+            stream=6,next_sequence=0,command_stream=0,opponent_active=False,opponent_spawned=False,
+            destroyed_targets=4,guided_target_count=4,physical_home=False,landed=False)
+        hit=dict(frame=100,present=True,accepted=True,resolved=True,hit=True,damaged=True,destroyed=True,
+            request_matches=True,context_matches=True,contact_finite=True,source_entity_id=s['opponent_id'],
+            source_id=2101,target_entity_id=s['ship_id'],damageable_id=base['damageable_id'],
+            applied_damage=1,remaining_health=0,applied_total=100,snapshot=terminal,
+            request=dict(source_entity_id=s['opponent_id'],source_id=2101,weapon_id='defence_pulse_cannon',damage=11))
+        l=copy.deepcopy(terminal); l.update(encounter=encounter,fatal=hit,first_pending=copy.deepcopy(terminal),
+            applied_damage=100,hit_count=10,violation=False)
+        s.update(loss=l,frame=101,phase='APPROACH_SHIP',destroyed=True,targets=[],destroyed_targets=4)
+        return p,s
+
+    def regenerated_case(self):
+        p,s=self.loss_case(); p.observe_fatal(s)
+        r=copy.deepcopy(s['loss']['first_pending']); r.update(frame=220,now_msec=3000,destroyed=False,
+            hull=100,pending=False,pending_identity=False,ready_at_msec=0,generation=2,stream=7,
+            physical_home=True,landed=True,recovery_valid=True,lease_token='regenerated')
+        s['loss'].update(regenerated=r,generation=2,destroyed=False,hull=100,pending=False,
+                         pending_identity=False,ready_at_msec=0,stream=7,physical_home=True,landed=True)
+        s.update(frame=220,destroyed=False,landed=True)
+        return p,s
+
+    def test_fatal_receipt_accepts_clamped_damage_after_synchronous_recall(self):
+        p,s=self.loss_case()
+        p.initial['loss']['ledger_id']=-9223371933909776000
+        for row in (s['loss'],s['loss']['fatal']['snapshot'],s['loss']['first_pending']):
+            row['ledger_id']=p.initial['loss']['ledger_id']
+        p.observe_fatal(s)
+        self.assertEqual(p.fatal['applied_damage'],1)
+        self.assertEqual(p.fatal['snapshot']['phase'],'APPROACH_SHIP')
+        self.assertFalse(p.fatal['snapshot']['opponent_active'])
+        for mutation in ('foreign_source','context','not_fatal','fabricated_total'):
+            with self.subTest(mutation=mutation):
+                p,s=self.loss_case(); hit=s['loss']['fatal']
+                if mutation=='foreign_source': hit['source_entity_id']=999
+                elif mutation=='context': hit['context_matches']=False
+                elif mutation=='not_fatal': hit['remaining_health']=1
+                else: hit['applied_total']=99
+                with self.assertRaises(AssertionError): p.observe_fatal(s)
+
+    def test_regeneration_requires_actual_deadline_same_ledger_and_new_generation_stream(self):
+        p,s=self.regenerated_case(); p.observe_regeneration(s)
+        self.assertEqual(p.regenerated['now_msec'],3000)
+        for mutation in ('early','generation','stream','ledger','lease','pending'):
+            with self.subTest(mutation=mutation):
+                p,s=self.regenerated_case(); r=s['loss']['regenerated']
+                if mutation=='early': r['now_msec']=2999
+                elif mutation=='generation': r['generation']=1
+                elif mutation=='stream': r['stream']=6
+                elif mutation=='ledger': r['ledger_id']=999
+                elif mutation=='lease': r['physical_home']=False
+                else: r['pending']=True
+                with self.assertRaises(AssertionError): p.observe_regeneration(s)
+
+    def test_retry_cannot_recreate_targets_or_return_without_fresh_victory(self):
+        for mutation in ('targets','missing_victory'):
+            with self.subTest(mutation=mutation):
+                p,s=self.regenerated_case(); p.observe_regeneration(s); p.life=2
+                s['loss']['victory']={}; s.update(phase='RETURN_TO_YARD')
+                if mutation=='targets': s['destroyed_targets']=0; s['loss']['guided_target_count']=0
+                with self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_last_target_fire_requires_release_ack_before_persistent_loss_suppression(self):
+        p,s=self.loss_case(); p.fatal=None; p.stage='interceptor'; p.last_state=s
+        s.update(phase='INTERCEPTOR_ENGAGEMENT',opponent_active=True,opponent_health=85,
+                 native_fire=True,command_fire=True)
+        self.assertEqual(p.update(s,1),({'Prior'},0,0,False))
+        self.assertFalse(p.loss_fire_released)
+        s['native_fire']=False
+        self.assertEqual(p.update(s,1.1),({'Prior'},0,0,False))
+        self.assertFalse(p.loss_fire_released)
+        s['command_fire']=False
+        self.assertFalse(p.update(s,1.2)[3])
+        self.assertTrue(p.loss_fire_released)
+        self.assertEqual(p.receipts['loss_fire_released']['frame'],s['frame'])
+        s['native_fire']=True
+        with self.assertRaisesRegex(AssertionError,'release persists'): p.update(s,1.3)
+
+    def test_mixed_defender_picket_damage_keeps_exact_profiles_and_rejects_foreign_or_duplicate(self):
+        p,s=self.loss_case(); s['loss']['picket_id']=81
+        event=copy.deepcopy(s['loss']['fatal'])
+        event.update(source_id=2102,source_entity_id=81,applied_damage=22,remaining_health=56,
+                     fresh_sequence=True,source_generation=1)
+        event['request'].update(source_id=2102,source_entity_id=81,weapon_id='picket_siege_lance',damage=22,range=560)
+        s['loss'].update(applied_damage=44,hull=56,hit_count=3,last_hit=event)
+        p.require_incoming_event(s,event)
+        self.assertEqual(s['loss']['hull'],100-(11+11+22))
+        for field,value in (('source_id',999),('fresh_sequence',False)):
+            invalid=copy.deepcopy(event); invalid[field]=value
+            with self.assertRaises(AssertionError): p.require_incoming_event(s,invalid)
+        # The loss result remains frozen to the original primary defender.
+        s['loss']['fatal']=event
+        with self.assertRaises(AssertionError): p.observe_fatal(s)
+
+    def test_first_physical_completion_or_missing_loss_cannot_end_process(self):
+        p=native.TorrentLossRecoveryPilot(); p.quit_requested=True; p.stage='quit_wait'
+        p.guided_result={'phases':['COMPLETE']}
+        with self.assertRaises(AssertionError): p.finish(0)
+        p,s=self.regenerated_case(); p.observe_regeneration(s)
+        p.quit_requested=True; p.stage='quit_wait'; p.guided_result={'phases':['COMPLETE']}
+        with self.assertRaises(AssertionError): p.finish(0)
+
+
 if __name__ == '__main__':
     unittest.main()

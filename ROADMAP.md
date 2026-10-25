@@ -116,13 +116,25 @@ journeys, visual view lists, interruption cuts and installed-package routes stay
 BLOCKED definition with their missing fields and owner; product decisions and
 hardware/access remain BLOCKED input. This records the remaining planning work;
 it does not claim every goal is executable or deliver gameplay. No implementation
-card or new trial is active. Select no blocked row until its named fields are fixed.
+card follows from the cleanup. Select no blocked row until its named fields are fixed.
 
-The Torrent destruction/recovery attempt is **PARKED**, after two failed native
-trials. The second reached hull 56 with only 22 damage accounted for; its missing
-projectile receipt prevents acceptance. Fatal recall/regeneration/retry remain
-unproved. Source, package and raw results are archived; no third attempt is
-selected. [Exact stop and reopening condition](docs/history/ROADMAP_DELIVERIES.md#torrent-loss-recovery-two-attempt-stop-20261025).
+**Active: CRAFT-ACCEPT-TORRENT loss/recovery driver correction** (executable
+release capability, not new gameplay). The source-proven missing travelling-arrival
+receipt is observed once through the existing CombatResolver; only registered
+2101/11-point defender and2102/22-point picket side damage may account for loss.
+The fatal source remains2101; unexplained loss or a different fatal source fails.
+Required result remains four actual range kills → fatal loss/production recall →
+monotonic2s/home-lease regeneration of the same Torrent/model with newer generation
+→ supported walk/native reboard/fresh stream/retry defender victory → strict
+home/90neutral-OFFLINE ticks/physical exit/supported walk/normal UI OS0. No tuning,
+teleport or target reset; private x11/Dummy, original CAP300.
+
+Original16:12Z→17:12Z/60min includes both failures, this correction and closure.
+Independent source review, focused checks, fresh clean export and strict startup
+must pass by17:01Z before an independently reviewed third trial can be selected;
+otherwise park. First unexpected failure stops. Earlier36.989s/44.723s native
+failures remain archived; no reset or acceptance of partial recovery.
+[Retained failure and reopening condition](docs/history/ROADMAP_DELIVERIES.md#torrent-loss-recovery-two-attempt-stop-20261025).
 
 The existing shared Main resource/combat
 lifecycle check is accepted on79dc473a5: three retained subtree re-entry cycles,
