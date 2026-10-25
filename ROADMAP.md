@@ -71,6 +71,38 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Active route: CRAFT-ACCEPT-JOVIAN[solo spawn→engineer repair→hub return].**
+Original22:48:16→23:48:16UTC/60min includes readiness, one implementation,
+focused checks, ONE ordinary source route, independent review and owned Git/
+archive cleanup. The Torpedo alternative remains parked: its expired original
+window and unresolved queued-neutral debt have no current causal correction.
+No Torpedo engine, source restoration, branch or retry was started.
+
+The existing Jovian solo engineer test places the Player at the cargo ramp.
+Add one opt-in route in that same test: actual Main/private disk and normal HUD
+Begin Shift from authored spawn; same supported Player walks the existing Freight
+connector and actual cargo ramp/cabin to the engineer chair; real claim/action
+repairs one explicitly controlled damaged component and spends exactly one of six
+kits; normal stand retires the claim; physical ramp/deck/hub return and real HUD
+Exit/OS0 finish. Controlled damage is a disclosed repair fixture, not combat proof.
+No actor pose/velocity/control/provider writes, collision changes, manual physics,
+staged hatch or stock creation. Default/Halyard route assertions remain unchanged.
+
+Source path/repair binding must be complete before engines: reuse the existing
+Freight walking path, resolve actual authored cargo-ramp handoff/aisle/anchor and
+reverse route; use the existing failed-component repair recipe without disabling
+passive repair. Freeze literal points/formulas, tolerances and input endpoints
+with the implementation pin. Until those fields are bound, no trial is allowed.
+Original300s game/360s outer and existing15s walking-goal limits remain; first
+unexpected failure stops for causal/cumulative review, no automatic retry/reset.
+
+Implementer owns only tests/jovian_solo_engineer_route_test.gd; root owns exact
+private orchestration/docs/commit/push/cleanup; independent lifecycle reviewer.
+This closes one complete solo physical-role journey, not full Jovian flight/
+combat/delivery/recovery, multiplayer, device/rendered or final-craft acceptance.
+Tests/docs only unless an actual production defect is demonstrated; current
+playable checkpoint39157e8 remains unchanged without a runtime change.
+
 **Qualified: Tritanopia survives cold restart and normal Reset.**
 Source `1f2260f69` passes three real-file OS processes: actual settings-control
 selection/Save → cold Tritanopia in the HUD/minimap → normal Reset/Save → third
