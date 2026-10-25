@@ -77,9 +77,9 @@ Only one implementation card may be active. Completed results are linked under
 [accepted work](#accepted-work--source-limits-retained), and failed attempts under
 [parked work](#parked-failures-and-dependent-work). They are not next tasks.
 The table below contains actual missing decisions.
-No implementation card is active. The prepared SAVE-CORRUPT source case has
-passed and is retained under accepted work; choose the next concrete production
-result rather than extending this completed case.
+REPEAT-RACE is active: deliver the missing ten-cycle ordinary-input driver and
+exercise ten genuine paid/home/reset cycles in one retained world. The completed
+SAVE-CORRUPT source case is not being extended.
 
 **Not every inventory row is ready to execute.** Craft full-journey routes,
 comfort episodes, remaining recovery cuts and final installed-package cases still
@@ -91,6 +91,7 @@ and ten phase gates are completion containers; select a concrete child result.
 
 | Existing goal | Next bounded result | Proof / stop | State and owner |
 | --- | --- | --- | --- |
+| REPEAT-RACE | Ten genuine same-world Race completions/payments, strict home exits, normal resets/reuse and usable next start | Same Main/world/Player/Torrent; actual five gates/2s countdown/120s race; exact ledger1→10 and run generations1,3,…19; tenth normal reboard idle20; original home/OFFLINE/walk/normal UI OS0. Fixed quiescent node/registry/objective counters: zero positive growth cycle1→2…10, legitimate receipts excluded. Existing per-cycle300s/subcaps retained; derived aggregate abort3000s. First failure stops | ACTIVE — root/one high implementer plus independent review; existing firstplay accepted. Original12:29Z start/13:59Z hard stop including selection, implementation, checks, run and cleanup. No smaller repeat substitutes; native/device/final gates separate |
 | NET-ENDURANCE-DEFINE | Fix the missing numeric lab profile and pass/fail limits before implementing the original30-minute100msRTT/2%loss independent two-client route | One [literal proposal](docs/MOVING_INTERIOR_LATENCY.md#endurance-execution-handoff--proposed-limits-2026-10-25), existing limits separated from proposed values; safe namespace/netem availability verified without game/traffic. No old stream shim or command-injection pass substitutes | WAITING — owner adopts/replaces genuinely unspecified limits. Actual whole-link shaping/1800s ordinary driver still unimplemented; no endurance run selected. Bounded source handoff only; startup profiling remains parked with no unaddressed measured hotspot |
 | SPEC-TITAN / VORTEX / PARADOX / KATANA / PREDATOR / DYNAMIC / UTOPIA / SALYUT | One explicit approval or field-level revision for each existing craft proposal | All required geometry/handling/functions/roles/save fields fixed in the corresponding proposal; no repeat proposal preparation | WAITING — user chooses interpretation/design; Codex implements approved fields |
 | BOMBER-ROLE-DECISION | Record additional physical roles, each action and seat/access arrangement | Exact role count and actions recorded once; pilot-only runtime does not close this promise | WAITING — user |
