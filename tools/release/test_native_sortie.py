@@ -4384,8 +4384,12 @@ class RaceHomeCallerTests(unittest.TestCase):
             terminal=dict(schema_version=1, activities=[dict(activity_id=native.RaceHomePilot.ACTIVITY,
                 generation=1, state=3, reward_requested=True, reward_granted=True,
                 progress=dict(session_state=copy.deepcopy(capture)))]),
-            handoff=dict(accepted=True, reward_committed=True, authority_result=dict(
-                accepted=True, granted=True, receipt=copy.deepcopy(receipt), reason='reward_receipt_committed')))
+            handoff=dict(accepted=True, reason='reward_request_committed',
+                reward_request=dict(activity_id=native.RaceHomePilot.ACTIVITY, activity_generation=1,
+                    reward_id=native.RaceHomePilot.REWARD, reward_authority=False, granted=False),
+                callback=dict(accepted=True, granted=True, receipt=copy.deepcopy(receipt),
+                    reason='reward_receipt_committed', reward_authority_id='game_flow_reward_authority',
+                    reward_store_id='game_flow_reward_store', store_generation=1)))
         return sample
 
     def test_real_countdown_precedes_all_five_ordered_physical_gates(self):
@@ -4438,11 +4442,43 @@ class RaceHomeCallerTests(unittest.TestCase):
             lambda s: s['settlement']['record']['last_receipt'].update(reward_id='debris_route_navigation_data'),
             lambda s: s['settlement']['terminal']['activities'][0].update(reward_granted=False),
             lambda s: s['race']['capture']['race_state'].update(last_time_seconds=120),
-            lambda s: s['settlement']['handoff']['authority_result'].update(granted=False))
+            lambda s: s['settlement']['handoff']['callback'].update(granted=False))
         for mutate in mutations:
             with self.subTest(mutate=mutate):
                 sample = self.paid(); mutate(sample)
                 with self.assertRaises(AssertionError): native.RaceHomePilot.require_paid(sample)
+
+    def test_race_handoff_requires_exact_direct_request_and_real_authority_callback(self):
+        mutations = (
+            lambda h: h.pop('callback'),
+            lambda h: h.update(callback=None),
+            lambda h: h.update(reason='reward_receipt_committed'),
+            lambda h: h['reward_request'].update(activity_generation=2),
+            lambda h: h['reward_request'].update(activity_id='cinder_debris_beacon_traversal'),
+            lambda h: h['reward_request'].update(reward_id='debris_route_navigation_data'),
+            lambda h: h['reward_request'].update(reward_authority=True),
+            lambda h: h['reward_request'].update(granted=True),
+            lambda h: h['callback'].update(accepted=False),
+            lambda h: h['callback'].update(reason='reward_generation_already_committed'),
+            lambda h: h['callback'].update(reward_authority_id='another_authority'),
+            lambda h: h['callback'].update(reward_store_id='another_store'),
+            lambda h: h['callback'].update(store_generation=0),
+            lambda h: h['callback'].update(store_generation=2),
+            lambda h: h['callback'].update(store_generation=True),
+            lambda h: h['callback']['receipt'].update(activity_generation=2))
+        for mutate in mutations:
+            with self.subTest(mutate=mutate):
+                sample = self.paid(); mutate(sample['settlement']['handoff'])
+                with self.assertRaises(AssertionError): native.RaceHomePilot.require_paid(sample)
+        sample = self.paid()
+        sample['settlement']['handoff'] = dict(accepted=True, reward_committed=True,
+            authority_result=sample['settlement']['handoff']['callback'])
+        with self.assertRaisesRegex(AssertionError, 'direct race adapter'):
+            native.RaceHomePilot.require_paid(sample)
+        # Subsequent ordinary autosaves may advance the store; the immutable
+        # successful callback still names the original committed generation.
+        sample = self.paid(); sample['settlement']['store']['generation'] = 2
+        native.RaceHomePilot.require_paid(sample)
 
     def test_reapproach_is_rejected_until_actual_walk_clears_reboard_block(self):
         pilot = native.RaceHomePilot(); pilot.guided_result = dict(done=True)

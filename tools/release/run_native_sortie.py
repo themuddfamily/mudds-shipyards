@@ -2162,12 +2162,25 @@ class RaceHomePilot(BeaconHomePilot):
                 and 0 < state['race_state']['last_time_seconds'] < 120,
                 'actual completed five-gate race capture atomically acknowledges payment')
         handoff = settlement['handoff']
-        authority = handoff['authority_result']
-        require(handoff['accepted'] is True and handoff['reward_committed'] is True
-                and authority['accepted'] is True and authority['granted'] is True
-                and authority['receipt'] == receipt
-                and authority['reason'] == 'reward_receipt_committed',
-                'actual race completion owner committed the exact durable receipt')
+        require(set(handoff) == {'accepted', 'reason', 'reward_request', 'callback'}
+                and handoff['accepted'] is True and handoff['reason'] == 'reward_request_committed',
+                'actual direct race adapter handoff contains its committed request and callback')
+        request, callback = handoff['reward_request'], handoff['callback']
+        require(request == {'activity_id': cls.ACTIVITY, 'activity_generation': 1,
+                            'reward_id': cls.REWARD, 'reward_authority': False, 'granted': False}
+                and request['reward_authority'] is False and request['granted'] is False,
+                'exact generation-one race request delegates payment to the production authority')
+        require(isinstance(callback, dict)
+                and set(callback) == {'accepted', 'reason', 'reward_authority_id', 'reward_store_id',
+                                      'granted', 'store_generation', 'receipt'}
+                and callback['accepted'] is True and callback['granted'] is True
+                and callback['reason'] == 'reward_receipt_committed'
+                and callback['reward_authority_id'] == record['authority_id']
+                and callback['reward_store_id'] == record['store_id']
+                and type(callback['store_generation']) is int
+                and 0 < callback['store_generation'] <= settlement['store']['generation']
+                and callback['receipt'] == receipt,
+                'actual race authority callback committed the exact durable receipt and store identity')
 
     def validate_observation(self, s):
         require(s.get('mode') == self.MODE and s['sequence'] > self.raw_sequence,
