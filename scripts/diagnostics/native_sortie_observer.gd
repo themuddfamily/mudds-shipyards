@@ -11,6 +11,10 @@ const LIFE_ROUTES := {
 	"life-gantry": {"ship": ^"JovianLightFreighter",
 		"activity": ^"OperationalLattice/Activities/FreightApproachGantry",
 		"movers": ["_gantry_carriage", "_gantry_tool"], "drones": false, "bounded": true},
+	"walk-aft": {"ship": ^"ZenithInterceptor",
+		"activity": ^"OperationalLattice/Activities/AftOperationsActivity",
+		"movers": ["_service_arm_shoulder", "_service_arm_elbow", "_service_arm_tool"],
+		"drones": false, "bounded": true},
 	"life-arm": {"ship": ^"ZenithInterceptor",
 		"activity": ^"OperationalLattice/Activities/AftOperationsActivity",
 		"movers": ["_service_arm_shoulder", "_service_arm_elbow", "_service_arm_tool"],
@@ -28,6 +32,7 @@ var _arrow_sequence := 0
 var _beacon_entry := false
 var _beacon_mode := "beacon-entry"
 var _beacon_sequence := 0
+var _walk_aft_sequence := 0
 var _life_mode := ""
 var _life_config: Dictionary = {}
 var _habitat_loop := false
@@ -121,6 +126,8 @@ func on_startup_completed(main: Node) -> void:
 			_life_config = LIFE_ROUTES[mode]
 	_ship = _game.get_node(_life_config.get("ship", ^"TorrentInterceptor")) as HeroShip
 	if not _life_config.is_empty():
+		if _life_mode == "walk-aft":
+			process_mode = Node.PROCESS_MODE_ALWAYS
 		if bool(_life_config.bounded):
 			_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
@@ -599,7 +606,7 @@ func _physics_process(delta: float) -> void:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(sample))
 		return
 	if not _life_config.is_empty():
-		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_life_observation()))
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_walk_aft_observation() if _life_mode == "walk-aft" else _life_observation()))
 		return
 	if _habitat_loop:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_habitat_loop_observation()))
@@ -1386,6 +1393,74 @@ func _life_observation() -> Dictionary:
 			"open": door.is_open(), "blocked": door.is_portal_blocked(),
 			"locked": door.locked, "candidate": _game.station_interaction_candidate == door}
 		result.service["seed"] = activity.variation_seed
+	return result
+
+
+## WALK-AFT consumes the existing live LIFE actors. Paused UI samples read
+## retained owners and controls only; physical support resumes with the game.
+func _walk_aft_observation() -> Dictionary:
+	_walk_aft_sequence += 1
+	var result: Dictionary = {"mode": "walk-aft", "frame": Engine.get_physics_frames(), "actors_current": false}
+	if not is_instance_valid(_game) or not _game.is_inside_tree() or _game.is_queued_for_deletion() \
+			or get_parent().call("get_main") != _game \
+			or not _ember_node_current(_game.world) or not _ember_node_current(_player) \
+			or _game.player != _player or _game.get_node_or_null(^"Player") != _player \
+			or not _ember_node_current(_ship) or _game.get_node_or_null(^"ZenithInterceptor") != _ship:
+		return result
+	var door_path := ^"AftJunctionStack/OperationsEntrance"
+	var console_path := ^"AftJunctionStack/Structure/OperationsRoom/ConsoleBay02/ActivityBoardConsole"
+	var stair_path := ^"AftJunctionStack/Structure/Circulation/ContinuousStairRamp"
+	var door := _game.world.get_node_or_null(door_path) as StationDoor
+	var console := _game.world.get_node_or_null(console_path) as ActivityBoardConsole
+	var stairs := _game.world.get_node_or_null(stair_path) as StaticBody3D
+	var stair_shape := stairs.get_node_or_null(^"RampCollision") as CollisionShape3D if _ember_node_current(stairs) else null
+	var capsule := _player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var seat := _ship.get("_pilot_seat_anchor") as Node3D
+	if not _ember_node_current(door) or not _ember_node_current(console) \
+			or _game.activity_board_console != console or not _ember_node_current(stairs) \
+			or not _ember_node_current(stair_shape) or stair_shape.shape == null \
+			or not _ember_node_current(capsule) or capsule.shape == null \
+			or not is_instance_valid(source) or not _ember_node_current(seat):
+		return result
+	if not get_tree().paused:
+		result = _life_observation()
+	else:
+		# Reuse the ordinary pause control observer, without walking or ship physics.
+		result = _habitat_restart_pause_observation()
+		result.merge({"mode": "walk-aft", "actors_current": true,
+			"world_id": _game.world.get_instance_id(), "player_id": _player.get_instance_id(),
+			"ship_id": _ship.get_instance_id(), "capsule_id": capsule.get_instance_id(),
+			"shape_id": capsule.shape.get_instance_id(), "player": _v(_player.global_position),
+			"position": _v(_player.global_position), "phase": GameFlow.Phase.keys()[_game.phase],
+			"seated": _player.is_seated(), "native_interact": Input.is_action_pressed("interact")}, true)
+	var hud := _game.hud as GameHUD
+	var page := hud.get("_activity_selection_page") as Control
+	var main_page := hud.get("_pause_main_page") as Control
+	var exit_button := main_page.find_child("ExitButton", true, false) as Button if _ember_node_current(main_page) else null
+	if not _ember_node_current(hud) or not _ember_node_current(page) \
+			or not _ember_node_current(main_page) or not _ember_node_current(exit_button):
+		result.actors_current = false
+		return result
+	var ui: Dictionary = _habitat_restart_pause_observation()
+	result.merge({"sequence": _walk_aft_sequence, "pid": OS.get_process_id(), "paused": get_tree().paused,
+		"native_keys": ui.native_keys, "ui": ui.ui,
+		"source_id": source.get_instance_id(), "seat_id": seat.get_instance_id(),
+		"hud_id": hud.get_instance_id(), "activity_page_id": page.get_instance_id(),
+		"pause_page_id": main_page.get_instance_id(), "exit_button_id": exit_button.get_instance_id(),
+		"native_thrust": Input.is_action_pressed("move_forward") or Input.is_action_pressed("move_back"),
+		"native_fire": Input.is_action_pressed("fire"), "native_landing": Input.is_action_pressed("landing_assist"),
+		"door": {"id": door.get_instance_id(), "path": str(door_path), "position": _v(door.global_position),
+			"state": door.get_state(), "open": door.is_open(), "blocked": door.is_portal_blocked(),
+			"locked": door.locked, "candidate": _game.station_interaction_candidate == door},
+		"console": {"id": console.get_instance_id(), "path": str(console_path),
+			"position": _v(console.global_position), "candidate": _game.station_interaction_candidate == console},
+		"stairs": {"id": stairs.get_instance_id(), "path": str(stair_path),
+			"position": _v(stairs.global_position), "shape_id": stair_shape.shape.get_instance_id(),
+			"enabled": not stair_shape.disabled, "layer": stairs.collision_layer}}, true)
+	result.ui["activity_visible"] = is_instance_valid(page) and page.is_visible_in_tree()
+	if not get_tree().paused:
+		result["exit"] = _v(_ship.get_exit_transform().origin)
 	return result
 
 

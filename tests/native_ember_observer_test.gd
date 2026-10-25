@@ -92,6 +92,53 @@ func _run() -> void:
 		observer.call("_ember_observation")
 	_check(_observed_state(game, store, filesystem) == before,
 		"repeated observation preserves poses, owners, leases, Host, origin, nodes, inputs and save state")
+	var aft := Observer.new()
+	aft.process_mode = Node.PROCESS_MODE_DISABLED
+	owner.add_child(aft)
+	aft.set("_game", game)
+	aft.set("_player", game.player)
+	var zenith := game.get_node(^"ZenithInterceptor") as HeroShip
+	aft.set("_ship", zenith)
+	aft.set("_life_mode", "walk-aft")
+	aft.set("_life_config", Observer.LIFE_ROUTES["walk-aft"])
+	aft.set("_spawn", game.player.global_position)
+	aft.set("_parked", zenith.global_transform)
+	aft.set("_tuning", aft.call("_sortie_tuning"))
+	before = _observed_state(game, store, filesystem)
+	var aft_sample: Dictionary = aft.call("_walk_aft_observation")
+	_check(aft_sample.actors_current and aft_sample.mode == "walk-aft"
+		and aft_sample.console.id == game.activity_board_console.get_instance_id()
+		and aft_sample.door.path == "AftJunctionStack/OperationsEntrance"
+		and aft_sample.stairs.enabled and aft_sample.stairs.shape_id != 0,
+		"WALK-AFT reads actual authored door, Bay02 console and enabled stair collision")
+	_check(_observed_state(game, store, filesystem) == before,
+		"WALK-AFT observation preserves all ordinary actors, input, claims and saves")
+	_check(aft_sample.main_id == game.get_instance_id()
+		and aft_sample.world_id == game.world.get_instance_id()
+		and aft_sample.source_id == (zenith.get("_default_local_command_source") as LocalShipInputSource).get_instance_id()
+		and aft_sample.seat_id == (zenith.get("_pilot_seat_anchor") as Node3D).get_instance_id(),
+		"current Main passes its direct owner guard and exposes the actual retained Zenith input/seat owners")
+	# Main is the ancestry root, not its own descendant. A Boot owner mismatch
+	# must fail admission even while that same real Main remains alive in-tree.
+	_check(not bool(aft.call("_ember_node_current", game)), "Main is not its own descendant")
+	owner.main = null
+	var stale_main_sample: Dictionary = aft.call("_walk_aft_observation")
+	_check(not stale_main_sample.actors_current, "WALK-AFT rejects a live Main no longer owned by Boot")
+	owner.main = game
+	aft_sample = aft.call("_walk_aft_observation")
+	_check(aft_sample.actors_current and aft_sample.main_id == game.get_instance_id(),
+		"restoring the actual Boot-owned Main restores genuine observer admission")
+	root.get_tree().paused = true
+	aft_sample = aft.call("_walk_aft_observation")
+	_check(aft_sample.paused and aft_sample.actors_current
+		and aft_sample.player_id == game.player.get_instance_id()
+		and not aft_sample.has("completed_motion") and not aft_sample.has("supported")
+		and not aft_sample.has("service"),
+		"paused WALK-AFT reads retained actor/UI identity without physical support or service queries")
+	root.get_tree().paused = false
+	_check(_observed_state(game, store, filesystem) == before,
+		"paused WALK-AFT observation has no gameplay or persistence side effects")
+	aft.free()
 	var original := game.active_ship
 	var alternate: HeroShip
 	for craft: HeroShip in game.get_flyable_ships():
