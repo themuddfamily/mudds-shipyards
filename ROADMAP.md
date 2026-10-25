@@ -139,10 +139,31 @@ hardware/access remain BLOCKED input. This records the remaining planning work;
 it does not claim every goal is executable or deliver gameplay. No implementation
 card or new trial is active. Select no blocked row until its named fields are fixed.
 
-No implementation card is active. COMFORT-MOTION's active damage and current
-notification episodes are accepted in their recorded scopes; do not call them
-completion of the wider comfort milestone. The next missing craft remains gated
-on its named specification decision.
+**Active: shared combat board terminal-posting persistence** (COMBAT-PERIMETER
+admission prerequisite / existing terminal-write contract). Source 0a1af780d
+advances Heavy→Torpedo→Wing→Hold after authentic conclusions, but writes the
+posting only when a Heavy/Torpedo credit is earned. A Wing→Hold terminal therefore
+reloads the older Wing posting. No other close-time writer captures the rotation.
+Deliver: every non-reward terminal rotation survives an actual-file cold load,
+while preserving the existing completion, generation floor, debt/paid state,
+reward ledger and unrelated payload exactly. No new credit, schema or active
+encounter restoration. Keep actual credit conclusions on their current atomic path.
+
+Freeze before editing: reproduce with an authentic board-owned conclusion, no
+staged offer-index or synthetic conclusion signal; real file → distinct reader
+process using the existing production load path. Cover initially absent/empty,
+existing paid/unpaid completion and ordinary write refusal/retry, published-write
+reconciliation, backup/unsupported/newer/stale retention through existing store
+semantics. On refused rotation save, retain the genuine next posting in memory,
+show a distinct pending-posting save/retry message, and refuse a new arm/launch
+until retry succeeds; never label it reward debt. Preserve no-store components.
+Implementer owns only board + existing production test; root owns private driver,
+focused integration/reward checks, clean paired checkpoint/strict startups/audit,
+merge/push/cleanup. Original 17:58Z→18:58Z/60min includes the Hold readiness pass
+and this correction; first unexpected validation failure stops. This does not
+qualify ordinary Perimeter Hold: the full native 90s/>35%/weapons/home journey,
+legitimate posting access and CAP300 remain required; no staged checkpoint passes.
+The accepted HUD episodes stay closed. Missing craft remain gated on their specs.
 
 The Torrent destruction/recovery attempt remains **PARKED / not accepted**.
 A reviewed resolver correction accounted for all100 actual damage, including

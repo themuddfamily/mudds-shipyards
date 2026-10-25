@@ -77,6 +77,15 @@ func _init() -> void:
 
 
 func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var reader_index := args.find("--posting-reader")
+	if reader_index >= 0:
+		_posting_reader(args[reader_index + 1], args[reader_index + 2])
+		return
+	await _test_terminal_posting_disk()
+	if args.has("--posting-regression"):
+		_finish()
+		return
 	var host := Node3D.new()
 	host.name = "HeavyBreachProductionRoot"
 	root.add_child(host)
@@ -426,6 +435,154 @@ func _run() -> void:
 	for _frame in 8:
 		await process_frame
 	_finish()
+
+
+## Component/staged-actor persistence proof, not an ordinary-input sortie.
+## All offer changes come from encounters this board actually admitted.
+func _test_terminal_posting_disk() -> void:
+	var path := OS.get_temp_dir().path_join("mudds-posting-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var store := UserDataStore.new(path)
+	_check(store.load().accepted and store.commit({"settings": {"ui_scale": 1.2}}, 0, "posting-protected-settings").accepted,
+		"posting regression creates an isolated actual file with protected settings")
+	var owner := GameFlowRewardAuthority.new()
+	_check(owner.configure(store).accepted, "posting regression uses the production reward authority")
+	var host := Node3D.new()
+	host.name = "TerminalPostingFixture"
+	root.add_child(host)
+	var authority := LiveCombatAuthority.new()
+	authority.name = "CombatAuthority"
+	host.add_child(authority)
+	var activity := ActivityDirector.new()
+	activity.name = "ActivityDirector"
+	host.add_child(activity)
+	var director := EncounterScenarioDirector.new()
+	director.name = "EncounterScenarios"
+	director.encounter_host_path = NodePath("..")
+	director.hud_path = NodePath("../MissingHud")
+	host.add_child(director)
+	var coordinator := WingCoordinator.new()
+	coordinator.name = "WingCoordinator"
+	director.add_child(coordinator)
+	var actors: Array[Node3D] = []
+	for scene: PackedScene in [PICKET_SCENE, SKIRMISHER_SCENE, SKIRMISHER_SCENE, TORPEDO_BOAT_SCENE]:
+		var craft := scene.instantiate() as Node3D
+		craft.name = ["StandoffPicket", "WingSkirmisherLead", "WingSkirmisherWing", "TorpedoBoat"][actors.size()]
+		if actors.size() == 2:
+			craft.set("source_id", 2104)
+		_wire(craft)
+		host.add_child(craft)
+		actors.append(craft)
+	var objective := Node3D.new()
+	objective.name = "HeavyBreachProtectedObjective"
+	host.add_child(objective)
+	var target := Node3D.new()
+	host.add_child(target)
+	var board := HeavyBreachActivityBoard.new()
+	host.add_child(board)
+	board.configure_external_owners(objective, director, authority)
+	board.configure_reward_handoff(owner.commit)
+	board.configure_session_persistence(store)
+	_check(board.load_session().accepted, "posting writer loads the initially absent owned slot")
+	await process_frame
+	await physics_frame
+	(actors[0] as StandoffPicketOpponent).set("_siege_lance_audio_binding", null)
+	target.global_position = board.global_position + Vector3(1.5, 0.0, 0.0)
+	_check(board.interact(target, board.get_generation()) and director.is_running(),
+		"posting writer admits a genuine initial Heavy encounter")
+	director.abort(EncounterScenarioDirector.OUTCOME_ABORTED)
+	_check(director.is_concluded() and board.get_offered_scenario() == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN,
+		"authentic failed Heavy posts Torpedo in the live board")
+	var expected := {"settings": {"ui_scale": 1.2}, "heavy_breach_session": {
+		"schema_version": NearbySectorActivityPersistenceBinding.SCHEMA_VERSION,
+		"payload_kind": HeavyBreachActivityBoard.SESSION_KIND, "slot_id": HeavyBreachActivityBoard.SESSION_SLOT,
+		"session": {"component_id": String(HeavyBreachActivityBoard.COMPONENT_ID),
+			"generation_floor": 0, "offered_index": 1, "completion": {}}}}
+	await _read_posting_process(path, "torpedo_run", expected,
+		"a distinct reader restores the failed-Heavy next posting without inventing completion or credit")
+	_check(board.interact(target, board.get_generation()) and director.get_active_scenario() == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN,
+		"the same writer genuinely admits its next Torpedo encounter")
+	var boat := actors[3] as TorpedoBoatOpponent
+	boat.apply_damage(boat.maximum_health, boat.global_position)
+	for _frame in 8:
+		await physics_frame
+		await process_frame
+	store.load()
+	var paid := store.get_snapshot()
+	_check(director.get_outcome() == EncounterScenarioDirector.OUTCOME_CLEARED
+		and paid.has("heavy_breach_session") and paid.heavy_breach_session.session.completion.reward_granted
+		and int(paid.game_flow_reward_store.total_receipts) == 1,
+		"the actual Torpedo kill produces one genuine paid completion before Wing")
+	_check(board.interact(target, board.get_generation()) and director.get_active_scenario() == EncounterScenarioDirector.SCENARIO_PAIRED_WING,
+		"the same board admits actual Wing rather than assigning an offer index")
+	director.abort(EncounterScenarioDirector.OUTCOME_WITHDRAWN)
+	_check(board.get_offered_scenario() == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD,
+		"the admitted Wing conclusion posts Hold in RAM")
+	expected = paid.duplicate(true)
+	expected.heavy_breach_session.session.offered_index = 3
+	await _read_posting_process(path, "perimeter_hold", expected,
+		"a distinct reader restores Hold and preserves the exact paid completion, floor, ledger and protected payload")
+	host.queue_free()
+	await process_frame
+	for suffix: String in ["", ".bak", ".bak.1", ".bak.2", ".bak.3", ".tmp", ".reader.json"]:
+		if FileAccess.file_exists(path + suffix):
+			DirAccess.remove_absolute(path + suffix)
+
+
+func _read_posting_process(path: String, posting: String, expected: Dictionary, description: String) -> void:
+	var report_path := path + ".reader.json"
+	if FileAccess.file_exists(report_path):
+		DirAccess.remove_absolute(report_path)
+	var args := PackedStringArray(["--headless", "--audio-driver", "Dummy", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://tests/heavy_breach_activity_board_production_test.gd", "--", "--posting-reader", path, report_path])
+	var child := OS.execute_with_pipe(OS.get_executable_path(), args, false)
+	var pid := int(child.get("pid", -1))
+	_check(pid > 0 and pid != OS.get_process_id(), "posting reader launches in a distinct process")
+	if pid <= 0:
+		return
+	# Reuse the existing real-file child-process timeout from the activity suite.
+	var deadline := Time.get_ticks_msec() + 70000
+	var transcript := ""
+	while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		transcript += (child.stdio as FileAccess).get_buffer(65536).get_string_from_utf8()
+		transcript += (child.stderr as FileAccess).get_buffer(65536).get_string_from_utf8()
+		await process_frame
+	var timed_out := OS.is_process_running(pid)
+	if timed_out:
+		OS.kill(pid)
+		var reap_deadline := Time.get_ticks_msec() + 2000
+		while OS.is_process_running(pid) and Time.get_ticks_msec() < reap_deadline:
+			await process_frame
+	transcript += (child.stdio as FileAccess).get_buffer(65536).get_string_from_utf8()
+	transcript += (child.stderr as FileAccess).get_buffer(65536).get_string_from_utf8()
+	(child.stdio as FileAccess).close()
+	(child.stderr as FileAccess).close()
+	print(transcript)
+	_check(not timed_out and OS.get_process_exit_code(pid) == 0 and FileAccess.file_exists(report_path),
+		"posting reader finishes and writes its production load result")
+	if not FileAccess.file_exists(report_path):
+		return
+	var report: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(report_path))
+	_check(report.loaded and int(report.pid) == pid and report.posting == posting
+		and report.payload == JSON.parse_string(JSON.stringify(expected)) and int(report.pending_reward) == 0, description)
+
+
+func _posting_reader(path: String, report_path: String) -> void:
+	var store := UserDataStore.new(path)
+	var board := HeavyBreachActivityBoard.new()
+	root.add_child(board)
+	board.configure_session_persistence(store)
+	var loaded := board.load_session()
+	var report := {"loaded": bool(loaded.accepted), "pid": OS.get_process_id(),
+		"posting": String(board.get_offered_scenario()), "payload": store.get_snapshot(),
+		"pending_reward": board.get_reward_handoff_snapshot().pending_reward_generation}
+	var file := FileAccess.open(report_path, FileAccess.WRITE)
+	if file == null:
+		quit(2)
+		return
+	file.store_string(JSON.stringify(report))
+	file.close()
+	board.queue_free()
+	quit(0)
 
 
 func _wire(craft: Node) -> void:
