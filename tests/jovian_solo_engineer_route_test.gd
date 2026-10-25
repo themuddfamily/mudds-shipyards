@@ -5,6 +5,13 @@ extends SceneTree
 ## Ordinary engineer admission, repair and lifetime regression in actual Main.
 ## Each independent route stages only at the exterior cargo ramp; subsequent
 ## cabin entry, chair/helm handoffs and walking use ordinary Player input.
+## Opt-in --jovian-ordinary-engineer instead walks from normal HUD Begin Shift
+## through the freight connector, cargo ramp, engineer repair and physical return.
+## Requires --jovian-ordinary-private-root=<absolute root>, private XDG roots,
+## actual X11/Dummy and JOVIAN_ORDINARY_PRIVATE_X11=1 on the owner's isolated Xvfb.
+## Synthetic raw keys / Player mouse consumer only; OS devices, rendered pixels,
+## flight, combat and multiplayer are NOT_RUN. One disclosed component hit is
+## the only gameplay fixture. Outer owner keeps the existing 300-second cap.
 
 const MAIN_SCENE := preload("res://scenes/main.tscn")
 
@@ -17,6 +24,18 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if "--jovian-ordinary-engineer" in OS.get_cmdline_user_args():
+		await _ordinary_route(OS.get_cmdline_user_args())
+		if _ordinary_exit_requested:
+			return
+		_ordinary_release()
+		paused = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if is_instance_valid(_ordinary_game):
+			_ordinary_game.queue_free()
+			await process_frame
+		_finish()
+		return
 	if "--halyard-engineer" in OS.get_cmdline_user_args():
 		await _halyard_route()
 		_finish()
@@ -646,3 +665,332 @@ func _halyard_route() -> void:
 	game.release_mouse_capture()
 	game.queue_free()
 	await _settle(3)
+
+
+# Frozen connector points are the accepted LifeTowPilot.GANTRY_GOALS prefix.
+const ORDINARY_FREIGHT_GOALS: Array[Vector3] = [
+	Vector3(0, 0, 13.5), Vector3(-35, 0, 13.5), Vector3(-35, 0, 22),
+	Vector3(-48, 0, 22), Vector3(-48, 0.38, 24), Vector3(-49, 0.38, 26),
+	Vector3(-51.5, 0.38, 26), Vector3(-53, 0.38, 27.5),
+	Vector3(-53, 0.38, 33.5), Vector3(-53, 0.38, 40), Vector3(-42, 0.38, 40),
+]
+var _ordinary_game: GameFlow
+var _ordinary_player: PlayerController
+var _ordinary_ship: JovianLightFreighter
+var _ordinary_berth: ShipBerth
+var _ordinary_ids: Dictionary = {}
+var _ordinary_parked: Transform3D
+var _ordinary_home_token := ""
+var _ordinary_exit_requested := false
+var _ordinary_waypoints: Array[Dictionary] = []
+
+
+func _ordinary_check(condition: bool, description: String) -> bool:
+	_check(condition, description)
+	return condition
+
+
+func _ordinary_release() -> void:
+	for code: Key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_SHIFT, KEY_E, KEY_F]:
+		_send_key(code, false)
+	Input.flush_buffered_events()
+
+
+func _ordinary_v(value: Vector3) -> Array[float]:
+	return [value.x, value.y, value.z]
+
+
+func _ordinary_support() -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(_ordinary_player.global_position + Vector3.UP * 0.20,
+		_ordinary_player.global_position - Vector3.UP * 0.65)
+	query.exclude = [_ordinary_player.get_rid()]
+	query.collide_with_areas = false
+	var hit := _ordinary_player.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return {}
+	var collider := hit.get("collider") as Node
+	return {"collider_id": collider.get_instance_id() if collider != null else 0,
+		"collider_path": str(collider.get_path()) if collider != null else "",
+		"position": _ordinary_v(hit.position), "normal": _ordinary_v(hit.normal)}
+
+
+func _ordinary_identity() -> Dictionary:
+	var capsule := _ordinary_player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
+	var source := _ordinary_ship.get("_default_local_command_source") as LocalShipInputSource
+	return {"pid": OS.get_process_id(), "main_id": _ordinary_game.get_instance_id(),
+		"world_id": _ordinary_game.world.get_instance_id(), "player_id": _ordinary_player.get_instance_id(),
+		"ship_id": _ordinary_ship.get_instance_id(), "berth_id": _ordinary_berth.get_instance_id(),
+		"capsule_id": capsule.get_instance_id(), "shape_id": capsule.shape.get_instance_id(),
+		"source_id": source.get_instance_id(), "anchor_id": _ordinary_ship.get_engineer_seat_anchor().get_instance_id()}
+
+
+func _ordinary_home() -> bool:
+	var telemetry := _ordinary_ship.get_telemetry()
+	var source := _ordinary_ship.get("_default_local_command_source") as LocalShipInputSource
+	return _ordinary_check(_ordinary_game.player == _ordinary_player and _ordinary_identity() == _ordinary_ids
+		and _ordinary_ship.global_transform.is_equal_approx(_ordinary_parked)
+		and _ordinary_berth.get_occupant() == _ordinary_ship and _ordinary_berth.get_reservation_owner() == _ordinary_ship
+		and str(_ordinary_berth.get("_reservation_token")) == _ordinary_home_token and not _ordinary_home_token.is_empty()
+		and _ordinary_berth.get("_reserved_ship_id") == _ordinary_ship.get_ship_id()
+		and _ordinary_ship.get("_command_source") == source and source.get_input_provider() == null
+		and telemetry.engine_state == HeroShip.ENGINE_OFFLINE and bool(telemetry.landed)
+		and not _ordinary_ship.is_destroyed() and not _ordinary_ship.is_piloted() and not _ordinary_ship.is_landing_active(),
+		"ordinary route keeps exact actors/default sampler and occupied parked OFFLINE Jovian")
+
+
+func _ordinary_walking() -> bool:
+	var capsule := _ordinary_player.get_node(^"PlayerCollision") as CollisionShape3D
+	return _ordinary_home() and _ordinary_check(not paused and not _ordinary_player.is_seated()
+		and not _ordinary_player.is_sleeping() and _ordinary_player.is_control_enabled()
+		and _ordinary_player.is_on_floor() and not capsule.disabled
+		and not bool(_ordinary_game.get("_transition_busy")) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,
+		"ordinary walking retains actual floor support and unchanged controllable full capsule")
+
+
+func _ordinary_goal(name: String, target: Vector3) -> bool:
+	var deadline := Time.get_ticks_msec() + 15000
+	_ordinary_release()
+	while Time.get_ticks_msec() <= deadline:
+		if not _ordinary_walking():
+			_ordinary_release()
+			return false
+		var flat := target - _ordinary_player.global_position
+		flat.y = 0.0
+		var speed := _ordinary_player.velocity.slide(Vector3.UP).length()
+		if flat.length() <= 0.30 and absf(target.y - _ordinary_player.global_position.y) < 0.8 and speed <= 0.35:
+			_ordinary_release()
+			var receipt := {"name": name, "target": _ordinary_v(target), "position": _ordinary_v(_ordinary_player.global_position),
+				"ship_local": _ordinary_v(_ordinary_ship.to_local(_ordinary_player.global_position)),
+				"frame": Engine.get_physics_frames(), "ticks_msec": Time.get_ticks_msec(),
+				"grounded": _ordinary_player.is_on_floor(), "support": _ordinary_support(), "ids": _ordinary_identity()}
+			_ordinary_waypoints.append(receipt)
+			print("JOVIAN_ORDINARY_WAYPOINT ", JSON.stringify(receipt))
+			return true
+		_apply_mouse_look(_ordinary_player, Vector3(target.x, _ordinary_player.get_camera().global_position.y, target.z))
+		var stopping := speed * speed / (2.0 * _ordinary_player.ground_deceleration) + maxf(speed, _ordinary_player.walk_speed) / 60.0 + 0.10
+		_send_key(KEY_W, flat.length() > 0.30 and (speed <= 0.35 or flat.length() > stopping))
+		Input.flush_buffered_events()
+		await physics_frame
+		await process_frame
+	_ordinary_release()
+	return _ordinary_check(false, "ordinary waypoint " + name + " reaches its authored location within original fifteen seconds")
+
+
+func _ordinary_interact() -> void:
+	_send_key(KEY_E, true)
+	await _settle(2)
+	_send_key(KEY_E, false)
+	await _settle(2)
+
+
+func _ordinary_route(args: PackedStringArray) -> void:
+	var private_root := ""
+	var root_count := 0
+	var competing := args.has("--halyard-engineer")
+	for arg: String in args:
+		if arg.begins_with("--jovian-ordinary-private-root="):
+			root_count += 1
+			private_root = arg.trim_prefix("--jovian-ordinary-private-root=").simplify_path()
+		elif arg.begins_with("--jovian-ordinary-") and arg != "--jovian-ordinary-engineer":
+			competing = true
+	var isolated := private_root.is_absolute_path() and private_root != "/"
+	for variable: String in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]:
+		isolated = isolated and OS.get_environment(variable).simplify_path().begins_with(private_root + "/")
+	isolated = isolated and OS.get_user_data_dir().simplify_path().begins_with(private_root + "/")
+	print("JOVIAN_ORDINARY_LAUNCH ", JSON.stringify({"pid": OS.get_process_id(), "private_root": private_root,
+		"isolated": isolated, "competing": competing, "audio_driver": AudioServer.get_driver_name(),
+		"display_driver": DisplayServer.get_name(), "private_x11": OS.get_environment("JOVIAN_ORDINARY_PRIVATE_X11"),
+		"user_data_dir": OS.get_user_data_dir(), "store_path": ProjectSettings.globalize_path(RuntimeSettingsStoreAdapter.DEFAULT_STORE_PATH),
+		"xdg_data_home": OS.get_environment("XDG_DATA_HOME"), "xdg_config_home": OS.get_environment("XDG_CONFIG_HOME"),
+		"xdg_cache_home": OS.get_environment("XDG_CACHE_HOME"), "engine_argv": OS.get_cmdline_args(), "user_argv": args}))
+	if not _ordinary_check(args.count("--jovian-ordinary-engineer") == 1 and root_count == 1 and not competing
+			and isolated and AudioServer.get_driver_name() == "Dummy" and DisplayServer.get_name() == "X11"
+			and OS.get_environment("JOVIAN_ORDINARY_PRIVATE_X11") == "1", "ordinary route owns explicit private X11/Dummy and isolated actual user data"):
+		return
+	var disk := UserDataStore.new(RuntimeSettingsStoreAdapter.DEFAULT_STORE_PATH)
+	if not _ordinary_check(bool(disk.load().accepted) and disk.get_generation() == 0 and disk.get_snapshot().is_empty()
+			and not FileAccess.file_exists(RuntimeSettings.DEFAULT_CONFIG_PATH), "ordinary route requires fresh real production disk without seeded settings"):
+		return
+	root.content_scale_size = Vector2i(1280, 720)
+	_ordinary_game = MAIN_SCENE.instantiate() as GameFlow
+	root.add_child(_ordinary_game)
+	await process_frame
+	await physics_frame
+	await process_frame
+	_ordinary_player = _ordinary_game.player
+	_ordinary_ship = _ordinary_game.get_node(^"JovianLightFreighter") as JovianLightFreighter
+	_ordinary_berth = _ordinary_game.world.get_berth_node(_ordinary_ship.get_home_berth_id()) as ShipBerth
+	_ordinary_parked = _ordinary_ship.global_transform
+	_ordinary_home_token = str(_ordinary_berth.get("_reservation_token"))
+	_ordinary_ids = _ordinary_identity()
+	if not _ordinary_check(_ordinary_parked.is_equal_approx(_ordinary_berth.get_dock_transform()), "ordinary Jovian starts at exact authored berth transform"):
+		return
+	var persistence := _ordinary_game.get_runtime_settings_persistence_report()
+	if not _ordinary_check(not bool(persistence.injected_authority) and int(persistence.load_attempt_count) == 1
+			and bool(persistence.load_status.accepted) and bool(persistence.load_before_first_apply), "normal Main owns its original real production persistence authority"):
+		return
+	var hud := _ordinary_game.hud
+	var begin := hud.find_child("IntroBeginShiftButton", true, false) as Button
+	if not _ordinary_check(begin != null and begin.is_visible_in_tree() and not begin.disabled,
+			"ordinary authored title exposes real enabled Begin Shift"):
+		return
+	begin.pressed.emit()
+	if not _ordinary_check(await _wait_until(func() -> bool: return _ordinary_game.phase == GameFlow.Phase.APPROACH_SHIP and _ordinary_player.is_on_floor(), 5.0),
+			"normal HUD Begin Shift reaches supported authored PlayerSpawn") or not _ordinary_walking():
+		return
+	if not _ordinary_check(_ordinary_player.global_position.distance_to(Vector3(-8.5, 0.18, 11)) < 1.0,
+			"ordinary route begins at unchanged authored spawn"):
+		return
+	print("JOVIAN_ORDINARY_BEGIN ", JSON.stringify({"ids": _ordinary_ids,
+		"position": _ordinary_v(_ordinary_player.global_position), "support": _ordinary_support(),
+		"frame": Engine.get_physics_frames(), "ticks_msec": Time.get_ticks_msec()}))
+	var access := _ordinary_ship.get_interior_access_marker()
+	var deck := _ordinary_ship.get_interior_deck_marker()
+	var entry: Transform3D = _ordinary_ship.get_engineer_station_role_contract().entry_transform
+	if not _ordinary_check(access.position.is_equal_approx(Vector3(-10.05, -1.08, 3.2))
+			and deck.position.is_equal_approx(Vector3(-5.05, 0.64, 3.2))
+			and _ordinary_ship.to_local(entry.origin).is_equal_approx(Vector3(-1.35, 0.60, -5.25))
+			and access.global_position.distance_to(_ordinary_ship.get_boarding_position()) > 10.0,
+			"frozen cargo-ramp/deck/engineer geometry stays distinct from pilot hatch"):
+		return
+	for index in ORDINARY_FREIGHT_GOALS.size():
+		if not await _ordinary_goal("outbound_freight_%02d" % index, ORDINARY_FREIGHT_GOALS[index]):
+			return
+	# The accepted connector ends outside the hull at world x=-42. Approach the
+	# deployed PORT cargo toe at its actual authored z; never the pilot hatch.
+	var exterior := Vector3(-42.0, 0.38, access.global_position.z)
+	var cabin: Array[Vector3] = [access.global_position, deck.global_position,
+		_ordinary_ship.to_global(Vector3(0, 0.60, 3.2)), _ordinary_ship.to_global(Vector3(0, 0.60, -5.25)), entry.origin]
+	print("JOVIAN_ORDINARY_PLAN ", JSON.stringify({"ids": _ordinary_ids, "exterior": _ordinary_v(exterior),
+		"access": _ordinary_v(access.global_position), "deck": _ordinary_v(deck.global_position), "entry": _ordinary_v(entry.origin),
+		"damage_fixture": "one apply_damage(maximum_hull*0.65, component[1].local_position)",
+		"goal_cap_seconds": 15, "horizontal_tolerance_m": 0.30, "vertical_tolerance_m": 0.8}))
+	if not await _ordinary_goal("outbound_cargo_exterior", exterior):
+		return
+	for index in cabin.size():
+		if not await _ordinary_goal("outbound_cabin_%02d" % index, cabin[index]):
+			return
+	var anchor := _ordinary_ship.get_engineer_seat_anchor()
+	await _look_toward(_ordinary_player, anchor.global_position + Vector3.UP * 1.2)
+	var chair := _ordinary_game.station_interaction_candidate as ShipCrewSeat
+	if not _ordinary_check(chair != null and chair.get_ship() == _ordinary_ship and chair.get_seat_anchor() == anchor
+			and chair.get_role() == &"engineer" and _ordinary_player.get_nearby_interactables().has(chair), "ordinary physical aisle and look discover exact engineer chair"):
+		return
+	await _ordinary_interact()
+	if not _ordinary_check(await _wait_until(func() -> bool: return _ordinary_player.is_seated_at(anchor) and not bool(_ordinary_game.get("_transition_busy")), 4.0),
+			"raw E claims authored engineer role without pilot handoff") or not _ordinary_home():
+		return
+	var owner := _ordinary_ship.get_crew_role_authority()
+	var assignment := owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID)
+	if not _ordinary_check(assignment.get("role") == &"engineer" and int(_ordinary_ship.get_engineer_repair_state().resource_units) == 6,
+			"actual engineer role owns original six conserved repair kits"):
+		return
+	print("JOVIAN_ORDINARY_CLAIM ", JSON.stringify({"ids": _ordinary_identity(), "owner_id": owner.get_instance_id(),
+		"assignment": assignment, "seated_at_anchor": _ordinary_player.is_seated_at(anchor),
+		"status": _ordinary_game.get_solo_crew_seat_status(), "repair": _ordinary_ship.get_engineer_repair_state(),
+		"frame": Engine.get_physics_frames(), "ticks_msec": Time.get_ticks_msec()}))
+	var source := _ordinary_ship.get_local_input_source()
+	source.notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await _settle(3)
+	var model := _ordinary_ship.get_component_damage()
+	var component: Dictionary = model.get_component_states()[1]
+	var target := StringName(component.id)
+	var damage_msec := Time.get_ticks_msec()
+	var damage_frame := Engine.get_physics_frames()
+	_ordinary_ship.apply_damage(_ordinary_ship.maximum_hull * 0.65, _ordinary_ship.to_global(component.local_position))
+	if not _ordinary_check(target == &"port_wing" and model.get_component_state(target) == ShipComponentDamage.ComponentState.FAILED,
+			"single disclosed existing localized 65-percent hull fixture produces failed authored port component"):
+		return
+	await _settle(2)
+	for cycle in 5:
+		if StringName((_ordinary_ship.get_engineer_gameplay_state().selection as Dictionary).get("component_id", &"")) == target:
+			break
+		var wheel := InputEventMouseButton.new()
+		wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		wheel.pressed = true
+		Input.parse_input_event(wheel)
+		await _settle(2)
+		wheel.pressed = false
+		Input.parse_input_event(wheel)
+		await _settle(2)
+	var before := model.get_component_integrity(target)
+	if not _ordinary_check(StringName((_ordinary_ship.get_engineer_gameplay_state().selection as Dictionary).get("component_id", &"")) == target
+			and before < 0.70, "ordinary wheel selects failed-fixture target before passive berth repair can finish it"):
+		return
+	var repair_begin_msec := Time.get_ticks_msec()
+	var repair_begin_frame := Engine.get_physics_frames()
+	_send_key(KEY_F, true)
+	await _settle(2)
+	var active := _ordinary_ship.get_engineer_repair_state()
+	var active_frame := Engine.get_physics_frames()
+	var active_msec := Time.get_ticks_msec()
+	_send_key(KEY_F, false)
+	if not _ordinary_check(bool(active.active) and int(active.resource_units) == 6 and float(active.progress) < 1.0,
+			"raw F starts real timed repair without early resource spending"):
+		return
+	var repair_deadline := repair_begin_msec + 2000
+	while _ordinary_ship.get_engineer_repair_state().reason != &"repair_committed" and Time.get_ticks_msec() <= repair_deadline:
+		await physics_frame
+		await process_frame
+		if not _ordinary_home() or not _ordinary_check(_ordinary_player.is_seated_at(anchor)
+				and owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID) == assignment, "same exact seated engineer claim owns elapsed repair"):
+			return
+	var commit_msec := Time.get_ticks_msec()
+	var commit_frame := Engine.get_physics_frames()
+	if not _ordinary_check(_ordinary_ship.get_engineer_repair_state().reason == &"repair_committed" and commit_msec <= repair_deadline,
+			"actual elapsed production repair commits within original two-second observation"):
+		return
+	var repair := _ordinary_ship.get_engineer_repair_state()
+	var receipt: Dictionary = repair.get("receipt", {})
+	if not _ordinary_check(int(repair.resource_units) == 5 and int(receipt.get("resource_units", -1)) == 5
+			and bool(receipt.get("accepted", false)) and receipt.get("component_id") == target
+			and model.get_component_integrity(target) > before
+			and String(hud.get("_objective_source_text")).contains("KITS 5/6"), "one real target repair improves integrity and conserves exactly one kit 6 to 5"):
+		return
+	print("JOVIAN_ORDINARY_REPAIR ", JSON.stringify({"pid": OS.get_process_id(), "fixture_fraction": 0.65,
+		"component_id": str(target), "before": before, "after": model.get_component_integrity(target),
+		"damage_frame": damage_frame, "damage_msec": damage_msec,
+		"repair_begin_frame": repair_begin_frame, "repair_begin_msec": repair_begin_msec,
+		"active_frame": active_frame, "active_msec": active_msec, "commit_frame": commit_frame, "commit_msec": commit_msec,
+		"repair_elapsed_msec": commit_msec - repair_begin_msec, "repair_elapsed_frames": commit_frame - repair_begin_frame,
+		"active": active, "committed": repair, "owner_id": owner.get_instance_id(), "assignment": assignment}))
+	await _ordinary_interact()
+	if not _ordinary_check(await _wait_until(func() -> bool: return not _ordinary_player.is_seated() and _ordinary_player.is_on_floor() and _ordinary_player.is_control_enabled(), 4.0),
+			"raw E stands on original supported cabin floor") or not _ordinary_walking():
+		return
+	if not _ordinary_check(owner == _ordinary_ship.get_crew_role_authority()
+			and owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID).is_empty()
+			and not _ordinary_player.has_meta(HeroShip.SOLO_CREW_ROLE_OCCUPANT_META)
+			and int(_ordinary_ship.get_engineer_repair_state().resource_units) == 5,
+			"ordinary stand retires exact engineer claim and retains five kits"):
+		return
+	for index in range(cabin.size() - 1, -1, -1):
+		if not await _ordinary_goal("return_cabin_%02d" % index, cabin[index]):
+			return
+	if not await _ordinary_goal("return_cargo_exterior", exterior):
+		return
+	for index in range(ORDINARY_FREIGHT_GOALS.size() - 1, -1, -1):
+		if not await _ordinary_goal("return_freight_%02d" % index, ORDINARY_FREIGHT_GOALS[index]):
+			return
+	if not _ordinary_walking() or not _ordinary_check(_ordinary_player.global_position.distance_to(Vector3(0, 0, 13.5)) < 0.8
+			and owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID).is_empty()
+			and int(_ordinary_ship.get_engineer_repair_state().resource_units) == 5, "complete reverse physical route returns same supported Player to hub with retired claim and five kits"):
+		return
+	print("JOVIAN_ORDINARY_RETURN ", JSON.stringify({"ids": _ordinary_identity(),
+		"position": _ordinary_v(_ordinary_player.global_position), "support": _ordinary_support(),
+		"frame": Engine.get_physics_frames(), "ticks_msec": Time.get_ticks_msec(),
+		"retired_assignment": owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID),
+		"resource_units": _ordinary_ship.get_engineer_repair_state().resource_units}))
+	_ordinary_release()
+	hud.set_paused(true)
+	var exit_button := hud.find_child("ExitButton", true, false) as Button
+	if not _ordinary_check(exit_button != null and exit_button.is_visible_in_tree() and not exit_button.disabled,
+			"ordinary hub return exposes actual enabled HUD Exit"):
+		return
+	exit_button.grab_focus()
+	if not _ordinary_check(exit_button.has_focus(), "actual HUD Exit owns focus before normal shutdown"):
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	print("JOVIAN_ORDINARY_ENGINEER_OK pid=%d assertions=%d waypoints=%d resource_units=5 physical_devices=NOT_RUN flight=NOT_RUN combat=NOT_RUN multiplayer=NOT_RUN" % [OS.get_process_id(), _assertions, _ordinary_waypoints.size()])
+	_ordinary_exit_requested = true
+	exit_button.pressed.emit()
