@@ -336,16 +336,16 @@ func _run_settings_migration(args: PackedStringArray) -> void:
 	for variable: String in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]:
 		isolated = isolated and OS.get_environment(variable).simplify_path().begins_with(private_root + "/")
 	isolated = isolated and OS.get_user_data_dir().simplify_path().begins_with(private_root + "/")
-	var engine_args: PackedStringArray = OS.get_cmdline_args()
-	var silent: bool = false
-	var x11: bool = false
-	for index: int in range(engine_args.size() - 1):
-		if engine_args[index] == "--audio-driver" and engine_args[index + 1] == "Dummy":
-			silent = true
-		if engine_args[index] == "--display-driver" and engine_args[index + 1] == "x11":
-			x11 = true
-	if _migration_check(writer != reader and isolated and silent and x11
-			and DisplayServer.get_name() == "X11",
+	# Godot consumes driver switches before exposing get_cmdline_args(). Check
+	# the actual backends; the external launch still records explicit switches.
+	var audio_driver: String = AudioServer.get_driver_name()
+	var display_driver: String = DisplayServer.get_name()
+	print("SETTINGS_MIGRATION_LAUNCH ", JSON.stringify({"writer": writer,
+		"reader": reader, "private_root": private_root, "isolated": isolated,
+		"user_data_dir": OS.get_user_data_dir(), "audio_driver": audio_driver,
+		"display_driver": display_driver}))
+	if _migration_check(writer != reader and isolated and audio_driver == "Dummy"
+			and display_driver == "X11",
 			"migration owns private user data and an explicitly silent isolated X11 run"):
 		if _migration_fixture():
 			await _migration_stage(writer, private_root)
