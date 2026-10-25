@@ -9,6 +9,7 @@ Use --route beacon-settlement to continue through all four beacons and durable s
 Use --route beacon-home to retain payment through genuine Guided combat, home dock and usable exit.
 Use --route patrol-relay-home for real pause-board relay selection, five continuous holds and home/UI exit.
 Use --route race-home for genuine Guided prerequisite, same-Torrent timed race, durable payment and home/UI exit.
+Use --route race-repeat for ten same-world paid races/home walks, durable next-start readiness and UI exit.
 Use --route arrow-return-reuse for one Arrow precision hit, two home exits and normal UI quit.
 Use --route courier-withdraw-distance for actual seven-second distance withdrawal and original Guided home.
 Use --route courier-withdraw-phase for a post-dispatch defender kill and real phase withdrawal through home.
@@ -25,7 +26,8 @@ Use --route life-tow for Central service coexistence during real walking/boardin
 Use --route habitat-loop for fresh hub/door/bunk sleep-wake/common-room/hub walking.
 Use --route habitat-restart for real bunk sleep, normal UI quit, and cold awake controls.
 The default is Guided.
-No source/pack overrides. 300 seconds is the fixed whole-process sortie cap.
+No source/pack overrides. Every ordinary sortie has a fixed 300-second cap.
+The opt-in race-repeat aggregate is ten such bounded cycles (3000 seconds).
 This establishes Linux/Xvfb OS-input behavior, not native GPU or human acceptance.
 """
 import argparse
@@ -2136,42 +2138,48 @@ class RaceHomePilot(BeaconHomePilot):
         self.tutorial_binding = self.tutorial_tick = None
         self.tutorial_approaches = []
 
+    @property
+    def expected_generation(self): return 1
+
     @classmethod
-    def require_paid(cls, s):
+    def require_paid(cls, s, count=1, generation=1):
         settlement = s['settlement']
         record, terminal = settlement['record'], settlement['terminal']
         receipt = record['last_receipt']
         require(record == {'schema_version': 1, 'payload_kind': 'game_flow_reward_store',
                           'authority_id': 'game_flow_reward_authority', 'store_id': 'game_flow_reward_store',
-                          'receipt_serial': 1, 'total_receipts': 1, 'reward_counts': {cls.REWARD: 1},
+                          'receipt_serial': count, 'total_receipts': count, 'reward_counts': {cls.REWARD: count},
                           'last_receipt': receipt}
                 and receipt.get('reward_label') == cls.REWARD_LABEL,
                 'exact production race reward ledger namespace and player-visible record')
-        require(record['receipt_serial'] == record['total_receipts'] == 1
-                and record['reward_counts'] == {cls.REWARD: 1}
-                and receipt['receipt_id'] == 1 and receipt['activity_id'] == cls.REWARD_ACTIVITY
-                and receipt['activity_generation'] == 1 and receipt['reward_id'] == cls.REWARD
+        require(record['receipt_serial'] == record['total_receipts'] == count
+                and record['reward_counts'] == {cls.REWARD: count}
+                and receipt['receipt_id'] == count and receipt['activity_id'] == cls.REWARD_ACTIVITY
+                and receipt['activity_generation'] == generation and receipt['reward_id'] == cls.REWARD
                 and receipt['granted'] is True and receipt['replay_allowed'] is False,
-                'exact once-only generation-one production race receipt')
+                'exact once-only production race receipt for this count and generation')
         require(terminal['schema_version'] == 1 and len(terminal['activities']) == 1,
                 'one actual timed race persisted session')
-        cls.require_terminal_paid(s, terminal['activities'][0])
-        cls.require_reward_handoff(s, receipt)
+        if count == generation == 1:
+            cls.require_terminal_paid(s, terminal['activities'][0])
+        else:
+            cls.require_terminal_paid(s, terminal['activities'][0], generation=generation)
+        cls.require_reward_handoff(s, receipt, generation=generation)
 
     @classmethod
-    def require_terminal_paid(cls, s, entry):
+    def require_terminal_paid(cls, s, entry, generation=1):
         state = entry['progress']['session_state']
-        require(entry['activity_id'] == cls.ACTIVITY and entry['generation'] == 1
+        require(entry['activity_id'] == cls.ACTIVITY and entry['generation'] == generation
                 and entry['state'] == 3 and entry['reward_requested'] is True
                 and entry['reward_granted'] is True
-                and state == s['race']['capture'] and state['session_generation'] == 1
+                and state == s['race']['capture'] and state['session_generation'] == generation
                 and state['activity_state']['state'] == 2
                 and state['activity_state']['next_checkpoint_index'] == 5
                 and state['race_state']['state'] == 3
                 and 0 < state['race_state']['last_time_seconds'] < 120,
                 'actual completed five-gate race capture atomically acknowledges payment')
     @classmethod
-    def require_reward_handoff(cls, s, receipt):
+    def require_reward_handoff(cls, s, receipt, generation=1):
         settlement = s['settlement']
         record = settlement['record']
         handoff = settlement['handoff']
@@ -2179,10 +2187,10 @@ class RaceHomePilot(BeaconHomePilot):
                 and handoff['accepted'] is True and handoff['reason'] == 'reward_request_committed',
                 'actual direct race adapter handoff contains its committed request and callback')
         request, callback = handoff['reward_request'], handoff['callback']
-        require(request == {'activity_id': cls.REWARD_ACTIVITY, 'activity_generation': 1,
+        require(request == {'activity_id': cls.REWARD_ACTIVITY, 'activity_generation': generation,
                             'reward_id': cls.REWARD, 'reward_authority': False, 'granted': False}
                 and request['reward_authority'] is False and request['granted'] is False,
-                'exact generation-one race request delegates payment to the production authority')
+                'exact race generation request delegates payment to the production authority')
         require(isinstance(callback, dict)
                 and set(callback) == {'accepted', 'reason', 'reward_authority_id', 'reward_store_id',
                                       'granted', 'store_generation', 'receipt'}
@@ -2274,15 +2282,15 @@ class RaceHomePilot(BeaconHomePilot):
         state = snapshot['state_id']
         if self.countdown is None and state == 'idle':
             require(snapshot['session_generation'] == snapshot['activity_generation']
-                    == snapshot['race_generation'] == 0 and not self.gates,
+                    == snapshot['race_generation'] == self.expected_generation-1 and not self.gates,
                     'race stays genuinely fresh throughout required Guided prerequisite')
             self.require_zero(s)
         else:
             require(state in ('countdown', 'active', 'completed')
                     and snapshot['session_generation'] == snapshot['activity_generation']
-                    == snapshot['race_generation'] == race['active_generation'] == 1
+                    == snapshot['race_generation'] == race['active_generation'] == self.expected_generation
                     and race['active_id'] == self.ACTIVITY
-                    and race['director']['generation'] == capture['session_generation'] == 1
+                    and race['director']['generation'] == capture['session_generation'] == self.expected_generation
                     and snapshot['penalty_seconds'] == 0 and not snapshot['failure_reason'],
                     'single actual automatic generation-one race without reset failure or penalties')
             if self.countdown is None:
@@ -2460,6 +2468,176 @@ class RaceHomePilot(BeaconHomePilot):
                 'race succeeds only after supported home and actual normal UI OS exit zero')
         self.result = self.home_result
         self.result['normal_ui_exit'] = self.receipts['exit_ui']
+
+
+class RaceRepeatPilot(RaceHomePilot):
+    """Ten real same-world races, reusing the accepted ordinary home driver."""
+    MODE = 'race-repeat'
+    HOME_MARKER = MARKER = 'NATIVE_RACE_REPEAT_OK'
+    CYCLES = 10
+
+    def __init__(self):
+        super().__init__()
+        self.cycle = 1
+        self.completed = []
+        self.resource_samples = {}
+        self.world_identity = self.fleet_identity = None
+        self.previous_paid = None
+        self.next_start_ready = False
+        self.file_next_start = False
+        self.cycle_started = None
+        self.process_started = None
+        self.final_home = None
+
+    @property
+    def expected_generation(self):
+        return 21 if self.next_start_ready else 2*self.cycle-1
+
+    def check_cycle_deadline(self, now):
+        if self.cycle_started is None:
+            self.cycle_started = self.process_started if self.process_started is not None else now
+        require(now-self.cycle_started <= CAP, 'unchanged 300-second repeat cycle cap')
+
+    def require_zero(self, s):
+        if self.cycle == 1 and not self.next_start_ready:
+            return BeaconSettlementPilot.require_zero(s)
+        require(self.previous_paid is not None, 'prior genuine race payment before another cycle')
+        settlement, paid = s['settlement'], self.previous_paid['settlement']
+        require(settlement['configured'] and settlement['store']['source'] == 'primary'
+                and settlement['record'] == paid['record'] and settlement['handoff'] == paid['handoff'],
+                'no new or replayed payment before this real race completes')
+        if s['race']['snapshot']['state_id'] == 'idle':
+            terminal = settlement['terminal']
+            capture = s['race']['capture']
+            generation = self.expected_generation-1
+            require(terminal.get('schema_version') == 1 and len(terminal.get('activities', [])) == 1,
+                    'one durable automatically reset timed-race entry')
+            entry = terminal['activities'][0]
+            require(entry['activity_id'] == self.ACTIVITY and entry['generation'] == generation
+                    and entry['state'] == 0 and not entry['reward_requested'] and not entry['reward_granted']
+                    and entry['progress']['session_state'] == capture
+                    and capture['session_generation'] == generation
+                    and capture['activity_state']['state'] == capture['race_state']['state'] == 0
+                    and s['race']['director']['generation'] == generation
+                    and s['race']['director']['next_checkpoint_index'] == 0,
+                    'ordinary reboarding durably resets the terminal to the exact next even generation')
+
+    def require_paid(self, s):
+        if self.next_start_ready:
+            return self.require_zero(s)
+        RaceHomePilot.require_paid.__func__(type(self), s, count=self.cycle,
+                                           generation=self.expected_generation)
+
+    def observe_resources(self, s):
+        resources = s.get('resources')
+        if not resources: return
+        require(self.cycle not in self.resource_samples and not s['paused']
+                and s['race']['snapshot']['state_id'] == 'completed'
+                and resources['generation'] == self.expected_generation
+                and resources['frame'] == s['frame'] and resources['neutral_frames'] >= 90,
+                'one actual equivalent quiescent resource sample per completed race')
+        self.require_home_dock(s)
+        self.require_home_walk(s)
+        require(s['telemetry']['engine'] == 'OFFLINE' and not s['flight_demand']
+                and resources['world_id'] == self.world_identity
+                and resources['registered_fleet'] == self.fleet_identity
+                and resources['active_activity_ids'] == [],
+                'same-world OFFLINE supported home has no stranded active objective')
+        counters = resources['counts']
+        require(counters and all(type(v) is int and v >= 0 for v in counters.values()),
+                'literal nonnegative production Node and registration counts')
+        if self.resource_samples:
+            baseline = self.resource_samples[1]
+            require(resources['residency'] == baseline['residency'],
+                    'equivalent actual streaming residency at every strict home')
+            require(all(v <= baseline['counts'].get(k, 0) for k, v in counters.items()),
+                    'zero positive retained Node or registration growth from first completed race')
+            for key in ('registered_fleet', 'flyable_group', 'combat_registrations', 'combat_sources',
+                        'activity_definitions', 'activity_instances', 'observer_nodes'):
+                require(counters[key] == baseline['counts'][key],
+                        'same retained production fleet, registrations and observer: '+key)
+        self.resource_samples[self.cycle] = copy.deepcopy(resources)
+
+    def validate_observation(self, s):
+        require(s.get('world_id') and s.get('registered_fleet'), 'actual original world and registered fleet')
+        if self.world_identity is None:
+            self.world_identity, self.fleet_identity = s['world_id'], copy.deepcopy(s['registered_fleet'])
+        require(s['world_id'] == self.world_identity and s['registered_fleet'] == self.fleet_identity,
+                'same world and every registered physical craft throughout all ten races')
+        snapshot = s['race']['snapshot']
+        if snapshot['state_id'] == 'idle' and self.paid_state is not None:
+            require(len(self.completed) == self.cycle and self.stage == 'board'
+                    and snapshot['session_generation'] == 2*self.cycle,
+                    'only completed usable home followed by ordinary same-Torrent boarding may reset')
+            self.previous_paid = self.paid_state
+            self.paid_state = self.countdown = self.active = None
+            self.gates = []
+            if self.cycle < self.CYCLES:
+                self.cycle += 1
+            else:
+                self.next_start_ready = True
+                self.home_result = self.final_home
+        if self.next_start_ready:
+            require(snapshot['state_id'] == 'idle' and snapshot['session_generation'] == 20,
+                    'ten payments only; final ordinary reboard leaves the next race ready without starting it')
+        super().validate_observation(s)
+        self.observe_resources(s)
+
+    def update(self, s, now):
+        self.check_cycle_deadline(now)
+        if self.next_start_ready and self.stage not in ('pause', 'quit_wait'):
+            # Pilot.update retains its original six-frame E pulse/release; no
+            # launch input is emitted by the unused repeat_ready_hold stage.
+            controls = Pilot.update(self, s, now)
+            if self.stage == 'launch': self.enter('repeat_ready_hold', s)
+            if self.stage == 'repeat_ready_hold' and self.tap_key is None and not s['native_interact']:
+                self.require_home_dock(s)
+                require(s['phase'] == 'START_ENGINES' and s['piloted'] and s['seated']
+                        and s['active_ship'] and s['source_enabled'] and s['application_focused']
+                        and not s['transition_busy'] and s['telemetry']['engine'] == 'OFFLINE'
+                        and not s['flight_demand'], 'next ordinary start usable at the exact occupied OFFLINE home')
+                self.receipts['next_start'] = s
+                self.enter('pause', s)
+                self.ui_key = None; self.ui_release_until = 0
+            return controls
+        if self.stage == 'repeat_home_saved':
+            require(self.file_home, 'independent actual completed-home file precedes another ordinary reboard')
+            self.settlement_result = self.home_result = None
+            self.home_pressed = {}; self.home_pending = None; self.home_edges = []
+            self.home_native_previous = None
+            self.home_landing_seen = self.home_clearance_ready = False
+            self.home_header_samples = []; self.home_header_crossing = None
+            self.home_walked = 0
+            self.tap_key = None; self.mouse_pending = None
+            self.receipts.pop('reboard_clear', None)
+            self.enter('race_reboard_release', s)
+        controls = super().update(s, now)
+        if self.stage == 'pause' and not self.next_start_ready:
+            require(len(self.completed)+1 == self.cycle and self.cycle in self.resource_samples,
+                    'each completed paid race has its own strict usable home and resource comparison')
+            home = self.home_result
+            self.completed.append({'cycle': self.cycle, 'generation': self.expected_generation,
+                'countdown': self.countdown, 'active': self.active, 'physical_gates': self.gates[:],
+                'paid': self.paid_state, 'home': {k: self.receipts[k] for k in
+                    ('home_docked', 'home_shutdown', 'home_exit', 'home_walk')},
+                'resources': self.resource_samples[self.cycle]})
+            self.final_home = home
+            if self.cycle < self.CYCLES: self.cycle_started = now
+            self.enter('repeat_home_saved', s)
+        return controls
+
+    def finish(self, code):
+        if self.cycle_started is not None: self.check_cycle_deadline(time.monotonic())
+        require(code == 0 and self.quit_requested and self.stage == 'quit_wait'
+                and len(self.completed) == self.CYCLES and len(self.resource_samples) == self.CYCLES
+                and self.next_start_ready and self.file_next_start and 'next_start' in self.receipts,
+                'repeat success requires ten actual paid/home cycles, ready next start, actual files and normal UI OS0')
+        self.result = {'completion_marker': self.MARKER, 'guided_prerequisite': self.guided_result,
+            'cycles': self.completed, 'next_start': self.receipts['next_start'],
+            'normal_ui_exit': self.receipts['exit_ui'], 'same_world_id': self.world_identity,
+            'same_registered_fleet': self.fleet_identity, 'per_cycle_cap_seconds': CAP,
+            'aggregate_cap_seconds': CAP*self.CYCLES,
+            'remaining': ['native hardware and human review']}
 
 
 class PatrolRelayHomePilot(RaceHomePilot):
@@ -4580,6 +4758,72 @@ class RaceHomeFiles(BeaconSettlementFiles):
         require(all(closed['payload'][k] == home['payload'][k]
                     for k in (self.SLOT, 'game_flow_reward_store')),
                 'normal UI shutdown preserves the actual once-only race record and acknowledged terminal')
+
+
+class RaceRepeatFiles(RaceHomeFiles):
+    """Independent real-file captures for every paid home and final idle reset."""
+    def __init__(self, profile, output):
+        super().__init__(profile, output)
+        self.current_cycle = 0
+
+    def observe(self, s, pilot):
+        if self.baseline_sequence is not None:
+            self.expected_tutorial_ids.update(r['prompt_id'] for r in pilot.tutorial_approaches
+                                             if r['sequence'] > self.baseline_sequence)
+        if pilot.entry_result is None: return
+        require(s['pid'] == pilot.process_identity[0], 'repeat files belong to the same actual process')
+        if self.current_cycle != pilot.cycle:
+            require(self.current_cycle == 0 or 'home' in self.snapshots,
+                    'every previous cycle actual home file precedes the next baseline')
+            self.current_cycle = pilot.cycle
+            for label in ('baseline', 'paid', 'stable', 'home'): self.snapshots.pop(label, None)
+        label = None
+        if pilot.next_start_ready:
+            if 'next_start' in pilot.receipts and 'next-start' not in self.snapshots: label = 'next-start'
+        elif 'baseline' not in self.snapshots: label = 'baseline'
+        elif pilot.paid_state is not None and 'paid' not in self.snapshots: label = 'paid'
+        elif pilot.settlement_result is not None and 'stable' not in self.snapshots: label = 'stable'
+        elif pilot.home_result is not None and 'home' not in self.snapshots: label = 'home'
+        if label is None: return
+        capture_label = label if label == 'next-start' else 'cycle-%02d-%s' % (pilot.cycle, label)
+        document = self.capture(capture_label, s['settlement']['store'])
+        self.snapshots[label] = self.snapshots[capture_label]
+        payload, settlement = document['payload'], s['settlement']
+        matches = payload.get('game_flow_reward_store') == settlement['record']
+        if label == 'baseline' and pilot.cycle == 1 and 'game_flow_reward_store' not in payload:
+            matches = True
+        require(matches and payload.get(self.SLOT, {}) == settlement['terminal'],
+                'independent actual repeat file exactly matches live ledger and terminal')
+        if self.baseline_sequence is None:
+            self.baseline_sequence = s['sequence']
+            self.snapshots['original-baseline'] = self.snapshots[label]
+        self.require_preserved(self.snapshots['original-baseline']['document'], document)
+        if label == 'baseline':
+            pilot.require_zero(s)
+        elif label == 'next-start':
+            pilot.require_zero(s)
+            require(payload['game_flow_reward_store'] == self.snapshots['home']['document']['payload']['game_flow_reward_store'],
+                    'tenth ordinary reboard preserves exactly ten durable race payments')
+            pilot.file_next_start = True
+        else:
+            pilot.require_paid(s)
+            if label in ('stable', 'home'):
+                paid = self.snapshots['paid']['document']['payload']
+                require(all(payload[k] == paid[k] for k in (self.SLOT, 'game_flow_reward_store')),
+                        'each independently paid terminal persists through its stable and usable home')
+        pilot.file_home = 'home' in self.snapshots
+
+    def finish(self, s, pilot):
+        require(pilot.file_next_start and all('cycle-%02d-home' % n in self.snapshots
+                                            for n in range(1, pilot.CYCLES+1)),
+                'all ten independent home files and final next-start file precede shutdown')
+        closed = self.capture('orderly-close', s['settlement']['store'])
+        running = self.snapshots['next-start']['document']
+        self.require_preserved(self.snapshots['original-baseline']['document'], closed)
+        self.require_orderly(closed, running)
+        require(all(closed['payload'][k] == running['payload'][k]
+                    for k in (self.SLOT, 'game_flow_reward_store')),
+                'normal UI exit retains ten payments and the durable idle generation-twenty reset')
 
 
 class PatrolRelayHomeFiles(RaceHomeFiles):
@@ -7065,7 +7309,7 @@ class CinderSupplyFiles(HabitatRestartFiles):
                 else: pilot.file_home = True
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False):
-    require(route in ("patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("race-repeat", "patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     output.mkdir(parents=True, exist_ok=False)
@@ -7075,12 +7319,13 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
     settlement_files = None
     breach_files = None
     outbound_timing = None
-    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
+    route_cap = CAP*RaceRepeatPilot.CYCLES if route == 'race-repeat' else CAP
+    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': route_cap, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
               'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
-    signal.setitimer(signal.ITIMER_REAL, CAP)
+    signal.setitimer(signal.ITIMER_REAL, route_cap)
     try:
         temporary_profile = tempfile.TemporaryDirectory(prefix='mudds-native-sortie-')
         if temporary_profile:
@@ -7128,7 +7373,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                 result.update(arguments=args, display=env['DISPLAY'], xvfb_pid=xvfb.pid,
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
-                settlement_files = (PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
+                settlement_files = (RaceRepeatFiles(profile, output) if route == 'race-repeat' else
+                                    PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
@@ -7164,9 +7410,10 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                     leg_result['window'] = hex(window)
                     desktop.focus(window)
                     pilot = HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "race-repeat": RaceRepeatPilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
+                    if isinstance(pilot, RaceRepeatPilot): pilot.process_started = start
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, BomberRearmPilot): pilot.expected_pid = game.pid
@@ -7196,7 +7443,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                     leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
                                     break
                                 if xvfb.poll() is not None: raise RuntimeError('owned Xvfb exited during sortie')
-                                if time.monotonic()-start >= CAP: raise TimeoutError('300-second sortie cap')
+                                if time.monotonic()-start >= route_cap: raise TimeoutError(str(route_cap)+'-second sortie cap')
+                                if isinstance(pilot, RaceRepeatPilot): pilot.check_cycle_deadline(time.monotonic())
                                 if outbound_timing: outbound_timing.check_deadline(time.monotonic())
                                 if isinstance(pilot, ArrowReturnReusePilot):
                                     pilot.check_weapon_deadline(time.monotonic())
@@ -7389,8 +7637,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
-                        help='patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
+    parser.add_argument('--route', choices=('race-repeat', 'patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+                        help='race-repeat completes ten same-world ordinary paid races/home walks within ten original 300-second cycles, next-start readiness and UI exit; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')

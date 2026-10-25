@@ -27,6 +27,9 @@ var _arrow := false
 var _heavy_breach := false
 var _arrow_sequence := 0
 var _race_home := false
+var _race_repeat := false
+var _race_repeat_offline_frame := -1
+var _race_repeat_resource_generation := -1
 var _patrol_relay_home := false
 var _beacon_entry := false
 var _beacon_mode := "beacon-entry"
@@ -113,7 +116,8 @@ func on_startup_completed(main: Node) -> void:
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
-	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args()
+	_race_repeat = "--native-sortie-observer=race-repeat" in OS.get_cmdline_args()
+	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args() or _race_repeat
 	_patrol_relay_home = "--native-sortie-observer=patrol-relay-home" in OS.get_cmdline_args()
 	_beacon_mode = "beacon-home" if "--native-sortie-observer=beacon-home" in OS.get_cmdline_args() else ("beacon-settlement" if "--native-sortie-observer=beacon-settlement" in OS.get_cmdline_args() else "beacon-entry")
 	_beacon_entry = "--native-sortie-observer=" + _beacon_mode in OS.get_cmdline_args()
@@ -679,6 +683,8 @@ func _physics_process(delta: float) -> void:
 	if _race_home or _patrol_relay_home:
 		observation.merge(_race_observation())
 		observation["home"] = _beacon_home_observation(capture)
+		if _race_repeat:
+			observation["resources"] = _race_repeat_resources(observation)
 	elif _beacon_entry:
 		observation.merge(_beacon_entry_observation())
 		if _beacon_mode in ["beacon-settlement", "beacon-home"]:
@@ -729,6 +735,101 @@ func _race_tutorial_approach_observation() -> Dictionary:
 		"markers": markers}
 
 
+func _race_repeat_fleet() -> Dictionary:
+	var fleet: Dictionary = {}
+	for craft: HeroShip in _game.get_flyable_ships():
+		fleet[str(craft.get_ship_id())] = craft.get_instance_id()
+	return fleet
+
+
+## One census at each completed, powered-down, physically supported home.
+## Only read production dictionaries: several public audit/count getters prune
+## stale registrations or reconcile streaming, so those getters are avoided.
+## Receipt/generation/sequence and durable history sizes are deliberately absent.
+func _race_repeat_resources(observation: Dictionary) -> Dictionary:
+	var frame := int(observation.frame)
+	var home := observation.home as Dictionary
+	var docked: bool = observation.landed and observation.contract and observation.lease \
+		and observation.parked_exact and home.token_bound
+	if not docked or observation.telemetry.engine != "OFFLINE" or observation.flight_demand:
+		_race_repeat_offline_frame = -1
+		return {}
+	if _race_repeat_offline_frame < 0:
+		_race_repeat_offline_frame = frame
+	var snapshot: Dictionary = observation.race.snapshot
+	var generation := int(snapshot.session_generation)
+	if snapshot.state_id != "completed" or generation == _race_repeat_resource_generation \
+			or frame - _race_repeat_offline_frame < 90 or observation.phase != "COMPLETE" \
+			or observation.piloted or observation.seated or not observation.control_enabled \
+			or observation.transition_busy or not home.capsule_enabled or not home.grounded \
+			or not home.supported or str(home.support_collider).is_empty():
+		return {}
+	var counts: Dictionary = {"retained_nodes": 0, "projectile_pool_nodes": 0, "effect_pool_nodes": 0,
+		"registered_fleet": _game.ships.size(),
+		"flyable_group": get_tree().get_nodes_in_group("flyable_ships").size(),
+		"combat_registrations": (_game.combat_authority.get("_registrations_by_instance") as Dictionary).size(),
+		"activity_definitions": (_game.activity_director.get("_definitions") as Dictionary).size(),
+		"activity_instances": (_game.activity_director.get("_activities") as Dictionary).size(),
+		"observer_nodes": 0}
+	var resolver := _game.combat_authority.get("resolver") as Node
+	counts["combat_sources"] = (resolver.get("_source_registry") as Dictionary).size() if is_instance_valid(resolver) else 0
+	counts["projectile_flights"] = (resolver.get("_projectile_flights") as Dictionary).size() if is_instance_valid(resolver) else 0
+	var pending: Array = [[_game, false, false]]
+	while not pending.is_empty():
+		var entry: Array = pending.pop_back()
+		var node := entry[0] as Node
+		var script := node.get_script() as Script
+		var path: String = script.resource_path if script != null else ""
+		var projectile: bool = bool(entry[1]) or path in ["res://scripts/combat/travelling_bolt_projectile.gd",
+			"res://scripts/combat/seeker_torpedo_projectile.gd", "res://scripts/combat/bomber_payload_projectile.gd",
+			"res://scripts/combat/mass_driver_bolt_pool.gd"]
+		var effect: bool = bool(entry[2]) or path.begins_with("res://scripts/effects/")
+		counts.retained_nodes += 1
+		var class_key := "class:" + node.get_class()
+		counts[class_key] = int(counts.get(class_key, 0)) + 1
+		if not path.is_empty():
+			var script_key := "script:" + path
+			counts[script_key] = int(counts.get(script_key, 0)) + 1
+		if projectile: counts.projectile_pool_nodes += 1
+		if effect: counts.effect_pool_nodes += 1
+		for child: Node in node.get_children():
+			pending.append([child, projectile, effect])
+	# The diagnostic belongs to StartupLoader, beside Main, rather than Main's
+	# subtree. Count its real retained subtree separately, including duplicates.
+	for sibling: Node in get_parent().get_children():
+		if sibling.get_script() != get_script(): continue
+		var observer_pending: Array[Node] = [sibling]
+		while not observer_pending.is_empty():
+			var node := observer_pending.pop_back() as Node
+			counts.observer_nodes += 1
+			observer_pending.append_array(node.get_children())
+	var active_ids: Array = []
+	var activities := _game.activity_director.get("_activities") as Dictionary
+	for id: Variant in activities:
+		var activity := activities[id] as CheckpointRouteActivity
+		if activity.get_state() == CheckpointRouteActivity.State.ACTIVE:
+			active_ids.append(str(id))
+	active_ids.sort()
+	var coordinator := _game.cinder_streaming_coordinator
+	var loaded := coordinator.get("_loaded") as Dictionary
+	var resident: Dictionary = {}
+	for id: Variant in loaded:
+		var instance := (loaded[id] as Dictionary).get("instance") as Node
+		resident[str(id)] = {"valid": is_instance_valid(instance),
+			"inside_tree": instance.is_inside_tree() if is_instance_valid(instance) else false,
+			"queued_for_deletion": instance.is_queued_for_deletion() if is_instance_valid(instance) else false,
+			"scene": instance.scene_file_path if is_instance_valid(instance) else ""}
+	var loading := (coordinator.get("_loading") as Dictionary).keys()
+	var entering := (coordinator.get("_scene_entry_in_progress") as Dictionary).keys()
+	loading.sort(); entering.sort()
+	counts["streaming_definitions"] = (coordinator.get("_definitions") as Dictionary).size()
+	_race_repeat_resource_generation = generation
+	return {"frame": frame, "generation": generation, "neutral_frames": frame - _race_repeat_offline_frame,
+		"world_id": _game.world.get_instance_id(), "registered_fleet": _race_repeat_fleet(),
+		"counts": counts, "active_activity_ids": active_ids,
+		"residency": {"resident": resident, "loading": loading, "entering": entering}}
+
+
 func _race_observation() -> Dictionary:
 	var session = _game.patrol_activity if _patrol_relay_home else _game.cinder_race_session
 	var director := _game.activity_director
@@ -748,7 +849,7 @@ func _race_observation() -> Dictionary:
 	var slot := "cinder_patrol_session" if _patrol_relay_home else "cinder_timed_race_session"
 	settlement["terminal"] = (store.get_snapshot().get(slot, {}) as Dictionary).duplicate(true) if store != null else {}
 	settlement["handoff"] = (_game.get("_last_game_flow_reward_result") as Dictionary).duplicate(true)
-	return {"mode": "patrol-relay-home" if _patrol_relay_home else "race-home", "sequence": _beacon_sequence,
+	var result: Dictionary = {"mode": "patrol-relay-home" if _patrol_relay_home else ("race-repeat" if _race_repeat else "race-home"), "sequence": _beacon_sequence,
 		"pid": OS.get_process_id(), "main_id": _game.get_instance_id(),
 		"paused": get_tree().paused, "physics_ticks": Engine.physics_ticks_per_second,
 		"time_scale": Engine.time_scale, "flight_demand": _ship.has_manual_flight_intent(),
@@ -784,6 +885,10 @@ func _race_observation() -> Dictionary:
 			"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
 			"exit_text": exit_button.text if is_instance_valid(exit_button) else ""}}
 
+	if _race_repeat:
+		result["world_id"] = _game.world.get_instance_id()
+		result["registered_fleet"] = _race_repeat_fleet()
+	return result
 
 ## Inspect retained coordinator records and the pure activity snapshot. The
 ## binding presentation getter reconciles feedback and must not run in telemetry.

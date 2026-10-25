@@ -4780,6 +4780,203 @@ class RaceHomeCallerTests(unittest.TestCase):
         self.assertNotIn('cinder_beacon_session', native.RaceHomeFiles.MUTABLE)
 
 
+class RaceRepeatCallerTests(unittest.TestCase):
+    @staticmethod
+    def sample(cycle=1, frame=1, state='idle', cursor=0):
+        sample = RaceHomeCallerTests.sample(frame, state, cursor)
+        sample.update(mode='race-repeat', world_id=100, registered_fleet={'torrent_interceptor': 4})
+        generation = 2*cycle-1 if state != 'idle' else 2*cycle-2
+        race = sample['race']
+        for key in ('session_generation', 'activity_generation', 'race_generation'):
+            race['snapshot'][key] = generation
+        race['capture'].update(session_generation=generation,
+            activity_state=dict(state=0 if state == 'idle' else 1, next_checkpoint_index=cursor),
+            race_state=dict(state=0 if state == 'idle' else 1))
+        race['director']['generation'] = race['active_generation'] = generation
+        return sample
+
+    @staticmethod
+    def paid(cycle=1, frame=130):
+        sample = RaceHomeCallerTests.paid()
+        sample.update(mode='race-repeat', world_id=100, registered_fleet={'torrent_interceptor': 4},
+                      frame=frame, sequence=frame)
+        generation = 2*cycle-1
+        race = sample['race']
+        for key in ('session_generation', 'activity_generation', 'race_generation'):
+            race['snapshot'][key] = generation
+        race['active_generation'] = race['director']['generation'] = generation
+        race['capture']['session_generation'] = generation
+        settlement = sample['settlement']; record = settlement['record']
+        record.update(receipt_serial=cycle, total_receipts=cycle,
+                      reward_counts={native.RaceHomePilot.REWARD: cycle})
+        record['last_receipt'].update(receipt_id=cycle, activity_generation=generation)
+        entry = settlement['terminal']['activities'][0]
+        entry.update(generation=generation)
+        entry['progress']['session_state'] = copy.deepcopy(race['capture'])
+        handoff = settlement['handoff']; handoff['reward_request']['activity_generation'] = generation
+        handoff['callback']['receipt'] = copy.deepcopy(record['last_receipt'])
+        return sample
+
+    @classmethod
+    def reset(cls, cycle=1, frame=140):
+        sample = cls.sample(cycle+1, frame)
+        paid = cls.paid(cycle)
+        sample['settlement'] = copy.deepcopy(paid['settlement'])
+        entry = sample['settlement']['terminal']['activities'][0]
+        entry.update(generation=2*cycle, state=0, reward_requested=False, reward_granted=False)
+        entry['progress']['session_state'] = copy.deepcopy(sample['race']['capture'])
+        return sample
+
+    @classmethod
+    def home(cls, cycle=1, frame=300):
+        sample = cls.paid(cycle, frame)
+        sample.update(phase='COMPLETE', landed=True, lease=True, contract=True, parked_exact=True,
+            piloted=False, seated=False, control_enabled=True, transition_busy=False, guided_complete=True)
+        sample['home'].update(token_bound=True, grounded=True, supported=True, support_collider='/Main/World/Floor',
+            capsule_enabled=True, exit_position=[0, 0, 0], walk_target=[1, 0, 0])
+        sample['resources'] = dict(frame=frame, generation=2*cycle-1, neutral_frames=90,
+            world_id=100, registered_fleet=copy.deepcopy(sample['registered_fleet']), active_activity_ids=[],
+            residency=dict(resident={}, loading=[], entering=[]), counts=dict(retained_nodes=100,
+                projectile_pool_nodes=10, effect_pool_nodes=20, registered_fleet=1, flyable_group=1,
+                combat_registrations=2, combat_sources=2, activity_definitions=4, activity_instances=1,
+                observer_nodes=1, **{'class:Node3D': 50, 'script:res://scripts/effects/pulse_weapon_presentation.gd': 1}))
+        return sample
+
+    def test_exact_ten_odd_generations_and_once_only_payment_counts(self):
+        pilot = native.RaceRepeatPilot()
+        for cycle in range(1, 11):
+            pilot.cycle = cycle
+            self.assertEqual(pilot.expected_generation, 2*cycle-1)
+            sample = self.paid(cycle)
+            pilot.require_paid(sample)
+            for mutate in (lambda s: s['settlement']['record'].update(total_receipts=cycle+1),
+                lambda s: s['settlement']['record']['last_receipt'].update(activity_generation=2*cycle),
+                lambda s: s['settlement']['terminal']['activities'][0].update(generation=2*cycle),
+                lambda s: s['settlement']['handoff']['reward_request'].update(activity_generation=2*cycle)):
+                changed = copy.deepcopy(sample); mutate(changed)
+                with self.assertRaises(AssertionError): pilot.require_paid(changed)
+        self.assertEqual(native.RaceHomePilot().expected_generation, 1)
+        native.RaceHomePilot.require_paid(RaceHomeCallerTests.paid())
+
+    def test_repeat_countdown_keeps_full_two_seconds_and_five_physical_gates(self):
+        pilot = native.RaceRepeatPilot(); pilot.cycle = 2
+        pilot.guided_result = dict(genuine_once=True)
+        pilot.previous_paid = self.paid(1)
+        idle = self.reset(1, 1); pilot.validate_observation(idle)
+        countdown = self.sample(2, 2, 'countdown'); countdown['settlement'] = copy.deepcopy(idle['settlement'])
+        pilot.validate_observation(countdown)
+        active = self.sample(2, 122, 'active'); active['settlement'] = copy.deepcopy(idle['settlement'])
+        pilot.validate_observation(active)
+        for cursor in range(1, 5):
+            sample = self.sample(2, 122+cursor, 'active', cursor)
+            sample['settlement'] = copy.deepcopy(idle['settlement']); pilot.validate_observation(sample)
+        pilot.validate_observation(self.paid(2))
+        self.assertEqual(len(pilot.gates), 5)
+        self.assertEqual(pilot.countdown['race']['snapshot']['session_generation'], 3)
+        pilot = native.RaceRepeatPilot(); pilot.cycle = 2; pilot.guided_result = dict(done=True)
+        pilot.previous_paid = self.paid(1)
+        pilot.validate_observation(countdown)
+        short = self.sample(2, 60, 'active'); short['settlement'] = copy.deepcopy(idle['settlement'])
+        with self.assertRaisesRegex(AssertionError, 'countdown'): pilot.validate_observation(short)
+
+    def test_ordinary_completed_home_boarding_is_only_reset_authorization(self):
+        for cycle in (1, 9, 10):
+            pilot = native.RaceRepeatPilot(); pilot.cycle = cycle; pilot.guided_result = dict(done=True)
+            pilot.paid_state = self.paid(cycle); pilot.completed = [{}]*cycle; pilot.stage = 'board'
+            reset = self.reset(cycle)
+            pilot.validate_observation(reset)
+            self.assertEqual(pilot.next_start_ready, cycle == 10)
+            self.assertEqual(pilot.cycle, cycle+1 if cycle < 10 else 10)
+            self.assertIsNone(pilot.paid_state)
+            if cycle == 10:
+                with self.assertRaisesRegex(AssertionError, 'ten payments only'):
+                    pilot.validate_observation(self.sample(11, 141, 'countdown'))
+        for stage, completed, generation in (('walk', 1, 2), ('board', 0, 2), ('board', 1, 4)):
+            pilot = native.RaceRepeatPilot(); pilot.paid_state = self.paid(); pilot.stage = stage
+            pilot.completed = [{}]*completed; sample = self.reset()
+            sample['race']['snapshot']['session_generation'] = generation
+            with self.assertRaisesRegex(AssertionError, 'ordinary same-Torrent boarding'):
+                pilot.validate_observation(sample)
+
+    def test_every_resource_count_has_zero_positive_growth_and_residency_must_match(self):
+        def baseline():
+            pilot = native.RaceRepeatPilot(); pilot.world_identity = 100
+            pilot.fleet_identity = {'torrent_interceptor': 4}
+            home = self.home(); pilot.home_initial = copy.deepcopy(home['home'])
+            pilot.observe_resources(home)
+            pilot.cycle = 2
+            return pilot
+        pilot = baseline(); home = self.home(2)
+        home['resources']['counts']['retained_nodes'] -= 1
+        pilot.observe_resources(home)
+        self.assertEqual(len(pilot.resource_samples), 2)
+        for key in self.home()['resources']['counts']:
+            pilot = baseline(); home = self.home(2); home['resources']['counts'][key] += 1
+            with self.subTest(counter=key), self.assertRaisesRegex(AssertionError, 'zero positive'):
+                pilot.observe_resources(home)
+        for mutate in (lambda r: r['counts'].update(**{'script:unexpected.gd': 1}),
+            lambda r: r.update(active_activity_ids=['stranded_race']),
+            lambda r: r['residency'].update(loading=['cinder_reach']),
+            lambda r: r.update(neutral_frames=89), lambda r: r.update(world_id=999),
+            lambda r: r['registered_fleet'].update(torrent_interceptor=999)):
+            pilot = baseline(); home = self.home(2); mutate(home['resources'])
+            with self.assertRaises(AssertionError): pilot.observe_resources(home)
+
+    def test_cycle_deadline_starts_at_process_start_and_never_raises_old_cap(self):
+        pilot = native.RaceRepeatPilot(); pilot.process_started = 100
+        pilot.check_cycle_deadline(400)
+        with self.assertRaisesRegex(AssertionError, '300-second'): pilot.check_cycle_deadline(400.001)
+        pilot.cycle_started = 400; pilot.check_cycle_deadline(700)
+        with self.assertRaises(AssertionError): pilot.check_cycle_deadline(700.001)
+        self.assertEqual(native.CAP, 300)
+        self.assertEqual(native.RaceRepeatPilot.CYCLES*native.CAP, 3000)
+
+    def test_normal_ui_stop_requires_all_ten_homes_resources_and_durable_readiness(self):
+        pilot = native.RaceRepeatPilot()
+        pilot.completed = [{}]*10; pilot.resource_samples = {n: {} for n in range(1, 11)}
+        pilot.stage = 'quit_wait'; pilot.quit_requested = True; pilot.next_start_ready = True
+        pilot.file_next_start = True; pilot.receipts.update(next_start=dict(generation=20), exit_ui=dict(sequence=999))
+        for field, value in (('completed', [{}]*9), ('resource_samples', {1: {}}),
+            ('next_start_ready', False), ('file_next_start', False), ('quit_requested', False), ('stage', 'pause')):
+            original = getattr(pilot, field); setattr(pilot, field, value)
+            with self.subTest(field=field), self.assertRaises(AssertionError): pilot.finish(0)
+            setattr(pilot, field, original)
+        with self.assertRaises(AssertionError): pilot.finish(1)
+        pilot.finish(0)
+        self.assertEqual(pilot.result['completion_marker'], 'NATIVE_RACE_REPEAT_OK')
+
+    def test_actual_repeat_files_capture_each_payment_and_reject_disk_divergence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)/'profile'; data = profile/'data'; data.mkdir(parents=True)
+            output = Path(tmp)/'out'; output.mkdir(); path = data/'mudds_user_data.json'
+            files = native.RaceRepeatFiles(profile, output); pilot = native.RaceRepeatPilot()
+            pilot.entry_result = dict(guided=True); pilot.process_identity = (1, 2, 3, 4)
+            document = dict(schema_version=1, generation=1, commit=dict(id='fixture-baseline'), payload={})
+            first = self.sample(1, 2, 'countdown'); first['settlement']['store']['path'] = str(path)
+            path.write_text(json.dumps(document)); files.observe(first, pilot)
+            for cycle in (1, 2):
+                pilot.cycle = cycle
+                if cycle == 2:
+                    previous = self.paid(1); pilot.previous_paid = previous
+                    idle = self.reset(1); idle['settlement']['store']['path'] = str(path)
+                    document.update(generation=3, payload={files.SLOT: idle['settlement']['terminal'],
+                        'game_flow_reward_store': idle['settlement']['record']})
+                    path.write_text(json.dumps(document)); pilot.paid_state = None
+                    pilot.settlement_result = pilot.home_result = None; files.observe(idle, pilot)
+                paid = self.paid(cycle); paid['settlement']['store']['path'] = str(path)
+                document.update(generation=cycle*2, payload={files.SLOT: copy.deepcopy(paid['settlement']['terminal']),
+                    'game_flow_reward_store': copy.deepcopy(paid['settlement']['record'])})
+                path.write_text(json.dumps(document)); pilot.paid_state = paid; files.observe(paid, pilot)
+                pilot.settlement_result = dict(done=True); files.observe(paid, pilot)
+                pilot.home_result = dict(done=True); files.observe(paid, pilot)
+                self.assertTrue(pilot.file_home)
+            self.assertIn('cycle-01-home', files.snapshots)
+            self.assertIn('cycle-02-home', files.snapshots)
+            files.snapshots.pop('home'); document['payload']['game_flow_reward_store']['total_receipts'] += 1
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(AssertionError, 'actual repeat file'): files.observe(paid, pilot)
+
+
 class PatrolRelayHomeCallerTests(unittest.TestCase):
     @staticmethod
     def sample(frame=1, state='idle', cursor=0, dwell=0, position=None):
