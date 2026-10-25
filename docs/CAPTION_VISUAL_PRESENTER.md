@@ -59,8 +59,11 @@ The single 1600×900 Forward+ review frame is produced with:
 
 ```sh
 xvfb-run -a -s "-screen 0 1600x900x24" godot --path . \
-  --display-driver x11 --rendering-driver vulkan \
+  --display-driver x11 --audio-driver Dummy --rendering-driver vulkan \
   --script res://tests/caption_presenter_forward_render.gd
 ```
 
-It writes exactly one file: `/tmp/caption-presenter-forward-plus.png`.
+It writes exactly one file, `caption-presenter-forward-plus.png`, inside
+`MUDDS_CAPTION_CAPTURE_DIR` when supplied, otherwise in the application user-data
+`captures/` directory. Automated callers must supply their owned private profile
+and output directory.
