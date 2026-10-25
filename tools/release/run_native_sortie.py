@@ -109,7 +109,8 @@ def validate_binary(path):
 
 class _XDesktop:
     """Connection to this invocation's authenticated, private X server only."""
-    def __init__(self, display):
+    def __init__(self, display, audit_landing=False):
+        self.audit_landing = audit_landing
         self.x = C.CDLL('libX11.so.6')
         self.xt = C.CDLL('libXtst.so.6')
         self.x.XOpenDisplay.argtypes = [C.c_char_p]
@@ -138,13 +139,25 @@ class _XDesktop:
 
     def keys(self, desired):
         desired = set(desired)
+        audit = None
+        if self.audit_landing and ('l' in desired or 'l' in self.held):
+            audit = dict(helper_started_ns=time.monotonic_ns(), desired=sorted(desired),
+                         held_before=sorted(self.held), events=[], physical_keycode=int(
+                             self.x.XKeysymToKeycode(self.d, self.x.XStringToKeysym(b'l'))))
         for key in sorted(self.held ^ desired):
             code = self.x.XKeysymToKeycode(self.d, self.x.XStringToKeysym(key.encode()))
             if not code:
                 raise RuntimeError('missing X key: '+key)
-            self.xt.XTestFakeKeyEvent(self.d, code, key in desired, 0)
+            event_time = time.monotonic_ns() if audit is not None and key == 'l' else None
+            returned = self.xt.XTestFakeKeyEvent(self.d, code, key in desired, 0)
+            if event_time is not None:
+                audit['events'].append(dict(timestamp_ns=event_time, physical_keycode=int(code),
+                    down=key in desired, xtest_return=int(returned)))
         self.held = desired
         self.x.XFlush(self.d)
+        if audit is not None:
+            audit['held_after'] = sorted(self.held)
+        return audit
 
     def mouse(self, dx, dy, fire=False):
         if dx or dy:
@@ -155,35 +168,43 @@ class _XDesktop:
         self.x.XFlush(self.d)
 
     def close(self):
-        self.keys([])
+        audit = self.keys([])
         self.mouse(0, 0, False)
+        if self.audit_landing:
+            self.x.XSync(self.d, False)
+            if audit is not None: audit['post_xsync_ns'] = time.monotonic_ns()
         self.x.XCloseDisplay(self.d)
+        return audit
 
 
-def _input_worker(display, authority, connection):
+def _input_worker(display, authority, connection, audit_landing=False):
     # Xlib can terminate a process on server loss. Confine it to this helper;
     # the supervisor retains the independent abort and owned-child cleanup.
     os.environ['XAUTHORITY'] = authority
     desktop = None
     try:
-        desktop = _XDesktop(display)
+        desktop = _XDesktop(display, True) if audit_landing else _XDesktop(display)
         connection.send({'ready': True})
         while True:
             command = connection.recv()
             kind = command[0]
+            audit = None
             if kind == 'focus':
                 desktop.x.XSetInputFocus(desktop.d, command[1], 1, 0)
-            elif kind == 'keys': desktop.keys(command[1])
+            elif kind == 'keys': audit = desktop.keys(command[1])
             elif kind == 'mouse': desktop.mouse(*command[1:])
             elif kind == 'close':
-                desktop.close()
+                audit = desktop.close()
+                errors = desktop.errors[:] if audit_landing else []
                 desktop = None
-                connection.send({'ok': True})
+                if errors: raise RuntimeError(errors[-1])
+                connection.send({'ok': True, 'landing_audit': audit} if audit is not None else {'ok': True})
                 break
             else: raise ValueError('unknown private input command')
             desktop.x.XSync(desktop.d, False)
             if desktop.errors: raise RuntimeError(desktop.errors[-1])
-            connection.send({'ok': True})
+            if audit is not None: audit['post_xsync_ns'] = time.monotonic_ns()
+            connection.send({'ok': True, 'landing_audit': audit} if audit is not None else {'ok': True})
     except Exception as error:
         try: connection.send({'error': str(error)})
         except (EOFError, BrokenPipeError): pass
@@ -196,10 +217,12 @@ def _input_worker(display, authority, connection):
 
 class Desktop:
     """Bounded IPC supervisor for the fallible private Xlib input helper."""
-    def __init__(self, display, authority):
+    def __init__(self, display, authority, input_audit=None):
+        self.input_audit, self.observer_context = input_audit, None
         context = multiprocessing.get_context('spawn')
         self.connection, child = context.Pipe()
-        self.process = context.Process(target=_input_worker, args=(display, authority, child))
+        arguments = (display, authority, child, True) if input_audit is not None else (display, authority, child)
+        self.process = context.Process(target=_input_worker, args=arguments)
         self.process.start()
         child.close()
         try: self._receive()
@@ -213,10 +236,17 @@ class Desktop:
         try: reply = self.connection.recv()
         except EOFError as error: raise RuntimeError('private input helper exited') from error
         if 'error' in reply: raise RuntimeError(reply['error'])
+        return reply
 
     def _send(self, command):
+        sent = time.monotonic_ns() if self.input_audit is not None else None
         self.connection.send(command)
-        self._receive()
+        reply = self._receive()
+        if self.input_audit is not None and reply.get('landing_audit') is not None:
+            record = dict(source=0, command=command[0], parent_send_ns=sent,
+                          parent_ack_ns=time.monotonic_ns(), trigger=self.observer_context,
+                          helper=reply['landing_audit'])
+            with self.input_audit.open('a') as stream: stream.write(json.dumps(record)+'\n')
 
     def focus(self, window): self._send(('focus', window))
     def keys(self, keys): self._send(('keys', sorted(keys)))
@@ -6737,6 +6767,116 @@ class PerimeterHoldPilot(HeavyBreachPilot):
             native_hardware='NOT_RUN', human_review='NOT_RUN')
 
 
+class PerimeterLandingDiagnosticStop(Exception):
+    """The diagnostic boundary is complete; ordinary UI shutdown was unavailable."""
+
+
+class PerimeterLandingDiagnosticPilot(PerimeterHoldPilot):
+    """Observe unchanged first/second-sortie inputs, never qualify a Hold run."""
+    def __init__(self):
+        super().__init__()
+        self.landing_observations, self.landing_commands = [], {}
+        self.landing_native, self.landing_consumed = set(), set()
+        self.diagnostic_boundary = None
+        self.diagnostic_shutdown_started = None
+
+    @staticmethod
+    def receipt(s):
+        return {**PerimeterHoldPilot.receipt(s), 'landing_trace': copy.deepcopy(s.get('landing_trace', {}))}
+
+    def observe_landing_diagnostic(self, s):
+        press = self.receipts.get('landing_press')
+        if press is None or self.trip > 1: return
+        trace = s.get('landing_trace', {})
+        require(trace and s['frame'] >= press['frame'], 'actual per-physics landing diagnostic trace')
+        self.landing_observations.append(dict(trip=self.trip, frame=s['frame'], sequence=s['sequence'],
+            ship_id=s['ship_id'], input_stream=s['input_stream'], trace=copy.deepcopy(trace)))
+        if trace.get('native_physical') and trace.get('native_action'): self.landing_native.add(self.trip)
+        command = trace.get('command', {})
+        if (command.get('landing') and command.get('ship_id') == s['ship_id']
+                and command.get('stream_id') == s['input_stream']
+                and command.get('sequence', -1) > press['command_sequence']):
+            self.landing_commands[(self.trip, command['stream_id'], command['sequence'])] = copy.deepcopy(command)
+        consumer = trace.get('consumer', {})
+        if (consumer.get('ship_id') == s['ship_id'] and
+                (self.trip, consumer.get('stream_id'), consumer.get('sequence')) in self.landing_commands):
+            self.landing_consumed.add(self.trip)
+        if self.trip != 1: return
+        accepted = (self.trip in self.landing_native and self.trip in self.landing_consumed
+                    and trace.get('landing_request_active') and s['landing_active'])
+        if accepted or s['frame'] >= press['frame']+120:
+            self.diagnostic_boundary = dict(reason='complete_handoff' if accepted else 'second_l_window_elapsed',
+                frame=s['frame'], sequence=s['sequence'], landing_press_frame=press['frame'],
+                actual_landing_accepted=bool(accepted), trace=copy.deepcopy(trace))
+
+    def validate_observation(self, s):
+        if self.diagnostic_boundary is not None:
+            require(s.get('mode') == 'perimeter-hold' and s['sequence'] == self.last_sequence+1,
+                    'consecutive diagnostic shutdown observations')
+            self.last_sequence, self.last_state = s['sequence'], s
+            return
+        super().validate_observation(s)
+        self.observe_landing_diagnostic(s)
+
+    def update(self, s, now):
+        if self.diagnostic_boundary is None: return super().update(s, now)
+        require(self.last_state is s, 'latest diagnostic shutdown sample')
+        if self.diagnostic_shutdown_started is None:
+            self.diagnostic_shutdown_started = now
+            self.tap_key = None; self.fire_control.release(); self.enter('pause', s)
+        if now-self.diagnostic_shutdown_started > 8:
+            raise PerimeterLandingDiagnosticStop('normal diagnostic UI shutdown unavailable within eight seconds')
+        try: return self.ui_update(s, now)
+        except AssertionError as error: raise PerimeterLandingDiagnosticStop(str(error)) from error
+
+    def diagnostic_report(self, normal_ui_exit=False):
+        require(self.diagnostic_boundary is not None and self.trip == 1 and len(self.journeys) == 1
+                and self.landing_observations, 'diagnostic stops at second landing before any third sortie')
+        return dict(kind='perimeter_landing_input_diagnostic', qualification=False,
+            boundary=self.diagnostic_boundary, landing_observations=self.landing_observations,
+            normal_ui_exit=normal_ui_exit, prefix=self.report())
+
+    def finish(self, exit_code):
+        require(exit_code == 0 and self.quit_requested, 'normal diagnostic UI process shutdown')
+        self.result = self.diagnostic_report(normal_ui_exit=True)
+
+
+def require_perimeter_diagnostic_route(route, enabled):
+    require(not enabled or route == 'perimeter-hold', 'landing diagnostic is restricted to perimeter-hold')
+
+
+def diagnostic_input_audit(path):
+    require(path.is_file(), 'actual input-helper landing audit exists')
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    edges = []
+    for record in records:
+        helper = record['helper']
+        require(record['source'] == 0 and record['trigger'] is not None
+                and record['parent_send_ns'] <= helper['helper_started_ns']
+                <= helper['post_xsync_ns'] <= record['parent_ack_ns'], 'actual helper XSync and parent acknowledgement order')
+        for event in helper['events']:
+            require(event['physical_keycode'] > 0 and event['xtest_return'] != 0
+                    and helper['helper_started_ns'] <= event['timestamp_ns'] <= helper['post_xsync_ns'],
+                    'actual successful XTest landing edge before acknowledged XSync')
+            edges.append(event)
+    require([event['down'] for event in edges] == [True, False, True, False],
+            'exactly two actual L presses and releases, including cleanup release if necessary')
+    return dict(path=str(path), acknowledged_calls=len(records), edges=edges, source=0)
+
+
+def native_sortie_exit_status(result):
+    cleaned = (result.get('inputs_released') and result.get('input_helper_reaped')
+        and result.get('game_reaped') and result.get('xvfb_reaped'))
+    if result.get('success') and cleaned: return 0
+    return 0 if (cleaned and result.get('perimeter_landing_diagnostic') is True
+        and result.get('route') == 'perimeter-hold' and result.get('diagnostic_complete')
+        and result.get('diagnostic', {}).get('kind') == 'perimeter_landing_input_diagnostic'
+        and result.get('diagnostic', {}).get('qualification') is False
+        and result.get('diagnostic_input_audit')
+        and result.get('diagnostic_count') == 0 and not result.get('cleanup_errors')
+        and not result.get('error')) else 1
+
+
 class PerimeterHoldFiles(HabitatRestartFiles):
     """Read actual posting persistence and unchanged ledger; never seed the save."""
     MUTABLE = HabitatRestartFiles.MUTABLE | {'heavy_breach_session', 'tutorial_prompts_seen'}
@@ -8215,7 +8355,8 @@ class CinderSupplyFiles(HabitatRestartFiles):
                 if label == 'repeat': pilot.file_repeat = True
                 else: pilot.file_home = True
 
-def run(binary, output, route="guided", qualify_beacon_outbound=False):
+def run(binary, output, route="guided", qualify_beacon_outbound=False, perimeter_landing_diagnostic=False):
+    require_perimeter_diagnostic_route(route, perimeter_landing_diagnostic)
     require(route in ("patrol-relay-home", "race-home", "heavy-breach", "perimeter-hold", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
@@ -8228,6 +8369,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
     outbound_timing = None
     result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
               'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
+    if perimeter_landing_diagnostic: result['perimeter_landing_diagnostic'] = True
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
@@ -8271,7 +8413,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                 # Remove X server pointer acceleration only on our private display.
                 # Mouse pixels then retain the authored game's sensitivity.
                 subprocess.run(['xset','m','1/1','0'],env=env,check=True,timeout=5)
-                desktop = Desktop(env['DISPLAY'], str(auth))
+                desktop = (Desktop(env['DISPLAY'], str(auth), output/'input-audit.jsonl') if perimeter_landing_diagnostic
+                           else Desktop(env['DISPLAY'], str(auth)))
                 result['input_helper_pid'] = desktop.process.pid
                 args = [str(binary),'--audio-driver','Dummy','--display-driver','x11',
                         '--rendering-driver','dummy','--disable-render-loop',
@@ -8316,7 +8459,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                     leg_result['window'] = hex(window)
                     desktop.focus(window)
                     pilot = HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "perimeter-hold": PerimeterHoldPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "perimeter-hold": (PerimeterLandingDiagnosticPilot if perimeter_landing_diagnostic else PerimeterHoldPilot), "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": Pilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -8338,7 +8481,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                                 if breach_files: breach_files.observe(observation, pilot)
                                         pilot.finish(game.wait())
                                         if isinstance(pilot, RaceHomePilot): settlement_files.finish(pilot.last_state, pilot)
-                                        if breach_files: breach_files.finish()
+                                        if breach_files and not perimeter_landing_diagnostic: breach_files.finish()
                                         leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
                                         break
                                     if not restart_files: raise RuntimeError(f'game exited during {pilot.stage}: {game.returncode}')
@@ -8376,6 +8519,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                                 closed = restart_files.snapshots['first-orderly-close']['document']
                                                 restart_files.require_cold(cold_title, closed)
                                                 restart_files.require_preserved(closed, cold_title)
+                                        if perimeter_landing_diagnostic:
+                                            desktop.observer_context = dict(frame=state['frame'], sequence=state['sequence'])
                                         keys,dx,dy,fire=pilot.update(state,time.monotonic())
                                         if settlement_files: settlement_files.observe(state, pilot)
                                         if restart_files:
@@ -8426,7 +8571,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                         if outbound_timing:
                             require(outbound_timing.report()['qualified'],
                                     'full Beacon home completion also requires qualified outbound timing')
-                        result.update(success=True,sortie=pilot.result)
+                        if perimeter_landing_diagnostic:
+                            result.update(diagnostic_complete=True, diagnostic=pilot.result, qualification=False)
+                        else: result.update(success=True,sortie=pilot.result)
                 if breach_files: result['actual_file_snapshots'] = breach_files.snapshots
                 if restart_files:
                     result['actual_file_snapshots'] = restart_files.snapshots
@@ -8436,6 +8583,12 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                         'same_input_helper_pid': desktop.process.pid,
                                         'same_xvfb_pid': xvfb.pid}
                     result['success'] = True
+    except PerimeterLandingDiagnosticStop as error:
+        require(isinstance(pilot, PerimeterLandingDiagnosticPilot) and pilot.diagnostic_boundary is not None,
+                'only completed landing diagnostics may fall back to owned abort cleanup')
+        result.update(diagnostic_complete=True, diagnostic=pilot.diagnostic_report(), qualification=False,
+                      diagnostic_shutdown_fallback=str(error))
+        if breach_files is not None: result['actual_file_snapshots'] = breach_files.snapshots
     except Exception as error:
         if breach_files is not None: result['actual_file_snapshots'] = breach_files.snapshots
         if settlement_files is not None:
@@ -8529,6 +8682,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
         if diagnostics:
             result['success'] = False
             result.setdefault('error', 'native game diagnostic: ' + diagnostics[0].decode('utf-8', errors='replace'))
+        if perimeter_landing_diagnostic and result.get('diagnostic_complete'):
+            try: result['diagnostic_input_audit'] = diagnostic_input_audit(output/'input-audit.jsonl')
+            except Exception as error: result['error'] = 'landing input audit: '+str(error)
         result['elapsed_seconds'] = round(time.monotonic()-start,3)
         for sig,handler in old_signals.items(): signal.signal(sig,handler)
         (output/'result.json').write_text(json.dumps(result,indent=2)+'\n')
@@ -8539,18 +8695,23 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     parser.add_argument('--output',required=True,type=Path)
+    parser.add_argument('--perimeter-landing-diagnostic', action='store_true',
+                        help='trace unchanged first two Perimeter-route landing inputs; never qualify Hold')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
     parser.add_argument('--route', choices=('patrol-relay-home', 'race-home', 'heavy-breach', 'perimeter-hold', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; perimeter-hold physically withdraws Heavy/Torpedo/Wing then protects the actual core for ninety seconds with genuine Arrow damage, four strict homes and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
+    if args.perimeter_landing_diagnostic and args.route != 'perimeter-hold':
+        parser.error('--perimeter-landing-diagnostic requires --route perimeter-hold')
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
-    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound)
+    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,
+               perimeter_landing_diagnostic=args.perimeter_landing_diagnostic)
     print(json.dumps(result,indent=2))
-    return 0 if result['success'] and result.get('inputs_released') and result['game_reaped'] and result['xvfb_reaped'] and result['input_helper_reaped'] else 1
+    return native_sortie_exit_status(result)
 
 
 if __name__=='__main__': raise SystemExit(main())

@@ -1884,6 +1884,24 @@ func _perimeter_hold_observation() -> Dictionary:
 			station_query.candidate_id = fresh_station.get_instance_id()
 			station_query.candidate_path = str(fresh_station.get_path())
 	result["station_query"] = station_query
+	var last_command: ShipCommand = _ship.get_last_ship_command()
+	var landing_report: Dictionary = {}
+	if _game.active_ship == _ship:
+		landing_report = _game.call(&"_get_active_landing_assist_report") as Dictionary
+	result["landing_trace"] = {
+		"native_physical": Input.is_physical_key_pressed(KEY_L),
+		"native_action": Input.is_action_pressed("landing_assist"),
+		"command": {"landing": last_command.landing if last_command != null else false,
+			"ship_id": _ship.get_instance_id(), "stream_id": last_command.stream_id if last_command != null else -1,
+			"sequence": last_command.sequence if last_command != null else -1,
+			"timestamp_usec": last_command.timestamp_usec if last_command != null else -1},
+		"consumer": {"ship_id": int(_game.get("_last_lifecycle_command_ship_instance_id")),
+			"stream_id": int(_game.get("_last_lifecycle_command_stream_id")),
+			"sequence": int(_game.get("_last_lifecycle_command_sequence"))},
+		"phase": str(result.phase), "transition_busy": bool(result.transition_busy),
+		"landing_request_active": bool(_game.get("_landing_request_active")),
+		"active_landing_berth_id": str(_game.get("_active_landing_berth_id")),
+		"report_available": _game.active_ship == _ship, "report": landing_report}
 	result["perimeter"] = {"core": core_snapshot, "director_core_id": director_core.get_instance_id() if _ember_node_current(director_core) else 0,
 		"roster_generation": generation, "roster": roster, "hold_roster": hold_roster, "snapshot": audit}
 	if selected != null:

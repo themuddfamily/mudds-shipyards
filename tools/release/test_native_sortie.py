@@ -4674,6 +4674,120 @@ class PerimeterHoldCallerTests(unittest.TestCase):
             p.update(s, 106)
 
 
+class PerimeterLandingDiagnosticTests(unittest.TestCase):
+    def test_mode_fence_and_nonqualifying_exit_require_trace_and_complete_cleanup(self):
+        native.require_perimeter_diagnostic_route('perimeter-hold', True)
+        native.require_perimeter_diagnostic_route('guided', False)
+        with self.assertRaises(AssertionError): native.require_perimeter_diagnostic_route('guided', True)
+        result = dict(success=False, route='perimeter-hold', perimeter_landing_diagnostic=True,
+            diagnostic_complete=True, diagnostic_input_audit={'edges': [1, 2, 3, 4]},
+            diagnostic=dict(kind='perimeter_landing_input_diagnostic', qualification=False),
+            inputs_released=True, input_helper_reaped=True, game_reaped=True, xvfb_reaped=True,
+            diagnostic_count=0)
+        self.assertEqual(native.native_sortie_exit_status(result), 0)
+        for key, value in (('diagnostic_complete', False), ('diagnostic_input_audit', None),
+                           ('game_reaped', False), ('diagnostic_count', 1), ('error', 'unexpected')):
+            with self.subTest(key=key): self.assertEqual(native.native_sortie_exit_status({**result,key:value}), 1)
+
+    def test_default_prefix_landing_controls_and_tap_are_identical(self):
+        states = []
+        for cls in (native.PerimeterHoldPilot, native.PerimeterLandingDiagnosticPilot):
+            p = cls(); p.stage = 'restore'
+            sample = PerimeterHoldCallerTests.sample(100)
+            sample.update(phase='FREE_FLIGHT', capture=True)
+            p.last_state = sample
+            with patch.object(p, 'restore_attitude', return_value=(0, 0, True)):
+                controls = p.update(sample, 100)
+            states.append((controls, p.stage, p.tap_key, p.tap_frame, p.tap_until, p.receipts['landing_press']))
+        # Diagnostic receipts additionally copy the observer trace, without changing inputs.
+        states[1][-1].pop('landing_trace')
+        self.assertEqual(states[0], states[1])
+        self.assertIn('l', states[0][0][0])
+
+    @staticmethod
+    def second_l(frame=220, accepted=False):
+        p = native.PerimeterLandingDiagnosticPilot(); p.trip = 1; p.journeys = [{}]
+        p.receipts['landing_press'] = dict(frame=100, command_sequence=10)
+        sample = PerimeterHoldCallerTests.sample(frame)
+        sample.update(landing_active=accepted, landing_trace=dict(native_physical=accepted,
+            native_action=accepted, command=dict(landing=accepted, ship_id=4, stream_id=6,
+                sequence=11, timestamp_usec=123), consumer=dict(ship_id=4, stream_id=6, sequence=11),
+            landing_request_active=accepted, active_landing_berth_id='arrow_recon_berth'))
+        return p, sample
+
+    def test_second_l_boundary_stops_at_existing_window_or_real_complete_handoff(self):
+        p, s = self.second_l(219); p.observe_landing_diagnostic(s)
+        self.assertIsNone(p.diagnostic_boundary)
+        s['frame'] = 220; p.observe_landing_diagnostic(s)
+        self.assertEqual(p.diagnostic_boundary['reason'], 'second_l_window_elapsed')
+        self.assertFalse(p.diagnostic_report()['qualification'])
+        self.assertNotIn('completion_marker', p.diagnostic_report())
+        p, s = self.second_l(105, True); p.observe_landing_diagnostic(s)
+        self.assertEqual(p.diagnostic_boundary['reason'], 'complete_handoff')
+        self.assertTrue(p.diagnostic_boundary['actual_landing_accepted'])
+        p, s = self.second_l(105, True); s['landing_trace']['consumer']['sequence'] = 12
+        p.observe_landing_diagnostic(s); self.assertIsNone(p.diagnostic_boundary)
+        p = native.PerimeterLandingDiagnosticPilot(); s = PerimeterHoldCallerTests.sample()
+        s['time_scale'] = 2
+        with self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_xhelper_audits_real_edges_and_held_calls_without_adding_key_events(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        desktop = object.__new__(native._XDesktop)
+        desktop.audit_landing = True; desktop.held = set(); desktop.fire = False; desktop.d = 1
+        desktop.x = SimpleNamespace(XKeysymToKeycode=lambda *args: 46,
+            XStringToKeysym=lambda *args: 108, XFlush=Mock(), XSync=Mock(), XCloseDisplay=Mock())
+        desktop.xt = SimpleNamespace(XTestFakeKeyEvent=Mock(return_value=1))
+        down = desktop.keys(['l']); held = desktop.keys(['l']); up = desktop.close()
+        self.assertEqual(desktop.xt.XTestFakeKeyEvent.call_count, 2)
+        self.assertEqual([down['events'][0]['down'], up['events'][0]['down']], [True,False])
+        self.assertEqual(held['events'], [])
+        self.assertEqual(held['physical_keycode'], 46)
+        self.assertEqual(down['events'][0]['xtest_return'], 1)
+        self.assertIn('post_xsync_ns', up)
+        desktop.audit_landing = False
+        self.assertIsNone(desktop.keys([]))
+
+    def test_default_input_worker_retains_original_commands_and_acknowledgements(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        desktop = SimpleNamespace(keys=Mock(return_value=None), close=Mock(return_value=None),
+            errors=[], x=SimpleNamespace(XSync=Mock()), d=1)
+        connection = SimpleNamespace(recv=Mock(side_effect=[('keys', []), ('close',)]),
+            send=Mock(), close=Mock())
+        with patch.object(native, '_XDesktop', return_value=desktop) as constructor, patch.dict(os.environ):
+            native._input_worker('private', 'private-authority', connection)
+        constructor.assert_called_once_with('private')
+        self.assertEqual([call.args[0] for call in connection.send.call_args_list],
+                         [{'ready': True}, {'ok': True}, {'ok': True}])
+        desktop.keys.assert_called_once_with([])
+        desktop.x.XSync.assert_called_once_with(1, False)
+
+    def test_parent_audit_and_exact_four_acknowledged_edges_are_required(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'input-audit.jsonl'; desktop = object.__new__(native.Desktop)
+            desktop.input_audit = path; desktop.observer_context = dict(frame=10, sequence=9)
+            desktop.connection = SimpleNamespace(send=lambda command: None)
+            def reply():
+                now = native.time.monotonic_ns()
+                return dict(ok=True, landing_audit=dict(helper_started_ns=now, post_xsync_ns=now,
+                    physical_keycode=46, desired=['l'], held_before=[], held_after=['l'],
+                    events=[dict(timestamp_ns=now, physical_keycode=46, down=True, xtest_return=1)]))
+            with patch.object(desktop, '_receive', side_effect=reply): desktop.keys(['l'])
+            record = json.loads(path.read_text()); self.assertEqual(record['trigger'], desktop.observer_context)
+            with self.assertRaises(AssertionError): native.diagnostic_input_audit(path)
+            records = []
+            for down in (True, False, True, False):
+                item = copy.deepcopy(record); item['helper']['events'][0]['down'] = down; records.append(item)
+            path.write_text(''.join(json.dumps(item)+'\n' for item in records))
+            self.assertEqual(len(native.diagnostic_input_audit(path)['edges']), 4)
+            records[-1]['helper']['events'][0]['xtest_return'] = 0
+            path.write_text(''.join(json.dumps(item)+'\n' for item in records))
+            with self.assertRaises(AssertionError): native.diagnostic_input_audit(path)
+
+
 class RaceHomeCallerTests(unittest.TestCase):
     """Caller rejection fixtures; only an actual package can prove the journey."""
     @staticmethod

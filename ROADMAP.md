@@ -163,6 +163,19 @@ strictly >35%, then strict home/OFFLINE90/exit/usable walking to next Heavy post
 and ordinary menu quit/OS0. Actual saved postings must be 1→2→3→0, empty completion,
 no credit/debt and unchanged reward ledger. Defaults, 60Hz, time scale1 retained.
 
+**Qualification STOP after two trials; bounded input diagnostic active.** The
+first trial failed the second E when a freshly selected station took priority;
+a source-reviewed arrival/aim/fresh-query correction enabled real second boarding
+and Torpedo launch. The corrected trial then stopped after its sole L did not
+start landing; held native L was absent, but command/consumer receipts were not
+recorded, so no runtime rejection or exact input loss is established. Both failures
+and sources are preserved. One nonqualifying diagnostic now traces the unchanged
+second L from actual X send/ack through physical/action input, immutable command,
+lifecycle consumer and actual landing report. Stop at its existing120-frame window
+or complete handoff; never enter a third sortie or claim Hold. No control/tap/cap
+changes; independent source review precedes execution. This is not a third Hold
+qualification attempt. Original18:57Z→20:12Z total remains unchanged.
+
 One executable mode extends the existing native-sortie driver and read-only
 observer, with focused guards in the existing Python suite; no fixture writes,
 teleports, staged offer index/conclusion, clock advancement or tuning changes.
