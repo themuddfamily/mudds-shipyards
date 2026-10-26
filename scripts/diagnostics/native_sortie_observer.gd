@@ -52,6 +52,8 @@ var _arrow_sequence := 0
 var _race_home := false
 var _patrol_relay_home := false
 var _beacon_entry := false
+var _beacon_repeat_census: Dictionary = {}
+var _beacon_repeat_exit_frame := -1
 var _beacon_mode := "beacon-entry"
 var _beacon_sequence := 0
 var _life_mode := ""
@@ -167,7 +169,7 @@ func on_startup_completed(main: Node) -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args()
 	_patrol_relay_home = "--native-sortie-observer=patrol-relay-home" in OS.get_cmdline_args()
-	_beacon_mode = "beacon-home" if "--native-sortie-observer=beacon-home" in OS.get_cmdline_args() else ("beacon-settlement" if "--native-sortie-observer=beacon-settlement" in OS.get_cmdline_args() else "beacon-entry")
+	_beacon_mode = "beacon-repeat" if "--native-sortie-observer=beacon-repeat" in OS.get_cmdline_args() else "beacon-home" if "--native-sortie-observer=beacon-home" in OS.get_cmdline_args() else ("beacon-settlement" if "--native-sortie-observer=beacon-settlement" in OS.get_cmdline_args() else "beacon-entry")
 	_beacon_entry = "--native-sortie-observer=" + _beacon_mode in OS.get_cmdline_args()
 	_beacon_entry = _beacon_entry or _race_home or _patrol_relay_home
 	if _beacon_entry:
@@ -790,10 +792,12 @@ func _physics_process(delta: float) -> void:
 			paused_sample["frame"] = Engine.get_physics_frames()
 			paused_sample["player_id"] = _player.get_instance_id()
 			paused_sample["ship_id"] = _ship.get_instance_id()
-			if _beacon_mode in ["beacon-settlement", "beacon-home"]:
+			if _beacon_mode in ["beacon-settlement", "beacon-home", "beacon-repeat"]:
 				paused_sample["settlement"] = _beacon_settlement_observation()
-			if _beacon_mode == "beacon-home":
+			if _beacon_mode in ["beacon-home", "beacon-repeat"]:
 				paused_sample["home"] = _beacon_home_observation()
+			if _beacon_mode == "beacon-repeat":
+				paused_sample.merge(_beacon_repeat_observation(paused_sample))
 			print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(paused_sample))
 			return
 	if _habitat_restart:
@@ -825,10 +829,12 @@ func _physics_process(delta: float) -> void:
 		observation["home"] = _beacon_home_observation(_game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id()))
 	elif _beacon_entry:
 		observation.merge(_beacon_entry_observation())
-		if _beacon_mode in ["beacon-settlement", "beacon-home"]:
+		if _beacon_mode in ["beacon-settlement", "beacon-home", "beacon-repeat"]:
 			observation["settlement"] = _beacon_settlement_observation()
-		if _beacon_mode == "beacon-home":
+		if _beacon_mode in ["beacon-home", "beacon-repeat"]:
 			observation["home"] = _beacon_home_observation(_game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id()))
+	if _beacon_mode == "beacon-repeat":
+		observation.merge(_beacon_repeat_observation(observation))
 	if _hulk_arrival:
 		observation["hulk"] = _hulk_arrival_observation()
 	if _hulk_home:
@@ -872,7 +878,7 @@ func _basic_sortie_observation(craft: HeroShip, parked: Transform3D, tuning: Dic
 	var camera_yaw := _player.get_node("%CameraYaw") as Node3D
 	var command := craft.get_last_ship_command()
 	var shot := _game.get_last_player_shot_result()
-	var capture: Dictionary = {} if _beacon_entry and _beacon_mode != "beacon-home" and not _race_home and not _patrol_relay_home else _game.world.get_landing_assist_report(craft, craft.get_home_berth_id())
+	var capture: Dictionary = {} if _beacon_entry and _beacon_mode not in ["beacon-home", "beacon-repeat"] and not _race_home and not _patrol_relay_home else _game.world.get_landing_assist_report(craft, craft.get_home_berth_id())
 	var contract := (craft.get("_landing_contract") as Dictionary).duplicate(true) if _beacon_entry or _torrent_reuse or _zenith_handback else craft.get_landing_contract_report()
 	if _beacon_entry or _torrent_reuse or _zenith_handback:
 		contract["berth_id"] = craft.get("_landing_berth_id")
@@ -1086,7 +1092,7 @@ func _beacon_entry_observation() -> Dictionary:
 					beacon.merge(activity.call(&"get_snapshot") as Dictionary, true)
 					beacon.merge({"available": true, "binding_id": binding.get_instance_id(),
 						"owner_id": activity.get_instance_id()}, true)
-	if _beacon_mode in ["beacon-settlement", "beacon-home"]:
+	if _beacon_mode in ["beacon-settlement", "beacon-home", "beacon-repeat"]:
 		var points: Array = []
 		for point: Vector3 in CinderBeaconTraversalActivity.BEACONS:
 			points.append(_v(_game._cinder_authored_frame_to_world(point)))
@@ -1105,6 +1111,122 @@ func _beacon_entry_observation() -> Dictionary:
 			"focus_activity": str(row.get_meta(&"activity_id", &"")) if is_instance_valid(row) else "",
 			"focus_visible": is_instance_valid(focus) and focus.is_visible_in_tree(),
 			"focus_enabled": focus is BaseButton and not (focus as BaseButton).disabled}}
+
+
+## Repeat telemetry reads retained owners only. Census is taken once after each
+## complete supported walk, never through registry/presentation pruning getters.
+func _beacon_repeat_observation(sample: Dictionary) -> Dictionary:
+	var selection := str(_game.get("_selected_activity_kind"))
+	var host := _game.cinder_convoy_host
+	var convoy: Dictionary = host.get_snapshot() if is_instance_valid(host) else {}
+	var activity: Dictionary = convoy.get("activity", {})
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var fleet: Dictionary = {}
+	for craft: HeroShip in _game.ships:
+		fleet[str(craft.get_ship_id())] = craft.get_instance_id()
+	var hud := _game.hud as GameHUD
+	var page := hud.get("_pause_main_page") as Control
+	var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
+	var focus := get_viewport().gui_get_focus_owner()
+	var activity_page := hud.get("_activity_selection_page") as Control
+	var convoy_button := activity_page.find_child("ConvoyEscortActivityButton", true, false) as Button if is_instance_valid(activity_page) else null
+	var ui: Dictionary = sample.ui
+	ui.merge({"focus_is_exit": is_instance_valid(exit_button) and focus == exit_button,
+		"exit_path": str(exit_button.get_path()) if is_instance_valid(exit_button) else "",
+		"exit_visible": is_instance_valid(exit_button) and exit_button.is_visible_in_tree(),
+		"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
+		"exit_text": exit_button.text if is_instance_valid(exit_button) else "",
+		"convoy_text": convoy_button.text if is_instance_valid(convoy_button) else ""})
+	var seated := _player.is_seated()
+	if seated:
+		_beacon_repeat_census = {}
+		_beacon_repeat_exit_frame = -1
+	elif _game.phase == GameFlow.Phase.COMPLETE and not bool(_game.get("_transition_busy")) and _beacon_repeat_exit_frame < 0:
+		_beacon_repeat_exit_frame = Engine.get_physics_frames()
+	var home: Dictionary = sample.get("home", {})
+	var eligible := not get_tree().paused and _game.phase == GameFlow.Phase.COMPLETE \
+		and not seated and not bool(_game.get("_transition_busy")) \
+		and selection == "convoy_escort" and bool(home.get("supported", false)) \
+		and bool(home.get("grounded", false)) and bool(home.get("capsule_enabled", false)) \
+		and str(_ship.get("_engine_state")) == "OFFLINE" \
+		and _beacon_repeat_exit_frame >= 0 and Engine.get_physics_frames() - _beacon_repeat_exit_frame >= 20 \
+		and _player.global_position.distance_to(_ship.get_exit_transform().origin) >= 0.5 \
+		and _player.global_position.distance_to(Vector3(home.walk_target[0], home.walk_target[1], home.walk_target[2])) <= 0.30 \
+		and Vector2(_player.velocity.x, _player.velocity.z).length() <= 0.35
+	if eligible and _beacon_repeat_census.is_empty():
+		_beacon_repeat_census = _beacon_repeat_resource_census()
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var payload: Dictionary = store.get_snapshot() if store != null else {}
+	return {"phase": GameFlow.Phase.keys()[_game.phase], "position": _v(_ship.global_position),
+		"world_id": _game.world.get_instance_id(), "observer_id": get_instance_id(), "source_id": source.get_instance_id() if source != null else 0,
+		"berth_id": berth.get_instance_id(), "fleet": fleet, "ui": ui,
+		"physics_ticks": Engine.physics_ticks_per_second, "time_scale": Engine.time_scale,
+		"flight_demand": _ship.has_manual_flight_intent(),
+		"boarding": _v(_ship.get_boarding_position()),
+		"boarding_distance": _player.get_interaction_origin().distance_to(_ship.get_boarding_position()),
+		"boarding_reach": GameFlow.BOARDING_FALLBACK_REACH,
+		"reboard_blocked": _game.get("_reboard_blocked_ship") == _ship,
+		"repeat": {"selected_kind": selection, "selection_locked": bool(_game.get("_activity_selection_locked")),
+			"convoy": activity, "convoy_host_id": host.get_instance_id() if is_instance_valid(host) else 0,
+			"convoy_entity_generation": int(convoy.get("entity_generation", -1)),
+			"convoy_distance": _game._cinder_authored_frame_position(_ship.global_position).distance_to(GameFlow.CINDER_CONVOY_ACTIVATION_CENTER),
+			"census_eligible": eligible, "census": _beacon_repeat_census.duplicate(true),
+			"tutorial_seen": (payload.get("tutorial_prompts_seen", {}) as Dictionary).duplicate(true),
+			"race_session": (payload.get("cinder_timed_race_session", {}) as Dictionary).duplicate(true)},
+		"tutorial_approach": _race_tutorial_approach_observation()}
+
+
+func _beacon_repeat_resource_census() -> Dictionary:
+	var counts: Dictionary = {}
+	var slots: Dictionary = {}
+	var consumers: Dictionary = {}
+	var active_ids: Array[String] = []
+	var pending: Array[Node] = [_game]
+	# The diagnostic observer is a Boot sibling, not a Main descendant. Include
+	# every sibling of this script and its descendants without double counting.
+	for sibling: Node in get_parent().get_children():
+		if sibling.get_script() == get_script() and not _game.is_ancestor_of(sibling):
+			pending.append(sibling)
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		var script: Script = node.get_script() as Script
+		var key := node.get_class() + "|" + (script.resource_path if script != null else "")
+		counts[key] = int(counts.get(key, 0)) + 1
+		for child: Node in node.get_children():
+			pending.append(child)
+		if node is TravellingBoltProjectile or node is SeekerTorpedoProjectile:
+			var entries: Array = node.get("_slots") as Array
+			var active := 0
+			for entry: Dictionary in entries:
+				if bool(entry.get("active", false)):
+					active += 1
+			slots[str(_game.get_path_to(node))] = {"slots": entries.size(), "active": active}
+		if node is NearbySectorActivityBinding:
+			var sizes: Dictionary = {}
+			for field: String in ["_race_presentation_consumers", "_patrol_presentation_consumers", "_mining_presentation_consumers", "_structure_scan_presentation_consumers", "_beacon_traversal_presentation_consumers", "_asteroid_run_presentation_consumers"]:
+				sizes[field] = (node.get(field) as Array).size()
+			consumers[str(_game.get_path_to(node))] = sizes
+	var director := _game.activity_director
+	var activities := director.get("_activities") as Dictionary
+	for activity_id: Variant in activities:
+		var owner: RefCounted = activities[activity_id] as RefCounted
+		if int(owner.get("_state")) == CheckpointRouteActivity.State.ACTIVE:
+			active_ids.append(str(activity_id))
+	active_ids.sort()
+	var bootstrap := _game.cinder_streaming_bootstrap
+	var coordinator := bootstrap.get("_coordinator") as WorldStreamingCoordinator
+	var loaded := coordinator.get("_loaded") as Dictionary
+	var residency: Array[String] = []
+	for location: Variant in loaded:
+		residency.append(str(location))
+	residency.sort()
+	return {"nodes": counts, "flyable_group": get_tree().get_nodes_in_group("flyable_ships").size(),
+		"ships": _game.ships.size(), "combat_registrations": (_game.combat_authority.get("_registrations_by_instance") as Dictionary).size(),
+		"combat_sources": (_game.combat_authority.resolver.get("_source_registry") as Dictionary).size(),
+		"definitions": (director.get("_definitions") as Dictionary).size(), "activities": activities.size(),
+		"active_objective_ids": active_ids, "projectiles": slots, "presentation_consumers": consumers,
+		"residency": residency}
 
 
 ## Pure live snapshots only; the external driver independently reads the real

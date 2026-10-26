@@ -252,8 +252,9 @@ class BeaconOutboundTiming:
     """Conservative receipt-clock qualification on the unchanged full home route."""
     LIMIT_SECONDS = 60.0
 
-    def __init__(self, pid):
+    def __init__(self, pid, mode="beacon-home"):
         self.pid = pid
+        self.mode = mode
         self.identity = self.home_identity = self.tuning = None
         self.beacon_identity = None
         self.sequence = -1
@@ -286,7 +287,7 @@ class BeaconOutboundTiming:
 
     def observe(self, s, received_at):
         if self.stop is not None: return
-        require(s['pid'] == self.pid and s['mode'] == 'beacon-home'
+        require(s['pid'] == self.pid and s['mode'] == self.mode
                 and s['sequence'] > self.sequence, 'fresh Beacon timing sample from exact running PID')
         self.sequence = s['sequence']
         # Paused observations are intentionally sparse. Never infer an interval
@@ -2119,6 +2120,499 @@ class BeaconHomePilot(BeaconSettlementPilot):
         else:
             require(False, 'known ordinary Beacon home stage')
         return keys, dx, dy, False
+
+
+class BeaconRepeatPilot(BeaconHomePilot):
+    """Ten real Beacon homes, one unpaid next-start proof, and ordinary UI quit."""
+    MODE = 'beacon-repeat'
+    MARKER = 'NATIVE_BEACON_REPEAT_OK'
+    TOTAL_LEGS = 11
+    AGGREGATE_CAP = TOTAL_LEGS * CAP
+
+    def __init__(self):
+        super().__init__()
+        self.leg = 1
+        self.repeat_stage = 'journey'
+        self.leg_started = time.monotonic()
+        self.raw_sequence = -1
+        self.raw_previous = None
+        self.repeat_identity = None
+        self.fixed_fleet = None
+        self.convoy_selected = False
+        self.convoy_identity = None
+        self.completed_homes = []
+        self.censuses = []
+        self.outbound_reports = []
+        self.outbound = None
+        self.file_events = []
+        self.file_home = False
+        self.home_result = None
+        self.quit_requested = False
+        self.tutorial_approaches = []
+        self.tutorial_binding = self.tutorial_tick = None
+        self.ui_step = None
+        self.ui_next = None
+        self.ledger_before = None
+        self.readiness = {}
+        self.final_reset = False
+
+    @staticmethod
+    def require_ledger(s, count):
+        record = s['settlement']['record']
+        if count == 0:
+            return BeaconSettlementPilot.require_zero(s)
+        receipt = {'receipt_id': count, 'activity_id': BeaconEntryPilot.ACTIVITY,
+                   'activity_generation': count, 'reward_id': BeaconSettlementPilot.REWARD,
+                   'reward_label': 'Debris navigation data recorded', 'granted': True,
+                   'replay_allowed': False}
+        require(record == {'schema_version': 1, 'payload_kind': 'game_flow_reward_store',
+                           'authority_id': 'game_flow_reward_authority',
+                           'store_id': 'game_flow_reward_store', 'receipt_serial': count,
+                           'total_receipts': count,
+                           'reward_counts': {BeaconSettlementPilot.REWARD: count},
+                           'last_receipt': receipt},
+                'exact once-only durable Beacon ledger for every generation')
+
+    def require_zero(self, s):
+        self.require_ledger(s, min(self.leg - 1, 10))
+
+    @staticmethod
+    def require_terminal(s, generation, state, cursor, paid):
+        terminal = s['settlement']['terminal']
+        require(terminal.get('schema_version') == 1 and len(terminal.get('activities', [])) == 1,
+                'one actual durable Beacon session')
+        entry = terminal['activities'][0]
+        progress = entry['progress']
+        require(entry['activity_id'] == BeaconEntryPilot.ACTIVITY
+                and entry['generation'] == progress['generation'] == generation
+                and entry['state'] == progress['state'] == state
+                and entry['reward_requested'] is (state == 2)
+                and entry['reward_granted'] is paid and progress['reward_requested'] is paid
+                and progress['next_beacon_index'] == cursor
+                and progress['beacon_count'] == 4,
+                'exact durable Beacon generation lifecycle cursor and paid flags')
+
+    def require_paid(self, s):
+        count = min(self.leg, 10)
+        self.require_ledger(s, count)
+        if self.leg == 11 and self.final_reset:
+            self.require_terminal(s, 11, 3, 0, False)
+            return
+        self.require_terminal(s, self.leg, 2, 4, True)
+        handoff = s['settlement']['handoff']
+        authority = handoff['authority_result']
+        require(handoff['accepted'] is True and handoff['reward_committed'] is True
+                and authority['accepted'] is True and authority['granted'] is True
+                and authority['reason'] == 'reward_receipt_committed'
+                and authority['receipt'] == s['settlement']['record']['last_receipt'],
+                'actual retained successful production Beacon reward handoff')
+
+    def check_deadline(self, now):
+        require(now-self.leg_started <= CAP, 'original 300-second Beacon repeat leg cap')
+        if self.outbound is not None:
+            self.outbound.check_deadline(now)
+
+    def validate_observation(self, s):
+        require(s.get('mode') == self.MODE and s['sequence'] > self.raw_sequence,
+                'every repeat observation is fresh, including coalesced samples')
+        identities = tuple(s[k] for k in ('pid', 'main_id', 'world_id', 'player_id', 'ship_id', 'source_id', 'berth_id', 'observer_id'))
+        require(all(identities) and s['fleet'], 'live repeat actors source home and fleet')
+        if self.repeat_identity is None:
+            self.repeat_identity = identities
+            self.fixed_fleet = copy.deepcopy(s['fleet'])
+            self.outbound = BeaconOutboundTiming(s['pid'], mode=self.MODE)
+        require(identities == self.repeat_identity and s['fleet'] == self.fixed_fleet,
+                'same Main world Player Torrent source home and entire registered fleet')
+        require(s['physics_ticks'] == 60 and s['time_scale'] == 1,
+                'unchanged production physics clock throughout repetition')
+        settlement = s['settlement']
+        owners = (settlement['authority_id'], settlement['store_id'])
+        require(settlement['configured'] and all(owners) and settlement['store']['source'] == 'primary',
+                'same configured primary production reward owners')
+        if self.settlement_identity is None: self.settlement_identity = owners
+        require(owners == self.settlement_identity, 'same reward authority and real store throughout')
+        if not s['paused']:
+            require(s['default_sampler'] and s['tuning_unchanged'] and not s['destroyed']
+                    and s['phase'] not in ('FAILED', 'RECOVERING'),
+                    'ordinary live unchanged Beacon controls without recovery')
+            if self.raw_previous is not None:
+                require(s['frame'] > self.raw_previous['frame'], 'strictly advancing unpaused repeat physics')
+            self.observe_home_identity(s)
+            RaceHomePilot.observe_tutorial_approaches(self, s)
+            if self.repeat_stage == 'clear' and self.raw_previous is not None:
+                self.require_home_walk(s)
+                frames = s['frame']-self.raw_previous['frame']
+                require(norm(sub(s['player'], self.raw_previous['player']))
+                        <= (s['home']['walk_tuning']['sprint']/60*1.25+.02)*frames,
+                        'every raw clearance sample is continuous supported walking')
+            if self.repeat_stage in ('flight', 'stable'):
+                b = s['beacon']
+                require(b['available'] and (b['binding_id'], b['owner_id']) == self.beacon_identity
+                        and b['generation'] == self.leg and s['piloted'] and s['seated']
+                        and s['lease_free'] and not s['landed'],
+                        'every raw route sample retains the actual departed generation')
+                cursor = b['next_beacon_index']
+                require(cursor in (self.previous_cursor, self.previous_cursor+1) and 0 <= cursor <= 4,
+                        'every raw Beacon transition is ordered without skipped contacts')
+                if cursor > self.previous_cursor:
+                    require(norm(sub(s['position'], b['beacons_world'][cursor-1])) <= 32,
+                            'every actual Beacon contact has a same-craft physical witness')
+                    self.physical_beacons.append(s)
+                    self.beacon_braking = False
+                self.previous_cursor = cursor
+                if cursor == 4:
+                    require(b['state'] == 2 and b['reward_requested'] is True, 'raw fourth contact has actual completion and reward acknowledgement')
+                    self.require_paid(s)
+                else:
+                    require(b['state'] == 1 and b['reward_requested'] is False, 'raw incomplete route remains active and unpaid')
+                    self.require_zero(s)
+        if self.convoy_selected:
+            r = s['repeat']; c = r['convoy']
+            require(r['selected_kind'] == 'convoy_escort' and not r['selection_locked']
+                    and c.get('state_id') == 'idle' and c.get('generation') == 0
+                    and r['convoy_entity_generation'] == 0 and r['convoy_host_id'] == self.convoy_identity
+                    and r['convoy_distance'] > 4,
+                    'selected idle Convoy never encounters tender or starts an incidental mission')
+        if self.outbound is not None and self.outbound.stop is None:
+            self.outbound.observe(s, time.monotonic())
+        self.raw_sequence = s['sequence']
+        self.raw_previous = s
+        self.last_state = s
+
+    def capture_event(self, kind, s):
+        label = f'leg-{self.leg:02d}-{kind}'
+        if not any(event[0] == label for event in self.file_events):
+            self.file_events.append((label, kind, s))
+
+    def start_ui(self, step, s):
+        self.ui_step = step
+        self.ui_pending = None
+        self.ui_key = None
+        self.ui_release_until = 0
+        self.focus_seen.clear()
+        self.enter('repeat_ui_'+step, s)
+
+    def ui_acknowledged(self, kind, s):
+        ui, b = s['ui'], s['beacon']
+        if kind == 'tab': return bool(ui['focus_path']) and ui['focus_path'] != self.ui_pending['focus']
+        if kind == 'pause': return s['paused'] and ui['main_visible']
+        if kind == 'board': return s['paused'] and ui['activity_visible']
+        if kind == 'nearby': return s['paused'] and ui['nearby_visible']
+        if kind == 'convoy':
+            return (s['repeat']['selected_kind'] == 'convoy_escort'
+                    and ui['convoy_text'] == 'SELECTED  //  EMBERLINE CONVOY ESCORT')
+        if kind == 'select': return b['selected_id'] == self.ACTIVITY
+        if kind in ('reset', 'confirm_reset'):
+            generation = 11 if kind == 'confirm_reset' else self.leg-1
+            return b['state'] == 3 and b['generation'] == generation and b['next_beacon_index'] == 0 and not b['reward_requested']
+        if kind == 'confirm': return ui['focus_text'] == 'CONFIRM RESET'
+        if kind == 'start': return b['state'] == 1 and b['generation'] == self.leg and b['next_beacon_index'] == 0 and not b['reward_requested']
+        if kind == 'back_activity': return s['paused'] and ui['activity_visible']
+        if kind == 'back_main': return s['paused'] and ui['main_visible']
+        if kind == 'resume': return not s['paused']
+        raise AssertionError('known repeat UI acknowledgement')
+
+    def update_repeat_ui(self, s, now):
+        if self.ui_key is not None:
+            if now < self.ui_until: return {self.ui_key}, 0, 0, False
+            self.ui_edges.append({'sequence': s['sequence'], 'key': self.ui_key, 'pressed': False})
+            self.ui_key = None
+            self.ui_release_until = now+.10
+            return set(), 0, 0, False
+        if now < self.ui_release_until or any(s['native_keys'].values()): return set(), 0, 0, False
+        if self.ui_pending is not None:
+            kind = self.ui_pending['kind']
+            if not self.ui_acknowledged(kind, s):
+                require(now < self.ui_pending['until'], 'single repeat UI action not acknowledged: '+kind+'; no retry')
+                return set(), 0, 0, False
+            self.ui_pending = None
+            if kind == 'tab': pass
+            else:
+                if kind == 'convoy':
+                    self.convoy_selected = True
+                    self.convoy_identity = s['repeat']['convoy_host_id']
+                    self.capture_event('selection', s)
+                elif kind in ('reset', 'confirm_reset', 'start'):
+                    count = min(self.leg-1, 10)
+                    self.require_ledger(s, count)
+                    generation = self.leg if kind in ('start', 'confirm_reset') else self.leg-1
+                    self.require_terminal(s, generation, 1 if kind == 'start' else 3, 0, False)
+                    self.capture_event('active' if kind == 'start' else 'reset-final' if kind == 'confirm_reset' else 'reset', s)
+                    if self.leg == 11: self.readiness[kind] = s
+                    if kind == 'confirm_reset': self.final_reset = True
+                if kind == 'resume':
+                    if self.leg == 1:
+                        self.repeat_stage = 'settle_home'
+                        self.enter('repeat_home_settle', s)
+                    elif self.leg == 11:
+                        self.begin_home(s)
+                    else:
+                        self.repeat_stage = 'flight'
+                        self.previous_cursor = 0
+                        self.previous_frame = s['frame']
+                        self.receipts['settlement_baseline'] = s
+                        self.physical_beacons = []
+                        self.beacon_identity = (s['beacon']['binding_id'], s['beacon']['owner_id'])
+                        self.enter('repeat_beacon_flight', s)
+                    return set(), 0, 0, False
+                self.ui_step = self.ui_next
+                self.focus_seen.clear()
+                self.enter('repeat_ui_'+self.ui_step, s)
+        step = self.ui_step
+        if step == 'pause':
+            require(not s['paused'], 'one normal Escape before repeat pause menu')
+            self.ui_next = 'board'
+            return self.ui_press('Escape', s, now, 'pause')
+        require(s['paused'], 'actual production pause retained through repeat UI actions')
+        if self.leg > 1:
+            require(s['beacon']['available'] and s['beacon']['distance_m'] <= 32,
+                    'same actual craft stays at first Beacon throughout paused reset/start')
+        if step in ('back_activity', 'back_main', 'resume'):
+            page = {'back_activity':'nearby_visible', 'back_main':'activity_visible', 'resume':'main_visible'}[step]
+            require(s['ui'][page], 'actual page before repeat Escape: '+page)
+            self.ui_next = {'back_activity':'back_main', 'back_main':'resume', 'resume':'done'}[step]
+            return self.ui_press('Escape', s, now, step)
+        ui = s['ui']
+        page = 'main_visible' if step == 'board' else 'activity_visible' if step in ('convoy', 'nearby') else 'nearby_visible'
+        require(ui[page] and ui['focus_path'], 'actual repeat UI page and focus')
+        names = {'board':'ActivityBoardButton', 'convoy':'ConvoyEscortActivityButton', 'nearby':'NearbyActivityOpenButton'}
+        target = ui['focus_name'] == names[step] if step in names else (
+            ui['focus_activity'] == self.ACTIVITY and ui['focus_text'] == {
+                'select':'SELECT', 'reset':'RESET', 'start':'START',
+                'confirm':'RESET', 'confirm_reset':'CONFIRM RESET'}[step])
+        if target:
+            require(ui['focus_enabled'] and ui['focus_visible'], 'enabled visible ordinary repeat action')
+            next_steps = {'board':'convoy' if self.leg == 1 else 'nearby', 'convoy':'back_main',
+                          'nearby':'select', 'select':'reset', 'reset':'start',
+                          'start':'confirm' if self.leg == 11 else 'back_activity',
+                          'confirm':'confirm_reset', 'confirm_reset':'back_activity'}
+            self.ui_next = next_steps[step]
+            return self.ui_press('Return', s, now, step)
+        require(ui['focus_path'] not in self.focus_seen and len(self.focus_seen) < 64,
+                'repeat UI action reachable without cycling focus')
+        self.focus_seen.add(ui['focus_path'])
+        return self.ui_press('Tab', s, now, 'tab')
+
+    @staticmethod
+    def require_census(baseline, current):
+        require(current['residency'] == baseline['residency'], 'equivalent completed-home stream residency')
+        require(current['active_objective_ids'] == baseline['active_objective_ids'] == [],
+                'no stranded active objective at equivalent homes')
+        def compare(old, new, path):
+            if isinstance(old, dict):
+                require(isinstance(new, dict) and set(new) == set(old), 'matching resource owners and fields: '+path)
+                for key, value in new.items(): compare(old[key], value, path+'/'+str(key))
+            else:
+                require(type(new) in (int, float) and type(old) in (int, float) and new <= old,
+                        'zero positive retained resource growth: '+path)
+        for key in ('nodes', 'flyable_group', 'ships', 'combat_registrations', 'combat_sources',
+                    'definitions', 'activities', 'projectiles', 'presentation_consumers'):
+            compare(baseline[key], current[key], key)
+
+    def begin_home(self, s):
+        self.require_paid(s)
+        self.paid_state = s
+        self.settlement_result = {'generation': self.leg, 'readiness_only': self.leg == 11}
+        self.receipts.setdefault('settlement_baseline', s)
+        self.home_previous = s
+        self.home_native_previous = {'l': s['home']['native_land'], 'e': s['home']['native_interact']}
+        require(not any(self.home_native_previous.values()), 'released keys before original repeat home return')
+        self.HOME_RETURN_PHASES = ('FREE_FLIGHT',)
+        self.HOME_CLEARANCE_PHASE = 'FREE_FLIGHT'
+        self.HOME_RANGE_REQUIRED = False
+        self.repeat_stage = 'journey'
+        self.tap_key = None
+        self.mouse_pending = None
+        self.enter('beacon_home_clearance', s)
+
+    def next_leg(self, s, now):
+        self.leg += 1
+        self.leg_started = now
+        self.outbound_reports.append(self.outbound.report())
+        require(self.outbound_reports[-1]['qualified'], 'every completed leg retains original outbound60')
+        self.outbound = BeaconOutboundTiming(s['pid'], mode=self.MODE)
+        self.outbound.observe(s, now)
+        self.home_result = self.paid_state = self.settlement_result = None
+        self.file_home = False
+        self.file_snapshots = {}
+        self.receipts = {}
+        self.home_landing_seen = False
+        self.home_shutdown_frame = None
+        self.home_pressed = {}
+        self.home_pending = None
+        self.home_native_previous = None
+        self.home_edges = []
+        self.home_braking = self.home_clearance_ready = False
+        self.home_header_samples = []
+        self.home_header_crossing = None
+        self.home_walked = 0
+        self.return_braking = self.launch_braking = self.beacon_braking = False
+        self.tap_key = None
+        self.tap_release_frame = s['frame']
+        self.clear_previous = s
+        self.clear_started = now
+        off = sub(s['player'], s['boarding']); off[1] = 0
+        require(norm(off) > .1 and s['reboard_blocked'] and s['boarding_reach'] == 7,
+                'same physical ship exit has genuine 7m reboard-clear requirement')
+        self.clear_target = [p+4*d for p, d in zip(s['player'], unit(off))]
+        self.repeat_stage = 'clear'
+        self.enter('repeat_reboard_clear', s)
+
+    def update(self, s, now):
+        require(self.last_state is s, 'latest repeat raw sample already validated')
+        self.check_deadline(now)
+        if self.repeat_stage == 'ui': return self.update_repeat_ui(s, now)
+        if self.repeat_stage == 'quit':
+            self.require_home_walk(s) if not s['paused'] else None
+            self.require_paid(s)
+            return ArrowReturnReusePilot.ui_update(self, s, now)
+        if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
+        self.frame = s['frame']
+        if self.repeat_stage == 'journey':
+            before = (self.entry_result, self.paid_state, self.settlement_result)
+            controls = super().update(s, now)
+            if before[0] is None and self.entry_result is not None: self.capture_event('baseline', s)
+            if before[1] is None and self.paid_state is not None: self.capture_event('paid', s)
+            if before[2] is None and self.settlement_result is not None: self.capture_event('stable', s)
+            if self.result is not None:
+                self.home_result, self.result = self.result, None
+                self.capture_event('home', s)
+                self.tap_key = None
+                if self.leg == 1:
+                    self.repeat_stage = 'ui'
+                    self.start_ui('pause', s)
+                else:
+                    self.repeat_stage = 'settle_home'
+                    self.enter('repeat_home_settle', s)
+                return set(), 0, 0, False
+            return controls
+        if self.repeat_stage == 'settle_home':
+            self.require_home_walk(s)
+            self.require_paid(s)
+            require(self.file_home, 'independent actual completed-home file before resource acceptance')
+            census = s['repeat']['census']
+            if not s['repeat']['census_eligible'] or not census: return set(), 0, 0, False
+            require(self.leg == len(self.censuses)+1, 'one census for each completed original home')
+            if self.censuses: self.require_census(self.censuses[0]['census'], census)
+            else:
+                require(census['active_objective_ids'] == [], 'baseline completed home has no active objectives')
+            self.censuses.append({'leg':self.leg, 'frame':s['frame'], 'census':copy.deepcopy(census)})
+            self.completed_homes.append(self.home_result)
+            if self.leg == 11:
+                self.outbound_reports.append(self.outbound.report())
+                require(all(r['qualified'] for r in self.outbound_reports), 'all eleven original outbound clocks pass')
+                self.repeat_stage = 'quit'
+                self.enter('pause', s)
+                self.ui_key = None; self.ui_release_until = now+.10
+                return set(), 0, 0, False
+            self.next_leg(s, now)
+            return set(), 0, 0, False
+        if self.repeat_stage == 'clear':
+            self.require_home_walk(s)
+            frames = s['frame']-self.clear_previous['frame']
+            require(frames > 0 and now-self.clear_started <= 12, 'original 12-second ordinary reboard-clear walk')
+            require(norm(sub(s['player'], self.clear_previous['player']))
+                    <= (s['home']['walk_tuning']['sprint']/60*1.25+.02)*frames,
+                    'continuous supported reboard-clear walk without placement')
+            keys = set()
+            dx, reached = HulkHomePilot.home_walk_to(self, s, self.clear_target, keys, frames, home=s['home'])
+            self.clear_previous = s
+            if reached:
+                require(s['boarding_distance'] > 7 and not s['reboard_blocked'], 'actual walk beyond7m clears reboard block')
+                self.repeat_stage = 'outbound'
+                self.enter('walk', s)
+            if self.mouse_pending is not None:
+                if norm(sub(s['walk_forward'], self.mouse_pending)) < .00001: dx = 0
+                else: self.mouse_pending = None
+            if dx: self.mouse_pending = s['walk_forward'][:]
+            return keys, dx, 0, False
+        if self.repeat_stage == 'outbound':
+            if self.stage in ('walk', 'board', 'launch'):
+                require(not s['reboard_blocked'], 'ordinary released same-Torrent reboarding')
+                controls = Pilot.update(self, s, now)
+                if self.stage == 'launch' and s['phase'] == 'FREE_FLIGHT' and norm(sub(s['position'], [0,8,-78])) <= 5:
+                    self.enter('repeat_beacon_transit', s)
+                return controls
+            require(s['piloted'] and s['seated'] and s['lease_free'] and not s['landed'], 'genuine later departed Torrent')
+            target = s['beacon']['first_world']
+            controls = self.fly_beacon(s, target)
+            if (s['beacon']['available'] and norm(sub(s['position'], target)) <= 12
+                    and s['beacon']['distance_m'] <= 12 and norm(s['velocity']) <= .45):
+                require(self.outbound.report()['qualified'], 'original outbound60 passes before repeat pause')
+                self.require_ledger(s, min(self.leg-1, 10))
+                self.require_terminal(s, self.leg-1, 2, 4, True)
+                self.beacon_identity = (s['beacon']['binding_id'], s['beacon']['owner_id'])
+                self.repeat_stage = 'ui'
+                self.start_ui('pause', s)
+                return self.update_repeat_ui(s, now)
+            return controls
+        if self.repeat_stage in ('flight', 'stable'):
+            b = s['beacon']
+            require(not s['paused'] and s['piloted'] and s['seated'] and s['active_ship']
+                    and s['lease_free'] and not s['landed'] and b['available']
+                    and (b['binding_id'], b['owner_id']) == self.beacon_identity
+                    and b['generation'] == self.leg and b['beacon_count'] == 4,
+                    'same live physical generation and Beacon owners throughout each run')
+            cursor = b['next_beacon_index']
+            require(cursor in (self.previous_cursor, self.previous_cursor+1) and 0 <= cursor <= 4,
+                    'four actual physical Beacons in order without skipping')
+            if cursor > self.previous_cursor:
+                require(norm(sub(s['position'], b['beacons_world'][cursor-1])) <= 32,
+                        'actual same Torrent physically reaches next ordered authored Beacon')
+                self.physical_beacons.append(s)
+                self.beacon_braking = False
+            self.previous_cursor = cursor
+            if cursor == 4:
+                require(len(self.physical_beacons) == 4, 'all four raw physical contacts precede payment stability')
+                self.require_paid(s)
+                if self.paid_state is None:
+                    self.paid_state = s
+                    self.capture_event('paid', s)
+                    self.repeat_stage = 'stable'
+                    self.enter('repeat_settlement_stable', s)
+                require(s['settlement']['record'] == self.paid_state['settlement']['record']
+                        and s['settlement']['terminal'] == self.paid_state['settlement']['terminal'],
+                        'once-only durable settlement stays exact during60 stable ticks')
+                if s['frame']-self.paid_state['frame'] >= 60:
+                    self.capture_event('stable', s)
+                    self.begin_home(s)
+                return {'Prior'}, 0, 0, False
+            require(b['state'] == 1 and not b['reward_requested'], 'unpaid active Beacon route before fourth contact')
+            self.require_zero(s)
+            return self.fly_beacon(s, b['beacons_world'][cursor])
+        raise AssertionError('known ordinary Beacon repeat stage')
+
+    def fly_beacon(self, s, target):
+        # Accepted Beacon braking law and ordinary mouse command coalescing.
+        off = sub(target, s['position'])
+        speed, distance = norm(s['velocity']), norm(off)
+        dx, dy, align = self.aim(s, [s['camera'][i]+off[i] for i in range(3)])
+        stopping = speed*speed/(2*s['tuning']['brake']) + speed*.18
+        if distance < stopping+10: self.beacon_braking = True
+        if speed <= .45 and distance > 10: self.beacon_braking = False
+        keys = set()
+        if distance <= 10 or self.beacon_braking: keys.add('Prior')
+        elif align > .72: keys.add('w')
+        if self.mouse_pending is not None:
+            if norm(sub(s['back'], self.mouse_pending)) < .00001: dx = dy = 0
+            else: self.mouse_pending = None
+        if dx or dy: self.mouse_pending = s['back'][:]
+        return keys, dx, dy, False
+
+    def finish(self, code):
+        require(code == 0 and self.quit_requested and self.stage == 'quit_wait'
+                and len(self.completed_homes) == len(self.censuses) == 11
+                and self.leg == 11 and self.final_reset and self.file_home
+                and set(self.readiness) == {'reset', 'start', 'confirm_reset'},
+                'ten complete Beacon homes and unpaid next-start home before normal UI OS0')
+        self.require_paid(self.last_state)
+        self.result = {'completion_marker':self.MARKER, 'successful_traversals':10,
+                       'paid_generations':list(range(1,11)), 'unpaid_readiness':self.readiness,
+                       'homes':self.completed_homes, 'resource_censuses':self.censuses,
+                       'outbound_clocks':self.outbound_reports,
+                       'same_identities':self.repeat_identity, 'same_fleet':self.fixed_fleet,
+                       'normal_ui_exit':self.receipts['exit_ui'], 'phases':self.phases,
+                       'native_hardware':'NOT_RUN', 'human_review':'NOT_RUN'}
 
 
 class RaceHomePilot(BeaconHomePilot):
@@ -4610,6 +5104,66 @@ class RaceHomeFiles(BeaconSettlementFiles):
         require(all(closed['payload'][k] == home['payload'][k]
                     for k in (self.SLOT, 'game_flow_reward_store')),
                 'normal UI shutdown preserves the actual once-only race record and acknowledged terminal')
+
+
+class BeaconRepeatFiles(RaceHomeFiles):
+    """Independent primary-file checks at each actual lifecycle boundary."""
+    SLOT = 'cinder_beacon_session'
+    MUTABLE = HabitatRestartFiles.MUTABLE | {SLOT, 'game_flow_reward_store'}
+
+    def __init__(self, profile, output):
+        super().__init__(profile, output)
+        self.processed = set()
+        self.first = None
+        self.last = None
+
+    def observe(self, s, pilot):
+        for label, kind, sample in pilot.file_events:
+            if label in self.processed: continue
+            require(sample['pid'] == pilot.process_identity[0], 'same actual process owns repeat file boundary')
+            if self.baseline_sequence is not None:
+                self.expected_tutorial_ids.update(r['prompt_id'] for r in pilot.tutorial_approaches
+                                                 if r['sequence'] > self.baseline_sequence)
+            document = self.capture(label, sample['settlement']['store'])
+            payload = document['payload']
+            ledger = payload.get('game_flow_reward_store')
+            if ledger is None and pilot.leg == 1 and kind == 'baseline':
+                pilot.require_zero(sample)
+            else:
+                require(ledger == sample['settlement']['record'], 'actual repeat file exactly matches full live ledger')
+            require(payload.get(self.SLOT, {}) == sample['settlement']['terminal'],
+                    'actual repeat file exactly matches durable live Beacon session')
+            if self.first is None:
+                require(pilot.leg == 1 and kind == 'baseline', 'first repeat file is actual first-play baseline')
+                self.first = document
+                self.baseline_sequence = sample['sequence']
+            else:
+                self.require_preserved(self.first, document)
+            if self.last is not None:
+                require(document['generation'] >= self.last['generation'], 'real repeat file generation never regresses')
+            self.last = document
+            self.processed.add(label)
+            snapshot = self.snapshots[label]
+            if kind in ('baseline', 'paid', 'stable'):
+                pilot.file_snapshots[kind] = snapshot
+            elif kind == 'active':
+                pilot.file_snapshots['baseline'] = snapshot
+            elif kind == 'reset-final':
+                pilot.file_snapshots.update(paid=snapshot, stable=snapshot)
+            elif kind == 'home':
+                pilot.file_home = True
+            if kind == 'paid': pilot.require_paid(sample)
+            elif kind in ('stable', 'home', 'accepted-home', 'selection'): pilot.require_paid(sample)
+
+    def finish(self, s, pilot):
+        require(len(pilot.censuses) == 11 and pilot.file_home and self.last is not None,
+                'eleven complete strict homes precede actual orderly close')
+        closed = self.capture('orderly-close', s['settlement']['store'])
+        self.require_orderly(closed, self.last)
+        self.require_preserved(self.first, closed)
+        require(all(closed['payload'][key] == self.last['payload'][key]
+                    for key in (self.SLOT, 'game_flow_reward_store')),
+                'normal UI OS0 retains RESET11 and exactly ten actual Beacon payments')
 
 
 class PatrolRelayHomeFiles(RaceHomeFiles):
@@ -8950,7 +9504,7 @@ def capture_guided_shutdown(profile, output):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "beacon-repeat", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     output.mkdir(parents=True, exist_ok=False)
@@ -8961,12 +9515,13 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
     breach_files = None
     zenith_files = None
     outbound_timing = None
-    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
+    cap = BeaconRepeatPilot.AGGREGATE_CAP if route == 'beacon-repeat' else CAP
+    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': cap, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
               'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
-    signal.setitimer(signal.ITIMER_REAL, CAP)
+    signal.setitimer(signal.ITIMER_REAL, cap)
     try:
         temporary_profile = tempfile.TemporaryDirectory(prefix='mudds-native-sortie-')
         if temporary_profile:
@@ -9015,7 +9570,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
                 zenith_files = ZenithReturnReuseFiles(profile, output) if route == 'zenith-return-reuse' else None
-                settlement_files = (PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
+                settlement_files = (BeaconRepeatFiles(profile, output) if route == 'beacon-repeat' else
+                                    PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
@@ -9053,10 +9609,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                     leg_result['window'] = hex(window)
                     desktop.focus(window)
                     pilot = HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "beacon-repeat": BeaconRepeatPilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()
-                    if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
+                    if isinstance(pilot, BeaconRepeatPilot): pilot.leg_started = start
+                    elif isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, (BomberRearmPilot, GuidedExitPilot, ZenithTorrentHandbackPilot)): pilot.expected_pid = game.pid
                     with selectors.DefaultSelector() as selector:
@@ -9066,7 +9623,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                             while pilot.result is None:
                                 if game.poll() is not None:
                                     code = record_terminal_game_exit(game, leg_result, output/'game.log')
-                                    if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
+                                    if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot, BeaconRepeatPilot)):
                                         require(pilot.quit_requested, f'native process exits only after normal UI request (actual exit {code})')
                                         tail = (output/'game.log').read_bytes().splitlines()
                                         for observation in observations_from_lines(tail):
@@ -9074,7 +9631,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                                 pilot.validate_observation(observation)
                                                 if breach_files: breach_files.observe(observation, pilot)
                                         pilot.finish(game.wait())
-                                        if isinstance(pilot, RaceHomePilot): settlement_files.finish(pilot.last_state, pilot)
+                                        if isinstance(pilot, (RaceHomePilot, BeaconRepeatPilot)): settlement_files.finish(pilot.last_state, pilot)
                                         if zenith_files: zenith_files.finish(pilot.last_state, pilot)
                                         if breach_files: breach_files.finish()
                                         leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
@@ -9094,7 +9651,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                     leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
                                     break
                                 if xvfb.poll() is not None: raise RuntimeError('owned Xvfb exited during sortie')
-                                if time.monotonic()-start >= CAP: raise TimeoutError('300-second sortie cap')
+                                if time.monotonic()-start >= cap:
+                                    raise TimeoutError('aggregate Beacon repeat cap' if route == 'beacon-repeat' else '300-second sortie cap')
+                                if isinstance(pilot, BeaconRepeatPilot): pilot.check_deadline(time.monotonic())
                                 if outbound_timing: outbound_timing.check_deadline(time.monotonic())
                                 if isinstance(pilot, ArrowReturnReusePilot):
                                     pilot.check_weapon_deadline(time.monotonic())
@@ -9110,7 +9669,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                             received_at = time.monotonic()
                                             for observation in observations:
                                                 outbound_timing.observe(observation, received_at)
-                                        if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, BomberRearmPilot, LifeTowPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
+                                        if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, BomberRearmPilot, LifeTowPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot, BeaconRepeatPilot)):
                                             for observation in observations:
                                                 pilot.validate_observation(observation)
                                                 if breach_files: breach_files.observe(observation, pilot)
@@ -9147,7 +9706,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                                 awake = restart_files.capture('cold-awake', state['save'])
                                                 restart_files.require_preserved(restart_files.snapshots['resting']['document'], awake)
                                             if pilot.quit_requested: leg_result['exit_ui'] = pilot.receipts['exit_ui']
-                                        if outbound_timing:
+                                        if isinstance(pilot, BeaconRepeatPilot):
+                                            pilot.outbound.send_input(desktop, pilot.stage, state, keys, dx, dy, fire)
+                                        elif outbound_timing:
                                             outbound_timing.send_input(desktop, pilot.stage, state, keys, dx, dy, fire)
                                         else:
                                             desktop.keys(keys); desktop.mouse(dx,dy,fire)
@@ -9175,6 +9736,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
                                     'full Beacon home completion also requires qualified outbound timing')
                         result.update(success=True,sortie=pilot.result)
                 if breach_files: result['actual_file_snapshots'] = breach_files.snapshots
+                if isinstance(pilot, BeaconRepeatPilot): result['actual_file_snapshots'] = settlement_files.snapshots
                 if restart_files:
                     result['actual_file_snapshots'] = restart_files.snapshots
                     result['sortie'] = {'completion_marker': HabitatRestartPilot.MARKER,
@@ -9236,6 +9798,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False):
             if isinstance(pilot, BeaconEntryPilot):
                 result['partial_sortie'].update(last_state=pilot.last_state, receipts=pilot.receipts,
                                                ui_edges=pilot.ui_edges, sequence=pilot.sequence)
+            if isinstance(pilot, BeaconRepeatPilot):
+                result['partial_repeat'] = {'leg':pilot.leg, 'repeat_stage':pilot.repeat_stage,
+                    'homes':pilot.completed_homes, 'censuses':pilot.censuses, 'readiness':pilot.readiness,
+                    'outbound':pilot.outbound.report() if pilot.outbound else None,
+                    'last_state':pilot.last_state}
             if isinstance(pilot, BeaconHomePilot):
                 result['partial_sortie'].update(settlement=pilot.settlement_result,
                                                native_home_edges=pilot.home_edges, home_presses=pilot.home_pressed,
@@ -9308,7 +9875,7 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'beacon-repeat', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':

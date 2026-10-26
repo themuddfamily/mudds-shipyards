@@ -6488,5 +6488,151 @@ class NativeProcessExitReportingTests(unittest.TestCase):
                 game.stdout.close()
 
 
+class BeaconRepeatCallerTests(unittest.TestCase):
+    """Finite repeat safety and ordering; actual package play remains required."""
+    @staticmethod
+    def sample(count=1, generation=None, state=2):
+        generation = count if generation is None else generation
+        receipt = {'receipt_id': count, 'activity_id': native.BeaconEntryPilot.ACTIVITY,
+                   'activity_generation': count, 'reward_id': native.BeaconSettlementPilot.REWARD,
+                   'reward_label': 'Debris navigation data recorded', 'granted': True, 'replay_allowed': False}
+        record = {'schema_version': 1, 'payload_kind': 'game_flow_reward_store',
+                  'authority_id': 'game_flow_reward_authority', 'store_id': 'game_flow_reward_store',
+                  'receipt_serial': count, 'total_receipts': count,
+                  'reward_counts': {native.BeaconSettlementPilot.REWARD: count} if count else {},
+                  'last_receipt': receipt if count else {}}
+        paid = state == 2
+        progress = {'activity_id': native.BeaconEntryPilot.ACTIVITY, 'generation': generation,
+                    'state': state, 'next_beacon_index': 4 if paid else 0,
+                    'reward_requested': paid, 'beacon_count': 4}
+        terminal = {'schema_version': 1, 'activities': [{'activity_id': native.BeaconEntryPilot.ACTIVITY,
+                    'generation': generation, 'state': state, 'reward_requested': paid,
+                    'reward_granted': paid, 'progress': progress}]}
+        return {'pid':42, 'sequence':1, 'frame':100, 'phase':'FREE_FLIGHT', 'position':[16,-9,-240],
+                'paused':True, 'native_keys':dict(escape=False, tab=False, **{'return':False}),
+                'settlement': {'configured':True, 'record':record, 'terminal':terminal,
+                    'store':dict(source='primary'), 'handoff': {'accepted':True, 'reward_committed':True,
+                    'authority_result': {'accepted':True, 'granted':True, 'reason':'reward_receipt_committed', 'receipt':receipt}}},
+                'beacon':dict(available=True, selected_id=native.BeaconEntryPilot.ACTIVITY,
+                    generation=generation, state=state, next_beacon_index=4 if paid else 0,
+                    reward_requested=paid, distance_m=0),
+                'ui':dict(main_visible=False, activity_visible=False, nearby_visible=True,
+                    focus_path='/Beacon/Reset', focus_name='Button', focus_text='RESET',
+                    focus_activity=native.BeaconEntryPilot.ACTIVITY, focus_enabled=True, focus_visible=True)}
+
+    @staticmethod
+    def census():
+        return dict(nodes={'Node|Main.gd':100, 'Node|native_sortie_observer.gd':1},
+                    flyable_group=9, ships=9, combat_registrations=13, combat_sources=13,
+                    definitions=2, activities=2, active_objective_ids=[], residency=[],
+                    projectiles={'Torrent/Pulse':dict(slots=8, active=0)},
+                    presentation_consumers={'Binding':dict(beacon=1)})
+
+    def test_each_generation_requires_exact_single_payment_and_original_first_play_is_strict(self):
+        for count in range(1,11):
+            pilot = native.BeaconRepeatPilot(); pilot.leg = count
+            sample = self.sample(count)
+            pilot.require_paid(sample)
+            for mutation in (lambda s: s['settlement']['record'].update(total_receipts=count+1),
+                             lambda s: s['settlement']['record']['last_receipt'].update(activity_generation=count+1),
+                             lambda s: s['settlement']['terminal']['activities'][0]['progress'].update(next_beacon_index=3)):
+                bad = copy.deepcopy(sample); mutation(bad)
+                with self.subTest(count=count, mutation=mutation):
+                    with self.assertRaises(AssertionError): pilot.require_paid(bad)
+        with self.assertRaises(AssertionError): native.BeaconSettlementPilot.require_paid(self.sample(2))
+        native.BeaconSettlementPilot.require_paid(self.sample(1))
+
+    def test_unpaid_readiness_requires_reset11_and_exactly_ten_receipts(self):
+        pilot = native.BeaconRepeatPilot(); pilot.leg = 11; pilot.final_reset = True
+        pilot.require_paid(self.sample(10, 11, 3))
+        for sample in (self.sample(11, 11, 3), self.sample(10, 10, 3), self.sample(10, 11, 1)):
+            with self.assertRaises(AssertionError): pilot.require_paid(sample)
+        self.assertEqual(native.CAP, 300)
+        self.assertEqual(pilot.AGGREGATE_CAP, 3300)
+        pilot.leg_started = 100; pilot.check_deadline(400)
+        with self.assertRaisesRegex(AssertionError, '300-second'): pilot.check_deadline(400.001)
+
+    def test_active_readiness_reset_uses_normal_confirmation_before_durable_reset(self):
+        pilot = native.BeaconRepeatPilot(); pilot.leg = 11
+        sample = self.sample(10, 11, 1)
+        pilot.start_ui('confirm', sample)
+        self.assertEqual(pilot.update_repeat_ui(sample, 10)[0], {'Return'})
+        self.assertFalse(pilot.final_reset)
+        pilot.update_repeat_ui(sample, 10.1)  # Physical release before confirmation.
+        sample['ui']['focus_text'] = 'CONFIRM RESET'
+        self.assertEqual(pilot.update_repeat_ui(sample, 10.3)[0], {'Return'})
+        self.assertEqual(pilot.ui_pending['kind'], 'confirm_reset')
+        self.assertEqual(pilot.file_events, [])
+        pilot.update_repeat_ui(sample, 10.4)
+        reset = self.sample(10, 11, 3); reset['ui']['focus_text'] = 'RESET'
+        pilot.update_repeat_ui(reset, 10.6)
+        self.assertTrue(pilot.final_reset)
+        self.assertEqual([event[1] for event in pilot.file_events], ['reset-final'])
+        self.assertEqual(set(pilot.readiness), {'confirm_reset'})
+        self.assertEqual(reset['settlement']['record']['total_receipts'], 10)
+
+    def test_ui_action_refusal_stops_without_second_press(self):
+        pilot = native.BeaconRepeatPilot(); pilot.leg = 2
+        sample = self.sample(1)
+        pilot.start_ui('reset', sample)
+        pilot.update_repeat_ui(sample, 10)
+        pilot.update_repeat_ui(sample, 10.1)
+        with self.assertRaisesRegex(AssertionError, 'no retry'):
+            pilot.update_repeat_ui(sample, 13.1)
+        self.assertEqual(len([e for e in pilot.ui_edges if e['pressed']]), 1)
+
+    def test_census_rejects_growth_missing_owner_missing_field_and_unmatched_residency(self):
+        baseline = self.census()
+        native.BeaconRepeatPilot.require_census(baseline, copy.deepcopy(baseline))
+        changes = [lambda c: c['nodes'].__setitem__('Node|native_sortie_observer.gd', 2),
+                   lambda c: c['projectiles'].pop('Torrent/Pulse'),
+                   lambda c: c['projectiles']['Torrent/Pulse'].pop('active'),
+                   lambda c: c['presentation_consumers'].clear(),
+                   lambda c: c.update(residency=['cinder_reach']),
+                   lambda c: c.update(active_objective_ids=['unfinished'])]
+        for change in changes:
+            bad = copy.deepcopy(baseline); change(bad)
+            with self.subTest(change=change):
+                with self.assertRaises(AssertionError): native.BeaconRepeatPilot.require_census(baseline, bad)
+
+    def test_completed_home_is_accepted_before_next_leg_without_stale_file_event(self):
+        pilot = native.BeaconRepeatPilot(); pilot.repeat_stage = 'settle_home'; pilot.file_home = True
+        pilot.home_result = {'complete':True}
+        sample = dict(frame=100, phase='COMPLETE', position=[0,0,0],
+                      repeat=dict(census_eligible=True, census=self.census()))
+        pilot.last_state = sample
+        with patch.object(pilot, 'check_deadline'), patch.object(pilot, 'require_home_walk'), \
+             patch.object(pilot, 'require_paid'), patch.object(pilot, 'next_leg', side_effect=lambda s,n: setattr(pilot,'leg',2)):
+            pilot.update(sample, 100)
+        self.assertEqual(pilot.leg, 2)
+        self.assertEqual(len(pilot.completed_homes), 1)
+        self.assertEqual(len(pilot.censuses), 1)
+        self.assertEqual(pilot.file_events, [])  # Home was independently captured before this acceptance.
+
+    def test_repeat_files_read_real_primary_and_reject_protected_payload_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)/'profile'; data = profile/'data'; data.mkdir(parents=True)
+            output = Path(tmp)/'out'; output.mkdir()
+            path = data/'mudds_user_data.json'
+            pilot = native.BeaconRepeatPilot(); pilot.process_identity = (42,2,3,4)
+            files = native.BeaconRepeatFiles(profile, output)
+            def publish(sample, generation, protected=7):
+                sample['settlement']['store'].update(path=str(path), generation=generation)
+                document = dict(schema_version=1, generation=generation, commit=dict(id='actual-fixture'),
+                    payload=dict(cinder_beacon_session=sample['settlement']['terminal'],
+                                 game_flow_reward_store=sample['settlement']['record'], unrelated=protected))
+                path.write_text(json.dumps(document))
+            baseline = self.sample(0, 1, 1); publish(baseline, 1)
+            pilot.capture_event('baseline', baseline); files.observe(baseline, pilot)
+            paid = self.sample(1); publish(paid, 2)
+            pilot.capture_event('paid', paid); files.observe(paid, pilot)
+            self.assertIn('paid', pilot.file_snapshots)
+            self.assertEqual(len(files.processed), 2)
+            stable = copy.deepcopy(paid); publish(stable, 3, protected=8)
+            pilot.capture_event('stable', stable)
+            with self.assertRaisesRegex(AssertionError, 'unrelated'):
+                files.observe(stable, pilot)
+
+
 if __name__ == '__main__':
     unittest.main()
