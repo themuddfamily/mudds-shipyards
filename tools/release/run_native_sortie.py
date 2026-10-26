@@ -30,6 +30,7 @@ Use --route life-tow for Central service coexistence during real walking/boardin
 Use --route habitat-loop for fresh hub/door/bunk sleep-wake/common-room/hub walking.
 Use --route habitat-restart for real bunk sleep, normal UI quit, and cold awake controls.
 Use --route crew-recovery for ordinary Jovian engineer admission, owned kill and cold helm continuation.
+Add --retained-data FILE to retain an exact accepted paid Heavy save through both crew legs.
 The default is Guided through normal HUD Exit and actual process exit zero.
 No source/pack overrides. 300 seconds is the fixed whole-process sortie cap.
 This establishes Linux/Xvfb OS-input behavior, not native GPU or human acceptance.
@@ -9128,12 +9129,93 @@ class CrewRecoveryFiles(HabitatRestartFiles):
     CONTEXT = {'location': 'mudds_home_berth', 'mode': 'crew',
                'craft_id': 'jovian_provisional', 'berth_id': 'jovian_freight_berth'}
 
+    def __init__(self, profile, output, retained=None):
+        super().__init__(profile, output)
+        self.retained = retained
+        if retained is not None:
+            self.path, self.snapshots = retained.path, retained.snapshots
+
+    @staticmethod
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+                          allow_nan=False).encode('utf-8')
+
+    @classmethod
+    def live_equal(cls, actual, expected):
+        # Godot's live int schema fields can serialize as 11 while the loaded
+        # JSON stores 11.0. Both are JSON numbers; booleans remain distinct.
+        if isinstance(actual, bool) or isinstance(expected, bool):
+            return type(actual) is type(expected) and actual == expected
+        if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+            return actual == expected
+        if type(actual) is not type(expected): return False
+        if isinstance(actual, dict):
+            return actual.keys() == expected.keys() and all(cls.live_equal(actual[k], expected[k]) for k in actual)
+        if isinstance(actual, list):
+            return len(actual) == len(expected) and all(cls.live_equal(a, b) for a, b in zip(actual, expected))
+        return actual == expected
+
+    def capture(self, label, sample=None):
+        document = super().capture(label, sample)
+        if self.retained is not None:
+            expected = self.retained.expected
+            require(self.canonical(self.protected(document)) == self.canonical(self.protected(expected)),
+                    'all actual retained settings reward activity and tutorial namespaces remain canonically exact')
+            require(document['generation'] > expected['generation'], 'retained crew generation advances from fixture')
+            leg = 2 if label.startswith('cold-') or label == 'second-orderly-close' else 1
+            previous, payload = expected['payload'], document['payload']
+            for namespace, field in (('crash_recovery', 'session_id'), ('crash_recovery', 'startup_generation'),
+                                     ('safe_start_recovery', 'startup_generation')):
+                require(payload[namespace][field] == previous[namespace][field] + leg,
+                        'retained crew sessions and startups advance exactly once per actual process')
+        return document
+
+    @classmethod
+    def require_retained_live(cls, sample, expected):
+        settlement, payload = sample['settlement'], expected['payload']
+        board = settlement['board']; handoff = board['reward_handoff']; director = board['director']
+        ledger, terminal = payload['game_flow_reward_store'], payload['heavy_breach_session']
+        require(settlement['configured'] and settlement['authority_id'] and settlement['store_id']
+                and settlement['board_id'] and settlement['session_store_id'] and settlement['settings_id']
+                and settlement['store']['source'] == settlement['session_source'] == 'primary',
+                'actual configured loaded settings reward authority and Heavy session owners')
+        require(cls.live_equal(settlement['record'], ledger)
+                and cls.live_equal(settlement['terminal'], terminal)
+                and cls.live_equal(settlement['settings'], payload['runtime_settings']),
+                'live loaded settings ledger and paid Heavy terminal equal exact retained fixture')
+        receipt = ledger['last_receipt']; completion = terminal['session']['completion']
+        require(ledger['receipt_serial'] == ledger['total_receipts'] == 1
+                and ledger['reward_counts'] == {HeavyBreachPilot.REWARD: 1}
+                and receipt['receipt_id'] == receipt['activity_generation'] == 1
+                and receipt['activity_id'] == HeavyBreachPilot.ACTIVITY and receipt['reward_id'] == HeavyBreachPilot.REWARD
+                and receipt['granted'] is True and receipt['replay_allowed'] is False
+                and completion['activity_id'] == HeavyBreachPilot.ACTIVITY and completion['scenario'] == 'heavy_breach'
+                and completion['state_id'] == 'concluded' and completion['outcome'] == 'cleared'
+                and completion['generation'] == 1 and completion['reward_granted'] is True,
+                'retained paid Heavy terminal has exactly one original non-replayable credit')
+        require(board['offered_scenario'] == 'torpedo_run' and not board['sortie_armed']
+                and board['active_director_generation'] == 0 and director['state'] == 'idle'
+                and director['scenario_generation'] == 0
+                and handoff['highest_reward_generation'] == 1 and handoff['pending_reward_generation'] == 0,
+                'actual live Heavy board adopted paid acknowledgement and idle next posting without replay')
+
+    def require_live_file(self, document, sample):
+        if self.retained is None: return
+        self.require_retained_live(sample, self.retained.expected)
+        require(all(self.live_equal(document['payload'][key], sample['settlement'][field])
+                    for key, field in (('runtime_settings', 'settings'), ('game_flow_reward_store', 'record'),
+                                       ('heavy_breach_session', 'terminal'))),
+                'independent actual primary matches the live loaded settings ledger and terminal')
+
     def observe(self, s, pilot):
         if s['paused']: return
         if 'title' not in self.snapshots:
-            self.capture('title', s['save'])
+            title = self.capture('title', s['save'])
+            if self.retained is not None:
+                self.retained.require_loaded(title, s)
+                self.require_live_file(title, s)
         if pilot.stage == 'crew_aim' and 'before-chair' not in self.snapshots:
-            self.capture('before-chair', s['save'])
+            self.require_live_file(self.capture('before-chair', s['save']), s)
         if pilot.stage == 'crew_commit' and not pilot.file_context_accepted:
             if s['save']['context'] != self.CONTEXT: return
             pilot.require_crew(s)
@@ -9144,6 +9226,7 @@ class CrewRecoveryFiles(HabitatRestartFiles):
                     and committed['generation'] >= s['save']['context_generation'] > before['generation'],
                     'actual accepted primary crew commit after real chair admission')
             self.require_preserved(before, committed)
+            self.require_live_file(committed, s)
             predecessor_raw = Path(str(self.path)+'.bak').read_bytes()
             predecessor = json.loads(predecessor_raw)
             require(predecessor['generation'] == committed['commit']['parent_generation']
@@ -9155,10 +9238,17 @@ class CrewRecoveryFiles(HabitatRestartFiles):
         if pilot.cold and 'cold-title' not in self.snapshots and s['recovery']['available']:
             cold = self.capture('cold-title', s['save'])
             self.require_interrupted_cold(cold, self.snapshots['crew-committed']['document'])
+            self.require_live_file(cold, s)
             pilot.file_context_accepted = True
         if pilot.cold and pilot.awake and 'cold-awake' not in self.snapshots:
             awake = self.capture('cold-awake', s['save'])
             self.require_preserved(self.snapshots['crew-committed']['document'], awake)
+            self.require_live_file(awake, s)
+        if (self.retained is not None and pilot.cold and pilot.stage == 'helm_throttle'
+                and s['engine_online'] and s['command_throttle'] > 0 and s['flight_demand']
+                and 'cold-throttle' not in self.snapshots):
+            pilot.require_throttle(s)
+            self.require_live_file(self.capture('cold-throttle', s['save']), s)
 
     @classmethod
     def require_interrupted_cold(cls, cold, cut):
@@ -9209,8 +9299,9 @@ class CrewRecoveryPilot(LifeTowPilot):
     begin_quit = HabitatRestartPilot.begin_quit
     ui_update = HabitatRestartPilot.ui_update
 
-    def __init__(self, cold=False, expected_pid=None):
+    def __init__(self, cold=False, expected_pid=None, retained_expected=None):
         super().__init__('life-gantry')
+        self.retained_expected = retained_expected
         self.MARKER = 'NATIVE_CREW_RECOVERY_OK'
         self.cold = cold
         self.expected_pid = expected_pid
@@ -9232,6 +9323,8 @@ class CrewRecoveryPilot(LifeTowPilot):
                 and s['sequence'] == self.sequence+1, 'exact crew process and consecutive observer stream')
         self.sequence = s['sequence']
         self.last_state = s
+        if self.retained_expected is not None:
+            CrewRecoveryFiles.require_retained_live(s, self.retained_expected)
         if s['paused']:
             require(self.initial is not None and s['main_id'] == self.initial['main_id']
                     and self.stage in ('restart_pause', 'restart_exit_wait'), 'only terminal normal pause UI')
@@ -9447,8 +9540,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
     require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
-    require((route == 'retained-heavy') == (retained_data is not None),
-            'retained-data input is required only for the retained-heavy route')
+    require((route != 'retained-heavy' or retained_data is not None)
+            and (retained_data is None or route in ('retained-heavy', 'crew-recovery')),
+            'retained-data is required for retained-heavy and optional only for crew-recovery')
     output.mkdir(parents=True, exist_ok=False)
     game = xvfb = desktop = pilot = None
     temporary_profile = None
@@ -9470,9 +9564,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
             profile = Path(temporary_profile.name)
             for name in ('data','config','cache','state','runtime','data-dirs','config-dirs','tmp'):
                 (profile/name).mkdir(mode=0o700)
-            if route == 'retained-heavy':
-                retained_files = RetainedHeavyFiles(profile, output, retained_data)
-                result['retained_input'] = retained_files.fixture
+            if retained_data is not None:
+                admitted = RetainedHeavyFiles(profile, output, retained_data)
+                result['retained_input'] = admitted.fixture
+                if route == 'retained-heavy': retained_files = admitted
+                else: restart_files = CrewRecoveryFiles(profile, output, retained=admitted)
             env = {'PATH':'/usr/local/bin:/usr/bin:/bin', 'HOME':os.environ.get('HOME','/tmp'),
                    'MUDDS_PRIVATE_PROBE_INPUT':'native-sortie-x11', 'GODOT_SILENCE_ROOT_WARNING':'1'}
             for key, name in [('XDG_DATA_HOME','data'),('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME','cache'),
@@ -9519,7 +9615,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
-                restart_files = (CrewRecoveryFiles(profile, output) if route == 'crew-recovery' else
+                restart_files = (restart_files or CrewRecoveryFiles(profile, output) if route == 'crew-recovery' else
                                  HabitatRestartFiles(profile, output) if route == 'habitat-restart' else None)
                 result['game_legs'] = []
                 for leg in range(2 if restart_files else 1):
@@ -9554,7 +9650,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     leg_result['window'] = hex(window)
                     desktop.focus(window)
                     pilot = (RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
-                             CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
+                             CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid,
+                                               retained_expected=restart_files.retained.expected if restart_files.retained else None)
+                             if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
                         "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
@@ -9671,6 +9769,9 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                         if leg:
                             require(pilot.quit_requested and pilot.awake and 'throttle' in pilot.receipts,
                                     'normal UI OS0 follows actual awake cabin and real throttle response')
+                            if restart_files.retained is not None:
+                                require('cold-throttle' in restart_files.snapshots,
+                                        'actual retained normal helm continuation captured before normal UI quit')
                             closed = restart_files.capture('second-orderly-close')
                             restart_files.require_orderly(closed, restart_files.snapshots['cold-title']['document'])
                             restart_files.require_preserved(restart_files.snapshots['crew-committed']['document'], closed)
@@ -9836,7 +9937,7 @@ def main():
     parser.add_argument('binary')
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--retained-data', type=Path,
-                        help='exact accepted raw Heavy orderly-close save; required only for retained-heavy')
+                        help='exact accepted raw Heavy orderly-close save; required for retained-heavy, optional for crew-recovery')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
     parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
@@ -9844,8 +9945,9 @@ def main():
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
-    if (args.route == 'retained-heavy') != (args.retained_data is not None):
-        parser.error('--retained-data is required only for --route retained-heavy')
+    if ((args.route == 'retained-heavy' and args.retained_data is None)
+            or (args.retained_data is not None and args.route not in ('retained-heavy', 'crew-recovery'))):
+        parser.error('--retained-data is required for --route retained-heavy and optional only for --route crew-recovery')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
     result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data)

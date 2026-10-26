@@ -766,7 +766,8 @@ func _physics_process(delta: float) -> void:
 	if _crew_recovery and _game != null:
 		_crew_sequence += 1
 		var crew_sample: Dictionary = _habitat_restart_pause_observation() if get_tree().paused else _crew_recovery_observation()
-		crew_sample.merge({"mode": "crew-recovery", "sequence": _crew_sequence, "pid": OS.get_process_id()}, true)
+		crew_sample.merge({"mode": "crew-recovery", "sequence": _crew_sequence, "pid": OS.get_process_id(),
+			"settlement": _crew_retained_settlement_observation()}, true)
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(crew_sample, "", true, true))
 		return
 	if _heavy_breach and _game != null:
@@ -2442,6 +2443,32 @@ func _cinder_supply_capture(berth: ShipBerth) -> bool:
 	var bounds: AABB = _ship.get_landing_collision_report().get("local_bounds", AABB())
 	return bool(berth.evaluate_assist_capture_candidate(_ship.global_transform, bounds,
 		_ship.velocity, _ship.landing_maximum_speed).get("assist_capture_accepted", false))
+
+
+## Pure snapshots of the actual loaded settings, reward authority and Heavy owner.
+## No file decoding, store load/commit, session adoption or reward requests here.
+func _crew_retained_settlement_observation() -> Dictionary:
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var authority := _game.get("_game_flow_reward_authority") as RefCounted
+	var settings := _game.get_runtime_settings()
+	var board := _game.world.get_heavy_breach_activity_board() as HeavyBreachActivityBoard
+	var session_store := board.get("_session_store") as RefCounted if is_instance_valid(board) else null
+	var reward: Dictionary = authority.call(&"get_snapshot") as Dictionary if is_instance_valid(authority) else {}
+	var payload: Dictionary = session_store.call(&"get_snapshot") as Dictionary if is_instance_valid(session_store) else {}
+	return {"configured": bool(reward.get("configured", false)),
+		"authority_id": authority.get_instance_id() if is_instance_valid(authority) else 0,
+		"store_id": store.get_instance_id() if is_instance_valid(store) else 0,
+		"board_id": board.get_instance_id() if is_instance_valid(board) else 0,
+		"session_store_id": session_store.get_instance_id() if is_instance_valid(session_store) else 0,
+		"session_source": str(session_store.call(&"get_loaded_source")) if is_instance_valid(session_store) else "",
+		"settings_id": settings.get_instance_id() if is_instance_valid(settings) else 0,
+		"settings": settings.to_user_data_payload() if is_instance_valid(settings) else {},
+		"record": (reward.get("record", {}) as Dictionary).duplicate(true),
+		"terminal": (payload.get("heavy_breach_session", {}) as Dictionary).duplicate(true),
+		"board": board.get_snapshot() if is_instance_valid(board) else {},
+		"store": {"path": ProjectSettings.globalize_path(str(store.get("_path"))) if is_instance_valid(store) else "",
+			"source": str(store.get_loaded_source()) if is_instance_valid(store) else "",
+			"generation": store.get_generation() if is_instance_valid(store) else -1}}
 
 
 ## Observe only the current production Jovian owners and real recovery controls.

@@ -6873,5 +6873,112 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class CrewRetainedRecoveryTests(unittest.TestCase):
+    document = staticmethod(RetainedHeavyCallerTests.document)
+    fixture_files = RetainedHeavyCallerTests.fixture_files
+    loaded_document = RetainedHeavyCallerTests.loaded_document
+
+    def live_sample(self, files):
+        s = RetainedHeavyCallerTests.sample()
+        payload = files.retained.expected['payload']
+        s['settlement'].update(configured=True, authority_id=31, store_id=32, board_id=33,
+            session_store_id=34, settings_id=35, session_source='primary',
+            settings=copy.deepcopy(payload['runtime_settings']),
+            terminal=copy.deepcopy(payload['heavy_breach_session']), board=copy.deepcopy(s['breach']['board']))
+        s['settlement']['store']['path'] = str(files.path)
+        s['settlement']['store']['generation'] = files.retained.expected['generation'] + 1
+        return s
+
+    def test_actual_retained_namespaces_and_fixture_relative_sessions_survive_crew_cold_and_close(self):
+        for source_session in (1, 2):
+            with self.subTest(source_session=source_session), tempfile.TemporaryDirectory() as tmp:
+                admitted, fixture, raw = self.fixture_files(Path(tmp), source_session)
+                files = native.CrewRecoveryFiles(admitted.profile, admitted.output, retained=admitted)
+                first = self.loaded_document(admitted)
+                s = self.live_sample(files)
+                files.path.write_text(json.dumps(first))
+                title = files.capture('title', s['settlement']['store'])
+                admitted.require_loaded(title, s); files.require_live_file(title, s)
+                first['payload']['solo_safe_recovery'] = copy.deepcopy(files.CONTEXT)
+                first['generation'] += 1
+                files.path.write_text(json.dumps(first)); files.capture('crew-committed')
+                cold = copy.deepcopy(first); cold['generation'] += 1
+                cold['payload']['crash_recovery'].update(session_id=source_session+2,
+                    startup_generation=source_session+2, unclean_start_count=1)
+                cold['payload']['safe_start_recovery'].update(startup_generation=source_session+2,
+                    consecutive_failure_count=1)
+                cold['payload']['session_diagnostics']['events'].append(dict(event_code='crash_detected'))
+                files.path.write_text(json.dumps(cold)); files.capture('cold-title')
+                files.require_interrupted_cold(cold, first); files.require_live_file(cold, s)
+                for label in ('cold-awake', 'cold-throttle', 'second-orderly-close'):
+                    files.path.write_text(json.dumps(cold)); files.capture(label)
+                self.assertEqual(fixture.read_bytes(), raw)
+                for namespace in ('runtime_settings', 'game_flow_reward_store', 'heavy_breach_session', 'tutorial_prompts_seen'):
+                    bad = copy.deepcopy(cold); bad['payload'][namespace] = {}
+                    files.path.write_text(json.dumps(bad))
+                    with self.subTest(namespace=namespace), self.assertRaises(AssertionError): files.capture('cold-corrupt')
+                bad = copy.deepcopy(cold); bad['payload']['game_flow_reward_store']['total_receipts'] = True
+                files.path.write_text(json.dumps(bad))
+                with self.assertRaises(AssertionError): files.capture('cold-boolean-number')
+                for section, field in (('crash_recovery', 'session_id'), ('crash_recovery', 'startup_generation'),
+                                       ('safe_start_recovery', 'startup_generation')):
+                    bad = copy.deepcopy(cold); bad['payload'][section][field] += 1
+                    files.path.write_text(json.dumps(bad))
+                    with self.subTest(section=section, field=field), self.assertRaises(AssertionError): files.capture('cold-skipped-session')
+
+    def test_live_loaded_owners_and_values_reject_file_only_or_replayed_reward_projections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            admitted, _, _ = self.fixture_files(Path(tmp))
+            files = native.CrewRecoveryFiles(admitted.profile, admitted.output, retained=admitted)
+            s = self.live_sample(files)
+            files.require_retained_live(s, admitted.expected)
+            # JSON numbers can be emitted as int by live owners and float by a
+            # store that has parsed the same scalar. Booleans are never numbers.
+            s['settlement']['settings']['schema_version'] = 11.0
+            files.require_retained_live(s, admitted.expected)
+            mutations = [lambda x: x.update(configured=False), lambda x: x.update(authority_id=0),
+                lambda x: x.update(settings_id=0), lambda x: x.update(session_source='backup'),
+                lambda x: x['settings']['values'].update(camera_fov=73),
+                lambda x: x['record'].update(total_receipts=True),
+                lambda x: x['record'].update(total_receipts=2),
+                lambda x: x['terminal']['session']['completion'].update(reward_granted=False),
+                lambda x: x['board']['reward_handoff'].update(highest_reward_generation=0),
+                lambda x: x['board']['reward_handoff'].update(pending_reward_generation=1),
+                lambda x: x['board'].update(offered_scenario='heavy_breach'),
+                lambda x: x['board']['director'].update(state='running')]
+            for mutate in mutations:
+                bad = copy.deepcopy(s); mutate(bad['settlement'])
+                with self.subTest(mutate=mutate), self.assertRaises(AssertionError):
+                    files.require_retained_live(bad, admitted.expected)
+            pilot = native.CrewRecoveryPilot(cold=True, expected_pid=42, retained_expected=admitted.expected)
+            pilot.initial = dict(main_id=2); pilot.stage = 'restart_pause'
+            paused = dict(mode='crew-recovery', pid=42, sequence=1, paused=True, main_id=2,
+                          settlement=copy.deepcopy(s['settlement']))
+            paused['settlement']['record']['total_receipts'] = 2
+            with self.assertRaises(AssertionError): pilot.validate_observation(paused)
+
+    def test_crew_cli_accepts_optional_retained_input_and_malformed_bytes_never_launch(self):
+        for fixture in (None, Path('/exact/input.json')):
+            argv = ['run_native_sortie.py', '/game', '--output', '/unused', '--route', 'crew-recovery']
+            if fixture is not None: argv.extend(['--retained-data', str(fixture)])
+            result = dict(success=True, inputs_released=True, game_reaped=True, xvfb_reaped=True, input_helper_reaped=True)
+            with patch.object(sys, 'argv', argv), patch.object(native, 'validate_binary', return_value=Path('/game')), \
+                    patch.object(native, 'run', return_value=result) as run, patch('builtins.print'):
+                self.assertEqual(native.main(), 0)
+                self.assertEqual(run.call_args.kwargs['retained_data'], fixture)
+                self.assertEqual(run.call_args.args[2], 'crew-recovery')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); fixture = root/'bad.json'; fixture.write_bytes(b'{}')
+            with patch.object(native.subprocess, 'Popen') as launch, patch.object(native.subprocess, 'run') as command:
+                result = native.run(Path('/game'), root/'rejected', 'crew-recovery', retained_data=fixture)
+                self.assertFalse(result['success']); self.assertIn('exact accepted', result['error'])
+                launch.assert_not_called(); command.assert_not_called()
+            fixture.unlink(); fixture.symlink_to(root/'rejected/result.json')
+            with patch.object(native.subprocess, 'Popen') as launch, patch.object(native.subprocess, 'run') as command:
+                result = native.run(Path('/game'), root/'rejected-symlink', 'crew-recovery', retained_data=fixture)
+                self.assertFalse(result['success']); self.assertIn('regular raw save', result['error'])
+                launch.assert_not_called(); command.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
