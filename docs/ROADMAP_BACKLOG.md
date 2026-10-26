@@ -3769,8 +3769,10 @@ and300s single-route cap; do not accept an arbitrary reusable user profile.
 At normal menu_ready, independently read actual primary save at the observer's
 owned profile path: require source primary, generation advancement and healthy
 session/startup2/no unclean start or recovery recommendation. The live decoded
-reward authority must equal fixture ledger1, runtime settings and paid Heavy
-terminal stay exact. The cold director is deliberately IDLE/active generation0,
+reward authority must equal fixture ledger1; stored runtime settings and paid
+Heavy terminal stay exact. Settings equality is actual primary data preservation;
+only existing mouse/walk/default-control observables establish applied tuning,
+not a full comfort/settings runtime qualification. The cold director is deliberately IDLE/active generation0,
 while the board restores `torpedo_run`, highest paid generation1, pending0,
 unarmed. Do not misuse the combat-era require_paid generation equality.
 
@@ -3786,7 +3788,7 @@ must contain both clean markers and unchanged ledger, terminal, settings and
 other protected siblings. Permit only the existing named ordinary session/safety
 updates; no unlisted progress loss or additional receipt is allowed.
 
-Conservative original16:11:00UTC/90min includes readiness/code/253-style existing
+Conservative original16:11:00UTC/90min includes readiness/code/existing
 focused suite/review, one actual installed continuation, checks, integration/push
 and branch/worktree/process/scratch cleanup; hard17:41:00. Stop first unexpected
 failure and retain source/result; no automatic correction/retry. No duplicate
