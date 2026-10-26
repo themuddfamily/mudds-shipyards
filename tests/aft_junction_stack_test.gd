@@ -508,7 +508,7 @@ func _test_stair_circulation(module: AftJunctionStack) -> void:
 func _test_stair_base_shoulder(module: AftJunctionStack) -> void:
 	var landing := module.get_node(^"Structure/LowerOpenDeck/StairBaseLanding") as StaticBody3D
 	var collision := landing.get_node_or_null(^"StairSideShoulderCollision") as CollisionShape3D
-	var visual := landing.get_node_or_null(^"StairSideShoulderMesh") as MeshInstance3D
+	var visual := landing.get_node_or_null(^"StairSideShoulderCollision/StairSideShoulderMesh") as MeshInstance3D
 	var shape := collision.shape as ConvexPolygonShape3D if collision != null else null
 	var original_collision := landing.get_node(^"Collision") as CollisionShape3D
 	_check(shape != null and visual != null and visual.mesh != null

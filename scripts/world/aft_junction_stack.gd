@@ -5854,7 +5854,9 @@ func _build_stair_base_shoulder(landing: StaticBody3D, ramp: StaticBody3D, ramp_
 	mesh.name = "StairSideShoulderMesh"
 	mesh.mesh = surface.commit()
 	mesh.material_override = _materials["mid_grey_floor"]
-	landing.add_child(mesh)
+	# Keep this renderer with its own shape so sibling dressing consolidation
+	# preserves the landing's primary Mesh and its original box bounds.
+	collision.add_child(mesh)
 
 
 func _box(
