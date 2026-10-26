@@ -110,6 +110,19 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Selected qualification/release capability: CREW-RECOVERY-ORDINARY retained Heavy data.**
+
+| Field | Frozen assignment |
+| --- | --- |
+| Result | Extend the existing crew-recovery caller to prove actual earned Heavy credit1/paid terminal/settings survive the complete Jovian engineer interruption and usable cold continuation. Fresh crew acceptance stays closed. |
+| Start | Baseline1b528980c; owned branch/worktree `roadmap/crew-retained-20261026` at `/srv/mudds-work/crew-retained-20261026/worktree`. Exact b4-earned raw fixture9296bytes/SHA256 `af2fada0a687b3a2dad6ee5c4550d4e6cd92120f2df94f6681f053e5b23ed409`; no fabricated progress. Implementation owns only existing observer, native-sortie caller and caller tests. |
+| Steps | Normal hub/17walking goals→Jovian engineer chair→actual crew save→owned SIGKILL/reap−9→same ELF/profile distinct Boot/Resume/Begin Shift→awake supported cabin/2walking goals→real helm/ONLINE/W command1→normal HUD Quit/OS0. |
+| Pass/fail | Original300s whole route/330s independent abort; defaults60Hz/time_scale1 and all original movement/claim/support/input/cleanup guards. Fixture-relative sessions3 then4; real stored settings/reward/activity/tutorial namespaces preserved, live credit1 and paid Heavy terminal agree with exact fixture/file before and after crash; no regrant. Final crash/safe-start markers clean. |
+| Proof | Existing `tools/release/run_native_sortie.py BINARY --route crew-recovery --retained-data /srv/mudds-work/crew-retained-20261026/retained-heavy.json --output /srv/mudds-work/crew-retained-20261026/ordinary-crew`; actual live production authority projection, Python negative guards, focused source/import/privacy checks, paired clean exports and three strict startup checks. |
+| Dependencies | Reuse accepted378d99c geometry/route and pinned earned save. No new recovery policy, rendered/native GPU/audio claim or parked journey reopened. |
+| Stop | Shared clock2026-10-26 18:50:39UTC;90min including review/build/archive/push/cleanup, hard stop20:20:39UTC. First unexpected failure stops; correction needs demonstrated cause and cumulative review before any retry. |
+| Closure | Record first failed predicate or exact accepted retained scope; merge/push accepted source, publish paired checkpoint artifacts when qualified, verify process cleanup and archive owned raw before removing worktree/branch. |
+
 **Reduced-motion source definition is closed; ordinary-route binding remains blocked.**
 The [eight remaining production consumers](docs/ROADMAP_BACKLOG.md#reduced-motion--finite-production-consumers)
 now have literal OFF/ON endpoints and existing focused-suite references. No
