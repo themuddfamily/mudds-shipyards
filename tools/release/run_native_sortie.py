@@ -11,6 +11,7 @@ Use --route cinder-supply for the full first funded Jovian/Cinder terminal/home 
 Use --route beacon-entry for normal Torrent departure and actual first Beacon HUD start.
 Use --route beacon-settlement to continue through all four beacons and durable settlement.
 Use --route beacon-home to retain payment through genuine Guided combat, home dock and usable exit.
+Use --route convoy-home for genuine Guided, actual rendezvous/tender escort/payment and strict home/UI exit.
 Use --route patrol-relay-home for real pause-board relay selection, five continuous holds and home/UI exit.
 Use --route race-home for genuine Guided prerequisite, same-Torrent timed race, durable payment and home/UI exit.
 Use --route zenith-return-reuse for LIFE-ARM admission, real repeater hit, two strict Zenith flights and UI exit.
@@ -2814,6 +2815,368 @@ class PatrolRelayHomePilot(RaceHomePilot):
         return keys, dx, dy, False
 
 
+class ConvoyHomePilot(RaceHomePilot):
+    """Ordinary four-metre rendezvous and real retained tender escort, then home."""
+    MODE = 'convoy-home'
+    HOME_MARKER = MARKER = 'NATIVE_CONVOY_HOME_OK'
+    ACTIVITY = REWARD_ACTIVITY = 'cinder_reach_emberline_convoy'
+    REWARD = 'return_convoy_credit_to_shipyard'
+    REWARD_LABEL = 'Emberline escort credit logged'
+    POINTS = [[84, -68, -724], [104, -64, -770], [139, -58, -824], [178, -54, -870]]
+    ACTIVATION = [84, -48, -724]
+    OWNER_KEYS = ('owner_id', 'activity_id', 'director_id', 'entity_id', 'threat_id', 'attacker_id', 'source_id')
+
+    def __init__(self):
+        super().__init__()
+        self.convoy_identity = self.convoy_stream = None
+        self.convoy_selected = False
+        self.convoy_active = None
+        self.convoy_alignment_started = None
+        self.convoy_hits = []
+        self.convoy_kill = None
+        self.patrol_outbound_header_samples = []
+        self.patrol_outbound_header_crossing = None
+
+    @classmethod
+    def require_terminal_paid(cls, s, entry):
+        convoy = s['convoy']
+        state = entry['progress']['convoy_session_state']
+        require(entry['activity_id'] == cls.ACTIVITY and entry['generation'] == 1
+                and entry['state'] == 2 and entry['reward_requested'] is True
+                and entry['reward_granted'] is True and state['schema_version'] == 2
+                and state['activity_kind'] == 'convoy_escort' and state['activity_id'] == cls.ACTIVITY
+                and state['phase_id'] == 'escort' and state['escort_ship_id'] == 'torrent_provisional'
+                and state['stream_location_id'] == 'cinder_reach'
+                and state['host_state'] == convoy['capture']
+                and state['threat_state'] == convoy['threat_capture'],
+                'real schema-two convoy terminal atomically acknowledges exact live host and threat captures')
+        activity = state['host_state']['activity_state']
+        require(activity['state'] == 2 and activity['terminal_result'] == 1
+                and activity['terminal_reason'] == 'safely_arrived'
+                and activity['generation'] == 1 and activity['next_leg_index'] == 4
+                and 0 < activity['elapsed_seconds'] < 90
+                and activity['escort_distance'] <= 42
+                and activity['separation_elapsed_seconds'] < 3,
+                'all four real tender legs safely arrived inside original timeout and separation limits')
+        require(s['settlement']['owed'] == [], 'no unpaid convoy debt after durable safe-arrival payment')
+
+    @classmethod
+    def require_control(cls, s):
+        require(not s['paused'] and s['phase'] == 'FREE_FLIGHT'
+                and s['piloted'] and s['seated'] and s['active_ship']
+                and s['lease_free'] and not s['landed'] and s['default_sampler']
+                and s['source_enabled'] and s['application_focused']
+                and not s['transition_busy'] and not s['destroyed'],
+                'same healthy physically departed ordinary local Torrent pilot')
+
+    def validate_observation(self, s):
+        require(s.get('mode') == self.MODE and s['sequence'] > self.raw_sequence,
+                'every fresh literal convoy raw observation validated including coalesced samples')
+        identity = tuple(s[k] for k in ('pid', 'main_id', 'player_id', 'ship_id'))
+        require(all(identity), 'current process Main Player and original Torrent')
+        if self.process_identity is None: self.process_identity = identity
+        require(identity == self.process_identity, 'same convoy process and physical actors throughout')
+        convoy = s['convoy']; host = convoy['snapshot']; activity = host['activity']
+        capture = convoy['capture']; threat = convoy['threat']
+        shot = convoy['shot']
+        if shot['accepted'] and shot['resolved'] and shot['target_entity_id'] == convoy['attacker_id']:
+            require(shot['hit'] and shot['damaged'] and shot['applied_damage'] > 0
+                    and shot['source_entity_id'] == shot['request']['source_entity_id'] == s['ship_id']
+                    and shot['damageable_id'] > 0 and shot['collider_id'] > 0
+                    and shot['source_id'] == shot['request']['source_id']
+                    and shot['request']['weapon_id'] == 'torrent_compact_pulse_cannon'
+                    and shot['request']['range'] == 360 and 0 < shot['applied_damage'] <= 34,
+                    'real ordinary mouse fire resolves actual positive damage on retained raider')
+            if not self.convoy_hits or shot['request']['sequence'] != self.convoy_hits[-1]['convoy']['shot']['request']['sequence']:
+                require(convoy['command_fire'] and convoy['native_fire'],
+                        'actual acknowledged native left mouse and production fire command for each new raider hit')
+                self.convoy_hits.append(s)
+                require(math.isclose(threat['attacker_health'],
+                        35-sum(hit['convoy']['shot']['applied_damage'] for hit in self.convoy_hits), abs_tol=1e-5),
+                        'actual raider health equals its authored35HP minus resolved player damage')
+                if shot['destroyed']: self.convoy_kill = s
+        owners = tuple(convoy[k] for k in self.OWNER_KEYS)
+        reward_owners = tuple(s['settlement'][k] for k in ('authority_id', 'store_id'))
+        require(all(owners) and all(reward_owners), 'live retained Main convoy actors and default sampler')
+        if self.convoy_identity is None:
+            self.convoy_identity, self.settlement_identity = owners, reward_owners
+        require(owners == self.convoy_identity and reward_owners == self.settlement_identity
+                and convoy['host_parent_id'] == s['main_id']
+                and convoy['activity_parent_id'] == convoy['entity_parent_id']
+                == convoy['threat_parent_id'] == convoy['owner_id'],
+                'original retained Main host tender activity threat owners, never streamed substitute')
+        require(host['host_instance_id'] == convoy['owner_id']
+                and host['activity_instance_id'] == convoy['activity_id']
+                and host['director_instance_id'] == convoy['director_id']
+                and host['entity_instance_id'] == convoy['entity_id']
+                and host['attached'] and host['entity_available']
+                and convoy['route_path'] == 'res://assets/activities/cinder_reach_emberline_convoy_route.tres'
+                and convoy['points'] == self.POINTS and convoy['radius'] == 4
+                and convoy['activation'] == self.ACTIVATION and convoy['activation_radius'] == 4
+                and convoy['lane_offset'] == [0, 20, 0] and host['movement_speed'] == 24
+                and capture['configured_movement_speed'] == 24
+                and activity['escort_proximity_radius'] == 42
+                and activity['maximum_separation_seconds'] == 3 and activity['timeout_seconds'] == 90
+                and s['physics_ticks'] == 60 and s['time_scale'] == 1 and not convoy['rebind_pending'],
+                'unchanged authored rendezvous route motion proximity separation and timeout')
+        require(s['settlement']['configured'] and s['settlement']['store']['source'] == 'primary'
+                and not s['settlement']['owed'], 'actual primary production store without unpaid debt')
+        previous = self.raw_previous
+        if s['paused']:
+            require((self.stage.startswith('convoy_ui_') and self.guided_result is not None)
+                    or (self.stage in ('pause', 'quit_wait') and self.home_result is not None),
+                    'pause only for actual convoy selection or final normal HUD exit')
+        else:
+            require(s['default_sampler'] and s['tuning_unchanged'] and not s['destroyed']
+                    and s['phase'] not in ('FAILED', 'RECOVERING'), 'ordinary unchanged live convoy controls')
+            self.observe_home_identity(s)
+            if previous is not None:
+                require(s['frame'] > previous['frame'], 'advancing unpaused convoy physics')
+            if self.stage == 'patrol_outbound_far':
+                PatrolRelayHomePilot.observe_patrol_outbound_header(self, s)
+            if self.stage == 'race_reboard_clear':
+                home = s['home']
+                require(home['grounded'] and home['supported'] and home['support_collider']
+                        and home['capsule_enabled'] and s['control_enabled'] and not s['seated'],
+                        'every same-Torrent reboard-clear sample uses supported walking')
+                require(norm(sub(s['player'], previous['player'])) <=
+                        (home['walk_tuning']['sprint']/60*1.25+.02)*(s['frame']-previous['frame']),
+                        'continuous actual physical reboard clearance without placement')
+        state = activity['state_id']
+        if state == 'idle':
+            require(self.convoy_active is None and activity['generation'] == 0
+                    and not self.gates and host['physics_tick_count'] == 0
+                    and host['movement_distance'] == 0 and not threat['active'],
+                    'convoy genuinely fresh until actual four-metre rendezvous')
+            self.require_zero(s)
+        else:
+            require(state in ('active', 'completed') and self.convoy_selected
+                    and self.guided_result is not None and convoy['selected_kind'] == 'convoy_escort'
+                    and convoy['active_id'] == self.ACTIVITY and convoy['active_generation'] == 1
+                    and activity['generation'] == host['entity_generation'] == threat['generation'] == 1
+                    and convoy['bound_ship_id'] == s['ship_id'] and convoy['departed']
+                    and convoy['stream_id'] > 0 and convoy['stream_generation'] > 0
+                    and threat['tender_health'] > 0 and threat['registration_count'] == 1,
+                    'single real healthy departed escort generation with retained threat registration')
+            stream = (convoy['stream_id'], convoy['stream_generation'])
+            if self.convoy_stream is None: self.convoy_stream = stream
+            require(stream == self.convoy_stream, 'same actual Cinder stream incarnation through terminal/home')
+            if self.convoy_active is None:
+                self.require_control(s)
+                require(previous is not None and previous['convoy']['snapshot']['activity']['state_id'] == 'idle'
+                        and convoy['has_player_sample']
+                        and norm(sub(convoy['sample_position'], convoy['activation'])) <= 4
+                        and norm(sub(s['position'], convoy['activation'])) <= 4+s['tuning']['maximum_speed']/60+.02,
+                        'first real departure sample inside actual four-metre convoy admission sphere')
+                self.convoy_active = s
+            cursor = activity['completed_leg_count']
+            require(cursor in (len(self.gates), len(self.gates)+1) and 0 <= cursor <= 4,
+                    'all actual tender leg transitions observed in order without skips')
+            if cursor > len(self.gates):
+                self.require_control(s)
+                require(norm(sub(convoy['entity_world'], convoy['points'][cursor-1])) <= 4.001,
+                        'real retained tender physically reaches each authored four-metre leg')
+                self.gates.append(s)
+            if state == 'active':
+                self.require_control(s)
+                require(threat['active'] and host['has_escort_sample'] and convoy['has_player_sample']
+                        and activity['convoy_status_id'] == 'active'
+                        and 0 <= activity['elapsed_seconds'] < 90
+                        and 0 <= activity['separation_elapsed_seconds'] < 3
+                        and host['sample_publication_count'] == host['physics_tick_count']*2
+                        and math.isclose(host['movement_distance']+host['movement_backlog'],
+                                         host['physics_tick_count']*24/60, abs_tol=.001),
+                        'actual caller-stepped retained tender and threat obey original clocks and motion')
+                if previous is not None and previous['convoy']['snapshot']['activity']['state_id'] == 'active':
+                    before = previous['convoy']['snapshot']
+                    require(s['frame'] == previous['frame']+1
+                            and host['physics_tick_count'] == before['physics_tick_count']+1
+                            and math.isclose(activity['elapsed_seconds']-before['activity']['elapsed_seconds'],
+                                             1/60, abs_tol=1e-5)
+                            and norm(sub(s['position'], previous['position'])) <= s['tuning']['maximum_speed']/60*1.25+.02,
+                            'every raw active physics tick retained with actual default motion and caller clock')
+                self.require_zero(s)
+            else:
+                require(len(self.gates) == 4 and not threat['active'] and self.convoy_kill is not None
+                        and threat['attacker_health'] == 0 and threat['bolts_in_flight'] == 0
+                        and len(self.convoy_hits) == 2
+                        and all(math.isclose(hit['convoy']['shot']['applied_damage'], expected, abs_tol=1e-5)
+                                for hit, expected in zip(self.convoy_hits, (34, 1))),
+                        'actual threatened tender safely arrives and production retires live threats')
+                self.require_paid(s)
+        if self.paid_state is not None:
+            self.require_paid(s)
+            require(all(s['settlement'][k] == self.paid_state['settlement'][k]
+                        for k in ('record', 'terminal', 'handoff', 'owed')),
+                    'exact once-only paid convoy terminal survives duplicate ticks home and normal exit')
+        self.observe_tutorial_approaches(s)
+        self.raw_sequence = s['sequence']; self.raw_previous = self.last_state = s
+
+    def convoy_ui_update(self, s, now):
+        if self.ui_key is not None:
+            if now < self.ui_until: return {self.ui_key}, 0, 0, False
+            self.ui_edges.append({'sequence':s['sequence'], 'key':self.ui_key, 'pressed':False})
+            self.ui_key = None; self.ui_release_until = now+.10
+            return set(), 0, 0, False
+        if now < self.ui_release_until or any(s['native_keys'].values()): return set(), 0, 0, False
+        ui = s['ui']
+        if self.ui_pending is not None:
+            pending = self.ui_pending; kind = pending['kind']
+            if kind == 'tab': accepted = bool(ui['focus_path']) and ui['focus_path'] != pending['focus']
+            elif kind == 'select': accepted = s['convoy']['selected_kind'] == 'convoy_escort'
+            elif kind == 'resume': accepted = not s['paused']
+            else: accepted = s['paused'] and ui[pending['expected']]
+            require(accepted or now < pending['until'], 'ordinary convoy UI input unacknowledged: '+kind+'; no retry')
+            if not accepted: return set(), 0, 0, False
+            self.ui_pending = None
+            if kind != 'tab':
+                self.receipts['convoy_ui_'+kind] = s
+                if kind == 'resume':
+                    self.convoy_selected = True
+                    self.entry_result = self.guided_result
+                    self.receipts['settlement_baseline'] = s
+                    self.enter('race_reboard_release', s)
+                    return set(), 0, 0, False
+                self.beacon_stage({'pause':'convoy_ui_board', 'board':'convoy_ui_select',
+                    'select':'convoy_ui_back', 'back':'convoy_ui_resume'}[kind], s)
+        if self.stage == 'convoy_ui_pause':
+            require(not s['paused'], 'normal unpaused exterior before actual Escape')
+            return self.ui_press('Escape', s, now, 'pause', 'main_visible')
+        require(s['paused'], 'actual paused board throughout convoy selection')
+        if self.stage == 'convoy_ui_back':
+            require(ui['activity_visible'], 'actual ActivitySelection page before Back')
+            return self.ui_press('Escape', s, now, 'back', 'main_visible')
+        if self.stage == 'convoy_ui_resume':
+            require(ui['main_visible'], 'actual pause page before Resume')
+            return self.ui_press('Escape', s, now, 'resume')
+        page, name, kind = {'convoy_ui_board':('main_visible','ActivityBoardButton','board'),
+            'convoy_ui_select':('activity_visible','ConvoyEscortActivityButton','select')}[self.stage]
+        require(ui[page] and ui['focus_path'], 'actual visible focused convoy selection page')
+        if ui['focus_name'] == name:
+            require(ui['focus_visible'] and ui['focus_enabled'], 'visible enabled actual convoy button')
+            return self.ui_press('Return', s, now, kind, 'activity_visible' if kind == 'board' else None)
+        require(ui['focus_path'] not in self.focus_seen and len(self.focus_seen) < 64,
+                'convoy button reached with finite normal focus traversal')
+        self.focus_seen.add(ui['focus_path'])
+        return self.ui_press('Tab', s, now, 'tab')
+
+    def update(self, s, now):
+        require(self.last_state is s, 'latest convoy raw observation independently validated')
+        if self.stage.startswith('convoy_ui_'): return self.convoy_ui_update(s, now)
+        if self.stage == 'race_reboard_release' and not self.convoy_selected:
+            controls = Pilot.update(self, s, now)
+            if self.tap_key is None and not s['native_interact']:
+                require(self.guided_result is not None and s['home']['supported'] and not s['seated'],
+                        'actual supported Guided physical exit before convoy selection')
+                self.beacon_stage('convoy_ui_pause', s)
+            return controls
+        flight_stages = ('race_launch', 'patrol_outbound_near', 'patrol_outbound_align',
+                         'patrol_outbound_far', 'convoy_rendezvous', 'convoy_escort', 'convoy_align')
+        if self.settlement_result is not None or self.stage not in flight_stages:
+            controls = RaceHomePilot.update(self, s, now)
+            if self.home_result is not None:
+                self.home_result['scope'] = 'genuine Guided, normal convoy selection, actual 4m rendezvous, retained threatened tender safe arrival, durable payment, strict home and supported exit walk, normal HUD OS0'
+            return controls
+        self.frame = s['frame']; self.sequence = s['sequence']
+        if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
+        if self.stage == 'race_launch':
+            require(not s['paused'] and s['piloted'] and s['seated'] and s['active_ship']
+                    and s['default_sampler'] and s['source_enabled'] and not s['transition_busy'],
+                    'ordinary physically reboarded Torrent may start engines and depart its home berth')
+        else:
+            self.require_control(s)
+        keys = set(); dx = dy = 0
+        fire = False
+        if self.stage == 'race_launch':
+            dx, dy, reached = self.home_fly_to(s, s['home']['range_staging'], keys)
+            if reached:
+                self.require_control(s)
+                require(s['convoy']['departed'], 'actual re-departure before outward convoy navigation')
+                self.receipts['convoy_range_staging'] = s
+                self.home_braking = False; self.enter('patrol_outbound_near', s)
+        elif self.stage == 'patrol_outbound_near':
+            dx, dy, reached = self.home_fly_to(s, s['home']['range_clearance_exit'], keys)
+            if reached:
+                self.receipts['patrol_outbound_near'] = s; self.enter('patrol_outbound_align', s)
+        elif self.stage == 'patrol_outbound_align':
+            target = s['home']['range_clearance']
+            dx, dy, _ = self.home_fly_to(s, target, keys, ready=False); keys.add('h')
+            direction = unit(sub(target, s['position']))
+            _, _, align = self.aim(s, [s['camera'][i]+target[i]-s['position'][i] for i in range(3)])
+            pitch = math.degrees(math.asin(max(-1, min(1, -s['back'][1]))))
+            target_pitch = math.degrees(math.asin(max(-1, min(1, direction[1]))))
+            if align >= .9999 and abs(pitch-target_pitch) <= .5 and s['upright'] >= .94 and norm(s['velocity']) <= .01:
+                require(norm(sub(s['position'], s['home']['range_clearance_exit'])) <= .75,
+                        'settled original low near point before reverse RangeHeader departure')
+                self.receipts['patrol_outbound_ready'] = s
+                self.home_braking = False; self.enter('patrol_outbound_far', s)
+        elif self.stage == 'patrol_outbound_far':
+            dx, dy, reached = self.home_fly_to(s, s['home']['range_clearance'], keys)
+            if reached:
+                require(self.patrol_outbound_header_crossing is not None, 'actual safe reverse RangeHeader crossing')
+                self.receipts['patrol_outbound_far'] = s
+                self.home_braking = False; self.enter('convoy_rendezvous', s)
+        elif self.stage in ('convoy_rendezvous', 'convoy_escort'):
+            convoy = s['convoy']; activity = convoy['snapshot']['activity']
+            if activity['state_id'] == 'completed':
+                self.paid_state = s; self.receipts['settlement_paid'] = s
+                self.convoy_alignment_started = now; self.enter('convoy_align', s)
+                keys.update(('Prior', 'h'))
+            elif activity['state_id'] == 'idle':
+                require(self.stage == 'convoy_rendezvous', 'convoy never resets during real escort')
+                dx, dy, _ = self.home_fly_to(s, convoy['activation'], keys)
+            else:
+                if self.stage == 'convoy_rendezvous': self.enter('convoy_escort', s)
+                # Ordinary pursuit with a short look-ahead. The moving tender remains
+                # the target; its published next leg supplies direction, not placement.
+                index = activity['next_leg_index']
+                require(0 <= index < 4, 'finite actual next tender leg')
+                if convoy['threat']['attacker_health'] > 0:
+                    off = sub(convoy['threat']['attacker_position'], s['position'])
+                    dx, dy, align = self.aim(s, [a+b for a,b in zip(s['camera'], off)], gain=.3)
+                    distance, speed = norm(off), norm(s['velocity'])
+                    fire = align > .998
+                    if align < .8 or distance < 15 or speed > 32: keys.add('Prior')
+                    elif align > .85 and distance > 18 and speed < 30: keys.add('w')
+                    return self.convoy_mouse(s, keys, dx, dy, fire)
+                require(self.convoy_kill is not None, 'observed actual raider kill precedes unopposed escort continuation')
+                direction = unit(sub(convoy['points'][index], convoy['entity_world']))
+                target = [p+o+12*d for p,o,d in zip(convoy['entity_world'], convoy['lane_offset'], direction)]
+                off = sub(target, s['position'])
+                dx, dy, align = self.aim(s, [a+b for a,b in zip(s['camera'], off)])
+                speed = norm(s['velocity'])
+                # Match authored24m/s while closing a modest distance error. Braking
+                # is an OS PageUp event through the unchanged production sampler.
+                desired = min(32, max(8, 24+(norm(off)-12)*1.4))
+                if speed > desired+1.5 or align < .65: keys.add('Prior')
+                elif speed < desired-.5 and align > .72: keys.add('w')
+        elif self.stage == 'convoy_align':
+            require(now-self.convoy_alignment_started <= 15, 'finite ordinary brake/hover alignment')
+            keys.update(('Prior', 'h'))
+            if s['frame']-self.paid_state['frame'] >= 60 and s['upright'] >= .94 and norm(s['velocity']) <= .35:
+                self.receipts['settlement_stable'] = s
+                self.settlement_result = {'guided_prerequisite':self.guided_result,
+                    'selection':{k:v for k,v in self.receipts.items() if k.startswith('convoy_ui_')},
+                    'rendezvous':self.convoy_active, 'physical_tender_legs':self.gates,
+                    'raider_hits':self.convoy_hits, 'raider_kill':self.convoy_kill,
+                    'paid':self.paid_state, 'duplicate_physics_retained':s,
+                    'outbound_header_crossing':self.patrol_outbound_header_crossing}
+                self.home_previous = s
+                self.home_native_previous = {'l':s['home']['native_land'], 'e':s['home']['native_interact']}
+                require(not any(self.home_native_previous.values()), 'released ordinary keys before convoy home')
+                self.tap_key = None; self.mouse_pending = None
+                self.home_braking = False; self.enter('beacon_home_clearance', s)
+        return self.convoy_mouse(s, keys, dx, dy, fire)
+
+    def convoy_mouse(self, s, keys, dx, dy, fire):
+        if self.mouse_pending is not None:
+            if norm(sub(s['back'], self.mouse_pending)) < .00001: dx = dy = 0
+            else: self.mouse_pending = None
+        if dx or dy: self.mouse_pending = s['back'][:]
+        return keys, dx, dy, fire
+
+
+
 class HulkArrivalPilot(Pilot):
     """Normal Torrent Guided prelude, then physical travel to the HULK shelf.
 
@@ -4620,6 +4983,28 @@ class RaceHomeFiles(BeaconSettlementFiles):
 class PatrolRelayHomeFiles(RaceHomeFiles):
     SLOT = 'cinder_patrol_session'
     MUTABLE = HabitatRestartFiles.MUTABLE | {SLOT, 'game_flow_reward_store'}
+
+
+class ConvoyHomeFiles(RaceHomeFiles):
+    SLOT = 'cinder_convoy_session'
+    MUTABLE = HabitatRestartFiles.MUTABLE | {SLOT, 'game_flow_reward_store'}
+
+    def observe(self, s, pilot):
+        if self.baseline_sequence is not None and pilot.convoy_active is not None and pilot.ACTIVITY not in self.expected_tutorial_ids:
+            tutorial = s['convoy']['tutorial']
+            require(tutorial['active_id'] == pilot.ACTIVITY and tutorial['generation'] > 0
+                    and tutorial['seen'], 'actual admitted convoy first-start briefing persisted once')
+            self.expected_tutorial_ids.add(pilot.ACTIVITY)
+        super().observe(s, pilot)
+
+    def require_preserved(self, before, after):
+        # An absent first-use tutorial namespace is the real empty seen set.
+        # Normalize only the comparison copy; captured bytes remain untouched.
+        if self.expected_tutorial_ids and 'tutorial_prompts_seen' not in before['payload']:
+            before = copy.deepcopy(before)
+            before['payload']['tutorial_prompts_seen'] = {'schema_version':1, 'seen_ids':[]}
+        super().require_preserved(before, after)
+
 
 
 class ZenithReturnReuseFiles(HabitatRestartFiles):
@@ -9997,7 +10382,7 @@ def game_leg_arguments(base_arguments, route, output, leg):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol", "convoy-home"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
@@ -10083,7 +10468,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
                 zenith_files = ZenithReturnReuseFiles(profile, output) if route == 'zenith-return-reuse' else None
-                settlement_files = (PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
+                settlement_files = (ConvoyHomeFiles(profile, output) if route == 'convoy-home' else
+                                    PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
@@ -10136,7 +10522,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "convoy-home": ConvoyHomePilot, "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -10469,8 +10855,8 @@ def main():
                         help='required only for unsupported-save; run exactly one canonical future-envelope placement')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
-                        help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
+    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol', 'convoy-home'), default='guided',
+                        help='convoy-home completes genuine Guided, normal convoy selection, actual 4m rendezvous, real threatened retained tender safe arrival, once-only durable reward and strict home/UI exit; zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
