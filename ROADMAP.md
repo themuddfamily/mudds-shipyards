@@ -77,15 +77,47 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
-**Delivered: COMFORT-CAPTIONS[Ember surface-loop captions], checkpointb810822.**
-All18 existing interior/exterior phase and reward cues now have exact captions.
-Old-registry tests fail exactly18 planned assertions; repaired source passes all
-focused checks, paired exports, three strict startups and the actual payload audit.
-Only the compiled caption presenter differs from46bae53. Independent review GO.
-This accepts the caption capability under the fixture limits below; full comfort,
-ordinary travel and durable reward acceptance remain open. Accepted work is merged/pushed; records are verified/archived, owned scratch is
-removed and the completed branch is deleted. No successor is active.
-[Exact result and limits](docs/history/ROADMAP_DELIVERIES.md#ember-surface-live-captions-delivered-20261026).
+**Active: PLAY-CONVOY[ordinary packaged route].** Deliver the missing
+`--route convoy-home` executable route in the existing release driver. Codex owns
+`tools/release/run_native_sortie.py`, `tools/release/test_native_sortie.py` and
+`scripts/diagnostics/native_sortie_observer.gd`; root integrates the exact
+startup selector and existing privacy checks in `scripts/game/startup_loader.gd`
+and `tests/startup_cli_privacy_test.gd`. No activity rules are changed.
+Starting point: cleanmain4cb5efd98, ordinary new solo menus/default controls,
+original Torrent and production primary store. One implementer and one
+independent source/final reviewer; root owns checks/build/integration/cleanup.
+
+Frozen complete route: genuine Guided starter sortie/home/physical exit → normal
+pause Activity Board Convoy selection → supported same-Torrent reboard → existing
+safe RangeHeader departure → actual4m rendezvous at the live-frame transform of[84,-48,-724] → escort
+the retained Main tender through its four authored points to[178,-54,-870], with
+its actual threats → safe arrival/once-only durable Convoy credit → strict home
+dock/90neutral OFFLINE ticks/physical exit/supported walk → focused normal HUD
+Exit, actualOS0 and both durable clean-close states. Retain speed24,90s activity
+limit,42m proximity and3s separation. The escort lane is the live tender position+[0,20,0], distinct from the
+rendezvous. This source-checked coordinate correction precedes any trial.
+The selected protection method is ordinary OS mouse aim/fire destroying the
+actual35HP raider with two applied hits from the existing Torrent weapon;
+require real source/target/shot receipts, native/consumed fire and production
+threat retirement. No alternate method is chosen after observing the trial.
+No staged position, substituted streamed
+host, injected completion/payment, skipped posting or direct menu signal.
+
+Pass: existing Python driver checks plus focused new control/admission/payment
+regressions; clean import/privacy check; paired exports/three strict startups;
+**one** full ordinary `run_native_sortie.py BINARY --output DIR --route convoy-home`
+run within originalCAP300/outer360, markerNATIVE_CONVOY_HOME_OK, exit0/no detected
+diagnostics; real-file prepayment/paid/duplicate/home/clean-close comparisons
+preserve unrelated data; actual payload audit and independent review. A source
+map or unit fixture cannot close PLAY-CONVOY. Private Xvfb/x11/Dummy/dummy render
+supplies OS-input behavioral proof, not rendered desktop/nativeGPU/device proof.
+
+Original assignment00:07:44→01:22:44UTC/75min includes discovery, implementation,
+checks, checkpoint, review, push and cleanup. First unexpected failure stops.
+No automatic second full trial, budget reset or unchanged parked-save-suite run.
+The existing17Main/300s Convoy save-suite failure remains parked. If the full
+result is not proven, retain the first failed predicate and park this assignment;
+accepted prior capabilities remain closed. No successor is selected.
 
 The [ship-rig caption membership](docs/ROADMAP_BACKLOG.md#ship-rig-caption-membership)
 is now fixed:21possible semantic IDs,19mapped and2unmapped load IDs whose method

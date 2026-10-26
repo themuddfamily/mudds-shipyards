@@ -45,6 +45,7 @@ var _torrent_repair_count := 0
 var _torrent_repair_violation := false
 var _heavy_breach := false
 var _arrow_sequence := 0
+var _convoy_home := false
 var _race_home := false
 var _patrol_relay_home := false
 var _beacon_entry := false
@@ -140,11 +141,12 @@ func on_startup_completed(main: Node) -> void:
 	_torrent_reuse = "--native-sortie-observer=torrent-return-reuse" in OS.get_cmdline_args() or _torrent_damaged
 	if _torrent_reuse:
 		process_mode = Node.PROCESS_MODE_ALWAYS
+	_convoy_home = "--native-sortie-observer=convoy-home" in OS.get_cmdline_args()
 	_race_home = "--native-sortie-observer=race-home" in OS.get_cmdline_args()
 	_patrol_relay_home = "--native-sortie-observer=patrol-relay-home" in OS.get_cmdline_args()
 	_beacon_mode = "beacon-home" if "--native-sortie-observer=beacon-home" in OS.get_cmdline_args() else ("beacon-settlement" if "--native-sortie-observer=beacon-settlement" in OS.get_cmdline_args() else "beacon-entry")
 	_beacon_entry = "--native-sortie-observer=" + _beacon_mode in OS.get_cmdline_args()
-	_beacon_entry = _beacon_entry or _race_home or _patrol_relay_home
+	_beacon_entry = _beacon_entry or _race_home or _patrol_relay_home or _convoy_home
 	if _beacon_entry:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_habitat_restart = "--native-sortie-observer=habitat-restart" in OS.get_cmdline_args()
@@ -760,7 +762,7 @@ func _physics_process(delta: float) -> void:
 	if _beacon_entry:
 		_beacon_sequence += 1
 		if get_tree().paused:
-			var paused_sample := _race_observation() if _race_home or _patrol_relay_home else _beacon_entry_observation()
+			var paused_sample := _convoy_observation() if _convoy_home else (_race_observation() if _race_home or _patrol_relay_home else _beacon_entry_observation())
 			paused_sample["frame"] = Engine.get_physics_frames()
 			paused_sample["player_id"] = _player.get_instance_id()
 			paused_sample["ship_id"] = _ship.get_instance_id()
@@ -800,7 +802,7 @@ func _physics_process(delta: float) -> void:
 	var camera_yaw := _player.get_node("%CameraYaw") as Node3D
 	var command := _ship.get_last_ship_command()
 	var shot := _game.get_last_player_shot_result()
-	var capture: Dictionary = {} if _beacon_entry and _beacon_mode != "beacon-home" and not _race_home and not _patrol_relay_home else _game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id())
+	var capture: Dictionary = {} if _beacon_entry and _beacon_mode != "beacon-home" and not _race_home and not _patrol_relay_home and not _convoy_home else _game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id())
 	var contract := (_ship.get("_landing_contract") as Dictionary).duplicate(true) if _beacon_entry or _torrent_reuse else _ship.get_landing_contract_report()
 	if _beacon_entry or _torrent_reuse:
 		contract["berth_id"] = _ship.get("_landing_berth_id")
@@ -843,7 +845,10 @@ func _physics_process(delta: float) -> void:
 	}
 	if _courier_mode:
 		observation["courier"] = _courier_observation()
-	if _race_home or _patrol_relay_home:
+	if _convoy_home:
+		observation.merge(_convoy_observation())
+		observation["home"] = _beacon_home_observation(capture)
+	elif _race_home or _patrol_relay_home:
 		observation.merge(_race_observation())
 		observation["home"] = _beacon_home_observation(capture)
 	elif _beacon_entry:
@@ -996,6 +1001,104 @@ func _race_observation() -> Dictionary:
 			"snapshot": session.get_presentation_snapshot() if session != null else {},
 			"capture": session.capture_persistence_state() if session != null else {},
 			"director": director.get_activity_snapshot(route.activity_id) if director != null else {},
+			"route_path": route.resource_path, "points": points, "radius": route.checkpoint_radius},
+		"settlement": settlement, "tutorial_approach": _race_tutorial_approach_observation(),
+		"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),
+			"tab": Input.is_physical_key_pressed(KEY_TAB), "return": Input.is_physical_key_pressed(KEY_ENTER)},
+		"ui": {"main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
+			"activity_visible": is_instance_valid(activity_page) and activity_page.is_visible_in_tree(),
+			"patrol_branch": str(hud.get("_patrol_branch_id")),
+			"relay_visible": is_instance_valid(relay_button) and relay_button.is_visible_in_tree(),
+			"relay_enabled": is_instance_valid(relay_button) and not relay_button.disabled,
+			"focus_name": str(focus.name) if is_instance_valid(focus) else "",
+			"focus_visible": is_instance_valid(focus) and focus.is_visible_in_tree(),
+			"focus_enabled": is_instance_valid(focus) and focus is Button and not (focus as Button).disabled,
+			"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "",
+			"focus_is_exit": is_instance_valid(exit_button) and focus == exit_button,
+			"exit_path": str(exit_button.get_path()) if is_instance_valid(exit_button) else "",
+			"exit_visible": is_instance_valid(exit_button) and exit_button.is_visible_in_tree(),
+			"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
+			"exit_text": exit_button.text if is_instance_valid(exit_button) else ""}}
+
+
+## Literal retained Main convoy observations; no streamed-host or gameplay writes.
+func _convoy_observation() -> Dictionary:
+	var host := _game.cinder_convoy_host
+	var threat := _game.cinder_convoy_threat
+	var entity := host.get_entity_presentation_root() if _ember_node_current(host) else null
+	var attacker := threat.get_attacker() if _ember_node_current(threat) else null
+	var director := host.get("_director") as ActivityDirector if _ember_node_current(host) else null
+	var activity := host.get("_activity") as ConvoyEscortActivity if _ember_node_current(host) else null
+	var snapshot := host.get_snapshot() if _ember_node_current(host) else {}
+	for key: String in ["entity_position", "last_entity_position", "last_escort_position"]:
+		if snapshot.has(key):
+			snapshot[key] = _v(snapshot[key] as Vector3)
+	var escort := snapshot.get("activity", {}) as Dictionary
+	for key: String in ["next_leg_position", "convoy_position", "escort_position"]:
+		if escort.has(key):
+			escort[key] = _v(escort[key] as Vector3)
+	var route := CinderConvoyEscortHost.ROUTE
+	var points: Array = []
+	for point: Vector3 in route.checkpoint_positions:
+		points.append(_v(host.global_transform * point))
+	snapshot["route_positions"] = points
+	var threat_snapshot := threat.get_snapshot() if _ember_node_current(threat) else {}
+	if threat_snapshot.has("attacker_position"):
+		threat_snapshot["attacker_position"] = _v(threat_snapshot.attacker_position as Vector3)
+	var hud := _game.hud as GameHUD
+	var page := hud.get("_pause_main_page") as Control
+	var focus := get_viewport().gui_get_focus_owner()
+	var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
+	var activity_page := hud.get("_activity_selection_page") as Control
+	var relay_button := activity_page.find_child("RelaySweepPatrolBranchButton", true, false) as Button if is_instance_valid(activity_page) else null
+	var settlement := _beacon_settlement_observation()
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var slot := "cinder_convoy_session"
+	settlement["terminal"] = (store.get_snapshot().get(slot, {}) as Dictionary).duplicate(true) if store != null else {}
+	settlement["handoff"] = (_game.get("_last_game_flow_reward_result") as Dictionary).duplicate(true)
+	settlement["owed"] = (_game.get("_owed_game_flow_activity_rewards") as Array).duplicate(true)
+	return {"mode": "convoy-home", "sequence": _beacon_sequence,
+		"pid": OS.get_process_id(), "main_id": _game.get_instance_id(),
+		"paused": get_tree().paused, "physics_ticks": Engine.physics_ticks_per_second,
+		"time_scale": Engine.time_scale, "flight_demand": _ship.has_manual_flight_intent(),
+		"boarding": _v(_ship.get_boarding_position()),
+		"boarding_distance": _player.get_interaction_origin().distance_to(_ship.get_boarding_position()),
+		"boarding_reach": GameFlow.BOARDING_FALLBACK_REACH,
+		"reboard_blocked": _game.get("_reboard_blocked_ship") == _ship,
+		"convoy": {"source_id": (_ship.get("_default_local_command_source") as LocalShipInputSource).get_instance_id(),
+			"owner_id": host.get_instance_id() if _ember_node_current(host) else 0,
+			"host_parent_id": host.get_parent().get_instance_id() if _ember_node_current(host) else 0,
+			"activity_id": activity.get_instance_id() if _ember_node_current(activity) else 0,
+			"activity_parent_id": activity.get_parent().get_instance_id() if _ember_node_current(activity) else 0,
+			"director_id": director.get_instance_id() if _ember_node_current(director) else 0,
+			"entity_id": entity.get_instance_id() if _ember_node_current(entity) else 0,
+			"entity_parent_id": entity.get_parent().get_instance_id() if _ember_node_current(entity) else 0,
+			"threat_id": threat.get_instance_id() if _ember_node_current(threat) else 0,
+			"threat_parent_id": threat.get_parent().get_instance_id() if _ember_node_current(threat) else 0,
+			"attacker_id": attacker.get_instance_id() if _ember_node_current(attacker) else 0,
+			"entity_world": _v(entity.global_position) if _ember_node_current(entity) else [],
+			"selected_kind": str(_game.get("_selected_activity_kind")),
+			"active_id": str(_game.get("_active_activity_id")),
+			"active_generation": int(_game.get("_active_activity_generation")),
+			"departed": bool(_game.get("_sortie_departed_berth")),
+			"bound_ship_id": int(_game.get("_convoy_active_ship_instance_id")),
+			"stream_id": int(_game.get("_convoy_stream_instance_id")),
+			"stream_generation": int(_game.get("_convoy_stream_generation")),
+			"has_player_sample": bool(_game.get("_convoy_has_player_sample")),
+			"sample_position": _v(_game.get("_convoy_last_player_position") as Vector3),
+			"activation": _v(_game._cinder_convoy_activation_center()),
+			"activation_radius": GameFlow.CINDER_CONVOY_ACTIVATION_RADIUS,
+			"lane_offset": _v(GameFlow.CINDER_CONVOY_ESCORT_LANE_OFFSET),
+			"rebind_pending": bool(_game.get("_cinder_convoy_runtime_rebind_pending")),
+			"tutorial": {"active_id": str(_game.get("_activity_tutorial_active_id")),
+				"generation": int(_game.get("_activity_tutorial_generation")),
+				"seen": _game.has_seen_activity_tutorial(GameFlow.CINDER_CONVOY_ACTIVITY_ID)},
+			"snapshot": snapshot, "capture": host.capture_persistence_state() if _ember_node_current(host) else {},
+			"threat": threat_snapshot,
+			"shot": _courier_shot_observation(_game.get_last_player_shot_result()),
+			"command_fire": _ship.get_last_ship_command().fire if _ship.get_last_ship_command() != null else false,
+			"native_fire": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
+			"threat_capture": threat.capture_persistence_state() if _ember_node_current(threat) else {},
 			"route_path": route.resource_path, "points": points, "radius": route.checkpoint_radius},
 		"settlement": settlement, "tutorial_approach": _race_tutorial_approach_observation(),
 		"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),

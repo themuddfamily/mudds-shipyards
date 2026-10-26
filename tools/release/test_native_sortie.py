@@ -5691,5 +5691,212 @@ class GuidedExitTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), raw)
 
 
+class ConvoyHomeCallerTests(unittest.TestCase):
+    @staticmethod
+    def sample(frame=1, state='idle', cursor=0):
+        sample = RaceHomeCallerTests.sample(frame)
+        sample.pop('race'); sample['mode'] = 'convoy-home'
+        sample.update(source_enabled=True, application_focused=True, transition_busy=False,
+                      position=copy.deepcopy(native.ConvoyHomePilot.ACTIVATION))
+        generation = int(state != 'idle')
+        activity = dict(state_id=state, generation=generation, completed_leg_count=cursor,
+            next_leg_index=cursor if cursor < 4 else -1, escort_proximity_radius=42,
+            maximum_separation_seconds=3, timeout_seconds=90, convoy_status_id='active',
+            elapsed_seconds=(frame-1)/60 if generation else 0, separation_elapsed_seconds=0)
+        point = copy.deepcopy(native.ConvoyHomePilot.POINTS[max(0,cursor-1)])
+        capture = dict(configured_movement_speed=24, activity_state=dict(state=2 if state == 'completed' else generation,
+            terminal_result=1 if state == 'completed' else 0,
+            terminal_reason='safely_arrived' if state == 'completed' else '',
+            generation=generation, next_leg_index=cursor, elapsed_seconds=(frame-1)/60,
+            escort_distance=20, separation_elapsed_seconds=0))
+        sample['convoy'] = dict(owner_id=5, activity_id=6, director_id=7, entity_id=10,
+            threat_id=8, attacker_id=11, source_id=12, host_parent_id=2,
+            activity_parent_id=5, entity_parent_id=5, threat_parent_id=5,
+            selected_kind='convoy_escort', active_id=native.ConvoyHomePilot.ACTIVITY,
+            active_generation=generation, departed=True, bound_ship_id=4,
+            stream_id=20, stream_generation=1, has_player_sample=True,
+            sample_position=sample['position'][:], activation=native.ConvoyHomePilot.ACTIVATION[:],
+            activation_radius=4, lane_offset=[0,20,0], rebind_pending=False,
+            route_path='res://assets/activities/cinder_reach_emberline_convoy_route.tres',
+            points=copy.deepcopy(native.ConvoyHomePilot.POINTS), radius=4, entity_world=point,
+            snapshot=dict(host_instance_id=5, activity_instance_id=6, director_instance_id=7,
+                entity_instance_id=10, attached=True, entity_available=True, movement_speed=24,
+                physics_tick_count=frame-1 if generation else 0,
+                sample_publication_count=2*(frame-1) if generation else 0,
+                has_escort_sample=bool(generation), movement_distance=(frame-1)*.4 if generation else 0,
+                movement_backlog=0, entity_generation=generation, activity=activity),
+            capture=capture, threat_capture=dict(generation=generation, tender_health=75, attacker_health=35),
+            threat=dict(generation=generation, active=state == 'active', tender_health=75,
+                registration_count=generation, attacker_health=35, shots_fired=0, bolts_in_flight=0),
+            shot=dict(accepted=False, resolved=False, target_entity_id=0),
+            tutorial=dict(active_id=native.ConvoyHomePilot.ACTIVITY, generation=1, seen=True))
+        sample['settlement']['owed'] = []
+        return sample
+
+    @classmethod
+    def paid(cls):
+        sample = cls.sample(430, 'completed', 4)
+        settlement = copy.deepcopy(RaceHomeCallerTests.paid()['settlement'])
+        receipt = settlement['record']['last_receipt']
+        receipt.update(activity_id=native.ConvoyHomePilot.ACTIVITY,
+                       reward_id=native.ConvoyHomePilot.REWARD,
+                       reward_label=native.ConvoyHomePilot.REWARD_LABEL)
+        settlement['record']['reward_counts'] = {native.ConvoyHomePilot.REWARD:1}
+        state = dict(schema_version=2, activity_kind='convoy_escort',
+            activity_id=native.ConvoyHomePilot.ACTIVITY, phase_id='escort',
+            escort_ship_id='torrent_provisional', stream_location_id='cinder_reach',
+            host_state=copy.deepcopy(sample['convoy']['capture']),
+            threat_state=copy.deepcopy(sample['convoy']['threat_capture']))
+        settlement['terminal']['activities'] = [dict(activity_id=native.ConvoyHomePilot.ACTIVITY,
+            generation=1, state=2, reward_requested=True, reward_granted=True,
+            progress=dict(convoy_session_state=state))]
+        settlement['handoff']['reward_request'].update(activity_id=native.ConvoyHomePilot.ACTIVITY,
+                                                      reward_id=native.ConvoyHomePilot.REWARD)
+        settlement['handoff']['callback']['receipt'] = copy.deepcopy(receipt)
+        settlement['owed'] = []
+        sample['settlement'] = settlement
+        return sample
+
+    def running(self):
+        pilot = native.ConvoyHomePilot()
+        pilot.validate_observation(self.sample())
+        pilot.guided_result = dict(genuine=True); pilot.convoy_selected = True
+        return pilot
+
+    def test_four_metre_actual_departed_admission_and_retained_owner_fences(self):
+        pilot = self.running(); first = self.sample(2, 'active', 1)
+        pilot.validate_observation(first)
+        self.assertIs(pilot.convoy_active, first)
+        self.assertEqual(len(pilot.gates), 1)
+        for fault in ('position', 'owner', 'departure', 'binding', 'clock', 'radius'):
+            with self.subTest(fault=fault):
+                pilot = self.running(); bad = self.sample(2, 'active', 1)
+                if fault == 'position': bad['convoy']['sample_position'][0] += 4.01
+                elif fault == 'owner': bad['convoy']['host_parent_id'] += 1
+                elif fault == 'departure': bad['convoy']['departed'] = False
+                elif fault == 'binding': bad['convoy']['bound_ship_id'] += 1
+                elif fault == 'clock': bad['convoy']['snapshot']['activity']['timeout_seconds'] = 91
+                else: bad['convoy']['activation_radius'] = 5
+                with self.assertRaises(AssertionError): pilot.validate_observation(bad)
+
+    def test_real_raider_damage_requires_native_fire_exact_weapon_and_health(self):
+        for fault in (None, 'native', 'target', 'weapon', 'health'):
+            with self.subTest(fault=fault):
+                pilot = self.running(); sample = self.sample(2, 'active', 1)
+                convoy = sample['convoy']
+                convoy.update(command_fire=True, native_fire=True)
+                convoy['threat']['attacker_health'] = 1
+                convoy['shot'] = dict(accepted=True, resolved=True, hit=True, damaged=True,
+                    destroyed=False, applied_damage=34, source_entity_id=4, target_entity_id=11,
+                    damageable_id=30, collider_id=31, source_id=1101,
+                    request=dict(source_entity_id=4, source_id=1101, sequence=1,
+                                 weapon_id='torrent_compact_pulse_cannon', range=360))
+                if fault == 'native': convoy['native_fire'] = False
+                elif fault == 'target': convoy['shot']['source_entity_id'] = 999
+                elif fault == 'weapon': convoy['shot']['request']['weapon_id'] = 'range_pulse'
+                elif fault == 'health': convoy['threat']['attacker_health'] = 2
+                if fault:
+                    with self.assertRaises(AssertionError): pilot.validate_observation(sample)
+                else:
+                    pilot.validate_observation(sample)
+                    self.assertEqual(len(pilot.convoy_hits), 1)
+                    next_sample = self.sample(3, 'active', 1)
+                    next_sample['convoy'].update(shot=copy.deepcopy(convoy['shot']),
+                                                command_fire=False, native_fire=False)
+                    next_sample['convoy']['threat']['attacker_health'] = 1
+                    pilot.validate_observation(next_sample)
+                    self.assertEqual(len(pilot.convoy_hits), 1)
+
+    def test_actual_default_controls_and_original_terminal_debt_contract(self):
+        native.ConvoyHomePilot.require_control(self.sample())
+        for key in ('piloted', 'seated', 'active_ship', 'lease_free', 'default_sampler',
+                    'source_enabled', 'application_focused'):
+            bad = self.sample(); bad[key] = False
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                native.ConvoyHomePilot.require_control(bad)
+        native.ConvoyHomePilot.require_paid(self.paid())
+        for fault in ('debt', 'receipt', 'terminal', 'capture', 'timeout', 'separation', 'distance'):
+            with self.subTest(fault=fault):
+                bad = self.paid(); entry = bad['settlement']['terminal']['activities'][0]
+                state = entry['progress']['convoy_session_state']['host_state']['activity_state']
+                if fault == 'debt': bad['settlement']['owed'] = [dict(activity_id=native.ConvoyHomePilot.ACTIVITY, generation=1)]
+                elif fault == 'receipt': bad['settlement']['record']['total_receipts'] = 2
+                elif fault == 'terminal': entry['reward_granted'] = False
+                elif fault == 'capture': state['next_leg_index'] = 3
+                else:
+                    key,value = dict(timeout=('elapsed_seconds',90), separation=('separation_elapsed_seconds',3), distance=('escort_distance',42.01))[fault]
+                    state[key] = value; bad['convoy']['capture']['activity_state'][key] = value
+                with self.assertRaises(AssertionError): native.ConvoyHomePilot.require_paid(bad)
+
+    def test_real_file_prepaid_paid_duplicate_home_and_clean_close_comparisons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); profile = root/'profile'; output = root/'results'
+            (profile/'data').mkdir(parents=True); output.mkdir()
+            path = profile/'data'/'mudds_user_data.json'
+            files = native.ConvoyHomeFiles(profile, output)
+            pilot = native.ConvoyHomePilot(); pilot.process_identity = (1,2,3,4)
+            pilot.entry_result = dict(genuine=True)
+            baseline = self.sample(); baseline['settlement']['store']['path'] = str(path)
+            document = dict(schema_version=1, generation=1, commit=dict(id='fixture-baseline'),
+                            payload={'protected_sibling':dict(quantity=17)})
+            path.write_text(json.dumps(document)); files.observe(baseline, pilot)
+            paid = self.paid(); paid['settlement']['store']['path'] = str(path)
+            pilot.convoy_active = self.sample(2, 'active', 1)
+            document.update(generation=2, commit=dict(id='fixture-payment'), payload={
+                'protected_sibling':dict(quantity=17),
+                'tutorial_prompts_seen':dict(schema_version=1, seen_ids=[pilot.ACTIVITY]),
+                'game_flow_reward_store':copy.deepcopy(paid['settlement']['record']),
+                files.SLOT:copy.deepcopy(paid['settlement']['terminal']),
+                'crash_recovery':dict(state='running', unclean_start_count=0, session_id=1, startup_generation=1),
+                'safe_start_recovery':dict(state='stable', consecutive_failure_count=0,
+                    safe_settings_recommended=False, startup_generation=1),
+                'session_diagnostics':dict(events=[])})
+            path.write_text(json.dumps(document)); pilot.paid_state = paid
+            files.observe(paid, pilot)
+            pilot.settlement_result = dict(complete=True); files.observe(paid, pilot)
+            pilot.home_result = dict(complete=True); files.observe(paid, pilot)
+            self.assertTrue(pilot.file_home)
+            self.assertEqual(set(files.snapshots), {'baseline','paid','stable','home'})
+            self.assertEqual(files.snapshots['paid']['document']['payload'],
+                             files.snapshots['stable']['document']['payload'])
+            # A real duplicate paid tick and home file must retain every byte of
+            # the exact receipt/session payload and every unrelated sibling.
+            del files.snapshots['home']
+            document['payload']['protected_sibling']['quantity'] = 16
+            path.write_text(json.dumps(document))
+            with self.assertRaises(AssertionError): files.observe(paid, pilot)
+            document['payload']['protected_sibling']['quantity'] = 17
+            path.write_text(json.dumps(document)); files.observe(paid, pilot)
+            document['generation'] = 3
+            document['commit']['id'] = 'fixture-clean-close'
+            document['payload']['crash_recovery']['state'] = 'clean'
+            document['payload']['safe_start_recovery']['state'] = 'clean_shutdown'
+            document['payload']['session_diagnostics']['events'] = [dict(event_code='session_ended', session_id=1)]
+            path.write_text(json.dumps(document)); files.finish(paid, pilot)
+            self.assertIn('orderly-close', files.snapshots)
+            pilot.receipts['exit_ui'] = dict(sequence=999)
+            pilot.quit_requested = True; pilot.stage = 'quit_wait'
+            with self.assertRaises(AssertionError): pilot.finish(1)
+            pilot.finish(0)
+            self.assertEqual(pilot.result['normal_ui_exit'], dict(sequence=999))
+
+    def test_finite_route_and_inherited_strict_home_endpoints(self):
+        pilot = native.ConvoyHomePilot()
+        sample = self.sample(); pilot.observe_home_identity(sample)
+        self.assertEqual(pilot.ACTIVATION, [84,-48,-724])
+        self.assertEqual(pilot.POINTS[-1], [178,-54,-870])
+        self.assertEqual(len(pilot.POINTS), 4)
+        for key in ('range_clearance', 'range_clearance_exit', 'dock', 'walk_tuning'):
+            bad = copy.deepcopy(sample)
+            if key == 'walk_tuning': bad['home'][key]['walk'] += 1
+            else: bad['home'][key][0] += 1
+            with self.subTest(key=key), self.assertRaises(AssertionError): pilot.observe_home_identity(bad)
+        self.assertEqual(native.CAP, 300)
+        self.assertEqual(native.ConvoyHomeFiles.SLOT, 'cinder_convoy_session')
+        self.assertNotIn('cinder_patrol_session', native.ConvoyHomeFiles.MUTABLE)
+        self.assertNotIn('cinder_timed_race_session', native.ConvoyHomeFiles.MUTABLE)
+        self.assertNotIn('cinder_beacon_session', native.ConvoyHomeFiles.MUTABLE)
+
+
 if __name__ == '__main__':
     unittest.main()
