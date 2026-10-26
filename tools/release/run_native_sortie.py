@@ -2983,8 +2983,9 @@ class ConvoyHomePilot(RaceHomePilot):
             else:
                 require(len(self.gates) == 4 and not threat['active'] and self.convoy_kill is not None
                         and threat['attacker_health'] == 0 and threat['bolts_in_flight'] == 0
-                        and len(self.convoy_hits) >= 2
-                        and math.isclose(sum(hit['convoy']['shot']['applied_damage'] for hit in self.convoy_hits), 35, abs_tol=1e-5),
+                        and len(self.convoy_hits) == 2
+                        and all(math.isclose(hit['convoy']['shot']['applied_damage'], expected, abs_tol=1e-5)
+                                for hit, expected in zip(self.convoy_hits, (34, 1))),
                         'actual threatened tender safely arrives and production retires live threats')
                 self.require_paid(s)
         if self.paid_state is not None:

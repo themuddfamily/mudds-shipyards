@@ -5806,6 +5806,21 @@ class ConvoyHomeCallerTests(unittest.TestCase):
                     next_sample['convoy']['threat']['attacker_health'] = 1
                     pilot.validate_observation(next_sample)
                     self.assertEqual(len(pilot.convoy_hits), 1)
+                    kill_sample = self.sample(4, 'active', 1)
+                    kill_shot = copy.deepcopy(convoy['shot'])
+                    kill_shot.update(destroyed=True, applied_damage=1)
+                    kill_shot['request']['sequence'] = 2
+                    kill_sample['convoy'].update(shot=kill_shot, command_fire=True, native_fire=True)
+                    kill_sample['convoy']['threat']['attacker_health'] = 0
+                    pilot.validate_observation(kill_sample)
+                    self.assertIs(pilot.convoy_kill, kill_sample)
+                    self.assertEqual([hit['convoy']['shot']['applied_damage'] for hit in pilot.convoy_hits], [34, 1])
+                    repeat_kill = self.sample(5, 'active', 1)
+                    repeat_kill['convoy'].update(shot=copy.deepcopy(kill_shot), command_fire=False, native_fire=False)
+                    repeat_kill['convoy']['threat']['attacker_health'] = 0
+                    pilot.validate_observation(repeat_kill)
+                    self.assertEqual(len(pilot.convoy_hits), 2)
+                    self.assertIs(pilot.convoy_kill, kill_sample)
 
     def test_actual_default_controls_and_original_terminal_debt_contract(self):
         native.ConvoyHomePilot.require_control(self.sample())
