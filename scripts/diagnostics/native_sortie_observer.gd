@@ -23,6 +23,10 @@ const LIFE_ROUTES := {
 		"movers": [], "drones": true, "bounded": true,
 		"door": ^"HabitatSpine/MainAccess"},
 }
+var _bulwark_gunner := false
+var _bulwark_produced: Dictionary = {}
+var _bulwark_hits: Array = []
+var _bulwark_pilot_shots := 0
 var _cinder_supply := false
 var _hauler_supply := false
 var _supply_sequence := 0
@@ -127,6 +131,20 @@ func on_startup_completed(main: Node) -> void:
 		_ship = _game.get_node(^"ArrowReconShip") as HeroShip
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_bulwark_gunner = "--native-sortie-observer=bulwark-gunner-home" in OS.get_cmdline_args()
+	if _bulwark_gunner:
+		_life_mode = "bulwark-admission"
+		_life_config = LIFE_ROUTES["life-arm"].duplicate(true)
+		_life_config["ship"] = ^"BulwarkHeavyGunship"
+		_ship = _game.get_node(^"BulwarkHeavyGunship") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
+		(_ship.get("_default_local_command_source") as LocalShipInputSource).command_produced.connect(_capture_bulwark_command)
+		_ship.projectile_fired.connect(_capture_bulwark_pilot_shot)
+		_game.combat_authority.authoritative_shot_submitted.connect(_capture_bulwark_hit)
+		_game.tree_exiting.connect(_disconnect_bulwark_observers)
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_zenith_reuse = "--native-sortie-observer=zenith-return-reuse" in OS.get_cmdline_args()
@@ -763,6 +781,9 @@ func _physics_process(delta: float) -> void:
 	if _cinder_supply:
 		_supply_sequence += 1
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_cinder_supply_observation(), "", true, true))
+		return
+	if _bulwark_gunner:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_bulwark_observation()))
 		return
 	if _zenith_reuse:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_observation()))
@@ -1939,6 +1960,99 @@ func _heavy_breach_fire_gate(picket: StandoffPicketOpponent) -> Dictionary:
 
 ## The accepted LIFE-ARM admission and this live Zenith share the same actors.
 ## All flight, source, target, landing and persistence fields are detached reads.
+func _capture_bulwark_command(command: ShipCommand, _peer: int) -> void:
+	_bulwark_produced = {"frame":Engine.get_physics_frames(), "command":command.to_dictionary()}
+
+
+func _capture_bulwark_pilot_shot(_origin: Vector3, _direction: Vector3) -> void:
+	_bulwark_pilot_shots += 1
+
+
+func _capture_bulwark_hit(request: ShotRequest, result: Dictionary) -> void:
+	if request.source_entity == _ship and request.weapon_id == &"picket_siege_lance":
+		var shot := _courier_shot_observation(result)
+		shot["remaining_health"] = float(result.get("remaining_health",-1))
+		shot["request"]["damage"] = request.damage
+		_bulwark_hits.append({"frame":Engine.get_physics_frames(),"shot":shot})
+
+
+func _disconnect_bulwark_observers() -> void:
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	if source.command_produced.is_connected(_capture_bulwark_command):
+		source.command_produced.disconnect(_capture_bulwark_command)
+	if _ship.projectile_fired.is_connected(_capture_bulwark_pilot_shot):
+		_ship.projectile_fired.disconnect(_capture_bulwark_pilot_shot)
+	if _game.combat_authority.authoritative_shot_submitted.is_connected(_capture_bulwark_hit):
+		_game.combat_authority.authoritative_shot_submitted.disconnect(_capture_bulwark_hit)
+
+
+func _bulwark_observation() -> Dictionary:
+	var result := _arrow_observation(false,false,true)
+	result["mode"] = "bulwark-gunner-home"
+	if not bool(result.get("actors_current",false)): return result
+	var craft := _ship as BulwarkHeavyGunship
+	var source := craft.get("_default_local_command_source") as LocalShipInputSource
+	var berth := _game.world.get_berth_node(craft.get_home_berth_id()) as ShipBerth
+	var dock := berth.get_dock_transform()
+	var endpoints: Dictionary = {}
+	for spec: Array in [["clear",Vector3(0,0,-20)],["climb",Vector3(0,20,-50)],["outward",Vector3(0,20,-140)],
+		["deck_port",Vector3(-3,-1.08,5.85)],["deck_top",Vector3(0,-1.08,5.85)],["deck_trunk",Vector3(0,-3.48,15.25)]]:
+		endpoints[spec[0]] = _v(dock * (spec[1] as Vector3))
+	var aisle: Array = []
+	for point: Vector3 in [Vector3(-.62,1.33,.40),Vector3(-.62,1.33,1.80),Vector3(1.25,1.33,1.80),Vector3(1.25,1.33,.65)]:
+		aisle.append(_v(craft.global_transform * point))
+	var frame := craft.get_moving_interior_component()
+	var authority := craft.get_crew_role_authority()
+	var assignment := authority.get_assignment(1,GameFlow.SOLO_CREW_AVATAR_ID) if authority != null else {}
+	var tag := _player.get_meta(HeroShip.SOLO_CREW_ROLE_OCCUPANT_META,{}) as Dictionary
+	var camera := _player.get_camera()
+	var containment := _player.get_cabin_containment_report()
+	var support: Dictionary = {}
+	if not _player.is_seated() and not bool(_game.get("_transition_busy")):
+		var ray := PhysicsRayQueryParameters3D.create(_player.global_position+Vector3.UP*.2,
+			_player.global_position-Vector3.UP*.3,PhysicsLayers.WORLD | PhysicsLayers.SHIP,[_player.get_rid(),craft.get_rid()])
+		support = _player.get_world_3d().direct_space_state.intersect_ray(ray)
+	var collider := support.get("collider") as Node
+	var state := craft.get_gunner_gameplay_state()
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	result.merge({"admission":_life_observation(),"endpoints":endpoints,"aisle":aisle,
+		"command":craft.get_last_ship_command().to_dictionary(),"input_stream":source.get_stream_id(),
+		"source_enabled":source.is_enabled_owner(),"application_focused":bool(source.get("_application_focused")),
+		"input_profile":source.get_input_binding_profile().to_dictionary(),
+		"produced":_bulwark_produced.duplicate(true),"pilot_shots":_bulwark_pilot_shots,
+		"crew_hits":_bulwark_hits.duplicate(true),"crew_state":state,
+		"weapon_source":_game.combat_authority.get_source_id(craft),
+		"weapon":_game.combat_authority.get_weapon_profile(craft,&"picket_siege_lance"),
+		"crew_camera":_v(camera.global_position),"crew_right":_v(camera.global_basis.x),
+		"crew_up":_v(camera.global_basis.y),"crew_back":_v(camera.global_basis.z),
+		"crew": {"frame_id":frame.get_instance_id(),"registered":frame.is_occupant_registered(_player),
+			"containment":bool(containment.get("active",false)) and containment.get("frame") == craft,
+			"cabin_ship":_game.get("_cabin_ship") == craft,"piloting":bool(_game.get("_piloting")),
+			"local_player":_v(craft.to_local(_player.global_position)),
+			"supported":_ember_node_current(collider) and craft.is_ancestor_of(collider),
+			"support_collider":str(collider.get_path()) if _ember_node_current(collider) else "",
+			"gunner_anchor_id":craft.get_gunner_station_anchor().get_instance_id(),
+			"gunner_seated":_player.is_seated_at(craft.get_gunner_station_anchor()),
+			"gunner_aim":_v(craft.get_gunner_station_anchor().global_position+Vector3.UP*1.2),
+			"pilot_aim":_v(craft.get_pilot_seat_anchor().global_position+Vector3.UP*1.2),
+			"near_pilot":_game._network_client_near_pilot_seat(craft),
+			"authority_id":authority.get_instance_id() if authority != null else 0,"assignment":assignment,
+			"last_intent":authority.get_last_intent(1,GameFlow.SOLO_CREW_AVATAR_ID) if authority != null else {},
+			"tag_current":tag.get("authority") == authority and tag.get("craft") == craft and tag.get("frame") == frame,
+			"tag_generation":int(tag.get("seat_generation",0)),"power_started":bool(tag.get("weapon_power_started",false)),
+			"tag_empty":tag.is_empty(),"logical_fire":bool(_game.get("_solo_gunner_fire")),
+			"gunner_stream":int(_game.get("_solo_gunner_source_stream")),
+			"gunner_source_current":_game.get("_solo_gunner_source") == source,
+			"docked_latch":bool(craft.get("_docked_latch")),
+			"station_candidate":_game.station_interaction_candidate is ShipCrewSeat and (_game.station_interaction_candidate as ShipCrewSeat).get_ship() == craft},
+		"landing":{"elapsed":float(craft.get("_landing_elapsed")),"timeout_seconds":float(craft.get("_landing_timeout_seconds")),
+			"stall_elapsed":float(craft.get("_landing_stall_elapsed")),"stall_timeout_seconds":HeroShip.LANDING_STALL_TIMEOUT_SECONDS,
+			"last_abort_reason":str(craft.get("_landing_last_abort_reason"))},
+		"save":{"path":ProjectSettings.globalize_path(str(store.get("_path"))),"source":str(store.get_loaded_source()),
+			"generation":store.get_generation(),"payload":store.get_snapshot()}},true)
+	return result
+
+
 func _zenith_observation() -> Dictionary:
 	var result := _arrow_observation(false, true)
 	result["mode"] = "zenith-return-reuse"
@@ -1978,19 +2092,19 @@ func _zenith_observation() -> Dictionary:
 	return result
 
 
-func _arrow_observation(torrent: bool = false, zenith: bool = false) -> Dictionary:
+func _arrow_observation(torrent: bool = false, zenith: bool = false, bulwark: bool = false) -> Dictionary:
 	_arrow_sequence += 1
 	var owner := get_parent()
 	var current: bool = is_instance_valid(_game) and _game.is_inside_tree() and not _game.is_queued_for_deletion() \
 		and owner.call("get_main") == _game \
 		and _ember_node_current(_player) and _game.player == _player \
 		and _ember_node_current(_game.world) and _ember_node_current(_ship) \
-		and _game.get_node_or_null(^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip")) == _ship
+		and _game.get_node_or_null(^"BulwarkHeavyGunship" if bulwark else (^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip"))) == _ship
 	var result := {"mode": ("torrent-arrow-handoff" if _torrent_handoff else ("torrent-damaged-return" if _torrent_damaged else "torrent-return-reuse")) if torrent else "arrow-return-reuse", "sequence": _arrow_sequence,
 		"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "actors_current": current}
 	if not current:
 		return result
-	var berth := (_game.world.get_berth_node(_ship.get_home_berth_id()) if torrent or zenith else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
+	var berth := (_game.world.get_berth_node(_ship.get_home_berth_id()) if torrent or zenith or bulwark else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
 	var capsule := _player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
 	var shape := capsule.shape as CapsuleShape3D if is_instance_valid(capsule) else null
 	var seat := _ship.get("_pilot_seat_anchor") as Node3D
@@ -2001,7 +2115,7 @@ func _arrow_observation(torrent: bool = false, zenith: bool = false) -> Dictiona
 		result.actors_current = false
 		return result
 	if not torrent:
-		var target := _game.world.get_node_or_null(^"ExteriorTargetRange/TargetDrone01") as Node3D
+		var target := _game.world.get_node_or_null(^"ExteriorTargetRange/TargetDrone03" if bulwark else ^"ExteriorTargetRange/TargetDrone01") as Node3D
 		var adapter := target.get_node_or_null(^"AuthoritativeDamageable") as RangeTargetDamageableAdapter if is_instance_valid(target) else null
 		var camera := _ship.get_camera()
 		if not _ember_node_current(target) or not _ember_node_current(adapter) or not _ember_node_current(camera):

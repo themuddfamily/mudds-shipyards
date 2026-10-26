@@ -6045,5 +6045,203 @@ class ZenithReturnReuseTests(unittest.TestCase):
             self.assertEqual(native.ZenithReturnReusePilot.WEAPON_CAP,25)
 
 
+class BulwarkGunnerHomeTests(unittest.TestCase):
+    @staticmethod
+    def observation():
+        s=copy.deepcopy(ZenithReturnReuseTests.observation())
+        s.update(mode='bulwark-gunner-home',definition_id='bulwark_heavy_gunship',home_id='bulwark_fleet_dock_berth',
+            hull=300,position=[52,7.68,53.05],parked=[52,7.68,53.05],boarding=[46.5,6.6,58.75],
+            exit=[46.5,6.6,58.75],capture_position=[52,17.68,35.05],weapon_source=1107,
+            weapon=dict(range=560,damage=22),pilot_shots=0,crew_hits=[],
+            input_profile=dict(schema_version=1,bindings={},action_options=dict(fire=dict(hold_mode='hold'))))
+        s['ship_tuning'].update(maximum_speed=98,boost_speed=120,thrust=22,brake=30,cooldown=.30,maximum_hull=300)
+        s['target'].update(name='TargetDrone03',target_id='DRONE-03',base_position=[-2,1.5,-142],position=[-2,1.5,-142])
+        s['admission'].update(mode='bulwark-admission',ship_name='BulwarkHeavyGunship',
+            ship_definition_id='bulwark_heavy_gunship',home_berth_id='bulwark_fleet_dock_berth',boarding=s['boarding'][:],
+            ship_tuning=copy.deepcopy(s['ship_tuning']))
+        s['endpoints']=dict(clear=[52,7.68,33.05],climb=[52,27.68,3.05],outward=[52,27.68,-86.95],
+            deck_port=[49,6.6,58.9],deck_top=[52,6.6,58.9],deck_trunk=[52,4.2,68.3])
+        s['aisle']=[[52+x,7.68+y,53.05+z] for x,y,z in
+                    ((-.62,1.33,.4),(-.62,1.33,1.8),(1.25,1.33,1.8),(1.25,1.33,.65))]
+        s.update(crew_camera=[52,10,53.05],crew_right=[1,0,0],crew_up=[0,1,0],crew_back=[0,0,1],
+            produced=dict(frame=100,command=copy.deepcopy(s['command'])),
+            crew_state=dict(authority_attached=False,target_generation=1,target_selection={},weapon_ready=False,
+                role_cooldowns={},role_ammunition={},role_charges={},
+                gunner_component=dict(available=True,fire_multiplier=1,charge_time=.45,cooldown=4.8)))
+        s['crew']=dict(frame_id=220,registered=False,containment=False,cabin_ship=False,piloting=False,
+            local_player=[-.62,1.33,.4],supported=False,support_collider='',gunner_anchor_id=221,
+            gunner_seated=False,gunner_aim=[54.35,10.83,53.6],pilot_aim=[52,10,52],near_pilot=False,
+            authority_id=0,assignment={},last_intent={},tag_current=False,tag_generation=0,
+            power_started=False,tag_empty=True,logical_fire=False,gunner_stream=-1,gunner_source_current=False,
+            docked_latch=True,station_candidate=False)
+        return s
+
+    def initial(self):
+        p=native.BulwarkGunnerHomePilot(); s=self.observation(); p.validate_observation(s)
+        return p,s
+
+    def crew_sample(self,s,frame=101,seated=True):
+        v=copy.deepcopy(s); v.update(frame=frame,sequence=frame-99,phase='IN_FLIGHT_CABIN',
+            piloted=False,seated=seated,seated_at_pilot=False,active_ship=True,ship_camera=False,
+            capsule_enabled=not seated,player_camera=True,landed=False,parked_exact=False,lease=False,
+            lease_free=True,lease_token='',position=s['endpoints']['outward'][:],input_stream=3,
+            grounded=not seated,engine='OFFLINE')
+        v['crew'].update(registered=True,containment=True,cabin_ship=True,supported=not seated,
+            support_collider='/Main/Bulwark/CabinFloor',gunner_seated=seated,docked_latch=False)
+        if seated:
+            v['crew'].update(authority_id=230,tag_current=True,tag_generation=1,tag_empty=False,
+                gunner_source_current=True,gunner_stream=3,assignment=dict(occupant_peer_id=1,
+                avatar_id='solo_halyard_passenger',seat_id='gunner_station',role='gunner',
+                vessel_id='bulwark_heavy_gunship',seat_generation=1,claim_sequence=1))
+        local=[2.35,1.95,.55] if seated else [-.62,1.33,.4]
+        v['crew']['local_player']=local
+        v['player']=[world+offset for world,offset in zip(v['position'],local)]
+        v['crew_camera']=[v['player'][0],v['player'][1]+1.5,v['player'][2]]
+        v['aisle']=[[v['position'][0]+cx,v['position'][1]+cy,v['position'][2]+cz]
+                    for cx,cy,cz in ((-.62,1.33,.4),(-.62,1.33,1.8),(1.25,1.33,1.8),(1.25,1.33,.65))]
+        v['produced']['command'].update(stream_id=3,sequence=1)
+        return v
+
+    def seeded(self,stage,seated=True):
+        p,s=self.initial(); v=self.crew_sample(s,seated=seated)
+        previous=copy.deepcopy(v); previous.update(frame=100,sequence=1)
+        p.observed_previous=previous; p.stage=stage; p.stage_since=0; p.first_latch=False
+        return p,v
+
+    def test_centered_dock03_route_cabin_aisle_and_all_existing_guards(self):
+        p,s=self.initial(); goals=p.admission.config['goals']
+        self.assertEqual(goals[:12],native.LifeTowPilot.ARM_GOALS[:12])
+        self.assertEqual([point for _,point in goals[-4:]],
+            [[37,4.2,68.3],[52,4.2,68.3],[52,6.6,58.9],[49,6.6,58.9]])
+        self.assertLess(goals[-2][1][2]+.30,59.3)
+        self.assertEqual(s['endpoints']['deck_trunk'],[52,4.2,68.3])
+        self.assertEqual(native.CAP,300)
+        p.stage='aisle'; p.stage_since=0
+        with self.assertRaisesRegex(AssertionError,'phase bound 15s'): p.stage_guard(15.001)
+        p.stage='gunner_board'
+        with self.assertRaisesRegex(AssertionError,'phase bound 12s'): p.stage_guard(12.001)
+        p.stage='gunner_fire'
+        with self.assertRaisesRegex(AssertionError,'phase bound 25s'): p.stage_guard(25.001)
+
+    def test_real_cabin_support_claim_owner_and_stale_generation_are_required(self):
+        p,v=self.seeded('aisle',False); p.validate_observation(v)
+        p.aisle_start=copy.deepcopy(v)
+        with self.assertRaisesRegex(AssertionError,'actual hull translates'): p.require_carried_walk(v)
+        moved=copy.deepcopy(v); moved['position'][2]-=.1001
+        p.require_carried_walk(moved)
+        for fault in ('support','frame','containment','helm','outside'):
+            with self.subTest(fault=fault):
+                p,v=self.seeded('aisle',False)
+                if fault=='support': v['crew']['supported']=False
+                elif fault=='frame': v['crew']['frame_id']+=1
+                elif fault=='containment': v['crew']['containment']=False
+                elif fault=='helm': v['crew']['piloting']=True
+                else: v['crew']['local_player'][0]=3
+                with self.assertRaises(AssertionError): p.validate_observation(v)
+        for fault in ('owner','tag','generation','pilot'):
+            p,v=self.seeded('gunner_aim_fire')
+            if fault=='owner': v['crew']['authority_id']=0
+            elif fault=='tag': v['crew']['tag_current']=False
+            elif fault=='generation': v['crew']['tag_generation']=2
+            else: v['piloted']=True
+            with self.subTest(fault=fault),self.assertRaises(AssertionError): p.require_gunner(v)
+
+    def test_charge_and_ammunition_are_owned_nominal_and_current(self):
+        for fault in (None,'generation','ammo','charge','hold'):
+            p,v=self.seeded('gunner_fire'); v['native_fire']=True
+            v['crew']['logical_fire']=True; v['produced']['command']['fire']=True
+            v['crew_state']['role_charges']={'1:solo_halyard_passenger':dict(seat_generation=1,
+                target_id='DRONE-03',charge_time=.45,elapsed=.2)}
+            if fault=='generation': v['crew_state']['role_charges']['1:solo_halyard_passenger']['seat_generation']=2
+            elif fault=='ammo': v['crew_state']['role_ammunition']={'1:solo_halyard_passenger':0}
+            elif fault=='charge': v['crew_state']['role_charges']['1:solo_halyard_passenger']['charge_time']=.1
+            elif fault=='hold': v['input_profile']['action_options']['fire']['hold_mode']='toggle'
+            if fault:
+                with self.subTest(fault=fault),self.assertRaises(AssertionError): p.validate_observation(v)
+            else:
+                p.validate_observation(v); self.assertIsNotNone(p.charge_seen)
+
+    def hit_sample(self):
+        p,v=self.seeded('gunner_fire'); v.update(native_fire=True,engine='ONLINE')
+        v['crew'].update(logical_fire=True,power_started=True)
+        v['produced']['command']['fire']=True
+        v['crew_state']['role_ammunition']={'1:solo_halyard_passenger':1}
+        v['crew_state']['role_cooldowns']={'1:solo_halyard_passenger':4.8}
+        v['target']['health']=78
+        p.charge_seen=copy.deepcopy(v); p.charge_last=copy.deepcopy(v)
+        p.charge_last['crew_state']['role_charges']={'1:solo_halyard_passenger':dict(elapsed=.45)}
+        v['crew_hits']=[dict(frame=101,shot=dict(accepted=True,resolved=True,hit=True,damaged=True,
+            destroyed=False,applied_damage=22,remaining_health=78,target_entity_id=v['target_instance_id'],
+            damageable_id=v['target_adapter_id'],source_id=1107,source_entity_id=v['ship_id'],
+            request=dict(source_id=1107,source_entity_id=v['ship_id'],weapon_id='picket_siege_lance',
+                         range=560,damage=22,sequence=0)))]
+        return p,v
+
+    def test_one_nominal_hit_rejects_wrong_source_extra_round_and_ammo_or_helm_substitution(self):
+        p,v=self.hit_sample(); p.validate_hit(v)
+        self.assertEqual(p.hit['shot']['remaining_health'],78)
+        for fault in ('source','damage','ammo','extra','pilot','oldstream'):
+            p,v=self.hit_sample()
+            if fault=='source': v['crew_hits'][0]['shot']['source_id']=1101
+            elif fault=='damage': v['crew_hits'][0]['shot']['applied_damage']=50
+            elif fault=='ammo': v['crew_state']['role_ammunition']['1:solo_halyard_passenger']=2
+            elif fault=='extra': v['crew_hits'].append(copy.deepcopy(v['crew_hits'][0]))
+            elif fault=='oldstream': v['produced']['command']['stream_id']=1
+            else: v['pilot_shots']=1
+            with self.subTest(fault=fault),self.assertRaises(AssertionError): p.validate_hit(v)
+
+    def test_fresh_reseat_allows_new_authority_and_rejects_old_claim_or_unretired_charge(self):
+        for authority in (230,231):
+            p,v=self.seeded('reseat_board'); p.claims=[(230,1,1)]
+            p.requested_keys['gunner_reseat']=dict(frame=99,ack_frame=100)
+            v['crew']['authority_id']=authority; p.validate_observation(v)
+            if authority==230:
+                with self.assertRaises(AssertionError): p.update(v,1)
+            else:
+                p.update(v,1); self.assertEqual(p.stage,'reseat_observe')
+                self.assertEqual(p.claims,[(230,1,1),(231,1,1)])
+        p,v=self.seeded('gunner_stand',False)
+        p.require_claim_retired(v)
+        v['crew_state']['role_charges']={'old':dict(elapsed=.4)}
+        with self.assertRaises(AssertionError): p.require_claim_retired(v)
+
+    def test_carry_push_releases_on_actual_speed_and_retains_consumer_tail_before_neutral_clock(self):
+        p,s=self.initial(); p.stage='carry_push'; p.stage_since=0
+        current=copy.deepcopy(s); current.update(phase='FREE_FLIGHT',seated=True,seated_at_pilot=True,
+            piloted=True,active_ship=True,ship_camera=True,capsule_enabled=False,landed=False,lease=False,
+            lease_free=True,lease_token='',parked_exact=False,input_stream=3,native_thrust=True,
+            ship_velocity=[0,0,-12.5],frame=101,sequence=2)
+        current['command'].update(stream_id=3,throttle=1)
+        p.validate_observation(current); keys,*_=p.update(current,1)
+        self.assertEqual(p.stage,'carry_coast'); self.assertNotIn('w',keys)
+        tail=copy.deepcopy(current); tail.update(frame=102,sequence=3,native_thrust=False)
+        p.validate_observation(tail); p.update(tail,1.1)
+        self.assertIsNone(p.cabin_neutral_frame)
+        neutral=copy.deepcopy(tail); neutral.update(frame=103,sequence=4)
+        neutral['command']['throttle']=0
+        p.validate_observation(neutral); p.update(neutral,1.2)
+        self.assertEqual(p.cabin_neutral_frame,103)
+        self.assertEqual(len(p.carry_samples),3)
+
+    def test_actual_store_home_and_orderly_close_keep_clean_markers_and_unrelated_siblings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); profile=root/'profile'; output=root/'out'
+            (profile/'data').mkdir(parents=True); output.mkdir(); path=profile/'data'/'mudds_user_data.json'
+            files=native.BulwarkGunnerHomeFiles(profile,output); p,s=self.initial()
+            payload=dict(inventory=dict(quantity=5),crash_recovery=dict(state='running',unclean_start_count=0,
+                session_id=1,startup_generation=1),safe_start_recovery=dict(state='stable',consecutive_failure_count=0,
+                safe_settings_recommended=False,startup_generation=1),session_diagnostics=dict(events=[]))
+            document=dict(schema_version=1,generation=1,commit=dict(id='fixture'),payload=payload)
+            s['save'].update(path=str(path),payload=copy.deepcopy(payload))
+            path.write_text(json.dumps(document)); files.observe(s,p)
+            p.deck_index=3; document['generation']=2
+            path.write_text(json.dumps(document)); files.observe(s,p); self.assertTrue(p.file_home)
+            document['generation']=3; payload['crash_recovery']['state']='clean'
+            payload['safe_start_recovery']['state']='clean_shutdown'
+            payload['session_diagnostics']['events']=[dict(event_code='session_ended',session_id=1)]
+            path.write_text(json.dumps(document)); files.finish(s,p)
+            self.assertEqual(set(files.snapshots),{'baseline','home','orderly-close'})
+
+
 if __name__ == '__main__':
     unittest.main()
