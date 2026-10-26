@@ -48,6 +48,9 @@ var _torrent_repair_last: Dictionary = {}
 var _torrent_repair_count := 0
 var _torrent_repair_violation := false
 var _heavy_breach := false
+# Temporary owner capture: retain IDs only, never Popup or Callable references.
+var _heavy_popup_owner_ids: Dictionary = {}
+var _heavy_popup_owner_event_count := 0
 var _arrow_sequence := 0
 var _race_home := false
 var _patrol_relay_home := false
@@ -770,7 +773,7 @@ func _physics_process(delta: float) -> void:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(crew_sample, "", true, true))
 		return
 	if _heavy_breach and _game != null:
-		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_heavy_breach_observation(), "", true, true))
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_heavy_owner_observation(), "", true, true))
 		return
 	if _ember:
 		if not _ember_started:
@@ -1885,6 +1888,74 @@ func _life_observation() -> Dictionary:
 			"locked": door.locked, "candidate": _game.station_interaction_candidate == door}
 		result.service["seed"] = activity.variation_seed
 	return result
+
+
+## Temporary read-only capture of the actual native RootWindow connection owners.
+## Native connection creation/source stacks are not exposed by these Object APIs.
+func _heavy_owner_observation() -> Dictionary:
+	var result: Dictionary = _heavy_breach_observation()
+	result["popup_owners"] = _heavy_popup_root_connections(true)
+	return result
+
+
+func _heavy_popup_object_state(object: Object) -> Dictionary:
+	if not is_instance_valid(object):
+		return {"valid": false}
+	var state: Dictionary = {"valid": true, "id": object.get_instance_id(),
+		"class": object.get_class()}
+	if object is Node:
+		var node := object as Node
+		var parent: Node = node.get_parent()
+		state.merge({"path": str(node.get_path()) if node.is_inside_tree() else "",
+			"name": str(node.name), "inside_tree": node.is_inside_tree(),
+			"queued_for_deletion": node.is_queued_for_deletion(),
+			"parent_id": parent.get_instance_id() if is_instance_valid(parent) else 0,
+			"parent_path": str(parent.get_path()) if is_instance_valid(parent) and parent.is_inside_tree() else ""})
+	if object is Window:
+		var window := object as Window
+		state.merge({"embedded": window.is_embedded(), "visible": window.visible})
+	return state
+
+
+func _heavy_popup_root_connections(observe_new: bool = false) -> Dictionary:
+	var root: Window = get_tree().root
+	var snapshot: Dictionary = {"root": _heavy_popup_object_state(root),
+		"source_stack": "unavailable: native connection origin is not exposed by Object APIs",
+		"signals": {}}
+	var discovered: Array[int] = []
+	for signal_name: StringName in [&"focus_entered", &"tree_exited"]:
+		var rows: Array[Dictionary] = []
+		for connection: Dictionary in root.get_signal_connection_list(signal_name):
+			var callback: Callable = connection["callable"]
+			var receiver: Object = callback.get_object()
+			var receiver_id: int = callback.get_object_id()
+			rows.append({"object_id": receiver_id, "valid": callback.is_valid(),
+				"custom": callback.is_custom(), "method": str(callback.get_method()),
+				"flags": int(connection.get("flags", 0)),
+				"receiver": _heavy_popup_object_state(receiver)})
+			if observe_new and receiver is Popup and not _heavy_popup_owner_ids.has(receiver_id):
+				_heavy_popup_owner_ids[receiver_id] = true
+				# Passive listeners on the actual receiver only. No RootWindow listeners.
+				(receiver as Popup).tree_exiting.connect(_heavy_popup_owner_event.bind("tree_exiting", receiver_id))
+				(receiver as Popup).visibility_changed.connect(_heavy_popup_owner_event.bind("visibility_changed", receiver_id))
+				discovered.append(receiver_id)
+		snapshot.signals[str(signal_name)] = rows
+	for receiver_id: int in discovered:
+		_heavy_popup_owner_event("discovered", receiver_id)
+	return snapshot
+
+
+func _heavy_popup_owner_event(event: String, receiver_id: int) -> void:
+	if _heavy_popup_owner_event_count >= 128:
+		return
+	_heavy_popup_owner_event_count += 1
+	var receiver: Object = instance_from_id(receiver_id)
+	print("OWNER_EVENT: " + JSON.stringify({"event": event,
+		"sequence": _heavy_popup_owner_event_count, "pid": OS.get_process_id(),
+		"ticks_usec": Time.get_ticks_usec(), "physics_frame": Engine.get_physics_frames(),
+		"process_frame": Engine.get_process_frames(), "receiver_id": receiver_id,
+		"receiver": _heavy_popup_object_state(receiver),
+		"root_connections": _heavy_popup_root_connections()}, "", true, true))
 
 
 ## Independent ordinary Arrow lifecycle; every physics receipt is observational.
