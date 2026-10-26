@@ -822,17 +822,17 @@ func _physics_process(delta: float) -> void:
 		observation["courier"] = _courier_observation()
 	if _race_home or _patrol_relay_home:
 		observation.merge(_race_observation())
-		observation["home"] = _beacon_home_observation(capture)
+		observation["home"] = _beacon_home_observation(_game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id()))
 	elif _beacon_entry:
 		observation.merge(_beacon_entry_observation())
 		if _beacon_mode in ["beacon-settlement", "beacon-home"]:
 			observation["settlement"] = _beacon_settlement_observation()
 		if _beacon_mode == "beacon-home":
-			observation["home"] = _beacon_home_observation(capture)
+			observation["home"] = _beacon_home_observation(_game.world.get_landing_assist_report(_ship, _ship.get_home_berth_id()))
 	if _hulk_arrival:
 		observation["hulk"] = _hulk_arrival_observation()
 	if _hulk_home:
-		observation["hulk_home"] = _hulk_home_observation(berth)
+		observation["hulk_home"] = _hulk_home_observation(_game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth)
 	if _sandbox:
 		observation["sandbox"] = _sandbox_observation()
 		if _full_sandbox:
