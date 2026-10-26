@@ -7027,6 +7027,8 @@ class ZenithTorrentHandbackPilot(Pilot):
                 dx,reached=self.walker.walk_to(s,target,keys,frames)
             else:
                 dx,reached=ArrowReturnReusePilot.walk_to(self,s,target,keys)
+                # Use the authored walking gait for this stair-base descent.
+                if self.stage=='to_torrent' and name=='reverse_8': keys.discard('Shift_L')
                 if final_candidate: reached=False
             if reached:
                 self.visited.append({'stage':self.stage,'goal':name,'target':target[:],**self.handoff_receipt(s)})

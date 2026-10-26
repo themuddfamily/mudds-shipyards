@@ -6324,6 +6324,47 @@ class ZenithTorrentHandbackTests(unittest.TestCase):
             p.update(sample,15.001)
         self.assertEqual(native.CAP,300)
 
+    def test_reverse_stair_base_leg_uses_walk_input_while_other_legs_keep_existing_sprint(self):
+        cases=(('to_torrent','reverse_8',[-5.7,.1673,51],[0,0,51],False),
+               ('to_torrent','reverse_9',[0,0,51],[0,0,46.3],True),
+               ('connector','0',[0,0,51],[-8.5,0,51],True))
+        for stage,name,point,target,sprint in cases:
+            with self.subTest(stage=stage,goal=name):
+                p,s=self.initial(); p.stage=stage; p.last_state=s; p.goal_since=0
+                direction=native.unit([target[0]-point[0],0,target[2]-point[2]])
+                s.update(player=point,velocity=[0,0,0],walk_forward=direction,
+                         walk_right=[-direction[2],0,direction[0]])
+                p.route=[(name,target),('next',[0,0,39])]
+                keys,dx,dy,fire=p.update(s,1)
+                self.assertIn('w',keys)
+                self.assertEqual('Shift_L' in keys,sprint)
+                self.assertEqual((dx,dy,fire),(0,0,False))
+                self.assertEqual(p.stage,stage)
+                self.assertEqual(p.route[0],(name,target))
+                self.assertEqual(s['walk_tuning'],native.LifeTowPilot.DEFAULT_WALK)
+
+    def test_actual_sprint_stair_base_downsnap_remains_rejected_by_unchanged_3d_guard(self):
+        before=[-4.10339736938477,.167291432619095,51.178337097168]
+        after=[-3.94836783409119,.00049455463886261,51.1717338562012]
+        velocity=[9.19166946411133,0,-.391436964273453]
+        p,s=self.initial(); p.stage='to_torrent'
+        s.update(frame=2920,phase='APPROACH_SHIP',player=before,velocity=velocity,
+                 support_collider='/root/Boot/Main/ShipyardWorld/AftJunctionStack/Structure/LowerOpenDeck/StairBaseLanding')
+        self.sync(s); NativeSortieSafetyTests.arm_motion(s['admission'])
+        s['admission']['support_collider']=s['support_collider']
+        p.observed_previous=p.last_state=copy.deepcopy(s)
+        p.route=[('reverse_8',[0,0,51]),('reverse_9',[0,0,46.3])]
+        self.assertTrue(s['grounded'] and s['supported'])
+        self.assertGreater(native.norm(native.sub(after,before)),native.LifeTowPilot.DEFAULT_WALK['sprint']/60*1.25+.02)
+        with self.assertRaisesRegex(AssertionError,'continuous physically supported handback walking without placement'):
+            self.tick(p,s,player=after)
+        self.assertTrue(s['grounded'] and s['supported'])
+        self.assertEqual(s['admission']['completed_motion']['step_up'],{})
+        self.assertEqual(s['admission']['completed_motion']['start'],before)
+        self.assertEqual(s['admission']['completed_motion']['end'],after)
+        self.assertEqual(p.last_state['frame'],2920)
+        self.assertEqual(native.CAP,300)
+
     def test_runner_selector_all_snapshot_dispatch_and_actual_disk_marker_gate(self):
         source=Path(native.__file__).read_text()
         self.assertIn('"zenith-torrent-handback": ZenithTorrentHandbackPilot',source)
