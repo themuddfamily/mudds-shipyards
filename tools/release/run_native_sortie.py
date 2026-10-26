@@ -5886,6 +5886,10 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
         self.cabin_walks = []
         self.requested_keys = {}
         self.native_edges = []
+        self.interact_events = []
+        self.interact_held = False
+        self.interact_observed_usec = 0
+        self.pending_interact = None
 
     def enter(self, stage, s):
         ArrowReturnReusePilot.enter(self,stage,s)
@@ -6032,16 +6036,15 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
         if s['paused']:
             require(self.stage in ('pause','quit_wait') and self.deck_index==3,
                     'normal pause only follows supported exterior route completion')
-        if (self.stage!='admission' and s['native_interact']
-                and not (previous and previous['native_interact'])):
-            event={'cabin_exit':'pilot_stand','gunner_board':'gunner_board','reseat_board':'gunner_reseat',
-                'gunner_stand':'gunner_stand','reseat_stand':'reseat_stand','pilot_board':'pilot_reclaim',
-                'exterior_exit':'home_exit'}.get(self.stage)
-            request=self.requested_keys.get(event,{})
-            require(request and request['frame']<s['frame'] and 'ack_frame' not in request,
-                    'one actual native E edge follows its exact requested physical transition')
-            request['ack_frame']=s['frame']
-            self.native_edges.append(dict(event=event,frame=s['frame'],input_stream=s['input_stream']))
+        self.validate_interact_events(s)
+        if not s['transition_busy']:
+            if self.stage in ('gunner_board','reseat_board') and s['crew']['gunner_seated']:
+                self.require_gunner(s)
+            elif self.stage in ('cabin_exit','gunner_stand','reseat_stand') and not s['seated'] and not s['piloted']:
+                self.require_cabin(s)
+                if self.stage!='cabin_exit': self.require_claim_retired(s)
+            elif self.stage=='exterior_exit' and not s['seated'] and not s['piloted']:
+                self.require_foot(s); self.require_home(s)
         if self.stage=='admission':
             require(all(s['admission'][k]==s[k] for k in ('main_id','world_id','player_id','ship_id','frame','player')),
                     'Dock03 admission belongs to the same current Player and Bulwark')
@@ -6109,17 +6112,63 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
         clamp=lambda x:round(max(-180,min(180,x*.4/mouse)))
         return clamp(yaw),clamp(-pitch),-local[2]
 
+    def validate_interact_events(self,s):
+        ledger=s['interact_ledger']; events=ledger['events']; observed=ledger['observed_usec']
+        require(type(observed) is int and observed>=self.interact_observed_usec
+                and isinstance(events,list) and len(events)>=len(self.interact_events)
+                and events[:len(self.interact_events)]==self.interact_events,
+                'physical E ledger is append-only with a monotonic observation clock')
+        for index in range(len(self.interact_events),len(events)):
+            edge=events[index]; prior=events[index-1] if index else None
+            require(type(edge.get('serial')) is int and edge['serial']==index+1
+                    and type(edge.get('frame')) is int and edge['frame']<=s['frame']
+                    and type(edge.get('ticks_usec')) is int and 0<edge['ticks_usec']<=observed
+                    and (prior is None or (edge['frame']>=prior['frame'] and edge['ticks_usec']>=prior['ticks_usec']))
+                    and type(edge.get('pressed')) is bool and edge.get('echo') is False
+                    and edge.get('physical_keycode')==69
+                    and all(edge.get(k)==s[k] for k in ('main_id','player_id','ship_id','source_id'))
+                    and type(edge.get('input_stream')) is int and edge['input_stream']>=0,
+                    'one ordered non-echo physical E event from the actual current actors/default source')
+            require(edge['pressed']!=self.interact_held,'physical E presses/releases alternate without duplicate edges')
+            if self.stage!='admission':
+                request=self.requested_keys.get(self.pending_interact,{})
+                require(request and edge['serial']>request['event_serial'] and edge['frame']>=request['frame']
+                        and edge['ticks_usec']>request['observed_usec'],
+                        'physical E event follows its frozen request serial/time and current transition')
+                if edge['pressed']:
+                    require('press_serial' not in request,'no second physical E press for one transition')
+                    request.update(press_serial=edge['serial'],ack_frame=edge['frame'],press_usec=edge['ticks_usec'])
+                else:
+                    require('press_serial' in request and 'release_serial' not in request,
+                            'physical E release follows exactly one observed requested press')
+                    request.update(release_serial=edge['serial'],release_frame=edge['frame'],release_usec=edge['ticks_usec'])
+                self.native_edges.append(dict(event=self.pending_interact,**copy.deepcopy(edge)))
+            self.interact_held=edge['pressed']
+        self.interact_events=copy.deepcopy(events)
+        self.interact_observed_usec=observed
+
+    def interact_ready(self,event):
+        request=self.requested_keys.get(event,{})
+        return ('press_serial' in request and 'release_serial' in request
+                and request['release_serial']==request['press_serial']+1 and not self.interact_held)
+
     def request_interact(self,event,stage,s,now):
         require(event not in self.requested_keys and self.tap_key is None and not s['native_interact'],
                 'one distinct released actual E for '+event)
-        self.requested_keys[event]=dict(frame=s['frame'],input_stream=s['input_stream'])
+        require(not self.interact_held and (self.pending_interact is None or self.interact_ready(self.pending_interact)),
+                'actual physical E release is observed before another transition request')
+        require(s['interact_ledger']['events']==self.interact_events,
+                'request freezes the currently validated physical E ledger')
+        self.requested_keys[event]=dict(frame=s['frame'],input_stream=s['input_stream'],
+            event_serial=len(self.interact_events),observed_usec=s['interact_ledger']['observed_usec'])
+        self.pending_interact=event
         self.tap('e',now)
         require(self.tap_key=='e','ordinary E cooldown released before '+event)
         self.enter(stage,s)
 
     def require_interact(self,event):
-        require('ack_frame' in self.requested_keys.get(event,{}),
-                'physical transition requires its observed real native E: '+event)
+        require(self.interact_ready(event),
+                'physical transition requires its observed real native E press and release: '+event)
 
     def require_carried_walk(self,s):
         self.require_cabin(s)
@@ -6184,7 +6233,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
                 self.receipts['carry_offline']=self.receipt(s)
                 self.request_interact('pilot_stand','cabin_exit',s,now)
         elif self.stage=='cabin_exit':
-            if not s['piloted'] and not s['seated'] and not s['transition_busy']:
+            if not s['piloted'] and not s['seated'] and not s['transition_busy'] and self.interact_ready('pilot_stand'):
                 self.require_interact('pilot_stand')
                 self.require_cabin(s); self.retired_stream=s['input_stream']
                 self.aisle_start=copy.deepcopy(s); self.aisle_index=0; self.enter('aisle',s)
@@ -6212,7 +6261,8 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
                 event='gunner_board' if self.gunner_round==0 else 'gunner_reseat'
                 self.request_interact(event,'gunner_board' if self.gunner_round==0 else 'reseat_board',s,now)
         elif self.stage in ('gunner_board','reseat_board'):
-            if s['crew']['gunner_seated'] and not s['transition_busy']:
+            if (s['crew']['gunner_seated'] and not s['transition_busy']
+                    and self.interact_ready('gunner_board' if self.stage=='gunner_board' else 'gunner_reseat')):
                 self.require_interact('gunner_board' if self.stage=='gunner_board' else 'gunner_reseat')
                 self.require_gunner(s); identity=self.claim_identity(s)
                 require(not self.claims or identity!=self.claims[0],'fresh reseat cannot resurrect the retired authority/seat claim')
@@ -6246,7 +6296,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
                     self.receipts['gunner_released']=self.receipt(s)
                     self.request_interact('gunner_stand','gunner_stand',s,now)
         elif self.stage in ('gunner_stand','reseat_stand'):
-            if not s['seated'] and not s['transition_busy']:
+            if not s['seated'] and not s['transition_busy'] and self.interact_ready(self.stage):
                 self.require_interact(self.stage)
                 self.require_cabin(s); self.require_claim_retired(s)
                 if self.stage=='gunner_stand':
@@ -6268,7 +6318,8 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
             if align>.995 and s['crew']['near_pilot']:
                 self.retired_stream=s['input_stream']; self.request_interact('pilot_reclaim','pilot_board',s,now)
         elif self.stage=='pilot_board':
-            if s['seated_at_pilot'] and not s['transition_busy'] and self.reclaim_pilot_ready(s):
+            if (s['seated_at_pilot'] and not s['transition_busy'] and self.reclaim_pilot_ready(s)
+                    and self.interact_ready('pilot_reclaim')):
                 self.require_interact('pilot_reclaim')
                 self.receipts['pilot_reclaimed']=self.receipt(s); self.enter('return_capture',s)
         elif self.stage=='return_align':
@@ -6292,7 +6343,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
                 self.receipts['home_offline']=self.receipt(s)
                 self.request_interact('home_exit','exterior_exit',s,now)
         elif self.stage=='exterior_exit':
-            if not s['seated'] and not s['piloted'] and not s['transition_busy']:
+            if not s['seated'] and not s['piloted'] and not s['transition_busy'] and self.interact_ready('home_exit'):
                 self.require_interact('home_exit')
                 self.require_foot(s); self.require_home(s)
                 self.receipts['home_exit']=self.receipt(s); self.deck_index=0; self.enter('deck_walk',s)
@@ -6328,6 +6379,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
             aisle_end=self.aisle_end,hull_aisle_displacement_m=norm(sub(self.aisle_end['position'],self.aisle_start['position'])),
             cabin_walks=self.cabin_walks,gunner_claims=self.claims,charge=self.charge_seen,hit=self.hit,
             interact_requests=self.requested_keys,native_interact_edges=self.native_edges,
+            physical_interact_events=self.interact_events,
             last_active_landing=self.landing_last,normal_ui_exit=self.receipts['exit_ui'],stages=self.stages,
             same_actor_identities={k:self.initial[k] for k in self.IDS},remaining=['full craft handling/pilot weapon',
             'component damage and passive repair','loss/regeneration','second pilot sortie/reuse','Torrent handback',

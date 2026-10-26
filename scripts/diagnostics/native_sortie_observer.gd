@@ -27,6 +27,7 @@ var _bulwark_gunner := false
 var _bulwark_produced: Dictionary = {}
 var _bulwark_hits: Array = []
 var _bulwark_pilot_shots := 0
+var _bulwark_interact_events: Array = []
 var _cinder_supply := false
 var _hauler_supply := false
 var _supply_sequence := 0
@@ -1986,6 +1987,27 @@ func _disconnect_bulwark_observers() -> void:
 		_game.combat_authority.authoritative_shot_submitted.disconnect(_capture_bulwark_hit)
 
 
+## Retain physical E edges even when both arrive between physics snapshots.
+## This passive observer never handles the event or changes Input state.
+func _input(event: InputEvent) -> void:
+	if not _bulwark_gunner or not event is InputEventKey:
+		return
+	var key := event as InputEventKey
+	if key.echo or key.physical_keycode != KEY_E or not is_instance_valid(_game):
+		return
+	if not _ember_node_current(_player) or not _ember_node_current(_ship):
+		return
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	if not _ember_node_current(source):
+		return
+	_bulwark_interact_events.append({"serial": _bulwark_interact_events.size() + 1,
+		"frame": Engine.get_physics_frames(), "ticks_usec": Time.get_ticks_usec(),
+		"pressed": key.pressed, "echo": key.echo, "physical_keycode": int(key.physical_keycode),
+		"main_id": _game.get_instance_id(), "player_id": _player.get_instance_id(),
+		"ship_id": _ship.get_instance_id(), "source_id": source.get_instance_id(),
+		"input_stream": source.get_stream_id()})
+
+
 func _bulwark_observation() -> Dictionary:
 	var result := _arrow_observation(false,false,true)
 	result["mode"] = "bulwark-gunner-home"
@@ -2016,6 +2038,7 @@ func _bulwark_observation() -> Dictionary:
 	var state := craft.get_gunner_gameplay_state()
 	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
 	result.merge({"admission":_life_observation(),"endpoints":endpoints,"aisle":aisle,
+		"interact_ledger":{"observed_usec":Time.get_ticks_usec(),"events":_bulwark_interact_events.duplicate(true)},
 		"command":craft.get_last_ship_command().to_dictionary(),"input_stream":source.get_stream_id(),
 		"source_enabled":source.is_enabled_owner(),"application_focused":bool(source.get("_application_focused")),
 		"input_profile":source.get_input_binding_profile().to_dictionary(),

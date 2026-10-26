@@ -6053,6 +6053,7 @@ class BulwarkGunnerHomeTests(unittest.TestCase):
             hull=300,position=[52,7.68,53.05],parked=[52,7.68,53.05],boarding=[46.5,6.6,58.75],
             exit=[46.5,6.6,58.75],capture_position=[52,17.68,35.05],weapon_source=1107,
             weapon=dict(range=560,damage=22),pilot_shots=0,crew_hits=[],
+            interact_ledger=dict(observed_usec=1000,events=[]),
             input_profile=dict(schema_version=1,bindings={},action_options=dict(fire=dict(hold_mode='hold'))))
         s['ship_tuning'].update(maximum_speed=98,boost_speed=120,thrust=22,brake=30,cooldown=.30,maximum_hull=300)
         s['target'].update(name='TargetDrone03',target_id='DRONE-03',base_position=[-2,1.5,-142],position=[-2,1.5,-142])
@@ -6107,6 +6108,71 @@ class BulwarkGunnerHomeTests(unittest.TestCase):
         previous=copy.deepcopy(v); previous.update(frame=100,sequence=1)
         p.observed_previous=previous; p.stage=stage; p.stage_since=0; p.first_latch=False
         return p,v
+
+    @staticmethod
+    def physical_e_events(s,states=(True,False),frame=None):
+        s['interact_ledger']=dict(observed_usec=1200,events=[dict(serial=index+1,
+            frame=s['frame'] if frame is None else frame,ticks_usec=1100+index,pressed=pressed,
+            echo=False,physical_keycode=69,input_stream=s['input_stream'],
+            **{k:s[k] for k in ('main_id','player_id','ship_id','source_id')})
+            for index,pressed in enumerate(states)])
+
+    def pending_gunner_interact(self):
+        p,standing=self.seeded('gunner_aim',False); p.validate_observation(standing)
+        p.request_interact('gunner_board','gunner_board',standing,0)
+        seated=self.crew_sample(p.initial,frame=102)
+        return p,standing,seated
+
+    def test_physical_e_pair_between_snapshots_acknowledges_same_frame_request(self):
+        p,standing,seated=self.pending_gunner_interact()
+        self.physical_e_events(seated,frame=standing['frame'])
+        seated['interact_ledger']['events'][1]['input_stream']+=1
+        self.assertFalse(seated['native_interact'])
+        p.validate_observation(seated); p.update(seated,1)
+        self.assertEqual(p.stage,'gunner_aim_fire')
+        request=p.requested_keys['gunner_board']
+        self.assertEqual((request['event_serial'],request['press_serial'],request['release_serial']),(0,1,2))
+        self.assertEqual(request['ack_frame'],request['frame'])
+        self.assertEqual([edge['pressed'] for edge in p.native_edges],[True,False])
+
+    def test_physical_e_ledger_rejects_missing_duplicate_replayed_echo_and_wrong_owners(self):
+        for fault in ('none','duplicate','replayed','actor','source','echo','release_only','oldtime'):
+            with self.subTest(fault=fault):
+                p,standing,seated=self.pending_gunner_interact()
+                if fault=='none':
+                    p.validate_observation(seated); p.update(seated,1)
+                    self.assertEqual(p.stage,'gunner_board')
+                    with self.assertRaises(AssertionError): p.require_interact('gunner_board')
+                    with self.assertRaisesRegex(AssertionError,'phase bound 12s'): p.stage_guard(12.001)
+                    continue
+                self.physical_e_events(seated,frame=standing['frame'])
+                events=seated['interact_ledger']['events']
+                if fault=='duplicate': events.append(dict(events[0],serial=3,ticks_usec=1102))
+                elif fault=='replayed': events[0]['serial']=0
+                elif fault=='actor': events[0]['player_id']+=1
+                elif fault=='source': events[0]['source_id']+=1
+                elif fault=='echo': events[0]['echo']=True
+                elif fault=='release_only': events[0]['pressed']=False
+                else: events[0]['ticks_usec']=standing['interact_ledger']['observed_usec']
+                with self.assertRaises(AssertionError): p.validate_observation(seated)
+
+    def test_actual_e_release_is_required_before_advancing_or_requesting_next_transition(self):
+        p,standing,seated=self.pending_gunner_interact()
+        self.physical_e_events(seated,(True,),frame=standing['frame'])
+        p.validate_observation(seated); p.update(seated,1)
+        self.assertEqual(p.stage,'gunner_board')
+        p.tap_key=None
+        with self.assertRaisesRegex(AssertionError,'actual physical E release'):
+            p.request_interact('gunner_stand','gunner_stand',seated,1)
+        released=copy.deepcopy(seated); released.update(frame=103,sequence=4)
+        self.physical_e_events(released,frame=standing['frame'])
+        p.validate_observation(released); p.update(released,1.1)
+        self.assertEqual(p.stage,'gunner_aim_fire')
+        p.request_interact('gunner_stand','gunner_stand',released,1.1)
+        self.assertEqual(p.requested_keys['gunner_stand']['event_serial'],2)
+        replayed=copy.deepcopy(released); replayed.update(frame=104,sequence=5)
+        replayed['interact_ledger']['events'][0]['ticks_usec']+=1
+        with self.assertRaisesRegex(AssertionError,'append-only'): p.validate_observation(replayed)
 
     def test_centered_dock03_route_cabin_aisle_and_all_existing_guards(self):
         p,s=self.initial(); goals=p.admission.config['goals']
@@ -6232,7 +6298,9 @@ class BulwarkGunnerHomeTests(unittest.TestCase):
     def test_fresh_reseat_allows_new_authority_and_rejects_old_claim_or_unretired_charge(self):
         for authority in (230,231):
             p,v=self.seeded('reseat_board'); p.claims=[(230,1,1)]
-            p.requested_keys['gunner_reseat']=dict(frame=99,ack_frame=100)
+            p.pending_interact='gunner_reseat'
+            p.requested_keys['gunner_reseat']=dict(frame=99,event_serial=0,observed_usec=1000)
+            self.physical_e_events(v,frame=100)
             v['crew']['authority_id']=authority; p.validate_observation(v)
             if authority==230:
                 with self.assertRaises(AssertionError): p.update(v,1)
