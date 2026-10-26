@@ -634,43 +634,6 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 				or float(sample.distance) > guard or not bool(sample.motion_current) \
 				or not bool(sample.sources_current) or not bool(sample.step_up_empty) or not bool(sample.consecutive_motion):
 			first_failure = sample
-			if not bool(sample.grounded) and bool(sample.supported) and bool(sample.consecutive_motion) \
-					and bool(sample.motion_current) and bool(sample.sources_current) and bool(sample.step_up_empty) \
-					and float(sample.distance) <= guard \
-					and String(sample.support_collider).ends_with("/LowerOpenDeck/StairBaseLanding") \
-					and player.global_position.x > -4.5 and player.global_position.x < -3.5 \
-					and player.global_position.y > 0.1 and player.global_position.y < 0.3 \
-					and player.global_position.z > 51.0 and player.global_position.z < 51.5:
-				var frozen_transform := player.global_transform
-				var frozen_velocity := player.velocity
-				var frozen_floor := player.is_on_floor()
-				var snap_collision := KinematicCollision3D.new()
-				var snap_hit := player.test_move(frozen_transform, -player.up_direction * player.floor_snap_length,
-					snap_collision, player.safe_margin, true, 4)
-				var snap_contacts: Array = []
-				for contact_index in snap_collision.get_collision_count():
-					var collider := snap_collision.get_collider(contact_index) as Node
-					snap_contacts.append({"collider": String(collider.get_path()) if is_instance_valid(collider) else "",
-						"normal": snap_collision.get_normal(contact_index)})
-				var endpoint := frozen_transform.translated(snap_collision.get_travel())
-				var overlap_collision := KinematicCollision3D.new()
-				var overlap_hit := player.test_move(endpoint, Vector3.ZERO, overlap_collision,
-					player.safe_margin, true, 4)
-				var overlap_contacts: Array = []
-				for contact_index in overlap_collision.get_collision_count():
-					var collider := overlap_collision.get_collider(contact_index) as Node
-					overlap_contacts.append({"collider": String(collider.get_path()) if is_instance_valid(collider) else "",
-						"normal": overlap_collision.get_normal(contact_index)})
-				var unchanged := player.global_transform == frozen_transform and player.velocity == frozen_velocity \
-					and player.is_on_floor() == frozen_floor
-				print("AFT_STAIR_BASE_SNAP_DISCRIMINATOR: ", JSON.stringify({
-					"frame": Engine.get_physics_frames(), "position": sample.position,
-					"snap_hit": snap_hit, "snap_travel": snap_collision.get_travel(),
-					"snap_depth": snap_collision.get_depth(), "snap_contacts": snap_contacts,
-					"endpoint": endpoint.origin, "overlap_hit": overlap_hit,
-					"overlap_travel": overlap_collision.get_travel(), "overlap_depth": overlap_collision.get_depth(),
-					"overlap_contacts": overlap_contacts, "state_unchanged": unchanged}))
-				_check(unchanged, "Aft snap discriminator leaves actual transform, floor flag and velocity unchanged")
 			break
 		if player.global_position.x >= -0.3:
 			reached = true

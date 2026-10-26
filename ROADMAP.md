@@ -105,6 +105,25 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 **Selected handback prerequisite: real lateral stair-base floor contact.**
 
+Causal update: corrected single-callback source58d8d384b reproduces the sole
+contact loss in52.422s; source835a576d7 side-effect-free capsule sweep hits the
+actual ramp first at normal.y0.595963, below cos45, with landing below. This is
+an authored lateral edge obstruction; a generic Player snap fallback is rejected.
+One bounded geometry correction is selected on the same09:51UTC/90minute clock:
+attach a real visible/collidable convex shoulder to existing StairBaseLanding,
+leaving its box, original ramp, Player and fixture criteria unchanged. Footprint
+is x[-4.3,-3.5], from actual ramp-top zero crossing z≈2.72 to4.75, wholly inside
+the existing landing. One west-edge peak atz3.75 follows the actual ramp plane;
+three matching roof triangles slope to landing level, including the north
+feather to avoid a tall exposed end wall. Every roof normal must be walkable.
+Implementer owns existing Aft module and focused Aft test; root owns fixture
+probe removal, package/checks/closure. Independent geometry review precedes run.
+Same70W/12neutral crossing and full Player negatives must pass; existing Aft
+geometry, stair handoff and surface-playability checks retain original limits.
+Stop at first unexpected candidate failure; no second shape attempt or fourth
+whole handback is automatically selected. A passing runtime change requires a
+fresh paired playable checkpoint and strict package startups before acceptance.
+
 - **Goal:** reproduce and, only after demonstrated cause, repair the production
   Player's grounded transition east off the actual Aft ContinuousStairRamp onto
   StairBaseLanding/ConnectionDeck. This is a prerequisite of existing
