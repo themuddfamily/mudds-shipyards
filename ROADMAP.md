@@ -112,6 +112,18 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Selected temporary owner capture — UI-BOARD-FOCUS / shutdown boundary.**
+
+| Field | Frozen capture |
+| --- | --- |
+| Result | Identify actual Popup receiver IDs/paths/classes for both root signals and observable visibility/tree-exit order during the existing failing second quit; missing native stack stays explicitly unavailable. No runtime fix or qualification pass. |
+| Start | Main385c5d6ca; temporary observer-only branch/worktree `roadmap/popup-owner-capture-20261026`, `/srv/mudds-work/popup-owner-capture-20261026/worktree`. Same pinned b4-earned9296-byte fixture and literal8-byte corrupt primary as the retained recovery contract. |
+| Steps | One clean silent import/Linux diagnostic export, shipped owned install/strict installed startup, then full existing corrupt-retained-heavy keyboard repair/two-process/cold walk/quit route exactly once. |
+| Pass/fail | Root focus_entered/tree_exited callable target IDs and actual Popup lifecycle state correlate by PID/ID/frame/order with the captured error boundary, or report exact missing/reproduction predicate. Observe only; no fake Popup, root connection mutation, hide/free, input/timing/diagnostic relaxation. Existing diagnostic gate remains strict and full recovery stays failed if errors recur. |
+| Proof | Existing observer adds only passive Popup-owned tree_exiting/visibility_changed listeners, scalar state and capped128 OWNER_EVENT records. Read-only root connection snapshots; detached callbacks report unavailable. Exact source reviewed f3d235ed0. |
+| Stop | ORIGINAL19:31:09UTC cost/hard21:01:09UTC retained; original300s route/330s independent/360s transaction. Native wrapper launch cutoff20:50:50UTC reserves setup before absolute20:51game cutoff. Miss preparation or any unexpected error: STOP/PARK, no retry, adjustment or new window. |
+| Closure | Preserve actual owner/order or exact blocker, raw fail/cleanup fields and source bundle; temporary instrumentation remains unmerged, no new playable checkpoint. Owned worktree/branch/process/scratch cleanup and docs-only push before hard stop. |
+
 **Accepted executable recovery caller; full installed qualification PARKED.**
 The paused-schema correction now drives actual keyboard Settings repair, normal
 first OS0, cold session3 with Heavy credit1/settings/paid posting and all three
