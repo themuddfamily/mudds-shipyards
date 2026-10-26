@@ -133,6 +133,17 @@ policy changes are authorized. The missing controller is now concretely bound.
 | Proof/limits | Existing native runner `--route zenith-core-repair`, embedded Linux export/owned Xvfb/explicitx11/Dummy/OS synthetic input. Actual marker `NATIVE_ZENITH_CORE_REPAIR_OK` only after normal HUD Quit/OS0, both real clean markers/protected data/no reward/diagnostics/source mutation and process cleanup. Preserve CAP300/outer360,15s walking/nav/pose legs,12s boarding/10s exit and actual Hero landing timeout/stall;2s contact/24-frame withdrawal are declared engineering executor bounds, not new full-craft deadlines. |
 | Stop/closure | Original clock13:11:52UTC includes previous source pass, geometry, implementation, failures, checks/build/trial/cleanup; estimate90minutes, no clock reset. One reviewed native trial; first unexpected failure stops for causal/cumulative review, no automatic retry or relaxed stage/budget. On acceptance: focused existing Python/privacy/observer checks, clean paired checkpoint, three strict startups/actual payload audit, integrate/push and exact owned branch/worktree/process/scratch cleanup. Native GPU/physical devices/native Windows/full craft/final release stay NOT_RUN/open. |
 
+**Preflight1 stopped before exports/native.** Frozen5dad7de56 import passes
+14.637s. Python250 tests run13.703s:249pass, one existing source-order assertion
+requires the handback route first in CLI choices. All eight new core tests pass.
+No gameplay fault is inferred. Both supervisors/all observed children are absent;
+full failed source/config/helper/profile/raw/STOP retained. Independent cumulative
+priority review GO for one ordering-only correction: keep every old choice,
+default Guided and raw validation membership/assertions; put handback first and
+core second. No GDE/gameplay/assertion/limit change. Reuse the accepted import
+cache because production/GDE source is identical. Fresh pin/profile preflight;
+first unexpected failure stops. Original13:11:52UTC/90minute clock remains.
+
 ### Blocked definition work — not an execution queue
 
 At most one implementation assignment may be active. The following rows are
