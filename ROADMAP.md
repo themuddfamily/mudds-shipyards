@@ -124,6 +124,28 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Selected: one reviewed PLAY-CONVOY resumption, full ordinary convoy-home.**
+The old75-minute wall window00:07:44→01:22:44UTC is closed. Independent review
+explicitly permits one resumption after the demonstrated fresh-profile correction;
+this is not another unaccounted attempt or a new75-minute allowance.
+
+| Field | Frozen engine/full-flight contract |
+| --- | --- |
+| Result | Complete the genuine Guided prelude, physically select/reboard and finish the real Convoy escort/raider/payment, then strict home, supported exit/walk and normal HUD Quit/OS0 on one exported candidate. |
+| Start | Base main aaf0d2738/checkpoint7876ebc. Semantic port of archived7952127 to current source in owned `/srv/mudds-work/convoy-resumption-20261026/worktree`, branch `roadmap/convoy-resumption-20261026`. Implementer owns only native runner/tests, read-only observer, startup selector and privacy test; root owns guards/docs/private export/full route/cleanup. Historical docs are not replayed. |
+| Steps | Fresh-namespace rejection preflight; full current Python suite; independent source GO; one silent import/privacy/private Linux export/strict startup. Then ONE `--route convoy-home` full OS-XTest route: Guided/home/exterior exit → normal pause Convoy selection → same Torrent reboard/safe RangeHeader departure → actual4m rendezvous at live [84,-48,-724] → real raider hits34+1 → retained tender's four authored legs/safe arrival → once-only durable escort payment → strict home/90neutral OFFLINE ticks → physical exit/supported walk → normal HUD OS0 and both durable clean states. |
+| Pass/fail | Same process/Main/Player/Torrent and actual host/threat/source/target/collider identities. Tender24m/s, activity90s, proximity42m/separation3s, native/default consumed-fire receipts; no staged actors/teleport/injected kill/terminal state, shortened route or changed gameplay limits. Exact existing data/debt/payment/actor/landing/home/cleanup checks pass with zero game diagnostics. NativeCAP300/outer360 unchanged. |
+| Proof | Current287-test suite including5ported Convoy cases; actual private observer/CLI admission, clean export/startup exit0/exactlyone STARTUP_MENU_READY_OK, complete raw flight and independent disk/OS-exit/cleanup receipts. Prior216-test result and old no-flight attempts are not proof. Old17Main save suite stays parked. |
+| Dependencies | Current base classes/test fixtures are AST-equal to archived corrected source; current retained/future/drain paths remain intact. Fresh guard uses ROOT/profile/pin/stage and rejects reuse BEFORE launch; explicitly demonstrate denial before any engine. Root source acceptance and at least360s+10min closure time at game Popen are required. |
+| Stop | Prior actual cost19.0684411167min retained. Charge ALL resumed work conservatively from22:07:45UTC2026-10-26 against the remaining55.9315588833min: HARD23:03:40.893533UTC, implementation due22:31:07UTC. Native wrapper launch requires20min remaining (latest22:43:40.893533UTC), leaving setup reserve beyond the16min Popen requirement. One in-memory help-anchor drift was corrected before writes; first full Python failed current route-order assertion. Explicit independent review authorized one last source-only append correction without test changes:287PASS14.127s. Any NEXT unexpected Python/import/export/native failure => PARK, no automatic correction/retry or larger cap/window. |
+| Closure | Integrate/push accepted route/result only after actual validation; failed candidate stays unmerged in verified raw/source archive. Fresh remote/tip/worktree/process checks, exact owned branch/worktree/scratch cleanup. Driver-only work does not imply gameplay change/new public checkpoint; keep latest7876ebc and native/device/final gates unchanged. |
+
+This written engine card records the actual preflight state: the semantic-port
+contract and cumulative decision preceded code work in delegation; first Python
+failure/raw source and the reviewed correction are retained. No engine or flight
+has yet run under this resumption.
+
+
 **Accepted: newer legacy CFG generations protected, checkpoint7876ebc.**
 Real-file tests first reproduce27 failed predicates, then all nine future-placement/
 operation cases pass with exact files/modes/live preferences/signals preserved.
