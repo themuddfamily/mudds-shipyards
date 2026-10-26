@@ -5776,7 +5776,7 @@ class ZenithReturnReuseTests(unittest.TestCase):
         with self.assertRaises(AssertionError): p.validate_observation(bad)
 
     def test_exact_consumed_fifteen_boost_ticks_and_no_sixteenth(self):
-        p,s=self.initial(); p.stage='boost'
+        p,s=self.initial(); p.enter('boost',s)
         for index in range(1,16):
             current=self.flight_sample(s,100+index)
             current['command'].update(boost=True, throttle=1)
@@ -5789,8 +5789,42 @@ class ZenithReturnReuseTests(unittest.TestCase):
         bad['native_control']['boost']=True
         with self.assertRaises(AssertionError): p.validate_observation(bad)
 
+    def test_control_release_transition_counts_queued_tail_until_both_sources_are_neutral(self):
+        for action in ('boost','roll'):
+            for tail in ('native_and_consumed','consumed_only','both_neutral'):
+                with self.subTest(action=action,tail=tail):
+                    p,s=self.initial(); p.enter(action,s)
+                    for index in range(1,16):
+                        current=self.flight_sample(s,100+index)
+                        current['native_control'][action]=True
+                        if action=='boost':
+                            current['native_thrust']=True
+                            current['command'].update(boost=True,throttle=1)
+                            current['ship_velocity']=[0,0,-index/10]
+                        else:
+                            current['command']['roll']=-1
+                            current['up']=[math.sin(index*.03),math.cos(index*.03),0]
+                        p.validate_observation(current)
+                    p.update(current,1)
+                    self.assertEqual(p.stage,'boost_brake' if action=='boost' else 'hover')
+                    self.assertEqual(p.control_pulses[action]['release_request']['count'],15)
+                    self.assertIsNone(p.control_pulses[action]['released'])
+                    next_sample=self.flight_sample(s,116)
+                    if tail!='both_neutral':
+                        next_sample['native_control'][action]=tail=='native_and_consumed'
+                        if action=='boost':
+                            next_sample['native_thrust']=tail=='native_and_consumed'
+                            next_sample['command'].update(boost=True,throttle=1)
+                        else: next_sample['command']['roll']=-1
+                        with self.assertRaises(AssertionError): p.validate_observation(next_sample)
+                        self.assertEqual(p.control_ticks[action],16)
+                    else:
+                        p.validate_observation(next_sample)
+                        self.assertEqual(p.control_ticks[action],15)
+                        self.assertEqual(p.control_pulses[action]['released']['frame'],116)
+
     def test_roll_hover_brake_and_mouse_consumers_have_actual_physical_effects(self):
-        p,s=self.initial(); p.stage='roll'
+        p,s=self.initial(); p.enter('roll',s)
         for index in range(1,16):
             current=self.flight_sample(s,100+index)
             angle=index*.03

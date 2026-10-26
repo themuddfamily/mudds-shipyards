@@ -5327,6 +5327,7 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
         self.board_streams = []
         self.handling = {}
         self.control_ticks = {"boost":0, "roll":0}
+        self.control_pulses = {}
         self.phase_origin = None
         self.landing_timeout = None
         self.landing_active_seen = False
@@ -5342,6 +5343,18 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
         self.stage_since, self.stage_frame = self.now, s['frame']
         self.phase_origin = copy.deepcopy(s)
         self.home_braking = False
+        if stage in ('boost','roll'):
+            require(stage not in self.control_pulses, 'one distinct authorized Zenith '+stage+' pulse')
+            self.control_pulses[stage] = {'start_frame':s['frame'], 'start_sequence':s['sequence'],
+                                          'release_request':None, 'released':None}
+
+    def release_control_pulse(self, action, s):
+        pulse = self.control_pulses[action]
+        require(self.control_ticks[action] == 15 and pulse['release_request'] is None,
+                'release requested once after exactly fifteen actual '+action+' samples')
+        pulse['release_request'] = {'frame':s['frame'], 'sequence':s['sequence'],
+            'count':self.control_ticks[action], 'command':copy.deepcopy(s['command']),
+            'native_control':copy.deepcopy(s['native_control']), 'native_thrust':s['native_thrust']}
 
     def receipt(self, s):
         result = super().receipt(s)
@@ -5462,11 +5475,26 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
                     require(norm(sub(s['player'],previous['player'])) <= LifeTowPilot.DEFAULT_WALK['sprint']/60*1.25+.02,
                             'every wing-clear/reapproach observation is supported continuous walking')
         command = s['command']; native = s['native_control']
-        for action in ('boost','roll'):
-            consumed = command['boost'] and command['throttle'] > 0 if action == 'boost' else command['roll'] < 0
-            if self.stage == action and native[action] and consumed:
-                self.control_ticks[action] += 1
-                require(self.control_ticks[action] <= 15, 'exact frozen fifteen raw consumed '+action+' ticks; no extended pulse')
+        for action, pulse in self.control_pulses.items():
+            consumed = (command['boost'] or command['throttle'] != 0) if action == 'boost' else command['roll'] < 0
+            consumed_neutral = (not command['boost'] and command['throttle'] == 0) if action == 'boost' else command['roll'] == 0
+            native_neutral = (not native['boost'] and not s['native_thrust']) if action == 'boost' else not native['roll']
+            if pulse['released'] is None:
+                # Count the actual default consumer independently of the driver's
+                # stage and raw native state, including any queued release tail.
+                if consumed:
+                    self.control_ticks[action] += 1
+                    require(self.control_ticks[action] <= 15,
+                            'exact frozen fifteen consumed '+action+' ticks including release tail')
+                if action == 'roll':
+                    require(command['roll'] <= 0, 'authorized Q pulse cannot consume an opposite roll')
+                if pulse['release_request'] is not None and native_neutral and consumed_neutral:
+                    require(self.control_ticks[action] == 15, 'both native and consumer release preserve exactly fifteen '+action+' ticks')
+                    pulse['released'] = {'frame':s['frame'], 'sequence':s['sequence'],
+                        'count':self.control_ticks[action], 'command':copy.deepcopy(command),
+                        'native_control':copy.deepcopy(native), 'native_thrust':s['native_thrust']}
+            elif (action == 'boost' and self.stage == 'boost_brake') or (action == 'roll' and self.stage == 'hover'):
+                require(native_neutral and consumed_neutral, 'released '+action+' pulse cannot reactivate during settling')
         if previous is not None and s['piloted'] and not s['transition_busy']:
             if (abs(command['look_yaw_delta'])+abs(command['look_pitch_delta']) > 0
                     and norm(sub(s['back'], previous['back'])) > 1e-6):
@@ -5591,10 +5619,11 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
             if self.control_ticks['boost'] < 15: keys.update(('w','Shift_L'))
             else:
                 require('boost' in self.handling, 'positive actual boost consumer before release/brake')
+                self.release_control_pulse('boost',s)
                 self.enter('boost_brake', s); keys.add('Prior')
         elif self.stage == 'boost_brake':
             self.require_flight(s); keys.add('Prior')
-            if norm(s['ship_velocity']) <= .35:
+            if norm(s['ship_velocity']) <= .35 and self.control_pulses['boost']['released'] is not None:
                 require('brake' in self.handling, 'actual brake reduces physical ship speed')
                 self.enter('roll', s)
         elif self.stage == 'roll':
@@ -5602,10 +5631,12 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
             if self.control_ticks['roll'] < 15: keys.add('q')
             else:
                 require('roll' in self.handling, 'positive actual authored roll consumer')
+                self.release_control_pulse('roll',s)
                 self.enter('hover', s)
         elif self.stage == 'hover':
             self.require_flight(s); keys.update(('Prior','h'))
-            if 'hover' in self.handling and s['up'][1] >= .999 and norm(s['ship_velocity']) <= .35:
+            if ('hover' in self.handling and s['up'][1] >= .999 and norm(s['ship_velocity']) <= .35
+                    and self.control_pulses['roll']['released'] is not None):
                 self.enter('camera_cockpit', s); self.tap('v', now)
         elif self.stage in ('camera_cockpit','camera_chase'):
             self.require_flight(s); keys.add('Prior')
@@ -5717,13 +5748,16 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
         require(exit_code == 0 and self.quit_requested and self.stage == 'quit_wait'
                 and self.admission_result is not None and len(self.trips) == 2 and self.file_home
                 and self.control_ticks == {'boost':15,'roll':15}
+                and set(self.control_pulses) == {'boost','roll'}
+                and all(pulse['release_request'] is not None and pulse['released'] is not None
+                        for pulse in self.control_pulses.values())
                 and self.landing_edges == self.exit_edges == [1,1] and len(self.board_streams) == 2
                 and self.board_streams[1] > self.board_streams[0]
                 and all(key in self.handling for key in ('steering','boost','brake','roll','hover','camera_cockpit','camera_chase'))
                 and 'hit' in self.weapon and 'restored' in self.weapon,
                 'two genuine Zenith flights strict offline exits usable walks and normal HUD actualOS0')
         self.result = dict(completion_marker=self.MARKER, admission=self.admission_result,
-            trips=self.trips, handling=self.handling, control_ticks=self.control_ticks, weapon=self.weapon, receipts=self.receipts,
+            trips=self.trips, handling=self.handling, control_ticks=self.control_ticks, control_pulses=self.control_pulses, weapon=self.weapon, receipts=self.receipts,
             wing_clear_paths=self.clear_paths, source_streams=self.board_streams,
             landing_edges=self.landing_edges, last_active_landing=self.landing_last, normal_ui_exit=self.receipts['exit_ui'],
             same_actor_identities={k:self.initial[k] for k in self.IDS}, stages=self.stages,
