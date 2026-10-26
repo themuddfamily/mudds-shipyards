@@ -103,6 +103,47 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Selected handback prerequisite: real lateral stair-base floor contact.**
+
+- **Goal:** reproduce and, only after demonstrated cause, repair the production
+  Player's grounded transition east off the actual Aft ContinuousStairRamp onto
+  StairBaseLanding/ConnectionDeck. This is a prerequisite of existing
+  CRAFT-ACCEPT-ZENITH handback, not a new goal ID or full-route acceptance.
+- **Starting state:** clean source descended from `4d888fc90`; exact pins before
+  checks. Extend existing `player_step_up_assist_test.gd`; actual
+  `aft_junction_stack.tscn` at(0,0,48), actual Player at captured resting feet
+  (-5.69329977035522,0.270108997821808,51.2723426818848), zero velocity/no cabin.
+  Establish real ramp floor contact within20 neutral ticks; no copied proxy slab.
+- **Actions:** use the ordinary production physics path at60Hz and real
+  move_forward input, forward(0.99879664,0,-0.04879136), sprint/jump released.
+  Drive at most70 ticks toward x≥-0.3; release and observe12 neutral ticks.
+  No position/velocity staging after initialization or altered physics settings.
+- **Pass/fail:** unchanged-source fixture must first reproduce grounded loss
+  near the captured x≈-4.0 transition while actual landing support remains.
+  Any repair must keep real grounding/support every tick across ramp→landing→
+  deck, unchanged authored5.8 walk/9.2 sprint/gravity18/snap0.35/capsule0.38×1.94,
+  and the original3D movement guard `sprint_speed / 60 * 1.25 + 0.02`.
+  Existing completed-motion start/end/identities must match actual ticks; no
+  synthetic floor flag, invented solver receipt or generic larger allowance.
+  Preserve genuine jumps/upward motion, airborne/void, headroom, slope, moving
+  cabin, remote-support and existing step-up refusal behavior.
+- **Proof:** existing full Player suite, headless with `--audio-driver Dummy`,
+  original300s executor cap and one `PLAYER_STEP_UP_ASSIST_TEST_OK` after repair.
+  Retain exact old failure/candidate/raw trace, actual current collider/contact
+  and every displacement; a different flat-floor pass cannot substitute.
+- **Dependencies:** source/API review of focused fixture first; actual old RED
+  before runtime edit. Then exact cause and independent candidate review before
+  GREEN. Only justified locomotion/geometry ownership may change. If focused
+  fixture does not reproduce, stop for actual missing-state diagnosis; no blind
+  snap fallback. A failed fallback must not leave a false engine floor flag.
+- **Stop and closure:** original handback09:51:00UTC clock and90minute estimate
+  continue, including already spent~61minutes. No fresh budget or hidden reset;
+  report an overrun if needed. Stop first unexpected failure for causal review;
+  no fourth full route is authorized. A demonstrated working runtime repair gets
+  focused checks, fresh checkpoint, review, push and exact owned cleanup; a
+  focused pass alone does not close handback or other craft/quality gates.
+
+
 **Zenith/Torrent handback is parked and unqualified.** Three bounded native
 trials stopped before Torrent boarding, Guided or Zenith reclaim. The final run
 lost grounded contact at StairBaseLanding despite support probes below it.
