@@ -5943,7 +5943,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
                 and not s['piloted'] and not c['piloting'] and not s['seated_at_pilot']
                 and s['control_enabled'] and not s['transition_busy'] and not s['capsule_enabled']
                 and c['registered'] and c['containment'] and c['cabin_ship']
-                and s['lease_free'] and not s['landed'] and c['authority_id']>0 and c['tag_current']
+                and s['lease_free'] and not s['landed'] and c['authority_id']!=0 and c['tag_current']
                 and assignment.get('seat_id')=='gunner_station' and assignment.get('role')=='gunner'
                 and assignment.get('vessel_id')=='bulwark_heavy_gunship'
                 and assignment.get('occupant_peer_id')==1 and assignment.get('avatar_id')=='solo_halyard_passenger'

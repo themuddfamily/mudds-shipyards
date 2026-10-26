@@ -6173,6 +6173,18 @@ class BulwarkGunnerHomeTests(unittest.TestCase):
             else: v['piloted']=True
             with self.subTest(fault=fault),self.assertRaises(AssertionError): p.require_gunner(v)
 
+    def test_current_negative_refcounted_authority_id_preserves_claim_identity(self):
+        authority=-9223369446855276131
+        p,v=self.seeded('gunner_aim_fire'); v['crew']['authority_id']=authority
+        p.require_gunner(v)
+        self.assertEqual(p.claim_identity(v),(authority,1,1))
+        for fault in ('absent','tag','generation'):
+            invalid=copy.deepcopy(v)
+            if fault=='absent': invalid['crew']['authority_id']=0
+            elif fault=='tag': invalid['crew']['tag_current']=False
+            else: invalid['crew']['tag_generation']=2
+            with self.subTest(fault=fault),self.assertRaises(AssertionError): p.require_gunner(invalid)
+
     def test_charge_and_ammunition_are_owned_nominal_and_current(self):
         for fault in (None,'generation','ammo','charge','hold'):
             p,v=self.seeded('gunner_fire'); v['native_fire']=True
