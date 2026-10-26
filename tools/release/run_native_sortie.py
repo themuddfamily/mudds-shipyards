@@ -5640,14 +5640,14 @@ class ZenithReturnReusePilot(ArrowReturnReusePilot):
         if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
         self.frame = s['frame']; self.last_state = self.observed_previous = s
 
-    def navigate(self, s, target, keys, fixed_axis=False):
+    def navigate(self, s, target, keys, fixed_axis=False, stopping_margin=1.75):
         off = sub(target, s['position']); speed = norm(s['ship_velocity']); distance = norm(off)
         if fixed_axis:
             dx = dy = 0; alignment = dot(unit(off), [-v for v in s['back']])
         else:
             dx, dy, alignment = self.weapon_aim(s, off)
         stopping = speed*speed/(2*s['ship_tuning']['brake']) + speed*.18
-        if distance < stopping+1.75: self.home_braking = True
+        if distance < stopping+stopping_margin: self.home_braking = True
         if speed <= .45 and distance > .75: self.home_braking = False
         if distance <= .75 or self.home_braking: keys.add('Prior')
         elif fixed_axis: keys.add('w' if alignment >= 0 else 's')
@@ -6151,7 +6151,7 @@ class BulwarkGunnerHomePilot(ZenithReturnReusePilot):
             self.require_pilot(s)
             name={'depart':'clear','climb':'climb','outward':'outward'}
             target=s['capture_position'] if self.stage=='return_capture' else s['endpoints'][name[self.stage]]
-            dx,dy,reached=self.navigate(s,target,keys,fixed_axis=self.stage=='depart')
+            dx,dy,reached=self.navigate(s,target,keys,fixed_axis=self.stage=='depart',stopping_margin=.75)
             if reached:
                 self.require_flight(s); self.receipts[self.stage]=self.receipt(s)
                 if self.stage=='depart': self.enter('climb',s)

@@ -6123,6 +6123,33 @@ class BulwarkGunnerHomeTests(unittest.TestCase):
         p.stage='gunner_fire'
         with self.assertRaisesRegex(AssertionError,'phase bound 25s'): p.stage_guard(25.001)
 
+    def test_bulwark_arrival_margin_keeps_trace_approach_moving_without_relaxing_settlement(self):
+        p,s=self.initial(); target=s['endpoints']['outward'][:]
+        for distance,speed in ((1.18,.6),(1.18,1.1),(41.416,43.8024)):
+            with self.subTest(distance=distance,speed=speed):
+                current=copy.deepcopy(s); current['position']=[target[0],target[1],target[2]+distance]
+                current['ship_velocity']=[0,0,-speed]
+                p.home_braking=False; old=set(); p.navigate(current,target,old)
+                self.assertIn('Prior',old)
+                p.home_braking=False; corrected=set()
+                _dx,_dy,reached=p.navigate(current,target,corrected,stopping_margin=.75)
+                self.assertIn('w',corrected); self.assertNotIn('Prior',corrected); self.assertFalse(reached)
+        # Actual far-flight scalar crossing: old frame2891 brakes; the new
+        # margin first brakes on frame2892, without changing the live endpoint.
+        current=copy.deepcopy(s); current['position']=[target[0],target[1],target[2]+40.6805]
+        current['ship_velocity']=[0,0,-44.1299]
+        p.home_braking=False; keys=set(); p.navigate(current,target,keys,stopping_margin=.75)
+        self.assertIn('Prior',keys)
+        current['position']=[target[0],target[1],target[2]+.74]; current['ship_velocity']=[0,0,-.34]
+        p.home_braking=False; keys=set()
+        _dx,_dy,reached=p.navigate(current,target,keys,stopping_margin=.75)
+        self.assertTrue(reached); self.assertIn('Prior',keys)
+        current['position'][2]=target[2]+1.10; current['ship_velocity']=[0,0,0]
+        p.home_braking=False
+        self.assertFalse(p.navigate(current,target,set(),stopping_margin=.75)[2])
+        p.stage='outward'; p.stage_since=0
+        with self.assertRaisesRegex(AssertionError,'phase bound 15s'): p.stage_guard(15.001)
+
     def test_real_cabin_support_claim_owner_and_stale_generation_are_required(self):
         p,v=self.seeded('aisle',False); p.validate_observation(v)
         p.aisle_start=copy.deepcopy(v)
