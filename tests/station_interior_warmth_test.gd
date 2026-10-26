@@ -239,7 +239,8 @@ func _test_exact_scene_contracts(aft: AftJunctionStack, habitat: HabitatSpine) -
 		int(aft.get_collision_contract().body_count) == 113
 		and int(aft.get_collision_contract().shape_count) == 141
 		and int(habitat.get_collision_contract().body_count) == 245
-		and int(habitat.get_collision_contract().shape_count) == 266,
+		# Six existing bunk discovery shapes are part of the accepted Habitat roster.
+		and int(habitat.get_collision_contract().shape_count) == 272,
 		"collision, layout, and navigation-facing scene bodies remain at their exact existing counts"
 	)
 
