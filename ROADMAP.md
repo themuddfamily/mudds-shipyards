@@ -77,19 +77,38 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
-**Zenith ordinary pilot/hit/home/reuse: PARKED / not accepted.** Candidate8708e925
-passes focused checks, paired exports and three strict startups, but its sole
-ordinary trial stops after45.054s during physical admission. First failed raw
-frame1720 remains grounded while the centre support ray misses the Rung01/
-DockSlab01 inside corner. No falling or production floor bug is established.
-Boarding, flight, controls, hit, home/reuse and normal OS0 are NOT_RUN/unproven.
-No repair/retry/continuation under this card. Future selection needs source-backed
-steering/settling around that exact corner with all15goals/support/caps retained,
-or independently justified original-contract support measurement, then independent
-cumulative-priority review preserving00:33:26→01:48:26UTC/75min and consumed cost.
-Unaccepted source/build bytes/raw are verified in archive; accepted main and
-checkpointb810822 are restored, owned scratch/branch removed. No successor active.
-[Exact failure and cleanup](docs/history/ROADMAP_DELIVERIES.md#zenith-return-reuse-support-corner-stop-20261026).
+**Active: Zenith pilot/hit/home/reuse — causal corner correction.** Independent
+source and cumulative-priority review permits one later selection now that the
+failed corner is explained by literal geometry. The first8708e925 trial remains
+failed/archived; this is at most one additional full trial, **two cumulative**,
+under original00:33:26→01:48:26UTC/75min including all prior cost. No fresh budget.
+
+Only the executor's zenith_approach corner changes. Keep the published goal
+[20.2,4.2,59.2], original.30m region, all15names/order, support predicate and
+15s goal cap. Steer privately toward[20.4,4.2,59.1] with.05 steering tolerance;
+require the SAME15consecutive settled samples (<.1m/s) in original region AND
+x≥20.30/z≤59.20 before advancing to[18.6,4.2,58.6]. This puts the turn inside the
+actual slab with at least.10m south-edge reserve. No floor/grace/physics/timer
+change; other14goals are unchanged. Source tests must reject the actual failed
+centre even after15previous generic settles, accept15new valid interior settles,
+and retain unsupported/timeout rejection and exact15goal contract.
+
+Then prove the SAME full selected route: physical admission/90seat → actual
+pilot handling/exact15consumed boost andQ with release-tail accounting/both camera
+views → one genuine DRONE-01 100→72/source1104 repeater hit → strict live home/
+oneL/own capturedHero timeout/4s stall/90neutral OFFLINE → physical exit/wing-clear
+walk/fresh stream → second actual departure/home/exit/walk → normalHUDOS0/both
+durable clean states. OriginalCAP300/outer360 executor guard and all declared
+phase guards remain; no substitute entry-only pass or shortened flight. All
+other full-craft members/final/device gates remain open.
+
+Implementer owns only driver/Python correction; root restores verified prototype
+observer/selector/privacy bytes and owns records/check/build/review/push/cleanup.
+Exact corrected source needs independent GO, all original checks/paired exports/
+3strict startups and actual payload audit. Stage profiles are fresh per source
+pin and reject reuse before launch. First new unexpected failure ends selection;
+no third full trial or further automatic continuation. Do not launch if remaining
+original window cannot cover checks/trial/closure. No new engine/test has run yet.
 
 **Definition complete: CRAFT-ACCEPT-ZENITH.** Its [finite acceptance table](docs/ROADMAP_BACKLOG.md#zenith-finite-acceptance-binding)
 now names11 original journey members with concrete actions, observable results,
