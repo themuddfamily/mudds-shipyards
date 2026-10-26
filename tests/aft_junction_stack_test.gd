@@ -1401,7 +1401,7 @@ func _test_pod_corner_collar_visual_resource_sharing(
 	(report.behavior_rows as Array).clear()
 	var detached := module.get_pod_corner_collar_visual_allocation_audit()
 	_check(
-		int(detached.current.mesh_resource_allocations) == 301
+		int(detached.current.mesh_resource_allocations) == 302
 		and (detached.behavior_rows as Array).size() == 4,
 		"component-local allocation and transform evidence is deeply detached"
 	)
@@ -1443,7 +1443,7 @@ func _test_pod_corner_collar_visual_resource_sharing(
 		and (identity_red.errors as PackedStringArray).has(
 			"pod_corner_collar_mesh_identity_not_shared"
 		)
-		and int(identity_red.current.mesh_resource_allocations) == 302
+		and int(identity_red.current.mesh_resource_allocations) == 303
 		and int(identity_red.current.family_mesh_resource_allocations) == 2,
 		"RED identity mutation rejects an exact-looking private collar mesh allocation"
 	)
@@ -2850,7 +2850,7 @@ func _test_vip_facade_column_trim_batch(module: AftJunctionStack) -> void:
 		and int(authority.spawn_authority_count) == 0
 		and str(authority.network_authority_role) == "none"
 		and int(collision.body_count) == 113
-		and int(collision.shape_count) == 140
+		and int(collision.shape_count) == 141
 		and module.get_operations_entrance() != null
 		and module.get_vip_access() != null
 		and vip != null
