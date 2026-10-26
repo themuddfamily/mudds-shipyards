@@ -434,7 +434,15 @@ no other hostile contact occurs. Pellet count, affected region and additional
 Picket/scatter damage are not guaranteed. Do not turn that conditional value
 into a promised ordinary health floor or choose a component after seeing a run.
 
-**Exact stop — BLOCKED definition, Codex.** Missing: ordinary pose/input/contact
+**Source-pass stop retained; subsequent concrete contract selected.** The
+[active fixed-core caller card](../ROADMAP.md#execution-now) now supplies a source-reviewed
+72° capture pose, exact two-pellet core stage, real734/1000 consumer discriminator,
+all-source/combined reserve accounting and actual24-frame accepted landing. It
+selects one implementation and one reviewed native trial under the original
+13:11:52UTC/90minute cumulative clock; no runtime result is accepted yet. Full
+five-component/both-stage scope remains required. The following missing-field
+record describes the preceding stopped source pass and must not schedule another
+survey. **Original stop — BLOCKED definition, Codex.** Missing: ordinary pose/input/contact
 order targeting the required component/stage; total nonfatal hull budget;
 component→actual operational consumer before/after repair; controlled return
 and accepted landing observation; per-leg and whole-route command/limits.

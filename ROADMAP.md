@@ -111,25 +111,27 @@ against the original90minute estimate, including the roadmap interruption;
 final closure cost is retained in closeout.json. Only `main` remains locally;
 unrelated detached diagnostics/old registrations are retained. No next run selected.
 
-**Zenith encounter definition stopped at its exact execution gap.**
-Source3ba8f2aa4 confirms an existing legal route: physically arm Heavy Breach,
-board/depart in Zenith, receive authorized WingSkirmisherLead fire, then request
-normal landing from its live home capture. Accepted landing withdraws the
-encounter and retires its roster; the normal berth repair owner remains available.
-Independent source review passes. No game run, runtime change or new actor policy.
-[Literal source contract and stop](docs/ROADMAP_BACKLOG.md#zenith-heavy-breach-incoming-route--source-definition).
+**Active qualification/caller capability: one ordinary Zenith core repair case.**
+Existing CRAFT-ACCEPT-ZENITH core/repair members, one fixed impaired-core case;
+all five component/stage/full-craft requirements stay open. The preceding source
+answer is retained in the [legal route contract](docs/ROADMAP_BACKLOG.md#zenith-heavy-breach-incoming-route--source-definition).
+Independent source/design review GO; no actor, damage, flight, repair or weapon
+policy changes are authorized. The missing controller is now concretely bound.
 
-**BLOCKED definition — Codex:** freeze the ordinary contact pose/input/order,
-nonfatal total damage budget including other hostiles, affected component and
-actual impaired/failed consumer endpoint, return controls and per-leg/whole-route
-limits. The scatter weapon can miss or contact1–3 components; its first trigger does not
-guarantee operational impairment or a safe return. Existing native recorders are
-Torrent-defender/Arrow-Breach-specific and need the named caller implementation
-once that contract exists. Do not run a speculative route or re-survey activation.
-This one source pass began13:11:52UTC with15minutes allocated and ends at the
-missing contact contract. Independent changed-contract review GO; closure
-preparation is10.696minutes on that same clock. No discovery successor selected. Full Zenith and
-PLAN-NEXT remain open. The source answer is planning progress, not gameplay delivery.
+| Field | Frozen contract before implementation |
+| --- | --- |
+| Result | Real source2103 scatter hits impair exactly Zenith core; an ordinary shot demonstrably consumes734m targeting instead of1000m. Accepted normal home landing withdraws Heavy Breach, actual same-ledger passive repair restores core and a subsequent real shot consumes1000m. Strict home/physical exit/normal HUD Quit OS0 complete. |
+| Start | Main13e3e6f0f, fresh owned native Linux profile/export, normal Boot/Begin Shift, authored nine craft/default input/tuning/60Hz/time_scale1. One owned worktree `qualify/zenith-core-repair-20261026`. |
+| Ownership | Agent: existing `tools/release/run_native_sortie.py` and `test_native_sortie.py`. Root: existing observer, Boot selector, CLI privacy test, this card/backlog, pipeline/checkpoint/integration/cleanup. No HeroShip/model/AI/gameplay edits, new schema or validator. |
+| Admission | Physical Heavy board prefix through(−8.5,.18,6)→(8,.18,6)→(8,.18,−24), actual current E arm within2.8m; reverse to central spine, then all15 existing LIFE-ARM goals and actual Zenith canopy boarding. No pose staging or direct activity calls. |
+| Contact controls | Native departure and navigation to live home capture center `dock*(0,10,−18)`, brake/PageUp, speed≤.35m/s. Let H=horizontal bearing toward current screen muzzle, T=worldUp×H, choose tangent sign nearest current nose once; F=−.22H+sqrt(1−.22²)T; D=normalize(H−F(F·H)); U=cos72°worldUp+sin72°D; right=F×U/back=−F. Existing rotation-error mouse law capped±35 plus Q/R servos this basis, continuous brake/no hover. Capture uses actual half-extents(20,14,30),75°maximum tilt; require actual live accepted capture/lease/speed/tilt report. |
+| Required damage | Exactly two real finite source2103/`skirmisher_flank_scatter` pellets on `core_systems`: integrity23/51±.0001, state impaired, targeting.62; every other component remains1 and mobility/fire1. Third core pellet/other component/unknown source/profile/collision loss fails this case. Preserve all contacts, including failures; never choose a component after a run. |
+| Authority proof | Incoming `LifecycleDamageableAdapter.damage_applied` journal after actual Hero/component commits, paired to screen `shot_resolved` fan/pellet receipts; scatter calls resolver directly and is not falsely attributed to the LiveCombatAuthority shot signal. Require current source/target/generation/actual finite point/sequence/once hull; hull equals68 minus all actual applied damage. Current actual roster and Picket pool/cadence bounds retained. |
+| Consumer proof | One ordinary Fire pulse≤.15s while core is actually impaired. Match actual source1104/weapon28/range420 shot request and `projectile_fired` origin/direction in the same physics frame to the actual camera ray. Both734/1000 production-mask comparison queries must be clear; emitted direction matches734 prediction within1e−6 and differs from1000 by>1e−6. Getter/modifier alone fails. Shot must miss without unrelated damage/reward. |
+| Withdrawal/safety | Decide at core goal, cumulative loss≥14 or2s after first contact; missing core goal is FAIL with supported withdrawal. Require predecisionloss≤14 and actual accepted landing starts within24 physics frames/.4s of decision. Reserve BOTH another full scatter14 and already-in-flight Picket22, total loss≤50/hull≥18. Actual Picket actor telegraph1.35+cooldown3.3 gives conservative4.65s cadence; actual projectile lifetime4.0, so no second arrival in.4s if recorded state agrees. Any threshold overshoot/extra arrival/source/roster/capture/freshness error fails rather than claiming that reserve. Never mute hostiles. |
+| Repair/restored Fire | Accepted L revokes dispatch, then actual WITHDRAWN/CONCLUDED/empty roster. Require strict exact home/current occupied lease/same model+generation/authority/damageable; no airborne repair or hull healing, real0.62/s commits, all components nominal/effects clear within existing180physics-frame repair bound. Neutral controls first produce90neutral/actualOFFLINE. Then normal brake demand wakes OFFLINE→ONLINE/clears dock latch while remaining landed/zero throttle/velocity/exact lease; one ordinary Fire gives the actual1000m consumer receipt and differs from734 prediction. Release all and observe a fresh90neutral/OFFLINE before physical exit and supported wing-clear walk. |
+| Proof/limits | Existing native runner `--route zenith-core-repair`, embedded Linux export/owned Xvfb/explicitx11/Dummy/OS synthetic input. Actual marker `NATIVE_ZENITH_CORE_REPAIR_OK` only after normal HUD Quit/OS0, both real clean markers/protected data/no reward/diagnostics/source mutation and process cleanup. Preserve CAP300/outer360,15s walking/nav/pose legs,12s boarding/10s exit and actual Hero landing timeout/stall;2s contact/24-frame withdrawal are declared engineering executor bounds, not new full-craft deadlines. |
+| Stop/closure | Original clock13:11:52UTC includes previous source pass, geometry, implementation, failures, checks/build/trial/cleanup; estimate90minutes, no clock reset. One reviewed native trial; first unexpected failure stops for causal/cumulative review, no automatic retry or relaxed stage/budget. On acceptance: focused existing Python/privacy/observer checks, clean paired checkpoint, three strict startups/actual payload audit, integrate/push and exact owned branch/worktree/process/scratch cleanup. Native GPU/physical devices/native Windows/full craft/final release stay NOT_RUN/open. |
 
 ### Blocked definition work — not an execution queue
 
