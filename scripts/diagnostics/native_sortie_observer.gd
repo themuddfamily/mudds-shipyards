@@ -1918,7 +1918,12 @@ func _heavy_popup_object_state(object: Object) -> Dictionary:
 
 
 func _heavy_popup_root_connections(observe_new: bool = false) -> Dictionary:
-	var root: Window = get_tree().root
+	if not is_inside_tree():
+		return {"root": {"valid": false}, "signals": {}, "unavailable": "observer detached"}
+	var tree: SceneTree = get_tree()
+	if not is_instance_valid(tree) or not is_instance_valid(tree.root):
+		return {"root": {"valid": false}, "signals": {}, "unavailable": "root unavailable"}
+	var root: Window = tree.root
 	var snapshot: Dictionary = {"root": _heavy_popup_object_state(root),
 		"source_stack": "unavailable: native connection origin is not exposed by Object APIs",
 		"signals": {}}
