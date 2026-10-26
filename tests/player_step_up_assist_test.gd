@@ -571,8 +571,9 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 	var player := PLAYER_SCENE.instantiate() as PlayerController
 	player.position = Vector3(-5.69329977035522, 0.270108997821808, 51.2723426818848)
 	player.velocity = Vector3.ZERO
-	player.set_physics_process(false)
 	rig.add_child(player)
+	player.set_physics_process(false)
+	_check(not player.is_physics_processing(), "Aft fixture disables automatic physics after the Player enters the tree")
 	player.set_camera_active(false)
 	for action in [&"move_forward", &"move_back", &"move_left", &"move_right", &"sprint_boost", &"jump"]:
 		Input.action_release(action)
@@ -580,6 +581,8 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 	var source_ids := [aft.get_instance_id(), player.get_instance_id(),
 		capsule.get_instance_id(), capsule.shape.get_instance_id()]
 	var tick := 1.0 / 60.0
+	var previous_end := player.global_position
+	var previous_engine_frame := Engine.get_physics_frames()
 	var audit := player.get_step_up_assist_audit()
 	var authored := Engine.physics_ticks_per_second == 60 and is_equal_approx(Engine.time_scale, 1.0) \
 		and is_equal_approx(player.walk_speed, 5.8) and is_equal_approx(player.sprint_speed, 9.2) \
@@ -592,8 +595,15 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 		await physics_frame
 		var before := player.global_position
 		player._physics_process(tick)
-		var sample := _aft_stair_base_sample(player, aft, "settle", settle, before, source_ids)
+		var sample := _aft_stair_base_sample(player, aft, "settle", settle, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
 		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
+		if not bool(sample.consecutive_motion):
+			_check(false, "NOT_REPRODUCED: unobserved movement or automatic physics between Aft settle samples")
+			rig.queue_free()
+			await process_frame
+			return
 		ready = bool(sample.grounded) and bool(sample.supported) \
 			and String(sample.support_collider).ends_with("/Circulation/ContinuousStairRamp") \
 			and bool(sample.capsule_contact) and bool(sample.motion_current) and bool(sample.sources_current)
@@ -615,12 +625,14 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 		await physics_frame
 		var before := player.global_position
 		player._physics_process(tick)
-		var sample := _aft_stair_base_sample(player, aft, "walk", frame, before, source_ids)
+		var sample := _aft_stair_base_sample(player, aft, "walk", frame, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
 		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
 		visited[sample.support_collider] = true
 		if not bool(sample.grounded) or not bool(sample.supported) \
 				or float(sample.distance) > guard or not bool(sample.motion_current) \
-				or not bool(sample.sources_current) or not bool(sample.step_up_empty):
+				or not bool(sample.sources_current) or not bool(sample.step_up_empty) or not bool(sample.consecutive_motion):
 			first_failure = sample
 			break
 		if player.global_position.x >= -0.3:
@@ -631,15 +643,22 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 		await physics_frame
 		var before := player.global_position
 		player._physics_process(tick)
-		var sample := _aft_stair_base_sample(player, aft, "neutral", frame, before, source_ids)
+		var sample := _aft_stair_base_sample(player, aft, "neutral", frame, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
 		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
+		if not bool(sample.consecutive_motion):
+			first_failure = sample
 		if first_failure.is_empty() and (not bool(sample.grounded) or not bool(sample.supported) \
 				or float(sample.distance) > guard or not bool(sample.motion_current) \
 				or not bool(sample.sources_current) or not bool(sample.step_up_empty)):
 			first_failure = sample
 	if not first_failure.is_empty():
 		print("AFT_STAIR_BASE_FIRST_FAILURE: ", JSON.stringify(first_failure))
-		var captured_loss := not bool(first_failure.grounded) and bool(first_failure.supported) \
+		var captured_loss := bool(first_failure.consecutive_motion) \
+			and bool(first_failure.motion_current) and bool(first_failure.sources_current) \
+			and bool(first_failure.step_up_empty) and float(first_failure.distance) <= guard \
+			and not bool(first_failure.grounded) and bool(first_failure.supported) \
 			and String(first_failure.support_collider).ends_with("/LowerOpenDeck/StairBaseLanding") \
 			and float(first_failure.position[0]) > -4.5 and float(first_failure.position[0]) < -3.5 \
 			and float(first_failure.position[1]) > 0.1 and float(first_failure.position[1]) < 0.3 \
@@ -660,7 +679,7 @@ func _test_aft_stair_base_lateral_floor_contact() -> void:
 ## support flag. The short capsule contact probe is diagnostic; the independent
 ## downward support ray also records the landing below the failed native pose.
 func _aft_stair_base_sample(player: PlayerController, aft: Node3D, phase: String,
-		index: int, before: Vector3, source_ids: Array) -> Dictionary:
+		index: int, before: Vector3, source_ids: Array, previous_end: Vector3, previous_frame: int) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP * 0.2,
 		player.global_position + Vector3.DOWN * 0.3, player.collision_mask)
 	query.exclude = [player.get_rid()]
@@ -686,6 +705,11 @@ func _aft_stair_base_sample(player: PlayerController, aft: Node3D, phase: String
 		slides.append({"collider": String(slide_collider.get_path()) if is_instance_valid(slide_collider) else "",
 			"normal": slide.get_normal(), "travel": slide.get_travel()})
 	return {"phase": phase, "index": index, "frame": Engine.get_physics_frames(),
+		"previous_frame": previous_frame,
+		"previous_end": [previous_end.x, previous_end.y, previous_end.z],
+		"before": [before.x, before.y, before.z],
+		"consecutive_motion": before == previous_end and not player.is_physics_processing() \
+			and Engine.get_physics_frames() == previous_frame + 1,
 		"position": [player.global_position.x, player.global_position.y, player.global_position.z],
 		"velocity": [player.velocity.x, player.velocity.y, player.velocity.z],
 		"delta": [delta.x, delta.y, delta.z], "distance": delta.length(),
