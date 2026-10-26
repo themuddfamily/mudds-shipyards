@@ -103,6 +103,68 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
+**Selected goal: ordinary Zenith→Torrent→same Zenith handback.**
+
+- **Goal:** existing CRAFT-ACCEPT-ZENITH cross-craft handback member, implemented
+  as `run_native_sortie.py --route zenith-torrent-handback` and actually proved.
+  Existing Zenith flight/hit/two-home/reuse/settled-Main results stay closed.
+- **Starting state:** clean integrated candidate descended from `433a9ded7`,
+  exact source and embedded native Linux package recorded before execution;
+  fresh owned profile, normal Boot/Begin Shift, nine real craft and authored
+  tuning/default command samplers. No source/pack/script override or staged poses.
+- **Actions:** reuse LIFE-ARM's fifteen goals/physical canopy boarding/90 seated
+  observations; Zenith stays home/OFFLINE. Release then ordinary E exits the
+  docked Zenith without flying it. Walk live-home-relative port(-7.2,-1.08,3.9)
+  and clear(-1.6,-1.08,5.9) points, >7m/cleared reboard block. Reverse the known
+  path below; board Torrent through its live current candidate. Complete actual
+  Guided launch→four range drones→defender→return→L/strict home, 90 consecutive
+  neutral/OFFLINE observations and physical exit, exactly once. Clear Torrent's
+  reboard block radially, reverse the central connector, repeat the fifteen
+  outward ARM goals and physically reclaim the same original Zenith. Observe
+  90 fresh neutral seated ticks, then normal HUD Exit/actual OS0.
+- **Walking route:** from Zenith wing-clear use (x,y,z)
+  `(22,4.2,68.3)→(13,4.2,68.3)→(6,4.2,68.3)→(-3.5,4.2,68.3)→`
+  `(-3.5,4.2,64.2)→(-3.5,4.2,61.5)→(-5.7,4.2,61.2)→(-5.7,0,51)→`
+  `(0,0,51)→(0,0,46.3)→(0,0,39)→(0,0,15.5)→(-8.5,0,15.5)→`
+  `(-8.5,0,13.5)→(-8.5,0,live Torrent ExitPoint.z)→live Torrent candidate`.
+  After Torrent exit reuse existing radial-clear target
+  `player + max(4,8-horizontal_distance_to_boarding)*unit(horizontal_player_minus_boarding)`;
+  store that live target. Connect via `(-8.5,0,clear_target.z)→(-8.5,0,13.5)→`
+  `(-8.5,0,15.5)→(0,0,15.5)`, then unchanged outward ARM_GOALS. Existing Zenith
+  corner x≥20.30/z≤59.20 stays binding; no claim that reverse/connectors passed yet.
+- **Pass/fail:** same Main/Player/both hulls, registered1104/1101, seats/cameras/
+  areas/berths and authored resources/tuning. Only current occupied craft owns
+  pilot/input/camera; exited sources retire, remain neutral/pending0, and fresh
+  Zenith stream is greater than its retired epoch, with actual E producer and
+  lifecycle-consumer receipts. Zenith remains intact/home/OFFLINE throughout;
+  Torrent genuinely releases lease, completes required Guided, restores exact
+  strict home lease/OFFLINE and physically exits. All walking is supported and
+  actor-current; fresh Zenith claim consumes a new current neutral stream.
+  Require normal HUD Quit exit0, both durable clean markers, real files and no
+  diagnostics, tracked-source mutation, input capture or surviving owned children.
+- **Proof:** exact embedded exported ELF on owned Xvfb, explicit x11 and Dummy,
+  OS XTest input into default production samplers; existing native runner records
+  raw observations/commands/source/package hashes, actual file/identity/claim
+  endpoints and `NATIVE_ZENITH_TORRENT_HANDBACK_OK`, after actual OS0/reap. Focused
+  existing Python driver/privacy/observer checks, paired exports, three strict
+  startups and actual payload audit precede one whole-route trial.
+- **Dependencies and limits:** implement exact selector/orchestrator/observer and
+  reviewed fixtures. Guided is mandatory; never force phase/complete flags or
+  skip targets. Existing Guided Pilot uses the whole CAP300, with no additional
+  per-phase deadline; retain it. Walking15s/goal, boarding12s, initial Zenith
+  exit10s, Torrent radial clear12s, real Hero landing timeout/independent4s stall,
+  whole-game300s/outer360s remain. Admission's90 neutral observations count once;
+  add no duplicate stable wait if they already prove the same consumer condition.
+  Native GPU/physical devices/rendered/human/full-craft/final gates stay NOT_RUN.
+- **Stop and closure:** estimate90minutes from2026-10-26 09:51:00UTC, including
+  readiness, implementation, checks, failures, checkpoint, push and exact owned
+  cleanup. Stop at first unexpected failure; no automatic retry or cap/clock
+  reset. A later trial needs demonstrated cause and independent cumulative-
+  priority review. Failed unaccepted source/binaries are archived, not merged to
+  delete a branch. Successful caller/actual journey gets a fresh checkpoint,
+  accepted card/backlog update, regular push and branch/worktree/scratch cleanup.
+
+
 **Accepted qualification: Zenith settled Main detach/re-entry.**
 
 Source `a70f9397a51845c65d068047d95a5667464782a7` passes the existing suite in45.495s,
