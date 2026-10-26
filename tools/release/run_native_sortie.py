@@ -6945,9 +6945,13 @@ class ZenithTorrentHandbackPilot(Pilot):
                                 'continuous physically supported handback walking without placement')
                     require(motion['start'] == previous['player'], 'completed walking tick starts at prior current actor position')
                     self.walked += norm(sub(s['player'],previous['player']))
-            if self.stage == 'outward_arm' and self.route:
+            if self.stage in ('outward_arm','wing_clear') and self.route:
                 name,target=self.route[0]
-                self.walker.route=[(name,target)]; self.walker.index=0; self.walker.stage='walk_service'
+                # The reverse departure crosses the same deck/rung corner.
+                # Reuse LIFE-ARM's private steering and fifteen settled samples;
+                # retain the published live wing-clear endpoint in our route.
+                guarded_name='zenith_approach' if self.stage=='wing_clear' else name
+                self.walker.route=[(guarded_name,target)]; self.walker.index=0; self.walker.stage='walk_service'
                 settled=(math.hypot(target[0]-s['player'][0],target[2]-s['player'][2])<=.30
                          and abs(target[1]-s['player'][1])<.8 and math.hypot(s['velocity'][0],s['velocity'][2])<.1
                          and self.walker.zenith_corner_safe(s))
@@ -7018,7 +7022,7 @@ class ZenithTorrentHandbackPilot(Pilot):
             row=fleet[self.TORRENT]
             if final_candidate and row['candidate'] and row['boarding_distance']<=7 and not row['reboard_blocked'] and not s['station_candidate']:
                 reached=norm(s['velocity'])<=.35
-            elif self.stage=='outward_arm':
+            elif self.stage in ('outward_arm','wing_clear'):
                 frames=s['frame']-self.control_previous['frame'] if self.control_previous else 1
                 dx,reached=self.walker.walk_to(s,target,keys,frames)
             else:

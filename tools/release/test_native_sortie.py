@@ -6265,6 +6265,65 @@ class ZenithTorrentHandbackTests(unittest.TestCase):
         self.assertEqual(p.stage,'outward_arm')
         self.assertEqual(len(p.route),1)
 
+    def wing_clear_fixture(self, point):
+        p,s=self.initial()
+        direction=native.unit([20.4-point[0],0,59.1-point[2]])
+        s.update(phase='APPROACH_SHIP',player=list(point),velocity=[0,0,0],
+                 walk_forward=direction,walk_right=[-direction[2],0,direction[0]])
+        s['handoff']['fleet'][p.ZENITH].update(boarding_distance=8,reboard_blocked=False)
+        self.sync(s); NativeSortieSafetyTests.arm_motion(s['admission'])
+        p.observed_previous=p.last_state=copy.deepcopy(s)
+        p.begin_walk('wing_clear',[('wing_clear',s['endpoints']['wing_clear'])],s)
+        p.goal_since=0
+        return p,s
+
+    def test_wing_clear_actual_failed_point_steers_into_existing_corner_instead_of_departing(self):
+        point=[20.1391,4.20165,59.1174]
+        p,s=self.wing_clear_fixture(point)
+        published=s['endpoints']['wing_clear'][:]
+        self.assertLess(math.hypot(point[0]-published[0],point[2]-published[2]),.30)
+        p.walker.settled_frames=15
+        sample=self.tick(p,s)
+        keys,_,_,_=p.update(sample,1)
+        self.assertIn('w',keys)
+        self.assertEqual(p.stage,'wing_clear')
+        self.assertEqual(p.route,[('wing_clear',published)])
+        self.assertTrue(p.walker.zenith_corner_required())
+        self.assertFalse(p.walker.zenith_corner_safe(sample))
+        self.assertEqual(p.walker.settled_frames,0)
+        self.assertNotIn('zenith_clear',p.handoff_receipts)
+        self.assertEqual(p.visited,[])
+
+    def test_wing_clear_safe_boundary_settles_fifteen_current_samples_before_unchanged_reverse(self):
+        p,s=self.wing_clear_fixture([20.30,4.2,59.20])
+        published=s['endpoints']['wing_clear'][:]
+        for _ in range(14):
+            sample=self.tick(p,s); p.update(sample,1)
+        self.assertEqual(p.stage,'wing_clear')
+        self.assertEqual(p.walker.settled_frames,14)
+        sample=self.tick(p,s); keys,_,_,_=p.update(sample,1)
+        self.assertEqual(keys,set())
+        self.assertEqual(p.stage,'to_torrent')
+        self.assertEqual(p.visited[-1]['target'],published)
+        self.assertEqual(p.visited[-1]['goal'],'wing_clear')
+        self.assertEqual([target for _,target in p.route[:-2]],list(p.REVERSE_ARM))
+        self.assertEqual(p.handoff_receipts['zenith_clear']['player'],[20.30,4.2,59.20])
+        for point in ([20.299999,4.2,59.20],[20.30,4.2,59.200001]):
+            p,s=self.wing_clear_fixture(point); p.walker.settled_frames=14
+            sample=self.tick(p,s); p.update(sample,1)
+            self.assertEqual(p.stage,'wing_clear')
+            self.assertEqual(p.walker.settled_frames,0)
+
+    def test_wing_clear_preserves_actual_support_and_fifteen_second_deadline(self):
+        p,s=self.wing_clear_fixture([20.4,4.2,59.1])
+        with self.assertRaisesRegex(AssertionError,'actual physical station floor support'):
+            self.tick(p,s,supported=False)
+        p,s=self.wing_clear_fixture([20.4,4.2,59.1])
+        sample=self.tick(p,s)
+        with self.assertRaisesRegex(AssertionError,'fifteen-second per-goal deadline'):
+            p.update(sample,15.001)
+        self.assertEqual(native.CAP,300)
+
     def test_runner_selector_all_snapshot_dispatch_and_actual_disk_marker_gate(self):
         source=Path(native.__file__).read_text()
         self.assertIn('"zenith-torrent-handback": ZenithTorrentHandbackPilot',source)
