@@ -115,8 +115,15 @@ supplies OS-input behavioral proof, not rendered desktop/nativeGPU/device proof.
 Original assignment00:07:44→01:22:44UTC/75min includes discovery, implementation,
 checks, checkpoint, review, push and cleanup. First unexpected failure stops.
 No automatic second full trial, budget reset or unchanged parked-save-suite run.
-The existing17Main/300s Convoy save-suite failure remains parked. If the full
-result is not proven, retain the first failed predicate and park this assignment;
+The existing17Main/300s Convoy save-suite failure remains parked.
+First Python preflight on61d8774 stops before any engine: two new fixtures lack
+the observer's authoredmaximum_speed82, and the expected corruption case retains
+its deliberately failed home snapshot after restoring disk bytes. Independent
+causal review permits one two-line test-only correction and one continuation;
+production guards and full-route predicates are unchanged. Initial failed source,
+raw and STOP stay preserved; fresh continuation results retain the same clock.
+Any further unexpected failure ends this assignment, with no further continuation.
+If the full result is not proven, retain the first failed predicate and park this assignment;
 accepted prior capabilities remain closed. No successor is selected.
 
 The [ship-rig caption membership](docs/ROADMAP_BACKLOG.md#ship-rig-caption-membership)

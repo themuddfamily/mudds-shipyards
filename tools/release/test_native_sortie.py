@@ -5696,6 +5696,7 @@ class ConvoyHomeCallerTests(unittest.TestCase):
     def sample(frame=1, state='idle', cursor=0):
         sample = RaceHomeCallerTests.sample(frame)
         sample.pop('race'); sample['mode'] = 'convoy-home'
+        sample.setdefault('tuning', {})['maximum_speed'] = 82
         sample.update(source_enabled=True, application_focused=True, transition_busy=False,
                       position=copy.deepcopy(native.ConvoyHomePilot.ACTIVATION))
         generation = int(state != 'idle')
@@ -5881,6 +5882,7 @@ class ConvoyHomeCallerTests(unittest.TestCase):
             path.write_text(json.dumps(document))
             with self.assertRaises(AssertionError): files.observe(paid, pilot)
             document['payload']['protected_sibling']['quantity'] = 17
+            del files.snapshots['home']  # Discard only the deliberate failed-capture fixture.
             path.write_text(json.dumps(document)); files.observe(paid, pilot)
             document['generation'] = 3
             document['commit']['id'] = 'fixture-clean-close'
