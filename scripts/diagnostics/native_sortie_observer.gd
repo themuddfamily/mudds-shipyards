@@ -2010,7 +2010,7 @@ func _bulwark_observation() -> Dictionary:
 	var support: Dictionary = {}
 	if not _player.is_seated() and not bool(_game.get("_transition_busy")):
 		var ray := PhysicsRayQueryParameters3D.create(_player.global_position+Vector3.UP*.2,
-			_player.global_position-Vector3.UP*.3,PhysicsLayers.WORLD | PhysicsLayers.SHIP,[_player.get_rid(),craft.get_rid()])
+			_player.global_position-Vector3.UP*.3,PhysicsLayers.WORLD | PhysicsLayers.SHIP,[_player.get_rid()])
 		support = _player.get_world_3d().direct_space_state.intersect_ray(ray)
 	var collider := support.get("collider") as Node
 	var state := craft.get_gunner_gameplay_state()
@@ -2029,7 +2029,7 @@ func _bulwark_observation() -> Dictionary:
 			"containment":bool(containment.get("active",false)) and containment.get("frame") == craft,
 			"cabin_ship":_game.get("_cabin_ship") == craft,"piloting":bool(_game.get("_piloting")),
 			"local_player":_v(craft.to_local(_player.global_position)),
-			"supported":_ember_node_current(collider) and craft.is_ancestor_of(collider),
+			"supported":_ember_node_current(collider) and (collider == craft or craft.is_ancestor_of(collider)),
 			"support_collider":str(collider.get_path()) if _ember_node_current(collider) else "",
 			"gunner_anchor_id":craft.get_gunner_station_anchor().get_instance_id(),
 			"gunner_seated":_player.is_seated_at(craft.get_gunner_station_anchor()),
