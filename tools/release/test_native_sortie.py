@@ -5691,5 +5691,221 @@ class GuidedExitTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), raw)
 
 
+class ZenithReturnReuseTests(unittest.TestCase):
+    """Fresh literal combined-observer shape; no engine or display is launched."""
+    @staticmethod
+    def observation():
+        admission = NativeSortieSafetyTests().arm_observation()
+        tuning = dict(canopy=1, boarding=1, exit=1, cooldown=.24, maximum_speed=94,
+            thrust=42, brake=54, drag=3.8, response=14, yaw=94, assist=7.2, mouse=.0022,
+            boost_speed=126, boost_multiplier=1.42, maximum_hull=68, impact_threshold=34,
+            impact_scale=1.8, impact_cooldown=.5)
+        admission['ship_tuning'] = copy.deepcopy(tuning)
+        admission['boarding'] = [14.35,4.73,53.85]
+        sample = dict(mode='zenith-return-reuse', actors_current=True, frame=100, sequence=1, pid=700,
+            main_id=admission['main_id'], world_id=admission['world_id'], player_id=admission['player_id'],
+            capsule_id=admission['capsule_id'], shape_id=admission['shape_id'], ship_id=admission['ship_id'],
+            berth_id=admission['home_berth_instance_id'], source_id=110, seat_id=111,
+            target_instance_id=112, target_adapter_id=113, camera_id=114, chase_camera_id=114, cockpit_camera_id=115,
+            phase='INTRO', paused=False, menu_ready=True, guided_complete=False,
+            definition_id='zenith_b7_observed', home_id='zenith_fleet_dock_berth',
+            player=[-8.5,.18,11], spawn=[-8.5,.18,11], position=[22,5.28,53.3], parked=[22,5.28,53.3],
+            boarding=[14.35,4.73,53.85], exit=[14.15,4.73,54.15], capture_position=[22,15.28,35.3],
+            right=[1,0,0], up=[0,1,0], back=[0,0,1], camera=[22,9,68],
+            camera_right=[1,0,0], camera_up=[0,1,0], camera_back=[0,0,1], camera_view='CHASE',
+            ship_invert_y=False, velocity=[0,0,0], ship_velocity=[0,0,0],
+            walk_forward=[0,0,-1], walk_right=[1,0,0], capsule_geometry=[.38,1.94], capsule_enabled=True,
+            walk_tuning=copy.deepcopy(native.LifeTowPilot.DEFAULT_WALK), ship_tuning=tuning,
+            default_controls=True, default_sampler=True, tuning_unchanged=True, physics_ticks=60, time_scale=1,
+            destroyed=False, hull=68, remote_piloted=False, control_enabled=True, seated=False,
+            seated_at_pilot=False, piloted=False, active_ship=False, player_camera=True, ship_camera=False,
+            transition_busy=False, grounded=True, supported=True, support_collider='/Main/ShipyardWorld/Deck',
+            mouse_captured=True, candidate=False, station_candidate=False, boarding_distance=70,
+            reboard_blocked=False, boarding_reserved=False, native_interact=False, native_landing=False,
+            native_thrust=False, native_fire=False, flight_demand=False, engine='OFFLINE', landed=True,
+            landing_active=False, capture=False, parked_exact=True, lease=True, lease_free=False,
+            lease_token='zenith-initial', contract=False, input_stream=1, source_enabled=True,
+            application_focused=True, admission=admission,
+            endpoints=dict(clear=[22,5.28,33.3], climb=[22,25.28,15.3], lane=[22,25.28,-24.7],
+                wing_port=[14.8,4.2,57.2], wing_clear=[20.4,4.2,59.2], reapproach=[18.2,4.2,58.2]),
+            command=dict(schema_version=4, sequence=0, timestamp_usec=0, stream_id=0,
+                throttle=0, yaw=0, pitch=0, roll=0, look_yaw_delta=0, look_pitch_delta=0,
+                camera_distance_delta=0, boost=False, brake=False, hover=False, fire=False,
+                barrel_roll=False, engine_start=False, engine_stop=False, landing=False,
+                interact=False, camera_toggle=False, fire_pressed=False),
+            native_control=dict(boost=False, roll=False, brake=False, hover=False, camera=False),
+            landing=dict(active=False, elapsed=0, timeout_seconds=24, stall_elapsed=0,
+                         stall_timeout_seconds=4, last_abort_reason=''),
+            weapon_source=1104, weapon=dict(range=420, damage=28), shot=dict(present=False, request={}),
+            target=dict(name='TargetDrone01', target_id='DRONE-01', base_position=[-13,7,-95],
+                position=[-12,7,-95], health=100, maximum_health=100, destroyed=False, components={},
+                hit_source=dict(source_id=0, source_entity_id=0, weapon_id='', sequence=-1, presentation_receipt_id=-1)),
+            boarding_confirmation=dict(adapter=dict(view=dict(state='approach'))),
+            native_keys=dict(escape=False, tab=False, **{'return':False}),
+            ui=dict(main_visible=True, exit_visible=True, exit_enabled=True, exit_text='EXIT TO DESKTOP',
+                exit_path='/Main/HUD/Exit', focus_path='/Main/HUD/Exit', focus_is_exit=True),
+            save=dict(path='/tmp/private/data/mudds_user_data.json', source='primary', generation=1, payload={}))
+        return sample
+
+    def initial(self):
+        pilot = native.ZenithReturnReusePilot(); sample = self.observation()
+        pilot.validate_observation(sample)
+        return pilot, sample
+
+    @staticmethod
+    def flight_sample(sample, frame=101):
+        s = copy.deepcopy(sample); s.update(frame=frame, sequence=frame-99, phase='FREE_FLIGHT',
+            piloted=True, seated=True, seated_at_pilot=True, active_ship=True, ship_camera=True,
+            capsule_enabled=False, player_camera=False, grounded=False, supported=False,
+            landed=False, lease=False, lease_free=True, lease_token='', parked_exact=False,
+            engine='ONLINE', input_stream=3, position=[22,25.28,15.3])
+        s['command']['stream_id'] = 3; s['command']['sequence'] = frame
+        return s
+
+    def test_full_literal_shape_initial_prefix_and_each_owned_identity(self):
+        pilot,sample = self.initial()
+        self.assertEqual(pilot.admission.mode, 'life-arm')
+        self.assertEqual(len(pilot.admission.config['goals']), 15)
+        self.assertEqual(set(pilot.IDS)-set(sample), set())
+        for key in ('main_id','world_id','player_id','ship_id','source_id','chase_camera_id','cockpit_camera_id'):
+            p,s = self.initial(); p.stage='depart'; bad=self.flight_sample(s)
+            bad[key] += 900
+            with self.subTest(key=key), self.assertRaises(AssertionError): p.validate_observation(bad)
+        p,s=self.initial(); p.stage='depart'; bad=self.flight_sample(s)
+        bad['endpoints']['clear'][2] -= 1
+        with self.assertRaises(AssertionError): p.validate_observation(bad)
+
+    def test_exact_consumed_fifteen_boost_ticks_and_no_sixteenth(self):
+        p,s=self.initial(); p.stage='boost'
+        for index in range(1,16):
+            current=self.flight_sample(s,100+index)
+            current['command'].update(boost=True, throttle=1)
+            current['native_control']['boost']=True
+            current['ship_velocity']=[0,0,-index/10]
+            p.validate_observation(current)
+        self.assertEqual(p.control_ticks['boost'],15)
+        self.assertIn('boost',p.handling)
+        bad=self.flight_sample(s,116); bad['command'].update(boost=True,throttle=1)
+        bad['native_control']['boost']=True
+        with self.assertRaises(AssertionError): p.validate_observation(bad)
+
+    def test_roll_hover_brake_and_mouse_consumers_have_actual_physical_effects(self):
+        p,s=self.initial(); p.stage='roll'
+        for index in range(1,16):
+            current=self.flight_sample(s,100+index)
+            angle=index*.03
+            current['up']=[math.sin(angle),math.cos(angle),0]
+            current['right']=[math.cos(angle),-math.sin(angle),0]
+            current['native_control']['roll']=True; current['command']['roll']=-1
+            current['ship_velocity']=[0,0,-1]
+            p.validate_observation(current)
+        self.assertEqual(p.control_ticks['roll'],15); self.assertIn('roll',p.handling)
+        p.stage='hover'; restored=self.flight_sample(s,116)
+        restored['up']=[math.sin(.3),math.cos(.3),0]
+        restored['native_control'].update(hover=True,brake=True)
+        restored['command'].update(hover=True,brake=True,look_yaw_delta=.01)
+        restored['ship_velocity']=[0,0,-.5]; restored['back']=[math.sin(.01),0,math.cos(.01)]
+        p.validate_observation(restored)
+        self.assertTrue({'roll','hover','brake','steering'} <= set(p.handling))
+
+    def test_one_actual_repeater_hit_and_retained_receipt_reject_replay_or_other_target(self):
+        for fault in (None,'source','target','damage','sequence','native'):
+            with self.subTest(fault=fault):
+                p,s=self.initial(); p.stage='weapon_fire'; p.first_stream=3
+                baseline=self.flight_sample(s)
+                p.weapon['pre_fire']=p.weapon_receipt(baseline)
+                hit=self.flight_sample(s,102); hit['native_fire']=True; hit['command']['fire']=True
+                request=dict(source_id=1104, source_entity_id=hit['ship_id'], weapon_id='zenith_interceptor_repeater',
+                    sequence=0,presentation_receipt_id=9,range=420,damage=28)
+                hit['target']['health']=72
+                hit['target']['hit_source']={k:request[k] for k in
+                    ('source_id','source_entity_id','weapon_id','sequence','presentation_receipt_id')}
+                hit['shot']=dict(present=True,accepted=True,resolved=True,hit=True,damaged=True,status='damaged',destroyed=False,
+                    source_id=1104,source_entity_id=hit['ship_id'],target_entity_id=hit['target_instance_id'],
+                    damageable_id=hit['target_adapter_id'],applied_damage=28,remaining_health=72,request=request,
+                    damage_result=dict(accepted=True,applied_damage=28,health=72,maximum_health=100,destroyed=False))
+                if fault=='source': hit['shot']['source_id']=1103
+                elif fault=='target': hit['shot']['target_entity_id']+=1
+                elif fault=='damage': hit['shot']['applied_damage']=27
+                elif fault=='sequence': request['sequence']=1
+                elif fault=='native': hit['native_fire']=False
+                if fault:
+                    with self.assertRaises(AssertionError): p.validate_weapon(hit)
+                else:
+                    p.validate_weapon(hit); first=p.weapon['hit']
+                    hit['native_fire']=False; hit['command']['fire']=False
+                    p.stage='return_capture'; p.validate_weapon(hit)
+                    self.assertIs(p.weapon['hit'],first)
+                    self.assertEqual(p.weapon['hit']['target']['health'],72)
+
+    def test_dynamic_landing_timeout_stall_and_single_l_press_remain_binding(self):
+        for fault in (None,'timeout','stall','changed_budget','second_press'):
+            with self.subTest(fault=fault):
+                p,s=self.initial(); p.stage='land'; p.receipts['landing_1']=p.receipt(s)
+                active=self.flight_sample(s); active.update(landing_active=True,native_landing=True)
+                active['landing'].update(active=True,elapsed=1,timeout_seconds=30)
+                p.validate_observation(active)
+                self.assertEqual(p.landing_edges,[1,0]); self.assertEqual(p.landing_timeout,30)
+                second=self.flight_sample(s,102); second.update(landing_active=True,native_landing=False)
+                second['landing'].update(active=True,elapsed=2,timeout_seconds=30)
+                if fault=='timeout': second['landing']['elapsed']=30.01
+                elif fault=='stall': second['landing']['stall_elapsed']=4.01
+                elif fault=='changed_budget': second['landing']['timeout_seconds']=31
+                if fault in ('timeout','stall','changed_budget'):
+                    with self.assertRaises(AssertionError): p.validate_observation(second)
+                else:
+                    p.validate_observation(second)
+                    if fault=='second_press':
+                        third=self.flight_sample(s,103); third.update(landing_active=True,native_landing=True)
+                        third['landing'].update(active=True,elapsed=3,timeout_seconds=30)
+                        with self.assertRaises(AssertionError): p.validate_observation(third)
+                    else: self.assertEqual(p.landing_last[1]['landing']['elapsed'],2)
+
+    def test_new_phase_guards_fresh_epoch_and_both_camera_consumers(self):
+        p,s=self.initial(); p.stage='climb'; p.stage_since=10
+        p.stage_guard(25)
+        with self.assertRaises(AssertionError): p.stage_guard(25.001)
+        p,s=self.initial(); p.stage='camera_cockpit'
+        cockpit=self.flight_sample(s); cockpit.update(camera_view='COCKPIT',camera_id=cockpit['cockpit_camera_id'])
+        cockpit['native_control']['camera']=True; cockpit['command']['camera_toggle']=True
+        p.validate_observation(cockpit)
+        p.stage='camera_chase'; chase=self.flight_sample(s,102)
+        chase['native_control']['camera']=True; chase['command']['camera_toggle']=True
+        p.validate_observation(chase)
+        self.assertIn('camera_cockpit',p.handling); self.assertIn('camera_chase',p.handling)
+        p.stage='board'; p.stage_since=0; p.first_stream=3; p.retired_stream=5; p.now=1
+        seated=copy.deepcopy(chase); seated.update(phase='START_ENGINES',landed=True,parked_exact=True,
+            lease=True,lease_token='fresh-home',contract=True,input_stream=5)
+        seated['command']['stream_id']=5; p.last_state=seated
+        with self.assertRaises(AssertionError): p.update(seated,1)
+
+    def test_actual_file_both_home_captures_and_clean_close_preserve_unrelated_slots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); profile=root/'profile'; output=root/'results'
+            (profile/'data').mkdir(parents=True); output.mkdir(); path=profile/'data'/'mudds_user_data.json'
+            files=native.ZenithReturnReuseFiles(profile,output); p=native.ZenithReturnReusePilot()
+            s=self.observation(); s['save']['path']=str(path)
+            payload=dict(protected_inventory=dict(quantity=7),
+                crash_recovery=dict(state='running',unclean_start_count=0,session_id=1,startup_generation=1),
+                safe_start_recovery=dict(state='stable',consecutive_failure_count=0,safe_settings_recommended=False,startup_generation=1),
+                session_diagnostics=dict(events=[]))
+            doc=dict(schema_version=1,generation=1,commit=dict(id='baseline-fixture'),payload=payload)
+            path.write_text(json.dumps(doc)); s['save']['payload']=copy.deepcopy(payload); files.observe(s,p)
+            p.receipts['wing_clear_1']={}; doc['generation']=2
+            path.write_text(json.dumps(doc)); files.observe(s,p)
+            p.trips=[dict(flight=1),dict(flight=2)]; doc['generation']=3
+            path.write_text(json.dumps(doc)); files.observe(s,p)
+            self.assertTrue(p.file_home)
+            doc['generation']=4; doc['commit']['id']='clean-fixture'
+            payload['crash_recovery']['state']='clean'; payload['safe_start_recovery']['state']='clean_shutdown'
+            payload['session_diagnostics']['events']=[dict(event_code='session_ended',session_id=1)]
+            path.write_text(json.dumps(doc)); files.finish(s,p)
+            self.assertEqual(set(files.snapshots),{'baseline','home-1','home-2','orderly-close'})
+            broken=copy.deepcopy(doc); broken['payload']['protected_inventory']['quantity']=6
+            with self.assertRaises(AssertionError): files.require_preserved(doc,broken)
+            self.assertEqual(native.CAP,300)
+            self.assertEqual(native.ZenithReturnReusePilot.WEAPON_CAP,25)
+
+
 if __name__ == '__main__':
     unittest.main()

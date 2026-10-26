@@ -77,20 +77,49 @@ not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMA
 
 ## Execution now
 
-**Definition complete: CRAFT-ACCEPT-ZENITH.** Its [finite acceptance table](docs/ROADMAP_BACKLOG.md#zenith-finite-acceptance-binding)
-now names11 original journey members with concrete actions, observable results,
-production owners, retained proof and exact missing route/input/limit fields.
-Accepted LIFE-ARM walking/boarding stays closed in its recorded scope; the
-existing authored-capability map is reused. Same-subtree Main re-entry is kept
-separate from normal OS termination; no new reload feature or restart promise.
+**Active: CRAFT-ACCEPT-ZENITH[ordinary pilot hit, home and reuse].** Implement
+`--route zenith-return-reuse` in the existing release driver/observer/tests.
+Root integrates the exact guarded startup selector/privacy case and owns
+checks/build/review/push/cleanup; one implementer owns driver/observer/Python tests.
+Starting source121753ca8, fresh ordinary solo/default input, actual Zenith and
+live home markers. This selects pilot handling, weapon consumer, strict home and
+fresh reuse from the [finite contract](docs/ROADMAP_BACKLOG.md#zenith-finite-acceptance-binding),
+not the whole craft. Damage/repair/loss, Torrent handback, same-Main, art/device/
+final qualification stay open; Convoy and all parked routes remain closed.
 
-Zenith itself remains open. Codex still needs executable ordinary flight/hit/
-damage/loss/home/reuse/Torrent-handback/normal-exit routes and their bound limits;
-there is no honest combined command/cap yet. This is one source definition,
-not gameplay delivery. No game, test, capture, export, checkpoint or parked retry
-ran. Existing337IDs/parent links, original17craft and accepted/parked scopes are
-preserved. No successor or repeated source survey is selected. Original
-00:27:14→00:57:14UTC/30min includes review and push; the source pass ends here.
+Frozen full route: existing LifeArm15-goal physical Aft/Zenith admission and90seat
+frames → physical departure to live berth-relative(0,0,-20), then(0,20,-38) and
+(0,20,-78), climbing only after clearing the dock slab → actual steering and15
+physics frames W+Shift, release/brake,15frames Q then hover/restoration, two
+separate V camera toggles observing both views and return → actual DRONE-01
+100→72 from one ordinary F pulse/source1104/repeater420m/28/.24s → live assist
+transform(0,10,-18), one real L and strict dock/lease → own1.5s/90neutral frames
+and independently OFFLINE → one E/physical exit and supported wing-clear goals
+berth-relative(-7.2,-1.08,3.9),(-1.6,-1.08,5.9), release reboard blocker → reverse
+to(-3.8,-1.08,4.9), fresh pilot stream/90seat frames → second actual departure,
+strict home/neutral OFFLINE/physical exit/wing-clear walk → normal HUD Exit,
+actualOS0 and both durable clean states. No staged pose/target/damage, direct UI
+signals, physics/input changes or replay shortcut.
+
+Executor guards fixed before tests: existing15s walk goals/12s boarding,25s
+weapon and10s exit; new15s navigation/alignment/handling phase guards are explicit
+engineering bounds, not historical craft promises. Landing retains its captured
+Hero timeout=max(24s, braking+staging/12+descent/5+8 when applicable) and4s stall
+abort; no borrowed120s allowance or grace. Existing nativeCAP300/outer360 guards
+this selected command; it does not define an aggregate full-Zenith deadline.
+
+Pass: full existing/new Python driver checks, import/privacy, paired clean
+exports/three strict startups, **one** complete ordinary command, exact hit/control/
+life/lease/exit/reuse receipts, actual payload audit, independent review and fresh
+checkpoint. Private Xvfb/x11/Dummy/dummy-render behavior is not nativeGPU/device
+or rendered desktop qualification. The actual private environment function has
+already passed fresh-profile creation and reuse rejection before any subprocess;
+stages use source-pin-specific fresh profiles and reject reuse before launch.
+
+Original00:33:26→01:48:26UTC/75min includes source readiness, implementation,
+checks, build, review, commit/push and cleanup. First unexpected formal failure
+parks this assignment immediately; no continuation or second full trial. No
+engine has run and no gameplay acceptance is claimed yet.
 
 **Delivered: COMFORT-CAPTIONS[Ember surface-loop captions], checkpointb810822.**
 All18 existing interior/exterior phase and reward cues now have exact captions.
