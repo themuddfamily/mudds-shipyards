@@ -6571,6 +6571,31 @@ class BeaconRepeatCallerTests(unittest.TestCase):
         self.assertEqual(set(pilot.readiness), {'confirm_reset'})
         self.assertEqual(reset['settlement']['record']['total_receipts'], 10)
 
+    def test_normal_resume_reissues_mouse_after_outbound_arrival_controls_were_discarded(self):
+        pilot = native.BeaconRepeatPilot(); pilot.leg = 2
+        sample = self.sample(1, 2, 1)
+        sample.update(paused=False, camera=[16,-7,-241], back=[0,0,1],
+                      right=[1,0,0], up=[0,1,0], velocity=[0,0,0],
+                      tuning=dict(mouse=.0022, brake=48))
+        sample['beacon'].update(binding_id=7, owner_id=8)
+        # The actual arrival branch computes this sweep, then discards these
+        # flight controls when it chooses the ordinary pause-menu key instead.
+        discarded = pilot.fly_beacon(sample, sample['position'])
+        self.assertNotEqual(discarded[1:3], (0,0))
+        self.assertEqual(pilot.mouse_pending, sample['back'])
+        pilot.repeat_stage = 'ui'; pilot.stage = 'repeat_ui_resume'
+        pilot.ui_step = 'resume'
+        pilot.ui_pending = dict(kind='resume', until=13, focus='/Resume')
+        resumed = pilot.update_repeat_ui(sample, 10)
+        self.assertEqual(resumed, (set(),0,0,False))
+        self.assertEqual(pilot.repeat_stage, 'flight')
+        self.assertIsNone(pilot.mouse_pending)
+        # No turn occurred while paused. The same unchanged physical heading
+        # must still emit the necessary mouse correction for the next Beacon.
+        controls = pilot.fly_beacon(sample, [32,-26,-372])
+        self.assertNotEqual(controls[1:3], (0,0))
+        self.assertEqual(pilot.mouse_pending, sample['back'])
+
     def test_ui_action_refusal_stops_without_second_press(self):
         pilot = native.BeaconRepeatPilot(); pilot.leg = 2
         sample = self.sample(1)

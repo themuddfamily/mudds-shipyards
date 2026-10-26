@@ -2347,6 +2347,11 @@ class BeaconRepeatPilot(BeaconHomePilot):
                     elif self.leg == 11:
                         self.begin_home(s)
                     else:
+                        # Arrival navigation may queue a mouse sweep whose controls
+                        # are discarded when the same update opens the pause UI.
+                        # Resume starts a new flight command; no queued sweep was
+                        # submitted to X11, so it must not suppress fresh steering.
+                        self.mouse_pending = None
                         self.repeat_stage = 'flight'
                         self.previous_cursor = 0
                         self.previous_frame = s['frame']
