@@ -6427,5 +6427,199 @@ class ZenithTorrentHandbackTests(unittest.TestCase):
         self.assertNotIn('_ship = _handback_torrent',text)
 
 
+class ZenithCoreRepairTests(unittest.TestCase):
+    @staticmethod
+    def damage(n=0):
+        components=[dict(id=k,integrity=1.,state_id='nominal',local_position=[0,0,0])
+                    for k in native.ZenithCoreRepairPilot.COMPONENTS]
+        components[3].update(integrity=1-14*n/51,state_id='impaired' if n==2 else 'nominal')
+        return dict(model_id=301,generation=2,revision=n,authority_id=302,damageable_id=303,
+            hull=68-14*n/3,maximum_hull=68,landed=False,landing_active=False,repair_rate=.62,
+            components=components,modifiers=dict(mobility_multiplier=1,fire_multiplier=1,
+                targeting_multiplier=.62 if n==2 else 1,mobility_disabled=False,
+                fire_disabled=False,targeting_disabled=False),effects=dict(localized=0,repair_cues=0,pending=0,impacts=0))
+
+    @classmethod
+    def sample(cls,n=0):
+        s=ZenithReturnReuseTests.observation(); s['mode']='zenith-core-repair'
+        s['breach']=dict(board_id=30,director_id=31,objective_id=32,position=[8,.18,-24],
+            board=dict(offered_scenario='heavy_breach',director=dict(state='running',outcome='pending')))
+        screen=dict(id=400,source_id=2103,active=True,health=70,target_id=s['ship_id'],role='flanker',
+            muzzle=[114,31.28,89.3],actor_tuning=dict(weapon_cooldown=.4,telegraph_time=.28,
+                engagement_range=120,weapon_range=180,weapon_damage=14/3),
+            weapon_profile=dict(pellet_count=3,spread_degrees=5,trigger_damage=14,damage=14/3,range=180))
+        picket=dict(id=401,source_id=2102,active=True,health=80,pool_id=402,source_generation=3,active_bolts=[],
+            actor_tuning=dict(telegraph_time=1.35,weapon_cooldown=3.3,minimum_cadence=4.65,projectile_lifetime=4.))
+        s['core']=dict(damage=cls.damage(n),contacts=[],fans=[],shots=[],repairs=[],screen=screen,picket=picket,
+            overflow=False,capture_report=dict(contract_accepted=True),docked_latch=True,
+            roster=[dict(id=400,source_id=2103,active=True),dict(id=401,source_id=2102,active=True)],
+            hostiles=[dict(id=400,source_id=2103,active=True),dict(id=401,source_id=2102,active=True)])
+        return s
+
+    @classmethod
+    def incoming(cls,n=2):
+        s=cls.sample(n); s['frame']=104; core=s['core']
+        for i in range(n):
+            source=dict(id=400,source_id=2103,weapon_id='skirmisher_flank_scatter',sequence=3*i+1,presentation_receipt_id=i+20)
+            point=[0,3.,0]
+            core['contacts'].append(dict(index=i+1,frame=101+i,amount=14/3,remaining=68-14*(i+1)/3,
+                maximum=68,position=point,local_position=point,normal=[0,1,0],source=source,
+                adapter_id=303,target_id=s['ship_id'],context_matches=True,snapshot=cls.damage(i+1),
+                phase='FREE_FLIGHT',director_generation=9,state='running',outcome='pending'))
+            pellet=dict(source_id=2103,source_entity_id=400,target_entity_id=s['ship_id'],damaged=True,
+                applied_damage=14/3,position=point,accepted=True,resolved=True,pellet_index=0,pellet_count=3,
+                request=dict(sequence=3*i+1,presentation_receipt_id=i+20,damage=14/3))
+            pellets=[pellet]
+            for j in (1,2):
+                miss=copy.deepcopy(pellet); miss.update(damaged=False,target_entity_id=0,applied_damage=0,position=[],pellet_index=j)
+                miss['request'].update(sequence=3*i+1+j,presentation_receipt_id=100+3*i+j); pellets.append(miss)
+            result=dict(accepted=True,resolved=True,source_id=2103,source_entity_id=400,pellet_count=3,pellets=pellets,
+                request=dict(weapon_id='skirmisher_flank_scatter',range=180,damage=14,sequence=3*i+1,
+                    origin=[100,10,0],direction=[-1,0,0]))
+            core['fans'].append(dict(index=i+1,frame=101+i,origin=[100,10,0],direction=[-1,0,0],result=result))
+        return s
+
+    @staticmethod
+    def consumer(ship_id=4,distance=734):
+        origin=[1.25,.34,-4.25]; camera=[0,2.87,-.8]; ray=[0,0,-1]
+        predict=lambda d:native.unit(native.sub([camera[i]+ray[i]*d for i in range(3)],origin))
+        direction=predict(distance)
+        return dict(index=1,frame=104,origin=origin,direction=direction,camera_origin=camera,camera_direction=ray,
+            predicted734=predict(734),predicted1000=predict(1000),targeting_distance=distance,
+            query734_clear=True,query1000_clear=True,native_fire=True,command_fire=True,
+            shot=dict(present=True,accepted=True,resolved=True,source_id=1104,source_entity_id=ship_id,
+                status='miss',hit=False,damaged=False,destroyed=False,applied_damage=0,target_entity_id=0,
+                request=dict(source_id=1104,source_entity_id=ship_id,weapon_id='zenith_interceptor_repeater',
+                    range=420,damage=28,presentation_receipt_id=70,sequence=1,origin=origin,direction=direction)))
+
+    def test_contact_pose_preserves_capture_tilt_and_opens_both_roles(self):
+        p=native.ZenithCoreRepairPilot(); s=self.sample(); basis=p.contact_basis(s)
+        direction=native.unit(native.sub(s['core']['screen']['muzzle'],s['position']))
+        self.assertAlmostEqual(native.dot(basis['up'],[0,1,0]),math.cos(math.radians(72)))
+        self.assertLess(native.dot([-v for v in basis['back']],direction),-.15)
+        self.assertGreater(native.dot(basis['up'],direction),math.cos(math.radians(20)))
+        self.assertAlmostEqual(native.dot(basis['right'],basis['up']),0)
+        self.assertAlmostEqual(native.norm(basis['right']),1)
+        self.assertGreater(basis['up'][1],math.cos(math.radians(75)))
+
+    def test_actual_consumer_distinguishes_both_ranges_and_rejects_only_getter_proof(self):
+        for distance in (734,1000):
+            event=self.consumer(distance=distance)
+            native.ZenithCoreRepairPilot.require_consumer(event,4,distance)
+            for fault in ('direction','query','source','damage','native','hit','request'):
+                bad=copy.deepcopy(event)
+                if fault=='direction': bad['direction']=bad['predicted1000' if distance==734 else 'predicted734']
+                elif fault=='query': bad['query1000_clear']=False
+                elif fault=='source': bad['shot']['source_id']=1102
+                elif fault=='damage': bad['shot']['request']['damage']=24
+                elif fault=='native': bad['native_fire']=False
+                elif fault=='hit': bad['shot']['damaged']=True
+                else: bad['shot']['request']['direction']=[0,0,-1]
+                with self.subTest(distance=distance,fault=fault),self.assertRaises(AssertionError):
+                    native.ZenithCoreRepairPilot.require_consumer(bad,4,distance)
+
+    def test_two_actual_core_pellets_require_matching_direct_resolver_fans_and_hull(self):
+        p=native.ZenithCoreRepairPilot(); p.damage_initial=self.damage(); s=self.incoming()
+        p.validate_journals(s)
+        self.assertTrue(p.core_goal(s['core']['damage']))
+        self.assertEqual(len(p.journals['contacts']),2)
+        self.assertAlmostEqual(s['core']['damage']['hull'],68-28/3)
+        for fault in ('missing_fan','wrong_component','hull','generation','third','sequence','rewrite'):
+            bad=self.incoming(); q=native.ZenithCoreRepairPilot(); q.damage_initial=self.damage()
+            if fault=='missing_fan': bad['core']['fans'].pop()
+            elif fault=='wrong_component': bad['core']['contacts'][0]['snapshot']['components'][1]['integrity']=.7
+            elif fault=='hull': bad['core']['damage']['hull']+=1
+            elif fault=='generation': bad['core']['damage']['generation']+=1
+            elif fault=='third': bad=self.incoming(3)
+            elif fault=='sequence': bad['core']['fans'][0]['result']['pellets'][0]['request']['sequence']=100
+            else:
+                q.validate_journals(bad); bad['core']['contacts'][0]['normal']=[1,0,0]
+            with self.subTest(fault=fault),self.assertRaises(AssertionError): q.validate_journals(bad)
+
+    def test_actual_passive_repair_requires_same_ledger_rate_home_and_no_hull_healing(self):
+        for fault in (None,'rate','origin','home','hull','generation'):
+            p=native.ZenithCoreRepairPilot(); p.damage_initial=self.damage(); s=self.incoming()
+            p.validate_journals(s)
+            s['frame']=105; s.update(landed=True,contract=True)
+            d=s['core']['damage']; d.update(landed=True,revision=3)
+            d['components'][3]['integrity']+=.62/60
+            repair=dict(index=1,frame=105,origin='passive_berth',generation=2,revision=3,
+                strict_home=True,lease_token=s['lease_token'],snapshot=copy.deepcopy(d),
+                progress=dict(component_count=1,components=[dict(component_id='core_systems')]))
+            s['core']['repairs']=[repair]
+            if fault=='rate': repair['snapshot']['components'][3]['integrity']+=.01
+            elif fault=='origin': repair['origin']='targeted'
+            elif fault=='home': repair['strict_home']=False
+            elif fault=='hull': repair['snapshot']['hull']+=1
+            elif fault=='generation': repair['generation']+=1
+            if fault:
+                with self.subTest(fault=fault),self.assertRaises(AssertionError): p.validate_journals(s)
+            else:
+                p.validate_journals(s); self.assertEqual(p.repair_frame,105)
+
+    def test_predecision_budget_and_actual_hostile_bounds_are_not_relaxed(self):
+        for fault in (None,'loss','cadence','lifetime','roster','hostile','capture'):
+            p=native.ZenithCoreRepairPilot(); s=self.incoming(); s.update(capture=True)
+            s['up']=[0,1,0]
+            if fault=='loss': s['core']['damage']['hull']=53.9
+            elif fault=='cadence': s['core']['picket']['actor_tuning']['minimum_cadence']=4.6
+            elif fault=='lifetime': s['core']['picket']['actor_tuning']['projectile_lifetime']=4.1
+            elif fault=='roster': s['core']['roster'].append(dict(id=999,source_id=2101,active=True))
+            elif fault=='hostile': s['core']['hostiles'].append(dict(id=999,source_id=2101,active=True))
+            elif fault=='capture': s['core']['capture_report']['contract_accepted']=False
+            if fault:
+                with self.subTest(fault=fault),self.assertRaises(AssertionError): p.decide(s)
+            else:
+                p.decide(s); self.assertEqual(p.stage,'impaired_fire'); self.assertEqual(p.decision_frame,s['frame'])
+
+    def test_repaired_fire_waits_for_actual_offline_then_brake_wake_without_departure(self):
+        p=native.ZenithCoreRepairPilot(); s=self.sample(); s.update(contract=True,engine='OFFLINE')
+        p.stage='wake'; p.receipts['repair_offline']={}; p.neutral_counts['before_wake']=90
+        p.last_state=s; keys,_,_,fire=p.update(s,1)
+        self.assertEqual(keys,{'Prior'}); self.assertFalse(fire); self.assertEqual(p.stage,'wake')
+        s['engine']='ONLINE'; s['core']['docked_latch']=False
+        s['command']['brake']=True; s['native_control']['brake']=True
+        p.last_state=s; p.update(s,1.1)
+        self.assertEqual(p.stage,'restored_fire'); self.assertTrue(s['landed']); self.assertTrue(s['lease'])
+        p.last_state=s; _,_,_,fire=p.update(s,1.2); self.assertTrue(fire)
+        p.restored_shot=self.consumer(distance=1000)
+        p.last_state=s; keys,_,_,fire=p.update(s,1.3)
+        self.assertFalse(fire); self.assertFalse(keys); self.assertEqual(p.stage,'final_neutral')
+        self.assertIsNone(p.neutral_frame)
+
+    def test_final_supported_foot_path_uses_valid_base_and_rejects_dirty_retired_command(self):
+        p=native.ZenithCoreRepairPilot(); s=self.sample()
+        s.update(phase='APPROACH_SHIP',player_camera=True,engine='OFFLINE',seated=False,piloted=False)
+        p.require_foot(s)
+        for fault in ('brake','fire','throttle'):
+            bad=copy.deepcopy(s); bad['command'][fault]=1
+            with self.subTest(fault=fault),self.assertRaises(AssertionError): p.require_foot(bad)
+
+    def test_core_file_contract_requires_one_repaired_home_and_protects_reward(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); profile=root/'profile'; output=root/'output'
+            (profile/'data').mkdir(parents=True); output.mkdir(); path=profile/'data'/'mudds_user_data.json'
+            s=self.sample(); s['save']['path']=str(path)
+            payload=dict(inventory=dict(quantity=7),game_flow_reward_store=dict(total_receipts=0),
+                heavy_breach_session=dict(session=dict(outcome='withdrawn')),
+                crash_recovery=dict(state='running',unclean_start_count=0,session_id=1,startup_generation=1),
+                safe_start_recovery=dict(state='stable',consecutive_failure_count=0,
+                    safe_settings_recommended=False,startup_generation=1),session_diagnostics=dict(events=[]))
+            doc=dict(schema_version=1,generation=1,commit=dict(id='actual-test-document'),payload=payload)
+            path.write_text(json.dumps(doc)); s['save']['payload']=copy.deepcopy(payload)
+            files=native.ZenithCoreRepairFiles(profile,output); p=native.ZenithCoreRepairPilot()
+            files.observe(s,p); self.assertFalse(p.file_home)
+            p.receipts['wing_clear']={}; doc['generation']=2; path.write_text(json.dumps(doc))
+            files.observe(s,p); self.assertTrue(p.file_home)
+            self.assertEqual(set(files.snapshots),{'baseline','repaired-home'})
+            doc['generation']=3; payload['crash_recovery']['state']='clean'
+            payload['safe_start_recovery']['state']='clean_shutdown'
+            payload['session_diagnostics']['events']=[dict(event_code='session_ended',session_id=1)]
+            path.write_text(json.dumps(doc)); files.finish(s,p)
+            self.assertIn('orderly-close',files.snapshots)
+            payload['game_flow_reward_store']['total_receipts']=1; path.write_text(json.dumps(doc))
+            with self.assertRaises(AssertionError): files.finish(s,p)
+
+
 if __name__ == '__main__':
     unittest.main()

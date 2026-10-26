@@ -27,6 +27,17 @@ var _cinder_supply := false
 var _hauler_supply := false
 var _supply_sequence := 0
 var _zenith_reuse := false
+var _zenith_core_repair := false
+var _core_authority: LiveCombatAuthority
+var _core_adapter: LifecycleDamageableAdapter
+var _core_screen: ResolverBackedOpponent
+var _core_director: EncounterScenarioDirector
+var _core_contacts: Array[Dictionary] = []
+var _core_fans: Array[Dictionary] = []
+var _core_shots: Array[Dictionary] = []
+var _core_repairs: Array[Dictionary] = []
+var _core_overflow := false
+var _core_last_gameplay: Dictionary = {}
 var _zenith_handback := false
 var _handback_torrent: HeroShip
 var _handback_sequence := 0
@@ -123,6 +134,24 @@ func on_startup_completed(main: Node) -> void:
 			_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_zenith_core_repair = "--native-sortie-observer=zenith-core-repair" in OS.get_cmdline_args()
+	if _zenith_core_repair:
+		_life_mode = "life-arm"
+		_life_config = LIFE_ROUTES[_life_mode]
+		_ship = _game.get_node(^"ZenithInterceptor") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
+		_core_authority = _game.combat_authority
+		_core_adapter = _ship.get_node(^"AuthoritativeDamageable") as LifecycleDamageableAdapter
+		_core_screen = _game.get_node(^"WingSkirmisherLead") as ResolverBackedOpponent
+		_core_director = _game.get_node(^"EncounterScenarios") as EncounterScenarioDirector
+		_core_adapter.damage_applied.connect(_capture_core_contact)
+		_core_screen.shot_resolved.connect(_capture_core_fan)
+		_ship.projectile_fired.connect(_capture_core_consumer)
+		_ship.component_repair_progressed.connect(_capture_core_repair)
+		_game.tree_exiting.connect(_disconnect_core_repair)
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_heavy_breach = "--native-sortie-observer=heavy-breach" in OS.get_cmdline_args()
@@ -265,6 +294,7 @@ func _disconnect_courier_withdraw() -> void:
 
 
 func _exit_tree() -> void:
+	_disconnect_core_repair()
 	_disconnect_courier_withdraw()
 	_disconnect_torrent_damage()
 	_disconnect_handoff()
@@ -358,6 +388,258 @@ func _courier_observation() -> Dictionary:
 ## Reading this does not submit a shot or advance the resolver sequence.
 func _courier_prep_shot_observation() -> Dictionary:
 	return _courier_shot_observation(_game.get_last_player_shot_result())
+
+
+## Native core-repair observations subscribe to the existing damage adapter and
+## real fan/weapon signals. These callbacks never submit, repair or stage damage.
+func _core_current() -> bool:
+	return _zenith_core_repair and is_instance_valid(_game) and _game.is_inside_tree() \
+		and not _game.is_queued_for_deletion() and _ember_node_current(_ship) \
+		and _ember_node_current(_core_authority) and _ember_node_current(_core_adapter) \
+		and _ember_node_current(_core_screen) and _ember_node_current(_core_director) \
+		and get_parent().call("get_main") == _game and _game.combat_authority == _core_authority \
+		and is_instance_valid(_core_adapter) and _core_adapter.get_target_entity() == _ship
+
+
+func _core_detach(value: Variant) -> Variant:
+	if value is Vector3:
+		return _v(value)
+	if value is Dictionary:
+		var copy: Dictionary = {}
+		for key: Variant in value:
+			copy[str(key)] = _core_detach(value[key])
+		return copy
+	if value is Array:
+		var copy: Array = []
+		for item: Variant in value:
+			copy.append(_core_detach(item))
+		return copy
+	if value is Object:
+		return {"id": value.get_instance_id() if is_instance_valid(value) else 0}
+	return value
+
+
+func _core_append(rows: Array[Dictionary], event: Dictionary) -> void:
+	if rows.size() >= 64:
+		_core_overflow = true
+		return
+	event["index"] = rows.size() + 1
+	rows.append(event.duplicate(true))
+
+
+func _core_damage_snapshot() -> Dictionary:
+	var model := _ship.get_component_damage()
+	var report := _ship.get_component_damage_report()
+	var presentation := _ship.get_damage_presentation()
+	var effects := presentation.get_component_recovery_report(model.get_ledger_generation())
+	var modifiers := _ship.get_operational_modifiers()
+	var channels: Dictionary = {}
+	for channel: String in ["mobility", "fire", "targeting"]:
+		channels[channel + "_multiplier"] = float(modifiers.get(channel + "_multiplier", -1.0))
+		channels[channel + "_disabled"] = bool(modifiers.get(channel + "_disabled", true))
+	return {"model_id": model.get_instance_id(), "generation": model.get_ledger_generation(),
+		"revision": int(report.get("revision", 0)), "authority_id": _core_authority.get_instance_id(),
+		"damageable_id": _core_adapter.get_instance_id(), "hull": float(_ship.get("_hull")),
+		"maximum_hull": _ship.maximum_hull, "landed": bool(_ship.get("_landed")),
+		"landing_active": _ship.is_landing_active(), "docked_latch": bool(_ship.get("_docked_latch")),
+		"repair_rate": float(report.get("repair_rate_per_second", -1.0)),
+		"components": _core_detach(report.get("components", [])), "modifiers": channels,
+		"effects": {"localized": int(effects.get("localized_component_effects", -1)),
+			"repair_cues": int(effects.get("component_repair_cues", -1)),
+			"pending": int(effects.get("pending_presentations", -1)),
+			"impacts": int(effects.get("impact_effects", -1))}}
+
+
+func _capture_core_contact(amount: float, current: float, maximum: float,
+		position: Vector3, normal: Vector3, source_context: Dictionary) -> void:
+	if not _core_current():
+		return
+	var source := source_context.get("source_entity") as Node
+	var context := _core_adapter.get_last_hit_context()
+	var actual_source: Dictionary = context.get("source", {})
+	_core_append(_core_contacts, {"frame": Engine.get_physics_frames(), "amount": amount,
+		"remaining": current, "maximum": maximum, "position": _v(position),
+		"local_position": _v(_ship.to_local(position)) if position.is_finite() else [], "normal": _v(normal),
+		"source": {"id": source.get_instance_id() if is_instance_valid(source) else 0,
+			"source_id": int(source_context.get("source_id", 0)),
+			"weapon_id": str(source_context.get("weapon_id", &"")),
+			"sequence": int(source_context.get("sequence", -1)),
+			"presentation_receipt_id": int(source_context.get("presentation_receipt_id", -1))},
+		"adapter_id": _core_adapter.get_instance_id(), "target_id": _ship.get_instance_id(),
+		"context_matches": context.get("position", Vector3.INF) == position \
+			and actual_source == source_context,
+		"snapshot": _core_damage_snapshot(), "phase": GameFlow.Phase.keys()[_game.phase],
+		"director_generation": _core_director.get_scenario_generation(),
+		"state": str(_core_director.get_state()), "outcome": str(_core_director.get_outcome())})
+
+
+func _core_shot_result(raw: Dictionary) -> Dictionary:
+	var result := _courier_shot_observation(raw)
+	var request := raw.get("request") as ShotRequest
+	result["remaining_health"] = float(raw.get("remaining_health", -1.0))
+	var point: Vector3 = raw.get("position", Vector3.INF)
+	result["position"] = _v(point) if point.is_finite() else []
+	result["pellet_index"] = int(raw.get("pellet_index", -1))
+	result["pellet_count"] = int(raw.get("pellet_count", 1))
+	if request != null:
+		result.request["damage"] = request.damage
+		result.request["presentation_receipt_id"] = request.presentation_receipt_id
+	if raw.has("pellets"):
+		var pellets: Array = []
+		for pellet: Dictionary in raw.pellets:
+			pellets.append(_core_shot_result(pellet))
+		result["pellets"] = pellets
+		result["trigger_damage"] = float(raw.get("trigger_damage", -1.0))
+	return result
+
+
+func _capture_core_fan(origin: Vector3, direction: Vector3, result: Dictionary) -> void:
+	if _core_current():
+		_core_append(_core_fans, {"frame": Engine.get_physics_frames(), "origin": _v(origin),
+			"direction": _v(direction), "result": _core_shot_result(result)})
+
+
+func _capture_core_consumer(origin: Vector3, direction: Vector3) -> void:
+	if not _core_current():
+		return
+	# GameFlow's earlier signal connection has resolved this exact emitted shot.
+	# A required miss preserves query geometry; both comparison rays must be clear.
+	var camera := _ship.get_camera()
+	var ray_origin := camera.global_position
+	var ray_direction := camera.project_ray_normal(camera.get_viewport().get_visible_rect().size * 0.5).normalized()
+	var clear: Dictionary = {}
+	for distance: int in [734, 1000]:
+		var query := PhysicsRayQueryParameters3D.create(ray_origin,
+			ray_origin + ray_direction * distance, HeroShip.WEAPON_AIM_MASK, [_ship.get_rid()])
+		query.collide_with_areas = true
+		query.collide_with_bodies = true
+		clear[str(distance)] = _ship.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+	var command := _ship.get_last_ship_command()
+	_core_append(_core_shots, {"frame": Engine.get_physics_frames(),
+		"shot": _core_shot_result(_game.get_last_player_shot_result()),
+		"origin": _v(origin), "direction": _v(direction), "camera_origin": _v(ray_origin),
+		"camera_direction": _v(ray_direction), "targeting_distance": float(_ship.call("_get_weapon_targeting_distance")),
+		"query734_clear": bool(clear["734"]), "query1000_clear": bool(clear["1000"]),
+		"predicted734": _v((ray_origin + ray_direction * 734.0 - origin).normalized()),
+		"predicted1000": _v((ray_origin + ray_direction * 1000.0 - origin).normalized()),
+		"damage": _core_damage_snapshot(), "native_fire": Input.is_action_pressed("fire"),
+		"command_fire": command.fire if command != null else false})
+
+
+func _capture_core_repair(progress: Dictionary) -> void:
+	if not _core_current():
+		return
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var contract: Dictionary = _ship.get("_landing_contract")
+	var token := StringName(berth.get("_reservation_token"))
+	var strict: bool = bool(_ship.get("_landed")) and not _ship.is_landing_active() \
+		and bool(contract.get("contract_accepted", false)) and bool(contract.get("strict_dock_acceptance", false)) \
+		and contract.get("berth_id", &"") == _ship.get_home_berth_id() \
+		and _ship.global_transform.is_equal_approx(_parked) and berth.get_occupant() == _ship \
+		and berth.get_reservation_owner() == _ship and token != &"" \
+		and token == StringName(_ship.get("_landing_reservation_token")) \
+		and StringName(berth.get("_reserved_ship_id")) == _ship.get_ship_id() \
+		and StringName(_ship.get("_landing_reserved_ship_id")) == _ship.get_ship_id()
+	_core_append(_core_repairs, {"frame": Engine.get_physics_frames(), "progress": _core_detach(progress),
+		"origin": str(progress.get("presentation_origin", &"")),
+		"generation": int(progress.get("generation", 0)), "revision": int(progress.get("revision", 0)),
+		"strict_home": strict, "lease_token": str(token), "snapshot": _core_damage_snapshot()})
+
+
+func _core_actor(actor: RangeOpponent, weapon_id: StringName) -> Dictionary:
+	var weapon_range := -1.0
+	var weapon_damage := -1.0
+	if actor is ResolverBackedOpponent:
+		weapon_range = (actor as ResolverBackedOpponent).weapon_range
+		weapon_damage = (actor as ResolverBackedOpponent).weapon_damage
+	elif actor is StandoffPicketOpponent:
+		weapon_range = (actor as StandoffPicketOpponent).lance_range
+		weapon_damage = (actor as StandoffPicketOpponent).lance_damage
+	var result := {"id": actor.get_instance_id(), "path": str(actor.get_path()),
+		"source_id": _core_authority.get_source_id(actor), "active": actor.is_active(),
+		"health": actor.get_health(), "position": _v(actor.global_position),
+		"weapon_profile": _core_detach(_core_authority.get_weapon_profile(actor, weapon_id)),
+		"actor_tuning": {"weapon_cooldown": actor.weapon_cooldown, "telegraph_time": actor.telegraph_time,
+			"engagement_range": actor.engagement_range, "weapon_range": weapon_range,
+			"weapon_damage": weapon_damage}}
+	if actor == _core_screen:
+		var muzzle := actor.call("_get_firing_muzzle") as Node3D
+		var aim := actor.get("_target_aim_shape") as CollisionShape3D
+		var target := actor.get("_target") as Node3D
+		var coordinator := _core_director.call("_get_wing_coordinator") as WingCoordinator
+		result.merge({"muzzle": _v(muzzle.global_position),
+			"target_id": target.get_instance_id() if is_instance_valid(target) else 0,
+			"aim_shape_id": aim.get_instance_id() if is_instance_valid(aim) else 0,
+			"aim_shape_position": _v(aim.global_position) if is_instance_valid(aim) else [],
+			"role": str(coordinator.get_role(actor)) if is_instance_valid(coordinator) else "",
+			"coordinator": _core_detach(coordinator.get_audit_report()) if is_instance_valid(coordinator) else {}})
+	if actor is StandoffPicketOpponent:
+		var picket := actor as StandoffPicketOpponent
+		var pool := picket.get_lance_bolt_pool()
+		var profile := _core_authority.get_weapon_profile(picket, weapon_id)
+		(result.actor_tuning as Dictionary)["projectile_lifetime"] = float(profile.get("projectile_lifetime", -1.0))
+		(result.actor_tuning as Dictionary)["minimum_cadence"] = actor.telegraph_time + actor.weapon_cooldown
+		result.merge({"pool_id": pool.get_instance_id() if is_instance_valid(pool) else 0,
+			"source_generation": picket.get_lance_source_generation(),
+			"active_bolts": _core_detach(pool.get_active_bolt_records()) if is_instance_valid(pool) else []})
+	return result
+
+
+func _zenith_core_observation() -> Dictionary:
+	if get_tree().paused and not _core_last_gameplay.is_empty():
+		_arrow_sequence += 1
+		var paused := _core_last_gameplay.duplicate(true)
+		paused.merge(_habitat_restart_pause_observation(), true)
+		paused["mode"] = "zenith-core-repair"
+		paused["sequence"] = _arrow_sequence
+		return paused
+	var result := _heavy_breach_observation(true)
+	result["mode"] = "zenith-core-repair"
+	if not bool(result.get("actors_current", false)) or not _core_current():
+		return result
+	var roster: Array = []
+	for actor: Node3D in _core_director.get_roster():
+		roster.append({"id": actor.get_instance_id(), "source_id": _core_authority.get_source_id(actor),
+			"active": bool(actor.call("is_active")) if actor.has_method("is_active") else false})
+	# Read the current registry rather than assuming the director owns every
+	# possible shooter. Weak refs are only inspected; no registration is changed.
+	var hostiles: Array = []
+	var registrations: Dictionary = _core_authority.get("_registrations_by_instance")
+	for registration: Dictionary in registrations.values():
+		var reference := registration.get("source") as WeakRef
+		var actor := reference.get_ref() as RangeOpponent if reference != null else null
+		if is_instance_valid(actor) and actor.is_inside_tree() and actor.is_active():
+			hostiles.append({"id": actor.get_instance_id(), "source_id": int(registration.get("source_id", 0)),
+				"active": true, "faction_id": str(registration.get("faction_id", &""))})
+	var picket := _game.get_node(^"StandoffPicket") as StandoffPicketOpponent
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var collision := _ship.get_landing_collision_report()
+	var capture := berth.evaluate_assist_capture_candidate(_ship.global_transform,
+		collision.get("local_bounds", AABB()) as AABB, _ship.velocity, _ship.landing_maximum_speed)
+	result["core"] = {"damage": _core_damage_snapshot(), "contacts": _core_contacts.duplicate(true),
+		"fans": _core_fans.duplicate(true), "shots": _core_shots.duplicate(true),
+		"repairs": _core_repairs.duplicate(true), "screen": _core_actor(_core_screen, &"skirmisher_flank_scatter"),
+		"picket": _core_actor(picket, StandoffPicketOpponent.LANCE_WEAPON_ID), "roster": roster, "hostiles": hostiles,
+		"capture_report": _core_detach(capture), "docked_latch": bool(_ship.get("_docked_latch")),
+		"overflow": _core_overflow}
+	_core_last_gameplay = result.duplicate(true)
+	return result
+
+
+func _disconnect_core_repair() -> void:
+	if is_instance_valid(_core_adapter) and _core_adapter.damage_applied.is_connected(_capture_core_contact):
+		_core_adapter.damage_applied.disconnect(_capture_core_contact)
+	if is_instance_valid(_core_screen) and _core_screen.shot_resolved.is_connected(_capture_core_fan):
+		_core_screen.shot_resolved.disconnect(_capture_core_fan)
+	if is_instance_valid(_ship):
+		if _ship.projectile_fired.is_connected(_capture_core_consumer):
+			_ship.projectile_fired.disconnect(_capture_core_consumer)
+		if _ship.component_repair_progressed.is_connected(_capture_core_repair):
+			_ship.component_repair_progressed.disconnect(_capture_core_repair)
+	if is_instance_valid(_game) and _game.tree_exiting.is_connected(_disconnect_core_repair):
+		_game.tree_exiting.disconnect(_disconnect_core_repair)
+	_core_authority = null
+	_core_adapter = null
 
 
 ## Mode-fenced passive observers retain bounded scalar copies. No authority is
@@ -752,6 +1034,9 @@ func _craft_tuning(craft: HeroShip) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if _zenith_core_repair and _game != null:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_core_observation(), "", true, true))
+		return
 	if _heavy_breach and _game != null:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_heavy_breach_observation(), "", true, true))
 		return
@@ -1873,13 +2158,13 @@ func _life_observation() -> Dictionary:
 ## Independent ordinary Arrow lifecycle; every physics receipt is observational.
 ## In particular, never reconcile leases or ask a getter to create input/seat owners.
 ## Reuse the ordinary Arrow body/home/UI observation; add only this live contract.
-func _heavy_breach_observation() -> Dictionary:
+func _heavy_breach_observation(zenith: bool = false) -> Dictionary:
 	if get_tree().paused:
 		_arrow_sequence += 1
 		var pause: Dictionary = _habitat_restart_pause_observation()
 		pause.merge({"mode": "heavy-breach", "sequence": _arrow_sequence, "pid": OS.get_process_id()}, true)
 		return pause
-	var result: Dictionary = _arrow_observation()
+	var result: Dictionary = _zenith_observation(true) if zenith else _arrow_observation()
 	result["mode"] = "heavy-breach"
 	if not bool(result.get("actors_current", false)):
 		return result
@@ -1911,7 +2196,7 @@ func _heavy_breach_observation() -> Dictionary:
 		"command_sequence": command.sequence if command != null else -1,
 		"input_stream": source.get_stream_id(), "source_enabled": source.is_enabled_owner(),
 		"application_focused": bool(source.get("_application_focused")),
-		"weapon": _game.combat_authority.get_weapon_profile(_ship, &"arrow_precision_recon_emitter"),
+		"weapon": _game.combat_authority.get_weapon_profile(_ship, &"zenith_interceptor_repeater" if zenith else &"arrow_precision_recon_emitter"),
 		"weapon_source": _game.combat_authority.get_source_id(_ship),
 		"target": {"id": picket.get_instance_id(), "source_id": _game.combat_authority.get_source_id(picket),
 			"position": _v(picket.global_position), "aim": _v(shape.global_position),
@@ -1932,7 +2217,8 @@ func _heavy_breach_observation() -> Dictionary:
 		"settlement": {"record": (authority.get("record", {}) as Dictionary).duplicate(true),
 			"store": {"path": ProjectSettings.globalize_path(str(store.get("_path"))),
 				"source": str(store.get_loaded_source()), "generation": store.get_generation()}}}, true)
-	result["fire_gate"] = _heavy_breach_fire_gate(picket)
+	if not zenith:
+		result["fire_gate"] = _heavy_breach_fire_gate(picket)
 	return result
 
 
