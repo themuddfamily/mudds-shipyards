@@ -59,6 +59,7 @@ var _life_config: Dictionary = {}
 var _habitat_loop := false
 var _bulwark_gunner := false
 var _bulwark_shot: Dictionary = {}
+var _bulwark_command: Dictionary = {}
 var _bulwark_shot_count := 0
 var _bulwark_pilot_shots := 0
 var _crew_recovery := false
@@ -129,6 +130,7 @@ func on_startup_completed(main: Node) -> void:
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
 		_connect_handoff([_ship])
+		(_ship.get("_default_local_command_source") as LocalShipInputSource).command_produced.connect(_capture_bulwark_command)
 		_game.combat_authority.authoritative_shot_submitted.connect(_capture_bulwark_shot)
 		_ship.projectile_fired.connect(_capture_bulwark_pilot_shot)
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -2641,6 +2643,15 @@ func _crew_recovery_observation() -> Dictionary:
 
 
 ## Passive Bulwark-only signal capture; no resolver submission or actor mutation.
+func _capture_bulwark_command(command: ShipCommand, authority_peer_id: int) -> void:
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	_bulwark_command = {"frame": Engine.get_physics_frames(), "valid": command.is_valid(),
+		"fire": command.fire, "stream": command.stream_id, "sequence": command.sequence,
+		"source_id": source.get_instance_id(), "profile": source.get_input_profile_generation(),
+		"current": authority_peer_id == source.get_authority_peer_id() and source.is_enabled_owner()
+			and _game.get("_solo_gunner_source") == source and _game.call("_solo_gunner_source_is_current")}
+
+
 func _capture_bulwark_pilot_shot(_origin: Vector3, _direction: Vector3) -> void:
 	_bulwark_pilot_shots += 1
 
@@ -2721,6 +2732,10 @@ func _bulwark_gunner_observation() -> Dictionary:
 			"aim": _v(craft.get_gunner_station_anchor().global_position + craft.global_basis.y * 1.2),
 			"weapon_power_started": bool(metadata.get("weapon_power_started", false)),
 			"logical_fire": bool(_game.get("_solo_gunner_fire")),
+			"command": _bulwark_command.duplicate(true),
+			"source_current": _game.call("_solo_gunner_source_is_current"),
+			"consumed_stream": int(_game.get("_solo_gunner_source_stream")),
+			"consumed_profile": int(_game.get("_solo_gunner_source_profile")),
 			"request_sequence": int(authority.get_last_intent(1, GameFlow.SOLO_CREW_AVATAR_ID).get("request_sequence", 0)) if authority != null else 0,
 			"target_id": str((state.target_selection as Dictionary).get("target_id", &"")),
 			"target_generation": int(state.target_generation),

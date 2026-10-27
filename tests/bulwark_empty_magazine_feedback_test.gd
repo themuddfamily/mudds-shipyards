@@ -56,6 +56,14 @@ func _run() -> void:
 	var state := craft.get_gunner_gameplay_state()
 	var feedback := craft.get_gunner_station_feedback_snapshot()
 	var readout := craft.get_node("BulwarkHeavyGunshipVisual/GunnerStation/GunnerStatusReadout") as Label3D
+	print("BULWARK_EMPTY_MAGAZINE_STATE: " + JSON.stringify({
+		"charges": state.role_charges, "ammunition": state.role_ammunition,
+		"feedback_state": str(feedback.get("state", &"")), "denial_reason": str(feedback.get("denial_reason", &"")),
+		"readout": readout.text, "effect_status": str(refused.get("effect", {}).get("status", &"")),
+		"submissions": submissions[0], "target_health": float(target.get_meta("health")),
+		"positive_effect_status": str(discharged.get("effect", {}).get("status", &"")),
+		"cooldown_effect_status": str(cooldown.get("effect", {}).get("status", &"")),
+	}))
 	_check(not bool(refused.get("consumed", true)) and refused.get("effect", {}).get("status", &"") == &"ammunition_depleted", "EMPTY_MAGAZINE_CONSUMER_REFUSED")
 	_check((state.role_charges as Dictionary).is_empty(), "EMPTY_MAGAZINE_NO_LINGERING_CHARGE")
 	_check(feedback.get("state", &"") == &"denied" and feedback.get("denial_reason", &"") == &"ammunition_depleted", "EMPTY_MAGAZINE_FEEDBACK_DENIED")
@@ -68,6 +76,8 @@ func _run() -> void:
 	for label in _failures:
 		print("FAIL: ", label)
 	print("BULWARK_EMPTY_MAGAZINE_FEEDBACK: %d checks, %d failures" % [_checks, _failures.size()])
+	if _failures.is_empty():
+		print("BULWARK_EMPTY_MAGAZINE_FEEDBACK_TEST_OK")
 	quit(0 if _failures.is_empty() else 1)
 
 func _fire(craft: BulwarkHeavyGunship, sequence: int) -> Dictionary:

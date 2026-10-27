@@ -8010,6 +8010,17 @@ class BulwarkGunnerDriverTests(unittest.TestCase):
                 with self.assertRaises(AssertionError): p.validate_hit(s)
 
     def test_hit_requires_wake_charge_ammo_and_one_submission(self):
+        pilot,state=self.hit_state(); pilot.validate_hit(state)
+        pilot.stage='fire_second'; pilot.power_frame=pilot.online_frame=40; pilot.charge_seen=True
+        pilot.receipts['fire_second']={'frame':39,'crew':{'ammunition':1}}
+        state=copy.deepcopy(state); state.update(frame=68,sequence=68,shot_count=2)
+        state['shot'].update(frame=68,sequence=2,remaining_health=56,damage_result=dict(accepted=True,health=56))
+        state['target'].update(health=56); state['target']['hit_source']['sequence']=2
+        state['crew']['ammunition']=0
+        pilot.validate_hit(state)
+        self.assertEqual([hit['target']['health'] for hit in pilot.hits],[78,56])
+        state['shot_count']=3
+        with self.assertRaises(AssertionError): pilot.validate_hit(state)
         for mutation in ('no_power','no_online','no_charge','ammo','cooldown','target','repeat'):
             with self.subTest(mutation=mutation):
                 pilot,state = self.hit_state()
@@ -8042,6 +8053,18 @@ class BulwarkGunnerDriverTests(unittest.TestCase):
             with self.assertRaises(AssertionError): pilot.require_gunner(bad)
         bad=copy.deepcopy(state); bad['cabin']['registered']=False
         with self.assertRaises(AssertionError): pilot.require_gunner(bad)
+        pilot.receipts['empty_before']={'crew':{'command':{'sequence':11}}}
+        empty=dict(source_id=1,frame=100,engine='ONLINE',native_fire=True,shot_count=2,target=dict(health=56),
+                   crew=dict(ammunition=0,charge_active=False,logical_fire=True,source_current=True,
+                             consumed_stream=4,consumed_profile=5,
+                             command=dict(current=True,valid=True,fire=True,source_id=1,stream=4,profile=5,sequence=12)))
+        self.assertFalse(pilot.observe_empty_hold(empty))
+        empty['frame']=127; self.assertTrue(pilot.observe_empty_hold(empty))
+        for key in ('charge_active','source_current'):
+            bad=copy.deepcopy(empty); bad['crew'][key] = key=='charge_active'
+            with self.assertRaises(AssertionError): pilot.observe_empty_hold(bad)
+        bad=copy.deepcopy(empty); bad['frame']=126; bad['native_fire']=False; bad['crew']['logical_fire']=False
+        with self.assertRaises(AssertionError): pilot.observe_empty_hold(bad)
 
     def test_finish_cannot_accept_an_exit_before_full_physical_member(self):
         pilot=native.BulwarkGunnerPilot()

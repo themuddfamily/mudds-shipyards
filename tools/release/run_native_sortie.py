@@ -6005,7 +6005,7 @@ class BulwarkGunnerPilot(ArrowReturnReusePilot):
         self.charge_seen = False
         self.hit = None
         self.hits = []
-        self.ready_frame = self.empty_charge_frame = None
+        self.ready_frame = self.empty_hold_frame = None
         self.empty_released_frame = None
         self.release_sequence = None
         self.landing_frame = self.landing_timeout = None
@@ -6099,6 +6099,24 @@ class BulwarkGunnerPilot(ArrowReturnReusePilot):
         self.hit = self.receipt(s)
         self.hits.append(self.hit)
 
+    def observe_empty_hold(self, s):
+        require(s['crew']['ammunition'] == 0 and s['shot_count'] == 2 and s['target']['health'] == 56
+                and not s['crew']['charge_active'],
+                'empty magazine never charges or submits a third shot or changes actual health')
+        c = s['crew']; command = c['command']
+        if s['native_fire'] and c['logical_fire']:
+            require(s['engine'] == 'ONLINE' and c['source_current'] and command['current']
+                    and command['valid'] and command['fire'] and command['source_id'] == s['source_id']
+                    and command['stream'] == c['consumed_stream'] and command['profile'] == c['consumed_profile']
+                    and command['sequence'] > self.receipts['empty_before']['crew']['command']['sequence'],
+                    'fresh empty physical F is consumed by the current authenticated original gunner source')
+            if self.empty_hold_frame is None: self.empty_hold_frame = s['frame']
+        elif self.empty_hold_frame is not None:
+            require(s['frame']-self.empty_hold_frame >= 27, 'empty physical F stays held for original .45seconds')
+        if self.empty_hold_frame is not None:
+            require(s['frame']-self.empty_hold_frame <= 180, 'empty refusal within original three-second observation bound')
+        return self.empty_hold_frame is not None and s['frame']-self.empty_hold_frame >= 27
+
     def validate_observation(self, s):
         self.last_state = s
         require(s.get('mode') == self.MODE and s.get('actors_current') and s['handoff']['actors_current'],
@@ -6149,7 +6167,7 @@ class BulwarkGunnerPilot(ArrowReturnReusePilot):
                 require(s['native_fire'] and s['crew']['logical_fire'], 'real F owns actual solo weapon-demand wake')
                 self.power_frame = s['frame']; self.receipts['weapon_power_'+str(len(self.hits)+1)] = self.receipt(s)
             if self.power_frame is not None and self.online_frame is None:
-                require(s['frame']-self.power_frame <= 169, 'authored 2.75-second weapon wake plus four observation frames')
+                require(s['frame']-self.power_frame <= 169, 'preselected169-frame weapon-wake observation ceiling (2.75seconds plus four frames)')
                 if s['engine'] == 'ONLINE':
                     self.online_frame = s['frame']; self.receipts['weapon_online_'+str(len(self.hits)+1)] = self.receipt(s)
             if s['crew']['charge_active']:
@@ -6158,6 +6176,9 @@ class BulwarkGunnerPilot(ArrowReturnReusePilot):
                 self.charge_seen = True
                 self.receipts.setdefault('charge_'+str(len(self.hits)+1), self.receipt(s))
         self.validate_hit(s)
+        if self.stage == 'empty_fire': self.observe_empty_hold(s)
+        if self.stage == 'empty_release' and self.empty_hold_frame is not None:
+            require(s['frame']-self.empty_hold_frame <= 180, 'empty hold and visible refusal within original three seconds')
         if self.stage in ('pilot_neutral','reclaim_neutral'):
             row = s['handoff']['fleet']['bulwark_heavy_gunship']
             neutral = (s['piloted'] and s['seated_at_pilot'] and s['ship_camera'] and row['command_valid']
@@ -6338,25 +6359,23 @@ class BulwarkGunnerPilot(ArrowReturnReusePilot):
                     require(s['crew']['ammunition'] == 0 and s['shot_count'] == 2 and s['target']['health'] == 56,
                             'empty real magazine after original cooldown')
                     self.receipts['empty_before'] = self.receipt(s)
-                    self.empty_charge_frame = None; self.enter('empty_fire', s)
+                    self.empty_hold_frame = None; self.enter('empty_fire', s)
         elif self.stage == 'empty_fire':
             dx, dy, _ = self.look(s, s['target']['position'])
             require(s['frame']-self.stage_frame <= 180, 'fresh empty attempt within original three-second fire observation')
             keys.add('f')
-            if s['crew']['charge_active'] and s['native_fire'] and s['crew']['logical_fire']:
-                if self.empty_charge_frame is None: self.empty_charge_frame = s['frame']
-                if s['crew']['charge_elapsed'] >= .45 and s['frame']-self.empty_charge_frame >= 27:
-                    require(s['crew']['request_sequence'] > self.receipts['empty_before']['crew']['request_sequence']
-                            and s['crew']['ammunition'] == 0 and s['shot_count'] == 2 and s['target']['health'] == 56,
-                            'fresh current empty trigger completes real charge without a third submission or damage')
-                    self.receipts['empty_attempt'] = self.receipt(s)
-                    keys.discard('f'); self.empty_released_frame = None; self.enter('empty_release', s)
+            if self.observe_empty_hold(s):
+                require(s['crew']['feedback_denial'] == 'ammunition_depleted'
+                        and s['crew']['feedback_state'] == 'denied',
+                        'held empty trigger exposes the authored ammunition refusal without a charge')
+                self.receipts['empty_attempt'] = self.receipt(s)
+                keys.discard('f'); self.empty_released_frame = None; self.enter('empty_release', s)
         elif self.stage == 'empty_release':
             require(s['frame']-self.stage_frame <= 90, 'empty authored refusal observed before automatic shutdown')
             if not s['native_fire'] and not s['crew']['logical_fire'] and not s['crew']['charge_active']:
                 if self.empty_released_frame is None: self.empty_released_frame = s['frame']
                 if s['frame']-self.empty_released_frame >= 12:
-                    require(s['crew']['feedback_denial'] == 'ammunition_depleted'
+                    require(s['engine'] == 'ONLINE' and s['crew']['feedback_denial'] == 'ammunition_depleted'
                             and s['crew']['feedback_state'] == 'denied' and s['crew']['ammunition'] == 0
                             and s['target']['health'] == 56 and s['shot_count'] == 2,
                             'actual authored empty-magazine refusal with no third resolved shot')
