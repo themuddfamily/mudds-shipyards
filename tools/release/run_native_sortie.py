@@ -10359,7 +10359,7 @@ class JovianCannonReturnFiles(HabitatRestartFiles):
         document = self.capture(label,s['save']); payload = document['payload']
         require(payload == s['save']['payload'], 'independent actual primary exactly matches live shared UserDataStore')
         baseline = self.snapshots['baseline']['document']
-        require(set(payload) <= set(baseline['payload']) | self.MUTABLE,
+        require(set(payload) <= {'runtime_settings'} | self.MUTABLE,
                 'only named lifecycle/default-race/one-briefing namespaces may appear')
         self.require_preserved(baseline,document)
         require('jovian_cargo_session' not in payload and 'cinder_cargo_delivery' not in payload

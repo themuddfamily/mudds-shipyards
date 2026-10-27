@@ -7925,6 +7925,17 @@ class JovianCannonReturnTests(unittest.TestCase):
                         f.observe(s,p); self.assertEqual(p.file_homes,{1})
                     else:
                         with self.assertRaises(AssertionError): f.observe(s,p)
+        # A fresh baseline must obey the declared names itself; comparing it
+        # against its newly captured own keys would admit an arbitrary domain.
+        p = native.JovianCannonReturnPilot()
+        f = object.__new__(native.JovianCannonReturnFiles); f.snapshots = {}
+        baseline = dict(generation=1,payload=dict(runtime_settings=dict(authored=True),undeclared_baseline={}))
+        def capture_baseline(label, sample):
+            f.snapshots[label] = dict(document=baseline)
+            return baseline
+        s = dict(menu_ready=True,save=dict(payload=baseline['payload']))
+        with patch.object(f,'capture',side_effect=capture_baseline):
+            with self.assertRaises(AssertionError): f.observe(s,p)
         self.assertEqual(native.CAP,300)
 
 
