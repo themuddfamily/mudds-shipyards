@@ -807,7 +807,7 @@ func _physics_process(delta: float) -> void:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_handback_observation()))
 		return
 	if _jovian_cannon:
-		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_jovian_cannon_observation()))
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_jovian_cannon_observation(), "", true, true))
 		return
 	if _zenith_reuse:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_observation()))
