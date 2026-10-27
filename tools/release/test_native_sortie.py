@@ -7799,5 +7799,36 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class SettingsRestartFeaturePreflightTests(unittest.TestCase):
+    """Invalid feature requests must fail before profile/package/game work."""
+
+    def refuse(self, feature, arguments, message):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            environment = os.environ.copy()
+            for name in tuple(environment):
+                if name.startswith('PACKAGE_PROBE_'):
+                    environment.pop(name)
+            environment.update(PACKAGE_PROBE_SETTINGS_FEATURE=feature,
+                               PACKAGE_PATH=str(root/'missing-should-not-be-read'),
+                               PACKAGE_PROBE_RESULTS_ROOT=str(root/'results'),
+                               TMPDIR=str(root))
+            result = subprocess.run(['bash', str(Path(__file__).with_name('run_package_probes.sh')), *arguments],
+                                    env=environment, text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_unknown_or_malformed_settings_feature_is_rejected_before_package_access(self):
+        for value in ('', 'Captions', 'captions, captions', 'captions --source', 'unknown'):
+            with self.subTest(value=value):
+                self.refuse(value, ['--native-export', '--settings-restart'], 'Invalid settings restart feature')
+
+    def test_standalone_caption_feature_requires_its_restart_mode(self):
+        for arguments in ([], ['--native-export', '--in-world-interruption'], ['--in-world-interruption']):
+            with self.subTest(arguments=arguments):
+                self.refuse('captions', arguments, 'Settings feature selection requires --settings-restart')
+
+
 if __name__ == '__main__':
     unittest.main()

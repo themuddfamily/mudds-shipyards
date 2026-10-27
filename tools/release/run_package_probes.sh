@@ -46,6 +46,15 @@ if (( SETTINGS_RESTART == 1 && (NATIVE_EXPORT == 0 || SOURCE_MODE == 1 || IN_WOR
   echo "--settings-restart requires --native-export and forbids source/interruption/activity modes" >&2
   exit 2
 fi
+SETTINGS_FEATURE="${PACKAGE_PROBE_SETTINGS_FEATURE-reduced-flash}"
+if [[ "$SETTINGS_FEATURE" != reduced-flash && "$SETTINGS_FEATURE" != captions ]]; then
+  echo "Invalid settings restart feature" >&2
+  exit 2
+fi
+if [[ -v PACKAGE_PROBE_SETTINGS_FEATURE ]] && (( SETTINGS_RESTART == 0 )); then
+  echo "Settings feature selection requires --settings-restart" >&2
+  exit 2
+fi
 if (( SOURCE_MODE == 1 && IN_WORLD_INTERRUPTION == 0 )); then
   echo "--source requires --in-world-interruption" >&2
   exit 2
@@ -167,9 +176,9 @@ if (( SETTINGS_RESTART == 1 )); then
   trap 'forward_settings_cancel 130' INT
   trap 'forward_settings_cancel 143' TERM
   trap 'forward_settings_cancel 129' HUP
-  env -u DISPLAY -u WAYLAND_DISPLAY PYTHONDONTWRITEBYTECODE=1 python3 - "$PROJECT_ROOT" "$PACKAGE_PATH" "$TIMEOUT_SECONDS" "$RUN_DIR" "$PROBE_WORK_DIR" <<'PYSETTINGS' &
+  env -u DISPLAY -u WAYLAND_DISPLAY PYTHONDONTWRITEBYTECODE=1 python3 - "$PROJECT_ROOT" "$PACKAGE_PATH" "$TIMEOUT_SECONDS" "$RUN_DIR" "$PROBE_WORK_DIR" "$SETTINGS_FEATURE" <<'PYSETTINGS' &
 import hashlib, json, os, pathlib, re, signal, subprocess, sys, time
-root, package, cap, run_dir, profile = sys.argv[1:]
+root, package, cap, run_dir, profile, feature = sys.argv[1:]
 root, run_dir, profile = map(pathlib.Path, (root, run_dir, profile))
 profile = profile.resolve()
 cap = int(cap)
@@ -179,7 +188,10 @@ if result_path.exists():
 result = {"status": "FAIL", "mode": "native_export_settings_restart", "private_profile": str(profile),
           "process_cap_seconds": cap, "processes": [], "physical_input": "NOT_RUN", "native_gpu": "NOT_RUN",
           "rendered_readability": "NOT_RUN", "ordinary_combat": "NOT_RUN",
-          "cue_trigger": "staged_real_HUD_flash_damage_component"}
+          "cue_trigger": ("ordinary_Torrent_raw_E_AudioDirector_play_canopy_true" if feature == "captions"
+                          else "staged_real_HUD_flash_damage_component")}
+if feature == "captions":
+    result.update(feature=feature, physical_input="raw_InputEventKey_and_InputEventJoypad_headless")
 children = []
 cancelled = None
 def cancel(signum, _frame):
@@ -243,6 +255,7 @@ scope = ["project.godot", "export_presets.cfg", "default_bus_layout.tres", "scri
 document = profile / "data/godot/app_userdata/Mudds Shipyards/mudds_user_data.json"
 source_before = cache_before = metadata_path = binary = package_hash = metadata_hash = None
 try:
+    require(feature in ("reduced-flash", "captions"), "unknown settings feature")
     require(sys.platform.startswith("linux"), "settings restart requires a Linux host")
     require(1 <= cap <= 300, "original per-process cap must remain 1..300 seconds")
     require(profile.is_dir() and not any(profile.iterdir()) and profile.stat().st_mode & 0o777 == 0o700,
@@ -297,6 +310,8 @@ try:
         entry = {"stage": stage, "before_files": snapshot(stage, "before")}
         command = [str(binary), "--headless", "--audio-driver", "Dummy",
                    "--settings-restart-stage=" + stage, "--settings-restart-private-root=" + str(profile)]
+        if feature == "captions":
+            command.append("--settings-restart-feature=captions")
         log_path = run_dir / "logs" / ("settings-" + stage + ".log")
         entry.update({"arguments": command, "log": str(log_path)})
         with log_path.open("w") as output:
@@ -326,7 +341,7 @@ try:
                 and witness["cue_trigger"] == result["cue_trigger"], "wrong actual Boot/control witness")
         final = read_document()
         if stage == "writer":
-            guard = {"writer_pid": process.pid, "unrelated": {"progress": 42, "keep": "flash-restart"}}
+            guard = {"writer_pid": process.pid, "unrelated": {"progress": 42, "keep": "captions-restart" if feature == "captions" else "flash-restart"}}
         require(final["payload"].get("settings_restart_probe_guard") == guard
                 == witness["startup_payload"].get("settings_restart_probe_guard")
                 == witness["before_quit_document"]["payload"].get("settings_restart_probe_guard")
@@ -344,12 +359,67 @@ try:
         if stage == "writer":
             expected_on = settings
             baseline_settings = json.loads(json.dumps(settings))
-            baseline_settings["values"]["reduced_flash"] = False
+            baseline_settings["values"]["captions_enabled" if feature == "captions" else "reduced_flash"] = False
             foreign_baseline = foreign(witness["startup_payload"])
-        require(settings == (expected_on if stage == "writer" else baseline_settings)
-                and settings == witness["settings"] and settings["values"]["reduced_flash"] is (stage == "writer")
-                and settings["values"]["reduced_motion"] is False and settings["values"]["payload_visual_intensity"] == 2,
-                "whole settings/default payload changed beyond selected Reduced flash/reset")
+        if feature == "captions":
+            require(settings == (expected_on if stage == "writer" else baseline_settings)
+                    and settings == witness["settings"] and settings["values"]["captions_enabled"] is (stage == "writer")
+                    and settings["values"]["reduced_flash"] is False
+                    and settings["values"]["reduced_motion"] is False and settings["values"]["payload_visual_intensity"] == 2,
+                    "whole settings/default payload changed beyond selected captions/reset")
+            require(witness.get("feature") == "captions" and witness.get("inputs_released") is True
+                    and witness.get("physical_input") == result["physical_input"]
+                    and "--settings-restart-feature=captions" in witness["engine_argv"]
+                    and final["payload"].get("solo_safe_recovery", {}).get("mode") == "on_foot"
+                    and witness["before_quit_document"]["payload"].get("solo_safe_recovery", {}).get("mode") == "on_foot",
+                    "caption caller requires actual raw input release, selected CLI and saved on-foot recovery")
+            require(backup["payload"]["runtime_settings"] == settings and foreign(backup["payload"]) == foreign_baseline,
+                    "caption backup must preserve exact settings and unrelated namespaces")
+            for boundary in witness["observations"]:
+                if "document" in boundary:
+                    require(foreign(boundary["document"]["payload"]) == foreign_baseline,
+                            "caption route or Save/Reset boundary changed an unrelated namespace")
+            events = witness["caption_source_events"]
+            visible = witness["caption_visible_observations"]
+            require(len(events) == (0 if stage == "writer" else 1), "wrong initial-boarding producer event count")
+            if stage != "writer":
+                event = events[0]
+                require(event["source"] == "audio_director" and event["cue"] == "boarding_confirmed"
+                        and event["intensity"] == 1.0 and event["craft_id"] > 0,
+                        "caption proof must originate at actual AudioDirector canopy producer")
+                before, after = event["before"], event["after"]
+                before_report, after_report = before["integration"], after["integration"]
+                require(after_report["service_count"] == after_report["presenter_count"] == 1
+                        and after_report["service_instance_id"] == before_report["service_instance_id"]
+                        and after_report["presenter_instance_id"] == before_report["presenter_instance_id"],
+                        "boarding must retain the actual single service and HUD")
+                if stage == "reader":
+                    candidates = [after["service"]["active_caption"], *after["service"]["pending_captions"]]
+                    selected = [row for row in candidates if row.get("text") == "! Boarding confirmed"
+                                and row.get("speaker") == "audio_director"]
+                    require(len(selected) == 1, "actual boarding caption must be admitted once")
+                    caption = selected[0]
+                    require(caption["category_id"] == "system" and caption["priority"] == 90
+                            and caption["duration_physics_seconds"] == 3.4
+                            and re.fullmatch(r"caption:[0-9]{8}", caption["stable_id"])
+                            and event["semantic"]["severity"] == "high"
+                            and event["semantic"]["severity_marker"] == "!"
+                            and after_report["caption_request_count"] == before_report["caption_request_count"] + 1
+                            and after_report["caption_accepted_count"] == before_report["caption_accepted_count"] + 1,
+                            "boarding literal severity/priority/identity/duration must come through actual admission")
+                    require(any(row["hud"] == row["presentation"] and row["hud"]["visible"] is True
+                                and row["hud"]["caption"].get("stable_id") == caption["stable_id"] for row in visible),
+                            "normal physics must present the actual admitted boarding caption")
+                else:
+                    require(not visible and after["presentation"]["visible"] is False and after["hud"]["visible"] is False
+                            and after_report["caption_request_count"] == before_report["caption_request_count"]
+                            and after_report["caption_accepted_count"] == before_report["caption_accepted_count"],
+                            "cold OFF producer must admit no fresh caption request or view")
+        else:
+            require(settings == (expected_on if stage == "writer" else baseline_settings)
+                    and settings == witness["settings"] and settings["values"]["reduced_flash"] is (stage == "writer")
+                    and settings["values"]["reduced_motion"] is False and settings["values"]["payload_visual_intensity"] == 2,
+                    "whole settings/default payload changed beyond selected Reduced flash/reset")
         require(foreign(final["payload"]) == foreign_baseline == foreign(witness["startup_payload"])
                 == foreign(witness["before_quit_document"]["payload"]), "unrelated production namespace changed")
         entry["witness"] = witness

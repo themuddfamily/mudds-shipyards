@@ -540,6 +540,19 @@ func _test_settings_restart_admission() -> void:
 			conflicting.append(conflict)
 			_check(not StartupLoaderType.settings_restart_probe_request(conflicting, "headless", "Dummy", true).accepted,
 				"settings restart rejects competing mode or external override " + conflict)
+		var caption_args := args.duplicate()
+		caption_args.append("--settings-restart-feature=captions")
+		var captions := StartupLoaderType.settings_restart_probe_request(caption_args, "headless", "Dummy", true)
+		_check(captions.accepted and captions.feature == "captions" and admitted.feature == "reduced-flash",
+			"caption feature is explicit and the original flash caller stays default")
+		for actual: Array in [["headless", "Dummy", false], ["X11", "Dummy", true], ["headless", "PulseAudio", true]]:
+			_check(not StartupLoaderType.settings_restart_probe_request(caption_args, actual[0], actual[1], actual[2]).accepted,
+				"caption feature retains sealed private silent headless admission")
+		for conflict: String in ["--startup-check", "--native-sortie-observer", "--in-world-interruption-stage=arm", "--script=res://other.gd", "--path=/tmp/other", "--main-pack=/tmp/other.pck"]:
+			var competing := caption_args.duplicate()
+			competing.append(conflict)
+			_check(not StartupLoaderType.settings_restart_probe_request(competing, "headless", "Dummy", true).accepted,
+				"caption feature rejects competing mode " + conflict)
 	var valid := PackedStringArray(["--settings-restart-stage=writer", root_flag])
 	for malformed: PackedStringArray in [
 		PackedStringArray(["--settings-restart-stage=writer"]),
@@ -560,6 +573,18 @@ func _test_settings_restart_admission() -> void:
 		var rejected := StartupLoaderType.settings_restart_probe_request(malformed, "headless", "Dummy", true)
 		_check(rejected.requested and not rejected.accepted,
 			"settings restart refuses missing, duplicate or malformed owned namespace " + str(malformed))
+	for feature_args: PackedStringArray in [
+		PackedStringArray(["--settings-restart-feature=captions"]),
+		PackedStringArray(["--settings-restart-feature=captions", root_flag]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature="]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature=Captions"]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature=reduced-flash"]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature", "captions"]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature=captions", "--settings-restart-feature=captions"]),
+		PackedStringArray(["--settings-restart-stage=writer", root_flag, "--settings-restart-feature=captions", "--settings-restart-feature=reduced-flash"]),
+	]:
+		var refused := StartupLoaderType.settings_restart_probe_request(feature_args, "headless", "Dummy", true)
+		_check(refused.requested and not refused.accepted, "caption feature refuses standalone/malformed/duplicate/conflicting selector")
 	for unsafe_root: String in ["/", "relative/profile", "/tmp/profile/", "/tmp/../profile", "/tmp//profile", "/tmp/./profile"]:
 		var unsafe := PackedStringArray(["--settings-restart-stage=writer", "--settings-restart-private-root=" + unsafe_root])
 		_check(not StartupLoaderType.settings_restart_probe_request(unsafe, "headless", "Dummy", true).accepted,

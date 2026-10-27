@@ -54,6 +54,7 @@ const CLI_IN_WORLD_CONTEXT := "--in-world-interruption-context="
 const CLI_IN_WORLD_ACTIVITY := "--in-world-interruption-activity="
 const CLI_SETTINGS_STAGE := "--settings-restart-stage="
 const CLI_SETTINGS_ROOT := "--settings-restart-private-root="
+const CLI_SETTINGS_FEATURE := "--settings-restart-feature="
 
 ## Frames to present before any expensive work starts. Two, because the first
 ## one is where the loading screen's Controls take their layout.
@@ -117,6 +118,7 @@ func _ready() -> void:
 		var preferences_probe := load("res://scripts/diagnostics/runtime_settings_restart_probe.gd").new() as Node
 		preferences_probe.name = "RuntimeSettingsRestartProbe"
 		preferences_probe.set("stage", preferences.stage)
+		preferences_probe.set("feature", preferences.feature)
 		preferences_probe.set("private_root", preferences.private_root)
 		add_child(preferences_probe)
 		startup_completed.connect(preferences_probe.on_startup_completed)
@@ -237,6 +239,7 @@ static func settings_restart_probe_request(
 	var requested := false
 	var stages: Array[String] = []
 	var roots: Array[String] = []
+	var features: Array[String] = []
 	var malformed := false
 	for argument in args:
 		if not argument.begins_with("--settings-restart"):
@@ -246,6 +249,8 @@ static func settings_restart_probe_request(
 			stages.append(argument.trim_prefix(CLI_SETTINGS_STAGE))
 		elif argument.begins_with(CLI_SETTINGS_ROOT):
 			roots.append(argument.trim_prefix(CLI_SETTINGS_ROOT))
+		elif argument.begins_with(CLI_SETTINGS_FEATURE):
+			features.append(argument.trim_prefix(CLI_SETTINGS_FEATURE))
 		else:
 			malformed = true
 	if not requested:
@@ -253,6 +258,7 @@ static func settings_restart_probe_request(
 	var rejected := {"requested": true, "accepted": false, "reason": &"unsafe_settings_restart_probe"}
 	if (
 		malformed or stages.size() != 1 or roots.size() != 1
+		or features.size() > 1 or (features.size() == 1 and features[0] != "captions")
 		or stages[0] not in ["writer", "reader", "reset-reader"]
 		or display_name != "headless" or audio_name != "Dummy" or not private_profile
 	):
@@ -274,7 +280,8 @@ static func settings_restart_probe_request(
 			or argument.begins_with("--path=") or argument.begins_with("--main-pack=")
 		):
 			return rejected
-	return {"requested": true, "accepted": true, "stage": stages[0], "private_root": profile}
+	return {"requested": true, "accepted": true, "stage": stages[0], "private_root": profile,
+		"feature": features[0] if features.size() == 1 else "reduced-flash"}
 
 
 func _has_private_settings_restart_profile(args: PackedStringArray) -> bool:
