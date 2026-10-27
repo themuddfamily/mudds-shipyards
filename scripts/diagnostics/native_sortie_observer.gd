@@ -806,7 +806,8 @@ func _ember_outbound_observation() -> Dictionary:
 		_arrow_sequence += 1
 		paused.merge({"sequence": _arrow_sequence, "frame": Engine.get_physics_frames(),
 			"paused": true, "gameplay_fresh": false, "ui": _ember_outbound_ui(),
-			"actors_current": _ember_node_current(_game) and _ember_node_current(_ship) and _ember_node_current(_player) and get_parent().call("get_main") == _game,
+			"actors_current": is_instance_valid(_game) and _game.is_inside_tree() and not _game.is_queued_for_deletion() \
+				and get_parent().call("get_main") == _game and _ember_node_current(_ship) and _ember_node_current(_player),
 			"selected_activity": str(_game.get("_selected_activity_kind")),
 			"activity_generation": int(_game.get("_active_activity_generation")),
 			"activity_locked": bool(_game.get("_activity_selection_locked")),
