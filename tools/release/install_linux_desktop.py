@@ -46,7 +46,7 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def desktop_bytes(runtime: Path, executable: str) -> bytes:
+def desktop_bytes(runtime: Path, executable: str, *, legacy: bool = False) -> bytes:
     # Desktop Entry Exec has its own escaping rules, and does not invoke a shell.
     def exec_arg(value: str) -> str:
         value = value.replace("%", "%%")
@@ -58,15 +58,34 @@ def desktop_bytes(runtime: Path, executable: str) -> bytes:
     def string_value(value: str) -> str:
         return value.replace("\\", "\\\\")
 
+    # Constant shell source; the ELF path is ONLY a positional argument. The
+    # private mode admits one fixed silent rendered Guided invocation, never
+    # environment-provided argv or shell source. Normal player startup is exact.
+    script = ('case "${MUDDS_PRIVATE_RENDERED_MODE-}" in '
+              '"") exec "$1";; '
+              'guided) [ "${MUDDS_PRIVATE_PROBE_INPUT-}" = native-sortie-x11 ] || exit 64; '
+              'exec "$1" --audio-driver Dummy --display-driver x11 '
+              '--rendering-method forward_plus --rendering-driver vulkan --native-sortie-observer;; '
+              '*) exit 64;; esac')
+    command = (f"/usr/bin/env -- {exec_arg(str(runtime / executable))}" if legacy else
+               f"/bin/sh -c {exec_arg(script)} mudds-shipyards {exec_arg(str(runtime / executable))}")
     return (
         "[Desktop Entry]\nType=Application\nName=Mudd's Shipyards\n"
         "Comment=Build, fly and crew your ships\n"
         # Keep the ELF path in an argument: GLib does not expand %% in argv[0].
-        f"Exec=/usr/bin/env -- {exec_arg(str(runtime / executable))}\n"
+        f"Exec={command}\n"
         f"Path={string_value(str(runtime))}\n"
         f"Icon={string_value(str(runtime / ICON))}\n"
         "Terminal=false\nCategories=Game;Simulation;\n"
     ).encode("utf-8")
+
+
+def desktop_form(content: bytes, runtime: Path, executable: str) -> str:
+    """Recognize only exact shipped launcher forms; never normalize foreign data."""
+    for form in ("current", "legacy"):
+        if content == desktop_bytes(runtime, executable, legacy=form == "legacy"):
+            return form
+    raise InstallError("owned desktop entry changed or missing")
 
 
 def atomic_write(path: Path, content: bytes, mode: int = 0o644, *, exclusive: bool = False) -> None:
@@ -97,8 +116,9 @@ def read_install(install_dir: Path, applications_dir: Path) -> dict | None:
         raise InstallError("installation manifest is not a regular file")
     state = read_state(manifest_path, install_dir, applications_dir)
     runtime = install_dir / state["generation"]
-    if not desktop.is_file() or desktop.read_bytes() != desktop_bytes(runtime, state["executable"]):
+    if not desktop.is_file():
         raise InstallError(f"owned desktop entry changed or missing: {desktop}")
+    desktop_form(desktop.read_bytes(), runtime, state["executable"])
     return state
 
 
@@ -169,9 +189,10 @@ def read_uninstall(install_dir: Path, applications_dir: Path) -> dict | None:
                                  for name in state["files"]):
         # The manifest is retired only after the launcher and all owned payloads.
         raise InstallError("installation manifest missing before uninstall completed")
-    if desktop.exists() and (not desktop.is_file() or desktop.read_bytes() != desktop_bytes(
-            install_dir / state["generation"], state["executable"])):
-        raise InstallError(f"owned desktop entry changed: {desktop}")
+    if desktop.exists():
+        if not desktop.is_file():
+            raise InstallError(f"owned desktop entry changed: {desktop}")
+        desktop_form(desktop.read_bytes(), install_dir / state["generation"], state["executable"])
     return state
 
 
@@ -184,9 +205,12 @@ def read_update(install_dir: Path, applications_dir: Path) -> tuple[dict | None,
         raise InstallError("update recovery record is not a regular file")
     try:
         update = json.loads(path.read_text(encoding="utf-8"))
-        if set(update) != {"owner", "previous", "pending"} or update["owner"] != OWNER:
+        if set(update) not in ({"owner", "previous", "pending"}, {"owner", "previous", "pending", "previous_desktop_form"}) or update["owner"] != OWNER:
             raise ValueError("invalid update ownership fields")
         previous, pending = update["previous"], update["pending"]
+        previous_form = update.get("previous_desktop_form", "legacy")
+        if previous_form not in ("current", "legacy"):
+            raise ValueError("invalid previous desktop form")
         if previous is not None:
             validate_state(previous, install_dir, applications_dir)
         validate_state(pending, install_dir, applications_dir)
@@ -208,7 +232,9 @@ def read_update(install_dir: Path, applications_dir: Path) -> tuple[dict | None,
     # either exact launcher is ours; arbitrary edits are still refused.
     allowed = (previous, pending) if previous is not None and current == previous else (pending,)
     if not desktop.is_file() or desktop.read_bytes() not in tuple(
-            desktop_bytes(install_dir / state["generation"], state["executable"])
+            desktop_bytes(install_dir / state["generation"], state["executable"],
+                          legacy=(previous_form == "legacy") if state == previous else
+                          "previous_desktop_form" not in update)
             for state in allowed):
         raise InstallError(f"owned desktop entry changed or missing: {desktop}")
     return previous, pending, current
@@ -225,8 +251,10 @@ def recover_update(install_dir: Path, applications_dir: Path) -> None:
         if previous is None:
             (applications_dir / DESKTOP).unlink(missing_ok=True)
         else:
+            journal = json.loads((install_dir / UPDATE).read_text())
             atomic_write(applications_dir / DESKTOP,
-                         desktop_bytes(install_dir / previous["generation"], previous["executable"]))
+                         desktop_bytes(install_dir / previous["generation"], previous["executable"],
+                                       legacy=journal.get("previous_desktop_form", "legacy") == "legacy"))
     # Retire the journal before cleanup so interrupted cleanup cannot leave a
     # journal referring to partly removed payloads. Untracked files survive.
     (install_dir / UPDATE).unlink()
@@ -332,7 +360,9 @@ def install(archive_path: Path, install_dir: Path, applications_dir: Path) -> No
                     "applications_dir": str(applications_dir),
                     "files": {name: digest(runtime / name) for name in (executable, ICON)},
                 }
-                update = {"owner": OWNER, "previous": previous, "pending": state}
+                update = {"owner": OWNER, "previous": previous, "pending": state,
+                          "previous_desktop_form": desktop_form(old_desktop, install_dir / previous["generation"],
+                                                               previous["executable"]) if previous else "current"}
                 atomic_write(install_dir / UPDATE,
                              (json.dumps(update, indent=2) + "\n").encode(), exclusive=True)
                 journaled = True

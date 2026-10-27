@@ -5,6 +5,9 @@ extends Node
 var _game: GameFlow
 var _guided := false
 var _guided_sequence := 0
+var _rendered_capture_pending := false
+var _rendered_capture: Dictionary = {}
+const RENDERED_CAPTURE_PATH := "user://native-sortie-rendered-home.png"
 var _guided_last_gameplay: Dictionary = {}
 const LIFE_ROUTES := {
 	"life-tow": {"ship": ^"TorrentInterceptor",
@@ -1010,7 +1013,7 @@ func _guided_exit_observation() -> Dictionary:
 	var page := _game.hud.get("_pause_main_page") as Control
 	var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
 	var contract := _ship.get("_landing_contract") as Dictionary
-	return {"mode": "guided", "sequence": _guided_sequence, "pid": OS.get_process_id(),
+	var sample := {"mode": "guided", "sequence": _guided_sequence, "pid": OS.get_process_id(),
 		"paused": get_tree().paused, "gameplay_snapshot_fresh": not get_tree().paused,
 		"main_id": _game.get_instance_id(), "world_id": _game.world.get_instance_id(),
 		"player_id": _player.get_instance_id(), "ship_id": _ship.get_instance_id(),
@@ -1042,6 +1045,49 @@ func _guided_exit_observation() -> Dictionary:
 			"exit_visible": is_instance_valid(exit_button) and exit_button.is_visible_in_tree(),
 			"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
 			"exit_text": exit_button.text if is_instance_valid(exit_button) else ""}}
+
+	if OS.get_environment("MUDDS_PRIVATE_RENDERED_MODE") == "guided":
+		if not get_tree().paused:
+			var support: Dictionary = {}
+			if not _player.is_seated() and not bool(_game.get("_transition_busy")):
+				var ray := PhysicsRayQueryParameters3D.create(_player.global_position + Vector3.UP * 0.2,
+					_player.global_position - Vector3.UP * 0.3, PhysicsLayers.WORLD, [_player.get_rid(), _ship.get_rid()])
+				support = _player.get_world_3d().direct_space_state.intersect_ray(ray)
+			var collider := support.get("collider") as Node
+			sample["grounded"] = _player.is_on_floor()
+			sample["supported"] = _ember_node_current(collider) and _game.world.is_ancestor_of(collider)
+			sample["capsule_enabled"] = not (_player.get_node(^"PlayerCollision") as CollisionShape3D).disabled
+			sample["player_velocity"] = _v(_player.velocity)
+		var command := _ship.get_last_ship_command()
+		sample["command_neutral"] = command != null and command.is_neutral()
+		sample["physics_ticks_per_second"] = Engine.physics_ticks_per_second
+		sample["time_scale"] = Engine.time_scale
+		sample["rendered"] = _rendered_capture.duplicate(true)
+		if get_tree().paused and _game.phase == GameFlow.Phase.COMPLETE and not _rendered_capture_pending:
+			_rendered_capture_pending = true
+			_capture_rendered_home.call_deferred()
+	return sample
+
+
+func _capture_rendered_home() -> void:
+	# The observer reads the genuine viewport only. It never changes actors,
+	# input, renderer settings, pause state or the external output destination.
+	await RenderingServer.frame_post_draw
+	if not get_tree().paused or _game.phase != GameFlow.Phase.COMPLETE:
+		return
+	var viewport := get_viewport()
+	var texture := viewport.get_texture()
+	var image := texture.get_image()
+	var device := RenderingServer.get_rendering_device()
+	var status := image.save_png(RENDERED_CAPTURE_PATH)
+	_rendered_capture = {"capture_ready": status == OK,
+		"capture_error": status, "texture_size": [texture.get_width(), texture.get_height()],
+		"window_size": [DisplayServer.window_get_size().x, DisplayServer.window_get_size().y],
+		"rendering_method": RenderingServer.get_current_rendering_method(),
+		"rendering_driver": RenderingServer.get_current_rendering_driver_name(),
+		"device_name": device.get_device_name() if device != null else "",
+		"draw_calls": viewport.get_render_info(Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+		"rendered_frame": Engine.get_frames_drawn()}
 
 
 ## Observe Main's race or patrol owner, never a streamed activity fixture.

@@ -125,6 +125,203 @@ def validate_binary(path):
     return path
 
 
+RENDERED_MODE = 'guided'
+CAPTURE_NAME = 'native-sortie-rendered-home.png'
+
+
+def rendered_arguments(binary):
+    return [str(binary), '--audio-driver', 'Dummy', '--display-driver', 'x11',
+            '--rendering-method', 'forward_plus', '--rendering-driver', 'vulkan',
+            '--native-sortie-observer']
+
+
+def renderer_environment():
+    path = Path(os.environ.get('VK_DRIVER_FILES', ''))
+    expected = os.environ.get('NATIVE_SORTIE_VK_DRIVER_SHA256', '')
+    require(path.is_absolute() and path.is_file() and not path.is_symlink()
+            and re.fullmatch('[0-9a-f]{64}', expected),
+            'rendered mode requires explicit absolute VK_DRIVER_FILES and NATIVE_SORTIE_VK_DRIVER_SHA256')
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == expected, 'pinned Vulkan ICD bytes')
+    return {'VK_DRIVER_FILES': str(path), 'NATIVE_SORTIE_VK_DRIVER_SHA256': expected,
+            'MUDDS_PRIVATE_RENDERED_MODE': RENDERED_MODE}
+
+
+def installed_snapshot(binary, desktop_entry=None):
+    # Use the manager's actual read-only ownership consumer for both routes.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('sortie_installer', Path(__file__).with_name('install_linux_desktop.py'))
+    manager = importlib.util.module_from_spec(spec); spec.loader.exec_module(manager)
+    install_dir = manager.safe_path(binary.parent.parent)
+    manifest = manager.safe_path(install_dir / manager.MANIFEST)
+    data = json.loads(manifest.read_bytes())
+    applications = manager.safe_path(data['applications_dir'])
+    state = manager.read_install(install_dir, applications)
+    require(binary == install_dir / state['generation'] / state['executable'], 'exact managed installed ELF')
+    entry = applications / manager.DESKTOP
+    if desktop_entry is not None:
+        require(manager.safe_path(desktop_entry) == entry, 'genuine owned installed desktop entry')
+        require(manager.desktop_form(entry.read_bytes(), binary.parent, binary.name) == 'current',
+                'legacy desktop entry lacks fixed silent rendered gateway; upgrade through manager first')
+    paths = [binary, binary.parent / manager.ICON, manifest, entry]
+    return {str(path): (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mode) for path in paths}
+
+
+def require_installed_unchanged(snapshot):
+    for name, expected in snapshot.items():
+        path = Path(name)
+        require(not path.is_symlink() and path.is_file()
+                and (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mode) == expected,
+                'installed ELF icon manifest and desktop bytes/modes unchanged: '+name)
+
+
+class ManagedDesktopProcess:
+    """The real Gio PID callback owns this child, with normal waitpid semantics."""
+    def __init__(self, pid, stdout):
+        self.pid, self.stdout, self.returncode = pid, stdout, None
+
+    def poll(self):
+        if self.returncode is None:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid: self.returncode = os.waitstatus_to_exitcode(status)
+        return self.returncode
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic()+timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired('Gio owned child', timeout)
+            time.sleep(.01)
+        return self.returncode
+
+    def terminate(self):
+        if self.poll() is None: os.kill(self.pid, signal.SIGTERM)
+
+    def kill(self):
+        if self.poll() is None: os.kill(self.pid, signal.SIGKILL)
+
+
+def launch_desktop_entry(entry, env, binary):
+    # Gio receives the actual unmodified filename and an EMPTY URI list. No
+    # reconstructed command or launcher PID/process-search assumption is used.
+    gio = C.CDLL('libgio-2.0.so.0'); gobject = C.CDLL('libgobject-2.0.so.0')
+    gio.g_desktop_app_info_new_from_filename.argtypes = [C.c_char_p]
+    gio.g_desktop_app_info_new_from_filename.restype = C.c_void_p
+    gio.g_app_launch_context_new.restype = C.c_void_p
+    gio.g_app_launch_context_setenv.argtypes = [C.c_void_p, C.c_char_p, C.c_char_p]
+    gio.g_app_launch_context_unsetenv.argtypes = [C.c_void_p, C.c_char_p]
+    callback_type = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.c_void_p)
+    launch = gio.g_desktop_app_info_launch_uris_as_manager_with_fds
+    launch.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_int,
+                       C.c_void_p, C.c_void_p, callback_type, C.c_void_p,
+                       C.c_int, C.c_int, C.c_int, C.POINTER(C.c_void_p)]
+    launch.restype = C.c_int
+    gobject.g_object_unref.argtypes = [C.c_void_p]
+    app = gio.g_desktop_app_info_new_from_filename(os.fsencode(entry))
+    require(app, 'Gio parses genuine managed desktop entry')
+    context = gio.g_app_launch_context_new()
+    read_fd, write_fd = os.pipe()
+    stream = os.fdopen(read_fd, 'rb', buffering=0)
+    owned = []
+    @callback_type
+    def pid_callback(_app, pid, _data):
+        owned.append(ManagedDesktopProcess(pid, stream))
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM, signal.SIGTERM, signal.SIGINT})
+    try:
+        for key in os.environ: gio.g_app_launch_context_unsetenv(context, os.fsencode(key))
+        for key, value in env.items(): gio.g_app_launch_context_setenv(context, os.fsencode(key), os.fsencode(value))
+        error = C.c_void_p()
+        with open(os.devnull, 'rb') as null:
+            success = launch(app, None, context, 2, None, None, pid_callback, None,
+                             null.fileno(), write_fd, write_fd, C.byref(error))
+        require(success and len(owned) == 1, 'Gio launches exactly one owned child with empty files/URIs')
+        os.close(write_fd); write_fd = None
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        # C has finished its callback and child ownership was registered before
+        # cancellation was unblocked. Any pending abort is cleaned up below.
+        process = owned[0]
+        process.identity = verify_process_identity(process, binary, rendered_arguments(binary))
+        return process
+    except BaseException:
+        for process in owned:
+            stop(process)
+        stream.close()
+        raise
+    finally:
+        if write_fd is not None: os.close(write_fd)
+        gobject.g_object_unref(context); gobject.g_object_unref(app)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
+def verify_process_identity(process, binary, arguments):
+    deadline = time.monotonic()+5
+    expected = binary.stat()
+    while time.monotonic() < deadline:
+        require(process.poll() is None, 'owned child lives until installed ELF identity established')
+        proc = Path('/proc') / str(process.pid)
+        try:
+            actual = (proc/'exe').stat()
+            if (actual.st_dev, actual.st_ino) == (expected.st_dev, expected.st_ino):
+                tick = int((proc/'stat').read_text().rsplit(')', 1)[1].split()[19])
+                argv = [os.fsdecode(value) for value in (proc/'cmdline').read_bytes().split(b'\0') if value]
+                require(argv == arguments, 'actual installed ELF fixed silent renderer argv')
+                require(int((proc/'stat').read_text().rsplit(')', 1)[1].split()[19]) == tick,
+                        'same live installed child start tick')
+                return dict(pid=process.pid, start_tick=tick, device=actual.st_dev, inode=actual.st_ino,
+                            executable=os.readlink(proc/'exe'), arguments=argv)
+        except FileNotFoundError: pass
+        time.sleep(.01)
+    raise AssertionError('actual child never execed exact installed ELF')
+
+
+def copy_rendered_capture(profile, output, facts):
+    import struct
+    import zlib
+    matches = list((profile/'data'/'godot'/'app_userdata').glob('*/'+CAPTURE_NAME))
+    require(len(matches) == 1, 'one actual private-profile rendered viewport PNG')
+    raw = matches[0].read_bytes()
+    require(raw[:8] == b'\x89PNG\r\n\x1a\n', 'actual PNG header')
+    offset = 8; compressed = b''; size = None; channels = None
+    while offset < len(raw):
+        length = struct.unpack('>I', raw[offset:offset+4])[0]
+        kind, payload = raw[offset+4:offset+8], raw[offset+8:offset+8+length]
+        if kind == b'IHDR':
+            width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', payload)
+            require(depth == 8 and color in (2, 6) and compression == filtering == interlace == 0,
+                    'bounded ordinary RGB/RGBA viewport PNG')
+            size, channels = [width, height], (3 if color == 2 else 4)
+        elif kind == b'IDAT': compressed += payload
+        offset += length+12
+    require(size == facts['texture_size'] and size[0] > 0 and size[1] > 0
+            and size[0]*size[1] <= 1600*900, 'PNG raster equals actual bounded viewport texture')
+    decoded = zlib.decompress(compressed)
+    stride = size[0]*channels
+    require(len(decoded) == (stride+1)*size[1], 'complete PNG raster')
+    previous = bytearray(stride); first = None; nonuniform = False
+    for y in range(size[1]):
+        base = y*(stride+1); method = decoded[base]; row = bytearray(decoded[base+1:base+1+stride])
+        require(method <= 4, 'PNG scanline filter')
+        for x in range(stride):
+            left = row[x-channels] if x >= channels else 0
+            up = previous[x]; upper_left = previous[x-channels] if x >= channels else 0
+            if method == 1: predictor = left
+            elif method == 2: predictor = up
+            elif method == 3: predictor = (left+up)//2
+            elif method == 4:
+                p = left+up-upper_left; a,b,c = abs(p-left),abs(p-up),abs(p-upper_left)
+                predictor = left if a <= b and a <= c else up if b <= c else upper_left
+            else: predictor = 0
+            row[x] = (row[x]+predictor)&255
+        for x in range(0, stride, channels):
+            pixel = bytes(row[x:x+3])
+            if first is None: first = pixel
+            elif pixel != first: nonuniform = True
+        previous = row
+    require(nonuniform, 'real viewport contains nonuniform rendered pixels')
+    destination = output/CAPTURE_NAME; destination.write_bytes(raw)
+    return dict(facts, artifact=CAPTURE_NAME, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                png_size=size, nonuniform_pixels=True)
+
+
 class _XDesktop:
     """Connection to this invocation's authenticated, private X server only."""
     def __init__(self, display):
@@ -6045,6 +6242,108 @@ class GuidedExitPilot(Pilot):
         return self.result
 
 
+class RenderedGuidedExitPilot(GuidedExitPilot):
+    """Original flight and exit, supported radial home walk, real paused capture."""
+    def __init__(self):
+        super().__init__()
+        self.walk_start = self.walk_target = self.walk_endpoint = self.walk_previous = None
+        self.neutral_start = None
+        self.capture = None
+
+    def require_home(self, s):
+        complete = self.receipts['complete']
+        require(s['phase'] == 'COMPLETE' and s['guided_complete'] and not s['piloted']
+                and not s['seated'] and s['control_enabled'] and s['active_ship']
+                and s['lease'] and s['parked_exact'] and s['contract'] and s['landed']
+                and s['telemetry']['engine'] == 'OFFLINE'
+                and s['home_lease_token'] == complete['home_lease_token'] and s['home_lease_token']
+                and s['position'] == complete['position'],
+                'original strict home craft lease dock and OFFLINE retained after deliberate supported walk')
+        require(complete['exit_error'] < .25, 'original exact physical E exit receipt retained')
+        if self.walk_endpoint is not None:
+            require(norm(sub(s['player'], self.walk_endpoint)) < .025,
+                    'actual supported post-walk endpoint stays frozen through paused UI and capture')
+
+    def validate_observation(self, s):
+        super().validate_observation(s)
+        if self.walk_start is not None and self.walk_endpoint is None:
+            require(not s['paused'] and s['grounded'] and s['supported'] and s['capsule_enabled']
+                    and s['telemetry']['hull'] == self.receipts['complete']['telemetry']['hull'],
+                    'same controlled supported on-floor player walks without damage or reboarding')
+            require(s['frame']-self.walk_start <= 90, 'supported post-exit walk at most ninety physics frames')
+            previous = self.walk_previous
+            frames = s['frame']-previous['frame']
+            require(frames >= 0 and norm(sub(s['player'], previous['player'])) <= 8*frames/60+.03,
+                    'continuous ordinary post-exit walking without teleport')
+            self.walk_previous = s
+        require(s['physics_ticks_per_second'] == 60 and s['time_scale'] == 1,
+                'actual authored sixty-Hz physics and time scale one')
+        if not s['paused'] and s['landed'] and s['contract'] and s['lease']:
+            if s['command_neutral']:
+                if self.neutral_start is None: self.neutral_start = s['frame']
+            else: self.neutral_start = None
+        elif not s['paused']: self.neutral_start = None
+
+    def ui_update(self, s, now):
+        if s['paused'] and self.capture is None:
+            # Release the Escape pulse; no Tab/Return until the driver has read
+            # and verified the actual PNG on disk from frame_post_draw.
+            self.ui_key = None
+            self.ui_release_until = now+.10
+            return set(), 0, 0, False
+        return super().ui_update(s, now)
+
+    def update(self, s, now):
+        if self.walk_start is not None and self.walk_endpoint is None:
+            frames = s['frame']-self.walk_start
+            require(0 <= frames <= 90, 'supported walk stays in fixed 24–90 frame window')
+            if frames < 24:
+                direction = unit(sub(self.walk_target, s['player']))
+                x, z = dot(direction, s['walk_right']), dot(direction, s['walk_forward'])
+                keys = set()
+                if x > .2: keys.add('d')
+                if x < -.2: keys.add('a')
+                if z > .2: keys.add('w')
+                if z < -.2: keys.add('s')
+                return keys, 0, 0, False
+            if norm(s['player_velocity']) <= .05:
+                distance = norm(sub(s['player'], self.receipts['complete']['player']))
+                require(distance > .1 and s['grounded'] and s['supported'],
+                        'post-E supported walk physically displaced player over ten centimetres')
+                self.walk_endpoint = s['player'][:]
+                self.receipts['supported_walk'] = dict(start_frame=self.walk_start, end_frame=s['frame'],
+                    physics_frames=frames, displacement_m=distance, target=self.walk_target,
+                    endpoint=self.walk_endpoint, grounded=True, supported=True, observation=copy.deepcopy(s))
+                self.enter('pause', s)
+                self.ui_release_until = now+.10
+            return set(), 0, 0, False
+        if self.stage == 'shutdown' and s['telemetry']['engine'] == 'OFFLINE':
+            if self.neutral_start is None or s['frame']-self.neutral_start < 89:
+                return set(), 0, 0, False
+            self.receipts['neutral_offline'] = dict(first_frame=self.neutral_start,
+                offline_frame=s['frame'], frames=s['frame']-self.neutral_start+1,
+                seconds=(s['frame']-self.neutral_start+1)/s['physics_ticks_per_second'])
+        controls = super().update(s, now)
+        if self.guided_result is not None and self.walk_start is None:
+            require(s['grounded'] and s['supported'] and s['capsule_enabled'],
+                    'original physical E exit is supported before radial walk')
+            offset = sub(s['player'], s['parked']); offset[1] = 0
+            require(norm(offset) > .1, 'actual exterior before existing radial-clear path')
+            self.walk_target = [p+4*d for p,d in zip(s['player'], unit(offset))]
+            self.walk_start = s['frame']
+            self.walk_previous = s
+            self.enter('rendered_home_walk', s)
+            self.receipts['walk_path'] = 'Existing Torrent radial-clear direction: exit + 4m * unit(horizontal(exit - parked)); ordinary WASD for 24 physics frames, neutral settle by 90.'
+        return controls
+
+    def finish(self, exit_code):
+        require(self.capture is not None and 'supported_walk' in self.receipts
+                and 'neutral_offline' in self.receipts, 'actual rendered capture supported walk and neutral shutdown')
+        result = super().finish(exit_code)
+        result['rendered_capture'] = self.capture
+        return result
+
+
 class TorrentReturnReusePilot(ArrowReturnReusePilot):
     """Full Guided sortie, then one ordinary same-Torrent home return and UI exit."""
     MODE = 'torrent-return-reuse'
@@ -10583,7 +10882,11 @@ def game_leg_umask(route, future_format):
     return 0o077 if route == 'unsupported-save' and future_format in ('settings','legacy') else -1
 
 
-def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
+def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None, rendered=False, desktop_entry=None):
+    require(not rendered or route == "guided", "rendered mode is bounded to Guided")
+    require(desktop_entry is None or (rendered and route == "guided"), "desktop entry requires rendered Guided")
+    pinned_renderer = renderer_environment() if rendered else None
+    ownership = installed_snapshot(binary, desktop_entry) if rendered else None
     require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
@@ -10610,7 +10913,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
     zenith_files = None
     outbound_timing = None
     result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
-              'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
+              'human_review': 'NOT_RUN', 'route': route, 'rendered': rendered, 'launch_method': 'desktop-entry' if desktop_entry else 'direct', 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
@@ -10642,6 +10945,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
             for key, name in [('XDG_DATA_HOME','data'),('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME','cache'),
                               ('XDG_STATE_HOME','state'),('XDG_RUNTIME_DIR','runtime'),('XDG_DATA_DIRS','data-dirs'),
                               ('XDG_CONFIG_DIRS','config-dirs'),('TMPDIR','tmp')]: env[key] = str(profile/name)
+            if rendered: env.update(pinned_renderer)
             # Pick an unoccupied loopback display, then verify the child owns it.
             for number in range(100+secrets.randbelow(200), 600):
                 if Path(f'/tmp/.X{number}-lock').exists() or Path(f'/tmp/.X11-unix/X{number}').exists(): continue
@@ -10675,6 +10979,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 args = [str(binary),'--audio-driver','Dummy','--display-driver','x11',
                         '--rendering-driver','dummy','--disable-render-loop',
                         '--native-sortie-observer' if route == 'guided' else '--native-sortie-observer='+('sandbox' if route == 'bomber-rearm' else 'heavy-breach' if route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save') else route)]
+                if rendered: args = rendered_arguments(binary)
                 result.update(arguments=args, display=env['DISPLAY'], xvfb_pid=xvfb.pid,
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
@@ -10699,8 +11004,14 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     desktop.keys([]); desktop.mouse(0, 0, False)
                     leg_arguments = game_leg_arguments(args, route, output, leg)
                     leg_umask = game_leg_umask(route, future_format)
-                    game = subprocess.Popen(leg_arguments,cwd=binary.parent,env=env,stdout=subprocess.PIPE,
-                                            stderr=subprocess.STDOUT,bufsize=0,umask=leg_umask)
+                    game = (launch_desktop_entry(desktop_entry, env, binary) if desktop_entry else
+                            subprocess.Popen(leg_arguments,cwd=binary.parent,env=env,stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT,bufsize=0,umask=leg_umask))
+                    if rendered:
+                        result['installed_process_identity'] = (game.identity if desktop_entry else
+                            verify_process_identity(game, binary, leg_arguments))
+                        result['renderer_environment'] = pinned_renderer
+                        if desktop_entry: result['desktop_entry'] = str(desktop_entry)
                     leg_result = {'pid': game.pid, 'leg': leg + 1, 'exit_code': None, 'reaped': False,
                                   'arguments': leg_arguments}
                     if leg_umask != -1: leg_result['umask'] = oct(leg_umask)
@@ -10739,6 +11050,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                         "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
+                    if rendered: pilot = RenderedGuidedExitPilot()
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, (BomberRearmPilot, GuidedExitPilot, ZenithTorrentHandbackPilot)): pilot.expected_pid = game.pid
@@ -10772,7 +11084,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                         if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot)):
                                             leg_result['exit_ui'] = pilot.receipts['exit_ui']
                                             result['post_exit_user_data'] = capture_guided_shutdown(profile, output)
-                                            if isinstance(pilot, ZenithTorrentHandbackPilot):
+                                            if isinstance(pilot, ZenithTorrentHandbackPilot) or rendered:
                                                 closed = result['post_exit_user_data']
                                                 require(closed.get('captured') and closed.get('crash_recovery_state') == 'clean'
                                                         and closed.get('safe_start_recovery_state') == 'clean_shutdown',
@@ -10797,6 +11109,18 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     lines = pending.split(b'\n'); pending=lines.pop()
                                     observations = observations_from_lines(lines, leg_warnings)
                                     if observations:
+                                        # Rendered software Vulkan can deliver several old ticks in
+                                        # one pipe read. Validate every tick; steer from the newest.
+                                        if rendered and pilot.guided_result is not None:
+                                            facts = observations[-1].get('rendered', {})
+                                            if facts.get('capture_ready') and pilot.capture is None:
+                                                require(observations[-1]['paused'] and observations[-1]['phase'] == 'COMPLETE'
+                                                        and facts['rendering_method'] == 'forward_plus'
+                                                        and facts['rendering_driver'] == 'vulkan' and facts['device_name']
+                                                        and facts['draw_calls'] > 0 and facts['window_size'] == [1280,720],
+                                                        'actual paused-home Forward+ Vulkan draw calls and 1280x720 window')
+                                                pilot.capture = copy_rendered_capture(profile, output, facts)
+                                                result['rendered_capture'] = pilot.capture
                                         if outbound_timing:
                                             received_at = time.monotonic()
                                             for observation in observations:
@@ -11036,6 +11360,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     try: process.stdout.close()
                     except Exception as error: cleanup_errors.append('game output close: '+str(error))
             result[name+'_reaped'] = process is None or process.poll() is not None
+        if ownership is not None:
+            try:
+                require_installed_unchanged(ownership)
+                result['installed_files_unchanged'] = True
+            except Exception as error: cleanup_errors.append('installed ownership: '+str(error))
         if temporary_profile:
             try: temporary_profile.cleanup()
             except Exception as error: cleanup_errors.append('profile: '+str(error))
@@ -11066,6 +11395,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
+    parser.add_argument('--rendered', action='store_true', help='real pinned Forward+/Vulkan on private Xvfb, Guided only')
+    parser.add_argument('--desktop-entry', type=Path, help='genuine managed entry through Gio; requires rendered Guided')
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--retained-data', type=Path,
                         help='raw fixture: accepted Heavy save for retained/outer routes, dedicated JSON/CFG fixture for unsupported-save settings/legacy')
@@ -11078,6 +11409,8 @@ def main():
     parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-escorted-withdrawal wounds the runner once, waits for both actual escorts, kills the defender and verifies withdrawal through strict home/physical exit; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
+    if args.rendered and args.route != 'guided': parser.error('--rendered requires --route guided')
+    if args.desktop_entry is not None and not args.rendered: parser.error('--desktop-entry requires --rendered')
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
     if (args.route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) != (args.retained_data is not None):
@@ -11090,7 +11423,7 @@ def main():
         parser.error('--future-format settings/legacy requires --future-artifact primary')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
-    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format)
+    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format,rendered=args.rendered,desktop_entry=args.desktop_entry)
     print(json.dumps(result,indent=2))
     return 0 if result['success'] and result.get('inputs_released') and result['game_reaped'] and result['xvfb_reaped'] and result['input_helper_reaped'] else 1
 

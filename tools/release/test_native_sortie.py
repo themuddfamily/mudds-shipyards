@@ -7959,5 +7959,75 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class RenderedInstalledLaunchTests(unittest.TestCase):
+    def test_rendered_modes_require_guided_and_explicit_pinned_icd(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/'icd.json'; path.write_text('{}')
+            with patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(AssertionError): native.renderer_environment()
+            env = dict(VK_DRIVER_FILES=str(path), NATIVE_SORTIE_VK_DRIVER_SHA256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(native.renderer_environment()['VK_DRIVER_FILES'], str(path))
+                path.write_text('changed')
+                with self.assertRaisesRegex(AssertionError, 'pinned'): native.renderer_environment()
+        with self.assertRaisesRegex(AssertionError, 'bounded to Guided'):
+            native.run(Path('/unused'), Path('/unused'), 'sandbox', rendered=True)
+        with self.assertRaisesRegex(AssertionError, 'requires rendered Guided'):
+            native.run(Path('/unused'), Path('/unused'), desktop_entry=Path('/unused'))
+        args = native.rendered_arguments(Path('/installed/game'))
+        self.assertEqual(args, ['/installed/game', '--audio-driver', 'Dummy', '--display-driver', 'x11',
+                                '--rendering-method', 'forward_plus', '--rendering-driver', 'vulkan', '--native-sortie-observer'])
+        self.assertNotIn('--disable-render-loop', args)
+
+    def test_real_gio_empty_uri_launch_fixed_gateway_special_path_and_fail_closed(self):
+        import shutil
+        spec = importlib.util.spec_from_file_location('inert_installer', Path(native.__file__).with_name('install_linux_desktop.py'))
+        manager = importlib.util.module_from_spec(spec); spec.loader.exec_module(manager)
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root)/'game % " $ ` \\ with spaces'; runtime.mkdir()
+            binary = runtime/'MuddsShipyards-123abcd.x86_64'
+            shutil.copyfile('/bin/echo', binary); binary.chmod(0o755)
+            entry = Path(root)/manager.DESKTOP
+            entry.write_bytes(manager.desktop_bytes(runtime, binary.name))
+            initial = entry.read_bytes()
+            cases = [({}, 0, b'\n'),
+                     ({'MUDDS_PRIVATE_RENDERED_MODE': 'guided', 'MUDDS_PRIVATE_PROBE_INPUT': 'native-sortie-x11'}, 0,
+                      b'--audio-driver Dummy --display-driver x11 --rendering-method forward_plus --rendering-driver vulkan --native-sortie-observer\n'),
+                     ({'MUDDS_PRIVATE_RENDERED_MODE': 'guided'}, 64, b''),
+                     ({'MUDDS_PRIVATE_RENDERED_MODE': '$(touch unwanted)'}, 64, b'')]
+            for env, expected_code, expected_output in cases:
+                with self.subTest(env=env), patch.object(native, 'verify_process_identity', return_value={'inert': True}):
+                    process = native.launch_desktop_entry(entry, dict(PATH='/usr/bin:/bin', HOME=root, **env), binary)
+                    try:
+                        self.assertEqual(process.wait(timeout=3), expected_code)
+                        self.assertEqual(process.stdout.read(), expected_output)
+                        self.assertIsNotNone(process.poll())
+                    finally:
+                        native.stop(process); process.stdout.close()
+            self.assertEqual(entry.read_bytes(), initial)
+            self.assertFalse((runtime/'unwanted').exists())
+
+    def test_new_rendered_pilot_walks_after_exact_exit_then_holds_pause_for_capture(self):
+        base = GuidedExitTests(); s = base.observation()
+        s.update(grounded=True, supported=True, capsule_enabled=True, player_velocity=[0,0,0],
+                 command_neutral=True, physics_ticks_per_second=60, time_scale=1, walk_right=[1,0,0], walk_forward=[0,0,-1])
+        p = native.RenderedGuidedExitPilot(); p.expected_pid = s['pid']; p.stage='exit'
+        p.identities=(s['player_id'],s['ship_id']); p.phases=base.PHASES.copy()
+        p.max_walk=12; p.max_excursion=100; p.shot=p.fired=True
+        p.validate_observation(s); p.update(s, 1)
+        self.assertEqual(p.stage, 'rendered_home_walk')
+        self.assertEqual(p.receipts['complete']['exit_error'], .17)
+        s=copy.deepcopy(s); s.update(sequence=2, frame=101)
+        p.validate_observation(s); self.assertTrue(p.update(s,1.1)[0])
+        s=copy.deepcopy(s); s.update(sequence=3, frame=124, player=[12.4,0,0], exit_error=.5)
+        p.validate_observation(s); self.assertEqual(p.update(s,1.4), (set(),0,0,False))
+        self.assertEqual(p.stage, 'pause'); self.assertEqual(p.receipts['supported_walk']['physics_frames'],24)
+        s=copy.deepcopy(s); s.update(sequence=4, paused=True, gameplay_snapshot_fresh=False)
+        p.validate_observation(s); self.assertEqual(p.update(s,1.6),(set(),0,0,False))
+        self.assertFalse(p.quit_requested)
+        changed=copy.deepcopy(s); changed.update(sequence=5,player=[14,0,0])
+        with self.assertRaisesRegex(AssertionError,'endpoint'): p.validate_observation(changed)
+
+
 if __name__ == '__main__':
     unittest.main()

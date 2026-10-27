@@ -91,8 +91,8 @@ class DesktopInstallTest(unittest.TestCase):
         string_layer = exec_value.replace("\\\\", "\\")
         # shlex preserves escapes on $/`; no shell expansion is performed.
         arguments = shlex.split(string_layer)
-        self.assertEqual(arguments[:2], ["/usr/bin/env", "--"])
-        argument = arguments[2].replace(r"\$", "$").replace(r"\`", "`").replace("%%", "%")
+        self.assertEqual(arguments[:2], ["/bin/sh", "-c"])
+        argument = arguments[-1].replace(r"\$", "$").replace(r"\`", "`").replace("%%", "%")
         self.assertEqual(argument, str(executable))
         self.assertIn("Path=" + str(runtime).replace("\\", "\\\\") + "\n", desktop)
         self.assertIn("Icon=" + str(runtime / installer.ICON).replace("\\", "\\\\") + "\n", desktop)
@@ -130,10 +130,59 @@ class DesktopInstallTest(unittest.TestCase):
         self.assertIsNotNone(app)
         success, arguments = GLib.shell_parse_argv(app.get_commandline())
         self.assertTrue(success)
-        self.assertEqual(arguments[:2], ["/usr/bin/env", "--"])
-        self.assertEqual(arguments[2].replace("%%", "%"), str(executable))
+        self.assertEqual(arguments[:2], ["/bin/sh", "-c"])
+        self.assertEqual(arguments[-1].replace("%%", "%"), str(executable))
         self.assertEqual(app.get_string("Path"), str(runtime))
         self.assertEqual(app.get_string("Icon"), str(runtime / installer.ICON))
+
+    def test_legacy_upgrade_uninstall_and_failed_publish_restore_exact_bytes(self):
+        self.run_install()
+        state = self.state(); entry = self.applications / installer.DESKTOP
+        legacy = installer.desktop_bytes(self.install / state["generation"], state["executable"], legacy=True)
+        entry.write_bytes(legacy)
+        self.assertEqual(installer.read_install(self.install, self.applications), state)
+        before = self.snapshot(); original = installer.atomic_write
+        def fail_manifest(path, content, *args, **kwargs):
+            if path.name == installer.MANIFEST: raise OSError("failed publication")
+            return original(path, content, *args, **kwargs)
+        with mock.patch.object(installer, "atomic_write", side_effect=fail_manifest):
+            with self.assertRaisesRegex(OSError, "failed publication"):
+                self.run_install(self.bundle("456def0"))
+        self.assertEqual(self.snapshot(), before)
+        self.run_install(self.bundle("456def0"))
+        current = self.state()
+        self.assertEqual(installer.desktop_form(entry.read_bytes(), self.install/current['generation'],
+                                               current['executable']), 'current')
+        entry.write_bytes(installer.desktop_bytes(self.install/current['generation'], current['executable'], legacy=True))
+        installer.uninstall(self.install, self.applications)
+        self.assertFalse(entry.exists())
+
+    def test_legacy_interrupted_update_recovers_exact_previous_form_before_retry(self):
+        self.run_install(); state = self.state()
+        entry = self.applications / installer.DESKTOP
+        legacy = installer.desktop_bytes(self.install/state['generation'], state['executable'], legacy=True)
+        entry.write_bytes(legacy)
+        self.kill_update_before_manifest(self.bundle('456def0'))
+        journal = json.loads((self.install/installer.UPDATE).read_bytes())
+        self.assertEqual(journal['previous_desktop_form'], 'legacy')
+        with installer.installation_lock(self.install):
+            installer.recover_update(self.install, self.applications)
+        self.assertEqual(entry.read_bytes(), legacy)
+        self.assertEqual(installer.read_install(self.install, self.applications), state)
+
+    def test_old_interrupted_journal_remains_recoverable(self):
+        self.run_install(); state = self.state()
+        entry = self.applications/installer.DESKTOP
+        legacy = installer.desktop_bytes(self.install/state['generation'], state['executable'], legacy=True)
+        entry.write_bytes(legacy)
+        self.kill_update_before_manifest(self.bundle('456def0'))
+        record = self.install/installer.UPDATE
+        journal = json.loads(record.read_bytes()); journal.pop('previous_desktop_form')
+        pending = journal['pending']
+        entry.write_bytes(installer.desktop_bytes(self.install/pending['generation'], pending['executable'], legacy=True))
+        record.write_text(json.dumps(journal))
+        with installer.installation_lock(self.install): installer.recover_update(self.install, self.applications)
+        self.assertEqual(entry.read_bytes(), legacy)
 
     def test_competing_prefix_cannot_overwrite_launcher_after_preflight(self):
         original = installer.atomic_write
