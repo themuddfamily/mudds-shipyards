@@ -64,6 +64,7 @@ const MAX_PASSENGER_PING_MARKERS := 8
 const MAX_GUNNER_TARGET_GENERATION := 1_000_000
 const ENGINEER_SEAT_ID: StringName = &"crew_port_01"
 const LOADMASTER_STATION_SEAT_ID: StringName = &"crew_port_00"
+const LOADMASTER_CABIN_ROUTE_ID: StringName = &"crew_cabin_port_row_00"
 const LOADMASTER_MANIFEST_GENERATION_MAX := 1_000_000
 ## Normal aisle-to-seat reading distance for the first port-row role plaque.
 ## This is presentation scale only; it grants no interaction or route reach.
@@ -857,7 +858,7 @@ func _build_loadmaster_station_display() -> void:
 	_loadmaster_station_sign.set_meta("presentation_only", true)
 	_loadmaster_station_sign.set_meta("color_independent", true)
 	_loadmaster_station_sign.set_meta("seat_id", LOADMASTER_STATION_SEAT_ID)
-	_loadmaster_station_sign.set_meta("route_id", &"crew_cabin_port_row_00")
+	_loadmaster_station_sign.set_meta("route_id", LOADMASTER_CABIN_ROUTE_ID)
 	_loadmaster_station_sign.set_meta(
 		"readability_distance_m", LOADMASTER_WAYFINDING_READABILITY_DISTANCE_M
 	)
@@ -1037,6 +1038,14 @@ func release_network_crew_role(
 ## source. The command source itself remains private to HeroShip's seam.
 func get_crew_pilot_command_state() -> Dictionary:
 	return _pilot_command_state.duplicate(true)
+
+
+## This station proposes readiness only; existing authority owns actor admission.
+func submit_loadmaster_readiness(peer: int, avatar: StringName, sequence: int) -> Dictionary:
+	return submit_crew_intent(1, peer, avatar, CrewRoleGameplayProfileType.ACTION_PASSENGER_CARGO_MANIFEST, {
+		"manifest_id": StringName("%s_%s" % [get_ship_id(), LOADMASTER_STATION_SEAT_ID]),
+		"route_id": LOADMASTER_CABIN_ROUTE_ID, "ready": true,
+	}, sequence)
 
 
 ## Admits and immediately consumes the currently implemented Halyard role

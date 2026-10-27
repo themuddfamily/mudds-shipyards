@@ -95,6 +95,27 @@ func _run() -> void:
 		"the loadmaster receipt cannot replay through the authority sequence"
 	)
 
+	var normal := craft.submit_loadmaster_readiness(91, &"loadmaster_avatar", 3)
+	var normal_receipt := (normal.get("effect", {}) as Dictionary).get("receipt", {}) as Dictionary
+	_check(
+		bool(normal.get("consumed", false))
+			and normal_receipt.get("manifest_id") == &"halyard_new_design_crew_port_00"
+			and normal_receipt.get("route_id") == &"crew_cabin_port_row_00"
+			and bool(normal_receipt.get("ready", false))
+			and normal_receipt.get("occupant_peer_id") == 91
+			and normal_receipt.get("avatar_id") == &"loadmaster_avatar"
+			and normal_receipt.get("request_sequence") == 3,
+		"normal readiness builds the vessel and chair identity through existing authority"
+	)
+	_check(
+		craft.get_node("LoadmasterStationSign").get_meta("route_id") == HalyardCrewTransport.LOADMASTER_CABIN_ROUTE_ID
+			and normal_receipt.get("route_id") == HalyardCrewTransport.LOADMASTER_CABIN_ROUTE_ID,
+		"the authored sign and normal producer share the cabin row constant"
+	)
+	var helper_replay := craft.submit_loadmaster_readiness(91, &"loadmaster_avatar", 3)
+	_check(not bool(helper_replay.get("accepted", false)) and helper_replay.get("status") == &"stale_request_sequence",
+		"normal readiness preserves the authority replay fence")
+
 	var wrong_station := authority.claim(
 		1, 92, &"ordinary_passenger", &"crew_starboard_00", Authority.ROLE_PASSENGER, 1
 	)
@@ -113,12 +134,18 @@ func _run() -> void:
 		"only the physical loadmaster seat can submit the loadmaster action"
 	)
 
+	var wrong_helper := craft.submit_loadmaster_readiness(92, &"ordinary_passenger", 3)
+	_check(not bool(wrong_helper.get("accepted", false))
+			and wrong_helper.get("status") == &"unsupported_halyard_role_action"
+			and (craft.get_loadmaster_manifest_snapshot().get("receipt", {}) as Dictionary) == normal_receipt,
+		"normal helper cannot replace readiness from another passenger chair")
+
 	var handoff := craft.handoff_crew_role(
 		1,
 		91,
 		&"loadmaster_avatar",
 		HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID,
-		3,
+		4,
 		93,
 		&"replacement_loadmaster",
 		Authority.ROLE_PASSENGER,

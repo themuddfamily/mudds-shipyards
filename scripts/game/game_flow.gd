@@ -10590,6 +10590,19 @@ func _update_solo_gunner_input(delta: float) -> void:
 	_solo_gunner_source_profile = source.get_input_profile_generation()
 	var previous_fire := _solo_gunner_fire
 	_solo_gunner_fire = command.fire
+	if _is_solo_halyard_loadmaster():
+		var craft := _solo_crew_ship as HalyardCrewTransport
+		var profile_generation := source.get_input_profile_generation()
+		if command.fire and not previous_fire and not bool((_solo_crew_ship.get_loadmaster_manifest_snapshot().get("receipt", {}) as Dictionary).get("ready", false)):
+			_solo_crew_sequence = maxi(_solo_crew_sequence, int(_solo_crew_authority.get_last_intent(1, SOLO_CREW_AVATAR_ID).get("request_sequence", 0))) + 1
+			craft.submit_loadmaster_readiness(1, SOLO_CREW_AVATAR_ID, _solo_crew_sequence)
+			# Receipt observers may synchronously retire this exact physical claim.
+			if not _solo_gunner_source_is_current() or _solo_crew_ship != craft \
+					or source.get_stream_id() != command.stream_id or source.get_input_profile_generation() != profile_generation:
+				return
+		var ready := bool((_solo_crew_ship.get_loadmaster_manifest_snapshot().get("receipt", {}) as Dictionary).get("ready", false))
+		hud.set_objective("Loadmaster // %s // FIRE [%s] marks station readiness // stand [%s]" % ["STATION READY" if ready else "AWAITING READINESS", hud.call(&"_action_bindings_text", source.fire_action), hud.get_action_prompt(&"interact")])
+		return
 	if _solo_crew_ship is CinderCargoHauler:
 		if _solo_crew_seat_id == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID:
 			if command.fire and not previous_fire and _solo_gunner_source_is_current():
@@ -10674,8 +10687,16 @@ func _submit_solo_engineer_intent(component_id: StringName, repair: float, compo
 	}, _solo_crew_sequence)
 
 
+## Halyard's readiness control is bounded to the normal solo passenger chair.
+## Network dispatch remains separately authenticated and does not use this lane.
+func _is_solo_halyard_loadmaster() -> bool:
+	return not _network_session_is_live() and _solo_crew_ship is HalyardCrewTransport \
+		and _solo_crew_role == &"passenger" \
+		and _solo_crew_seat_id == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID
+
+
 func _solo_gunner_input_is_available() -> bool:
-	if not is_instance_valid(_solo_crew_ship) or _transition_busy or not _station_seated or (_solo_crew_role not in [&"gunner", &"engineer"] and not _solo_crew_ship is CinderCargoHauler) \
+	if not is_instance_valid(_solo_crew_ship) or _transition_busy or not _station_seated or (_solo_crew_role not in [&"gunner", &"engineer"] and not _solo_crew_ship is CinderCargoHauler and not _is_solo_halyard_loadmaster()) \
 			or (_network_session_is_live() and not (_network_session_mode == &"server" and _network_physical_crew_seat_is_wired(_solo_crew_seat))) or get_tree().paused or not can_process() \
 			or not player.is_control_enabled() or not _solo_crew_claim_is_current():
 		return false
