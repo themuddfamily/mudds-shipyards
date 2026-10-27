@@ -34,8 +34,10 @@ Use --route life-tow for Central service coexistence during real walking/boardin
 Use --route habitat-loop for fresh hub/door/bunk sleep-wake/common-room/hub walking.
 Use --route habitat-restart for real bunk sleep, normal UI quit, and cold awake controls.
 Use --route crew-recovery for ordinary Jovian engineer admission, owned kill and cold helm continuation.
+Use --route ember-outbound for ordinary Arrow admission and canonical physical Ember landing/surface exit.
 The default is Guided through normal HUD Exit and actual process exit zero.
-No source/pack overrides. 300 seconds is the fixed whole-process sortie cap.
+No source/pack overrides. Routes retain their fixed 300-second whole-process cap;
+ember-outbound inherits the canonical outbound 1800-second cap only.
 This establishes Linux/Xvfb OS-input behavior, not native GPU or human acceptance.
 """
 import argparse
@@ -59,6 +61,10 @@ import time
 
 PREFIX = b"NATIVE_SORTIE_OBSERVATION: "
 CAP = 300
+
+def route_cap(route):
+    return 1800 if route == "ember-outbound" else CAP
+
 ANSI_ESCAPE = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 DIAGNOSTIC = re.compile(
     rb'^\s*(?:SCRIPT\s+ERROR|ERROR:|WARNING:|FAIL:|NATIVE_SORTIE_REJECTED:)'
@@ -5339,6 +5345,314 @@ class ArrowReturnReusePilot(Pilot):
         return self.result
 
 
+class EmberOutboundPilot(ArrowReturnReusePilot):
+    """Ordinary Arrow admission and canonical Ember landing, with no flight staging."""
+    MARKER = 'NATIVE_EMBER_OUTBOUND_OK'
+    IDS = ('main_id', 'world_id', 'player_id', 'capsule_id', 'shape_id',
+           'ship_id', 'berth_id', 'source_id', 'seat_id', 'pid', 'camera_id')
+    CAP = 1800
+
+    def __init__(self):
+        super().__init__()
+        self.started = None
+        self.ui_pending = None
+        self.input_pulse = None
+        self.input_release = 0
+        self.distance = 0
+        self.rebase_count = 0
+        self.rebase_receipts = []
+        self.last_gameplay = None
+        self.stage_frame = 0
+        self.stage_started = None
+        self.landed_frame = None
+        self.exit_started = None
+        self.admission_frame = None
+        self.landing_started_frame = None
+
+    def check_weapon_deadline(self, now):
+        # The shared supervisor calls this hook for Arrow-family drivers.
+        self.check_deadline(now)
+
+    def check_deadline(self, now):
+        if self.started is not None:
+            require(now-self.started < self.CAP, 'original 1800-second Ember outbound deadline')
+        if self.stage_started is not None and self.stage in ('launch', 'climb', 'align'):
+            require(now-self.stage_started <= 4 and self.frame-self.stage_frame <= 240,
+                    'original 240-observation Arrow '+self.stage+' allowance')
+        if self.landed_frame is not None and self.stage == 'surface_exit':
+            require(self.frame-self.landed_frame <= 600, 'original 600-observation surface exit allowance')
+
+    def enter(self, stage, s):
+        super().enter(stage, s)
+        self.stage_frame = s['frame']
+        self.stage_started = None
+
+    def receipt(self, s):
+        return {key: s[key] for key in self.IDS + ('frame', 'sequence', 'phase', 'player', 'position',
+                'seated', 'piloted', 'boarding_reserved', 'engine', 'native_interact', 'native_thrust')}
+
+    def validate_observation(self, s):
+        require(s.get('mode') == 'ember-outbound' and s.get('actors_current'), 'current ordinary Ember observer')
+        previous = self.observed_previous
+        self.frame = s['frame']
+        if self.initial is None:
+            require(s['phase'] == 'INTRO' and not s['paused'] and s['origin_count'] == 0
+                    and norm(sub(s['player'], s['spawn'])) < .75, 'fresh ordinary title and yard spawn')
+            self.require_home(s, False)
+            self.initial = s
+        require(all(s[k] == self.initial[k] and s[k] for k in self.IDS),
+                'same current Main Player Arrow seat source camera and home berth')
+        require(s['definition_id'] == 'arrow_provisional' and s['home_id'] == 'arrow_recon_berth'
+                and s['default_sampler'] and s['default_controls'] and s['tuning_unchanged']
+                and s['ship_tuning'] == self.initial['ship_tuning']
+                and s['walk_tuning'] == LifeTowPilot.DEFAULT_WALK and s['physics_ticks'] == 60
+                and s['time_scale'] == 1, 'default sampler and unchanged authored 60Hz Arrow controls')
+        require(not s['destroyed'] and s['hull'] == self.initial['hull'] and not s['remote_piloted'],
+                'same live undamaged Arrow without recovery')
+        if previous:
+            require(s['sequence'] == previous['sequence']+1 and s['frame'] == previous['frame']+1,
+                    'every consecutive Ember observer receipt retained')
+        if s['gameplay_fresh']:
+            require(not s['paused'], 'fresh gameplay only from running physics')
+            old = self.last_gameplay
+            receipts = s['rebases']
+            delta = [0., 0., 0.]
+            expected_count = old['origin_count'] if old else 0
+            for receipt in receipts:
+                expected_count += 1
+                require(receipt['reason'] == 'rebase_committed'
+                        and receipt['transaction_index'] == expected_count
+                        and receipt['target_generation'] == receipt['source_generation']+1
+                        and s['ship_id'] in receipt['covered_instance_ids']
+                        and s['player_id'] in receipt['covered_instance_ids'],
+                        'every actual committed rebase covers the same Arrow and seated Player')
+                translation = receipt['world_translation_delta']
+                require(len(translation) == 3 and all(math.isfinite(v) for v in translation), 'finite actual rebase translation')
+                delta = [a+b for a,b in zip(delta, translation)]
+                self.rebase_receipts.append({key: receipt[key] for key in
+                    ('transaction_index', 'source_generation', 'target_generation', 'request_id',
+                     'world_translation_delta', 'covered_instance_ids')})
+            require(expected_count == s['origin_count'], 'no missed or invented origin transaction')
+            self.rebase_count += len(receipts)
+            if old:
+                ship_step = norm(sub(s['position'], [a+b for a,b in zip(old['position'], delta)]))
+                player_step = norm(sub(s['player'], [a+b for a,b in zip(old['player'], delta)]))
+                require(ship_step <= 20000/60+1, 'continuous physical Arrow movement through actual rebases')
+                require(player_step <= 20000/60+1, 'continuous physical Player movement through actual rebases')
+                if old['seated'] and s['seated']:
+                    require(abs(ship_step-player_step) <= 1, 'seated pilot moves with original Arrow')
+                    self.distance += ship_step
+            self.last_gameplay = s
+        else:
+            require(s['paused'] and self.last_gameplay is not None, 'paused UI explicitly retains stale gameplay')
+            require(s['position'] == self.last_gameplay['position'] and s['player'] == self.last_gameplay['player'],
+                    'paused UI cannot manufacture movement')
+        if s['seated'] and not s['transition_busy']:
+            require(s['piloted'] and s['active_ship'] and s['seated_at_pilot'] and s['boarding_reserved'],
+                    'same actual reservation-backed Arrow pilot')
+        if s['phase'] == 'BOARDING':
+            require('board_1' in self.receipts and s['boarding_reserved'], 'ordinary E admits retained Arrow boarding')
+            self.boarding_seen = True
+        if s['native_interact'] and not (previous and previous['native_interact']):
+            self.native_edges.append({'frame': s['frame'], 'stage': self.stage})
+        if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
+        self.observations += 1
+        self.last_state = self.observed_previous = s
+
+    def pulse(self, s, now, key=None, button=None):
+        if self.input_pulse is None and (key or button):
+            self.input_pulse = {'key': key, 'button': button, 'until': now+.15, 'frame': self.frame}
+            if button:
+                require(button['visible'] and button['enabled'] and button.get('path'), 'actual enabled visible HUD button')
+                target = button['center']
+                dx, dy = [round(a-b) for a,b in zip(target, s['ui']['mouse'])]
+                return set(), dx, dy, True
+        pulse = self.input_pulse
+        if pulse:
+            if now < pulse['until'] or self.frame < pulse['frame']+6:
+                return ({pulse['key']} if pulse['key'] else set()), 0, 0, bool(pulse['button'])
+            self.input_pulse = None
+            self.input_release = now+.15
+        return set(), 0, 0, False
+
+    def ui_update(self, s, now):
+        if self.input_pulse or now < self.input_release:
+            return self.pulse(s, now)
+        ui = s['ui']
+        if self.ui_pending:
+            event = self.ui_pending
+            condition = event['condition']
+            accepted = {'paused': s['paused'], 'main': ui['main_visible'],
+                        'activity': ui['activity_visible'], 'convoy': s['selected_activity'] == 'convoy_escort',
+                        'resumed': not s['paused'], 'destinations': ui['destinations_visible'],
+                        'admitted': s['cruise']['requested'] or bool(s['ember']['host'].get('attached')),
+                        'briefing': not ui['briefing']['visible']}[condition]
+            require(accepted or now < event['until'], 'ordinary Ember UI action unacknowledged: '+condition)
+            if not accepted: return set(), 0, 0, False
+            self.receipts[self.stage] = {'frame': s['frame'], 'ui': ui, 'condition': condition}
+            if condition == 'admitted': self.admission_frame = s['frame']
+            self.ui_pending = None
+            self.enter(event['next'], s)
+            return set(), 0, 0, False
+        actions = {
+            'convoy_pause': ('Escape', None, 'paused', 'convoy_board'),
+            'convoy_board': (None, 'activity', 'activity', 'convoy_select'),
+            'convoy_select': (None, 'convoy', 'convoy', 'convoy_back'),
+            'convoy_back': ('Escape', None, 'main', 'convoy_resume'),
+            'convoy_resume': ('Escape', None, 'resumed', 'walk'),
+            'destination_pause': ('Escape', None, 'paused', 'destination_board'),
+            'destination_board': (None, 'destinations', 'destinations', 'destination_select'),
+            'destination_select': (None, 'ember', 'admitted', 'destination_back'),
+            'destination_back': ('Escape', None, 'main', 'destination_resume'),
+            'destination_resume': ('Escape', None, 'resumed', 'briefing'),
+            'quit_pause': ('Escape', None, 'paused', 'quit_select'),
+        }
+        if self.stage == 'briefing':
+            if ui['briefing']['visible'] and ui['runtime_kind'] == 'activity_tutorial':
+                self.ui_pending = {'condition': 'briefing', 'next': 'transit', 'until': now+3}
+                require(ui['focus_path'] == ui['briefing']['path'], 'actual briefing action retains normal keyboard focus')
+                return self.pulse(s, now, key='Return')
+            self.enter('transit', s)
+            return set(), 0, 0, False
+        if self.stage == 'quit_select':
+            require(s['paused'] and ui['quit']['text'] == 'EXIT TO DESKTOP', 'normal pause HUD Quit')
+            self.receipts['exit_ui'] = {'frame': s['frame'], 'ui': ui}
+            self.quit_requested = True
+            self.enter('quit_wait', s)
+            return self.pulse(s, now, button=ui['quit'])
+        if self.stage == 'quit_wait': return set(), 0, 0, False
+        key, button, condition, following = actions[self.stage]
+        if self.stage == 'convoy_pause':
+            self.require_foot(s)
+        if self.stage == 'convoy_resume':
+            require(s['selected_activity'] == 'convoy_escort' and s['activity_generation'] == 0
+                    and not s['activity_locked'], 'actual idle Convoy selected before Arrow departure')
+        self.ui_pending = {'condition': condition, 'next': following, 'until': now+3}
+        return self.pulse(s, now, key=key, button=ui[button] if button else None)
+
+    def update(self, s, now):
+        require(self.last_state is s, 'latest independently validated Ember observation')
+        if self.started is None: self.started = now
+        if self.stage_started is None: self.stage_started = now
+        self.check_deadline(now)
+        if self.stage.startswith(('convoy_', 'destination_', 'quit_')) or self.stage == 'briefing':
+            return self.ui_update(s, now)
+        keys, dx, dy = set(), 0, 0
+        if self.stage == 'boot' and s['menu_ready']:
+            self.request_e('begin_shift', s, now)
+        elif self.stage == 'begin_shift' and s['phase'] == 'APPROACH_SHIP' and s['supported']:
+            if self.tap_key is None and not s['native_interact']: self.enter('convoy_pause', s)
+        elif self.stage == 'walk':
+            name, target = self.OUTBOUND[self.walk_index]
+            dx, reached = self.walk_to(s, target, keys)
+            if reached:
+                self.visited.append({'name': name, **self.receipt(s)})
+                self.walk_index += 1
+                if self.walk_index == len(self.OUTBOUND):
+                    self.walk_index = 0; self.enter('approach', s)
+        elif self.stage == 'approach':
+            if s['candidate'] and not s['station_candidate'] and s['boarding_distance'] <= 7 and norm(s['velocity']) <= .35:
+                self.request_e('board', s, now)
+            else:
+                target = [s['boarding'][0], 0, 22] if self.walk_index == 0 else s['boarding']
+                dx, reached = self.walk_to(s, target, keys)
+                if reached: self.walk_index = 1
+        elif self.stage == 'board' and s['phase'] == 'START_ENGINES' and not s['transition_busy']:
+            require(self.boarding_seen, 'original real boarding transition')
+            self.require_home(s, False)
+            self.receipts['seated'] = self.receipt(s)
+            self.enter('neutral', s)
+        elif self.stage == 'neutral':
+            require(not s['native_thrust'] and not s['flight_demand'], '90 actual neutral seated observations before thrust')
+            if self.frame-self.stage_frame >= 90: self.enter('launch', s)
+        elif self.stage in ('launch', 'climb'):
+            keys.add('w')
+            pitch = math.asin(max(-1, min(1, -s['back'][1])))
+            target_pitch = math.radians(25 if self.stage == 'launch' else 60)
+            if s['landed']: keys.add('h')
+            elif pitch < target_pitch-.025: keys.add('Up')
+            elif pitch > target_pitch+.025: keys.add('Down')
+            offset = sub(s['position'], s['parked'])
+            if self.stage == 'launch' and s['phase'] == 'FREE_FLIGHT' and s['lease_free'] \
+                    and offset[1] >= 5 and math.hypot(offset[0],offset[2]) >= 20:
+                require(s['native_thrust'] and s['engine'] == 'ONLINE', 'real W thrust and original Arrow departure')
+                self.receipts['departed'] = self.receipt(s); self.enter('climb', s)
+            elif self.stage == 'climb' and s['position'][1] >= s['departure_clearance_y']:
+                self.receipts['cleared_hulk'] = self.receipt(s); self.enter('align', s)
+        elif self.stage == 'align':
+            keys.add('Prior')
+            direction = unit(sub(s['destination'], s['position']))
+            local = [dot(direction, s[axis]) for axis in ('right','up','back')]
+            yaw = math.atan2(local[0], -local[2])
+            pitch = math.atan2(local[1], math.hypot(local[0], local[2]))
+            if abs(yaw) > .01: keys.add('d' if yaw > 0 else 'a')
+            if abs(pitch) > .01: keys.add('Up' if pitch > 0 else 'Down')
+            speed = norm(s['ship_velocity'])
+            alignment = dot([-v for v in s['back']], direction)
+            motion = dot(unit(s['ship_velocity']), direction) if speed else alignment
+            if alignment >= .995 and motion >= .995:
+                self.receipts['aligned'] = self.receipt(s); self.enter('destination_pause', s)
+        elif self.stage == 'transit':
+            host = s['ember']['host']
+            if host.get('phase_id') == 'landing_approach' and self.landing_started_frame is None:
+                self.landing_started_frame = self.frame
+            if self.landing_started_frame is not None:
+                require(self.frame-self.landing_started_frame <= 3000, 'original 3000-observation caldera landing allowance')
+            elif self.admission_frame is not None:
+                require(self.frame-self.admission_frame <= 36000, 'original 36000-observation canonical outbound allowance')
+            require(host.get('phase_id') != 'failed', 'production Ember approach remains live')
+            if s['landed'] and s['caldera']['lease'] and s['caldera']['strict'] and s['caldera']['exact']:
+                require(self.distance > 7800000 and self.rebase_count > 700,
+                        'canonical physical outbound exceeds 7800km and 700 actual rebases')
+                require(s['ember']['loaded'] and host['attached']
+                        and host['identities']['ship_instance_id'] == s['ship_id']
+                        and host['identities']['player_instance_id'] == s['player_id'], 'same actual loaded Ember host actors')
+                self.receipts['landed'] = self.receipt(s)
+                self.landed_frame = self.frame
+                self.enter('surface_offline', s)
+        elif self.stage == 'surface_offline':
+            require(s['caldera']['lease'] and s['caldera']['strict'] and s['caldera']['exact'], 'strict caldera landing retained')
+            require(self.frame-self.landed_frame <= 600, 'original shutdown allowance')
+            if s['engine'] == 'OFFLINE' and not s['landing_active']:
+                require(not s['native_interact'], 'neutral controls during automatic production disembark')
+                self.receipts['surface_offline'] = self.receipt(s)
+                self.enter('surface_exit', s)
+        elif self.stage == 'surface_exit':
+            require(not s['native_interact'] and not s['native_thrust'], 'no synthetic E or flight input during automatic surface exit')
+            if s['ember']['host']['phase_id'] == 'disembarking':
+                require(s['engine'] == 'OFFLINE' and s['caldera']['lease'] and not s['piloted'], 'production Host owns actual automatic disembark transition')
+                self.disembarking_seen = True
+                self.receipts.setdefault('surface_disembarking', self.receipt(s))
+            if not s['seated'] and not s['piloted'] and not s['transition_busy'] and s['control_enabled'] \
+                    and s['grounded'] and s['surface_supported']:
+                require(not s['boarding_reserved'] and s['capsule_enabled'] and s['player_camera']
+                        and s['caldera']['lease'] and s['caldera']['strict']
+                        and s['ember']['host']['phase_id'] == 'surface_outbound'
+                        and s['awake_unclaimed'] and self.disembarking_seen,
+                        'actual automatic Host exit gives same supported awake Player without boarding or crew claim before survey')
+                self.receipts['surface_exited'] = self.receipt(s)
+                if self.tap_key is None and not s['native_interact']: self.enter('quit_pause', s)
+        if self.tap_key is not None:
+            if now < self.tap_until or self.frame < self.tap_frame+6: keys.add(self.tap_key)
+            else:
+                self.tap_key = None; self.tap_cooldown = now+.3; self.tap_release_frame = self.frame
+        return keys, dx, dy, False
+
+    def finish(self, exit_code):
+        require(exit_code == 0 and self.quit_requested and self.stage == 'quit_wait'
+                and 'surface_exited' in self.receipts and 'exit_ui' in self.receipts
+                and self.distance > 7800000 and self.rebase_count > 700,
+                'canonical Ember landing and automatic physical surface exit followed by normal HUD Quit OS0')
+        self.result = {'completion_marker': self.MARKER, 'receipts': self.receipts,
+                       'visited': self.visited, 'distance_flown_m': self.distance,
+                       'committed_rebases': self.rebase_count, 'rebase_receipts': self.rebase_receipts,
+                       'native_interact_edges': self.native_edges, 'stages': self.stages,
+                       'physics_observations': self.observations, 'normal_ui_exit': True,
+                       'surface_exit': 'automatic_production_host',
+                       'full_solo_ember': 'NOT_RUN', 'reward_survey_home_return': 'NOT_RUN'}
+        return self.result
+
+
 class ZenithReturnReusePilot(ArrowReturnReusePilot):
     """Selected ordinary Zenith pilot/weapon/home/reuse member; other craft gates stay open."""
     MARKER = 'NATIVE_ZENITH_RETURN_REUSE_OK'
@@ -10457,7 +10771,7 @@ def game_leg_umask(route, future_format):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("ember-outbound", "zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
@@ -10482,12 +10796,12 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
     route_warnings = unsupported_class.WARNINGS if route == 'unsupported-save' else ()
     zenith_files = None
     outbound_timing = None
-    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
+    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': route_cap(route), 'binary': str(binary), 'native_gpu': 'NOT_RUN',
               'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
-    signal.setitimer(signal.ITIMER_REAL, CAP)
+    signal.setitimer(signal.ITIMER_REAL, route_cap(route))
     try:
         temporary_profile = tempfile.TemporaryDirectory(prefix='mudds-native-sortie-')
         if temporary_profile:
@@ -10609,7 +10923,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "ember-outbound": EmberOutboundPilot, "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -10642,10 +10956,10 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                         if corrupt_files: corrupt_files.finish_leg(leg, pilot)
                                         if unsupported_files: unsupported_files.finish_leg(leg, pilot)
                                         leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
-                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot)):
+                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot, EmberOutboundPilot)):
                                             leg_result['exit_ui'] = pilot.receipts['exit_ui']
                                             result['post_exit_user_data'] = capture_guided_shutdown(profile, output)
-                                            if isinstance(pilot, ZenithTorrentHandbackPilot):
+                                            if isinstance(pilot, (ZenithTorrentHandbackPilot, EmberOutboundPilot)):
                                                 closed = result['post_exit_user_data']
                                                 require(closed.get('captured') and closed.get('crash_recovery_state') == 'clean'
                                                         and closed.get('safe_start_recovery_state') == 'clean_shutdown',
@@ -10658,7 +10972,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
                                     break
                                 if xvfb.poll() is not None: raise RuntimeError('owned Xvfb exited during sortie')
-                                if time.monotonic()-start >= CAP: raise TimeoutError('300-second sortie cap')
+                                if time.monotonic()-start >= route_cap(route): raise TimeoutError(str(route_cap(route))+'-second sortie cap')
                                 if outbound_timing: outbound_timing.check_deadline(time.monotonic())
                                 if isinstance(pilot, ArrowReturnReusePilot):
                                     pilot.check_weapon_deadline(time.monotonic())
@@ -10718,6 +11032,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                         if outbound_timing:
                                             outbound_timing.send_input(desktop, pilot.stage, state, keys, dx, dy, fire)
                                         else:
+                                            if isinstance(pilot, EmberOutboundPilot):
+                                                with (output/'controls.jsonl').open('a') as controls_log:
+                                                    controls_log.write(json.dumps({'sequence': state['sequence'], 'frame': state['frame'],
+                                                        'stage': pilot.stage, 'keys': sorted(keys), 'dx': dx, 'dy': dy, 'mouse_left': fire,
+                                                        'received_at': time.monotonic()})+'\n')
                                             desktop.keys(keys); desktop.mouse(dx,dy,fire)
                                         if isinstance(restart_files, CrewRecoveryFiles) and pilot.cut_ready:
                                             restart_files.kill(game, desktop, leg_result, output/'game.log')
@@ -10945,8 +11264,8 @@ def main():
                         help='unsupported-save format, default outer; settings/legacy require primary and their dedicated fixture')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
-                        help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
+    parser.add_argument('--route', choices=('ember-outbound', 'zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+                        help='ember-outbound selects idle Convoy on foot, boards Arrow, flies canonical Ember outbound, lands and exits through the production host, then quits normally; zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')

@@ -4382,6 +4382,100 @@ class ArrowReturnReuseTests(unittest.TestCase):
         self.assertEqual(p.stage, 'shutdown')
 
 
+class EmberOutboundTests(unittest.TestCase):
+    def observation(self):
+        s = ArrowReturnReuseTests().observation()
+        s.update(mode='ember-outbound', gameplay_fresh=True, origin_count=0, rebases=[],
+                 selected_activity='timed_race', activity_generation=0, activity_locked=False,
+                 destination=[0,130000,-8000000], departure_clearance_y=92,
+                 cruise={'requested': False, 'reason': ''},
+                 ember={'loaded': False, 'loaded_instance_id':0, 'host':{'attached':False}},
+                 surface_supported=False, caldera={'lease':False,'strict':False,'exact':False})
+        s['ui'].update(activity_visible=False, destinations_visible=False, mouse=[0,0],
+                       briefing={'visible':False,'enabled':False}, runtime_kind='')
+        return s
+
+    def start(self):
+        p, s = native.EmberOutboundPilot(), self.observation()
+        p.validate_observation(copy.deepcopy(s))
+        return p, s
+
+    def tick(self, p, s, **changes):
+        s.update(changes)
+        s['frame'] += 1; s['sequence'] += 1
+        p.validate_observation(copy.deepcopy(s))
+
+    def test_route_deadline_is_local_and_exact(self):
+        self.assertEqual(native.route_cap('ember-outbound'),1800)
+        for route in ('guided','arrow-return-reuse','hulk-home','crew-recovery'):
+            self.assertEqual(native.route_cap(route),300)
+        p = native.EmberOutboundPilot(); p.started=10
+        p.check_deadline(1809.99)
+        with self.assertRaisesRegex(AssertionError,'1800-second'):
+            p.check_deadline(1810)
+        p.stage='launch';p.stage_started=20;p.stage_frame=0;p.frame=241
+        with self.assertRaisesRegex(AssertionError,'240-observation'):
+            p.check_deadline(21)
+
+    def test_same_actor_and_default_sampler_are_required(self):
+        for key,value in (('ship_id',999),('seat_id',999),('source_id',999),
+                          ('default_sampler',False),('physics_ticks',120),('time_scale',2)):
+            with self.subTest(key=key):
+                p,s=self.start()
+                with self.assertRaises(AssertionError): self.tick(p,s,**{key:value})
+
+    def test_actual_rebase_receipt_removes_only_committed_translation(self):
+        p,s=self.start()
+        receipt={'reason':'rebase_committed','transaction_index':1,'source_generation':1,
+                 'target_generation':2,'request_id':1,'world_translation_delta':[0,0,10000],
+                 'covered_instance_ids':[s['ship_id'],s['player_id']]}
+        self.tick(p,s,origin_count=1,rebases=[receipt],
+                  position=[s['position'][0],s['position'][1],s['position'][2]+10000],
+                  player=[s['player'][0],s['player'][1],s['player'][2]+10000])
+        self.assertEqual(p.rebase_count,1)
+        self.assertEqual(p.distance,0)
+        self.assertEqual(len(p.rebase_receipts),1)
+
+    def test_missing_replayed_or_foreign_rebases_are_refused(self):
+        for mutation in ('missing','replayed','foreign'):
+            with self.subTest(mutation=mutation):
+                p,s=self.start()
+                receipt={'reason':'rebase_committed','transaction_index':1,'source_generation':1,
+                         'target_generation':2,'request_id':1,'world_translation_delta':[0,0,10000],
+                         'covered_instance_ids':[s['ship_id'],s['player_id']]}
+                if mutation=='replayed': receipt['transaction_index']=0
+                if mutation=='foreign': receipt['covered_instance_ids']=[999]
+                with self.assertRaises(AssertionError):
+                    self.tick(p,s,origin_count=1,rebases=[] if mutation=='missing' else [receipt])
+
+    def test_unexplained_teleport_and_missing_raw_frame_are_refused(self):
+        for changes in ({'position':[0,0,-8000000]},{'frame':105}):
+            p,s=self.start()
+            with self.assertRaises(AssertionError): self.tick(p,s,**changes)
+
+    def test_paused_gameplay_cannot_add_distance_or_replay_rebases(self):
+        p,s=self.start()
+        self.tick(p,s,paused=True,gameplay_fresh=False)
+        self.assertEqual(p.distance,0)
+        self.assertEqual(p.rebase_count,0)
+        with self.assertRaisesRegex(AssertionError,'paused UI cannot manufacture'):
+            self.tick(p,s,position=[100,100,100])
+
+    def test_convoy_requires_ordinary_idle_selection_before_resume(self):
+        p,s=self.start();p.stage='convoy_resume';s['paused']=True
+        p.last_state=s
+        with self.assertRaisesRegex(AssertionError,'idle Convoy'):
+            p.ui_update(s,1)
+
+    def test_finish_refuses_partial_route_or_nonzero_process(self):
+        p=native.EmberOutboundPilot();p.quit_requested=True;p.stage='quit_wait'
+        p.receipts={'surface_exited':{},'exit_ui':{}}
+        p.distance=7800001;p.rebase_count=701
+        with self.assertRaises(AssertionError):p.finish(1)
+        p.distance=100
+        with self.assertRaises(AssertionError):p.finish(0)
+
+
 class HeavyBreachCallerTests(unittest.TestCase):
     """Focused caller/decoder fixtures; the full game must prove the sortie."""
     @staticmethod
