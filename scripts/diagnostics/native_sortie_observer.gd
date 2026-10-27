@@ -27,6 +27,9 @@ var _cinder_supply := false
 var _hauler_supply := false
 var _supply_sequence := 0
 var _zenith_reuse := false
+var _jovian_cannon := false
+var _jovian_sequence := 0
+var _jovian_last_gameplay: Dictionary = {}
 var _zenith_handback := false
 var _handback_torrent: HeroShip
 var _handback_sequence := 0
@@ -153,6 +156,15 @@ func on_startup_completed(main: Node) -> void:
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
 		_connect_handoff([_ship, _handback_torrent])
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_jovian_cannon = "--native-sortie-observer=jovian-return-reuse" in OS.get_cmdline_args()
+	if _jovian_cannon:
+		_life_mode = "life-gantry"
+		_life_config = LIFE_ROUTES[_life_mode]
+		_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_zenith_reuse = "--native-sortie-observer=zenith-return-reuse" in OS.get_cmdline_args()
@@ -793,6 +805,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if _zenith_handback:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_handback_observation()))
+		return
+	if _jovian_cannon:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_jovian_cannon_observation()))
 		return
 	if _zenith_reuse:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_observation()))
@@ -2039,6 +2054,119 @@ func _heavy_breach_fire_gate(picket: StandoffPicketOpponent) -> Dictionary:
 	return gate
 
 
+## The accepted Freight gantry admission and this ordinary Jovian share actors.
+## Flight, weapon, activity and persistence fields below are detached reads.
+func _jovian_cannon_observation() -> Dictionary:
+	_jovian_sequence += 1
+	if get_tree().paused:
+		# Keep the actual completed gameplay sample while Main is paused. Only
+		# retained UI/input/store facts refresh; never query physics space here.
+		var paused_result := _jovian_last_gameplay.duplicate(true)
+		var page := _game.hud.get("_pause_main_page") as Control
+		var focus := get_viewport().gui_get_focus_owner()
+		var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
+		var paused_store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+		paused_result.merge({"sequence": _jovian_sequence, "frame": Engine.get_physics_frames(), "paused": true,
+			"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),
+				"tab": Input.is_physical_key_pressed(KEY_TAB), "return": Input.is_physical_key_pressed(KEY_ENTER)},
+			"ui": {"main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
+				"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "",
+				"focus_is_exit": is_instance_valid(exit_button) and focus == exit_button,
+				"exit_path": str(exit_button.get_path()) if is_instance_valid(exit_button) else "",
+				"exit_visible": is_instance_valid(exit_button) and exit_button.is_visible_in_tree(),
+				"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
+				"exit_text": exit_button.text if is_instance_valid(exit_button) else ""},
+			"save": {"path": ProjectSettings.globalize_path(str(paused_store.get("_path"))),
+				"store_id": paused_store.get_instance_id(), "source": str(paused_store.get_loaded_source()),
+				"generation": paused_store.get_generation(), "payload": paused_store.get_snapshot()}}, true)
+		return paused_result
+	var result := _arrow_observation(false, false, null, true, true)
+	result["mode"] = "jovian-return-reuse"
+	result["sequence"] = _jovian_sequence
+	if not bool(result.get("actors_current", false)):
+		return result
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var command := _ship.get_last_ship_command()
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var reward := _game.get("_game_flow_reward_authority") as RefCounted
+	var seen_store := _game.get("_tutorial_prompt_seen_store") as TutorialPromptSeenStore
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var capture := berth.get_assist_capture_transform().origin
+	var points: Array = []
+	for offset: Vector3 in [Vector3.ZERO, Vector3(0, 0, 26.7), Vector3(0, 66.37, 66.7), Vector3(84, 66.37, -308.3)]:
+		points.append(_v(capture + offset))
+	var supply := _cinder_supply_observation()
+	var target := _game.world.get_node(^"ExteriorTargetRange/TargetDrone01") as Node3D
+	result.merge({"admission": _life_observation(), "clearance": points,
+		"input_stream": source.get_stream_id(), "source_enabled": source.is_enabled_owner(),
+		"application_focused": bool(source.get("_application_focused")),
+		"command": command.to_dictionary() if command != null else {},
+		"weapon_source": _game.combat_authority.get_source_id(_ship),
+		"weapon": _game.combat_authority.get_weapon_profile(_ship, &"jovian_heavy_defensive_cannon"),
+		"muzzles": {"left_id": (_ship.get("_muzzle_left") as Marker3D).get_instance_id(),
+			"right_id": (_ship.get("_muzzle_right") as Marker3D).get_instance_id(),
+			"left_local": _v((_ship.get("_muzzle_left") as Marker3D).position),
+			"right_local": _v((_ship.get("_muzzle_right") as Marker3D).position)},
+		"fire_gate": _jovian_cannon_fire_gate(target),
+		"destroyed_targets": _game.world.get_destroyed_target_count(),
+		"landing": {"active": _ship.is_landing_active(), "elapsed": float(_ship.get("_landing_elapsed")),
+			"timeout_seconds": float(_ship.get("_landing_timeout_seconds")),
+			"stall_elapsed": float(_ship.get("_landing_stall_elapsed")),
+			"stall_timeout_seconds": HeroShip.LANDING_STALL_TIMEOUT_SECONDS,
+			"last_abort_reason": str(_ship.get("_landing_last_abort_reason"))},
+		"producer": {"selected_kind": str(_game.get("_selected_activity_kind")),
+			"active_id": str(_game.get("_active_activity_id")),
+			"owners": [_game.cinder_race_session.get_instance_id(), _game.activity_director.get_instance_id(),
+				_game.cargo_delivery_activity.get_instance_id(), _game.cargo_transfer_authority.get_instance_id(),
+				reward.get_instance_id() if reward != null else 0, _game.combat_authority.get_instance_id()],
+			"race": _game.cinder_race_session.get_presentation_snapshot(),
+			"race_capture": _game.cinder_race_session.capture_persistence_state(),
+			"race_save": _game.get_cinder_race_session_persistence_report(),
+			"kit": _game.cargo_delivery_activity.get_snapshot(),
+			"inventory": _game.cargo_transfer_authority.to_dictionary(),
+			"cinder_inventory": (supply.get("cargo", {}) as Dictionary).get("inventory", {}),
+			"reward": (reward.call("get_snapshot") as Dictionary).get("record", {}) if reward != null else {},
+			"owed": (_game.get("_owed_game_flow_activity_rewards") as Array).duplicate(true),
+			"tutorial_ids": seen_store.get_seen_ids() if seen_store != null else [],
+			"solo": (_game.get("_solo_safe_recovery_context") as Dictionary).duplicate(true)},
+		"save": {"path": ProjectSettings.globalize_path(str(store.get("_path"))),
+			"store_id": store.get_instance_id(), "source": str(store.get_loaded_source()),
+			"generation": store.get_generation(), "payload": store.get_snapshot()}}, true)
+	_jovian_last_gameplay = result.duplicate(true)
+	return result
+
+
+## The same passive two-ray query as the existing Heavy gate, using Jovian's
+## actual selected muzzle and registered profile. No request/ledger is advanced.
+func _jovian_cannon_fire_gate(target: Node3D) -> Dictionary:
+	var camera := _ship.get_camera()
+	var muzzle: Marker3D = _ship.get("_muzzle_left") as Marker3D if bool(_ship.get("_fire_from_left")) else _ship.get("_muzzle_right") as Marker3D
+	var profile := _game.combat_authority.get_weapon_profile(_ship, &"jovian_heavy_defensive_cannon")
+	var origin := camera.global_position
+	var direction := camera.project_ray_normal(camera.get_viewport().get_visible_rect().size * 0.5).normalized()
+	var endpoint := origin + direction * float(profile.get("range", 0))
+	var space := _ship.get_world_3d().direct_space_state
+	var camera_ray := PhysicsRayQueryParameters3D.create(origin, endpoint, HeroShip.WEAPON_AIM_MASK, [_ship.get_rid()])
+	camera_ray.collide_with_areas = true
+	var camera_hit := space.intersect_ray(camera_ray)
+	var convergence: Vector3 = camera_hit.get("position", endpoint)
+	var exclusions: Array[RID] = _game.combat_authority.get_resolver().call("_collect_source_exclusions", _ship)
+	var muzzle_ray := PhysicsRayQueryParameters3D.create(muzzle.global_position,
+		muzzle.global_position + (convergence - muzzle.global_position).normalized() * float(profile.get("range", 0)),
+		PhysicsLayers.HITSCAN_QUERY_MASK, exclusions)
+	muzzle_ray.collide_with_areas = true
+	muzzle_ray.hit_from_inside = true
+	var muzzle_hit := space.intersect_ray(muzzle_ray)
+	var camera_body := camera_hit.get("collider") as Node
+	var muzzle_body := muzzle_hit.get("collider") as Node
+	return {"frame": Engine.get_physics_frames(), "ship_id": _ship.get_instance_id(),
+		"target_id": target.get_instance_id(), "muzzle_id": muzzle.get_instance_id(),
+		"muzzle_name": str(muzzle.name), "muzzle_local": _v(muzzle.position), "origin": _v(muzzle.global_position),
+		"camera_clear": camera_body == target or (_ember_node_current(camera_body) and target.is_ancestor_of(camera_body)),
+		"muzzle_clear": muzzle_body == target or (_ember_node_current(muzzle_body) and target.is_ancestor_of(muzzle_body)),
+		"ready": bool(_ship.get_weapon_fire_status().get("ready", false))}
+
+
 ## The accepted LIFE-ARM admission and this live Zenith share the same actors.
 ## All flight, source, target, landing and persistence fields are detached reads.
 func _zenith_observation(handback: bool = false) -> Dictionary:
@@ -2108,7 +2236,7 @@ func _zenith_handback_observation() -> Dictionary:
 
 
 func _arrow_observation(torrent: bool = false, zenith: bool = false,
-		detached_craft: HeroShip = null, include_target: bool = true) -> Dictionary:
+		detached_craft: HeroShip = null, include_target: bool = true, jovian: bool = false) -> Dictionary:
 	var craft: HeroShip = detached_craft if detached_craft != null else _ship
 	var initial: Dictionary = _handoff_initial.get(str(craft.get_ship_id()), {})
 	var parked: Transform3D = initial.get("pose", _parked)
@@ -2119,12 +2247,12 @@ func _arrow_observation(torrent: bool = false, zenith: bool = false,
 		and owner.call("get_main") == _game \
 		and _ember_node_current(_player) and _game.player == _player \
 		and _ember_node_current(_game.world) and _ember_node_current(craft) \
-		and _game.get_node_or_null(^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip")) == craft
+		and _game.get_node_or_null(^"JovianLightFreighter" if jovian else (^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip"))) == craft
 	var result := {"mode": ("torrent-arrow-handoff" if _torrent_handoff else ("torrent-damaged-return" if _torrent_damaged else "torrent-return-reuse")) if torrent else "arrow-return-reuse", "sequence": _arrow_sequence,
 		"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "actors_current": current}
 	if not current:
 		return result
-	var berth := (_game.world.get_berth_node(craft.get_home_berth_id()) if torrent or zenith else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
+	var berth := (_game.world.get_berth_node(craft.get_home_berth_id()) if torrent or zenith or jovian else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
 	var capsule := _player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
 	var shape := capsule.shape as CapsuleShape3D if is_instance_valid(capsule) else null
 	var seat := craft.get("_pilot_seat_anchor") as Node3D

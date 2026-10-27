@@ -7799,5 +7799,134 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class JovianCannonReturnTests(unittest.TestCase):
+    def weapon_case(self):
+        p = native.JovianCannonReturnPilot()
+        p.stage = 'weapon_fire'; p.first_stream = 9
+        gate = dict(camera_clear=True,muzzle_clear=True,muzzle_name='LeftMuzzle',
+                    muzzle_local=[-5.15,3.76,-6.95],origin=[1,2,3],ship_id=7,target_id=17,muzzle_id=19)
+        p.weapon['pre_fire'] = dict(fire_gate=gate)
+        request = dict(source_id=1103,source_entity_id=7,weapon_id=p.WEAPON,sequence=0,
+                       presentation_receipt_id=5,range=650,damage=70,origin=[1,2,3])
+        context = {k:request[k] for k in ('source_id','source_entity_id','weapon_id','sequence','presentation_receipt_id')}
+        s = dict(ship_id=7,target_instance_id=17,target_adapter_id=18,weapon_source=1103,
+            muzzles=dict(left_id=19,right_id=20),
+            phase='FREE_FLIGHT',engine='ONLINE',landed=False,landing_active=False,lease_free=True,native_landing=False,
+            weapon=dict(range=650,damage=70,origin_tolerance=32),native_fire=True,
+            command=dict(fire=True),input_stream=9,
+            target=dict(name='TargetDrone01',target_id='DRONE-01',base_position=[-13,7,-95],
+                        health=30,maximum_health=100,destroyed=False,hit_source=context),
+            shot=dict(present=True,accepted=True,resolved=True,hit=True,damaged=True,status='damaged',
+                destroyed=False,request=request,source_id=1103,source_entity_id=7,target_entity_id=17,
+                damageable_id=18,applied_damage=70,remaining_health=30,
+                damage_result=dict(accepted=True,applied_damage=70,health=30,maximum_health=100,destroyed=False)))
+        return p,s
+
+    def test_real_heavy_profile_origin_and_exact_nonlethal_damage(self):
+        p,s = self.weapon_case()
+        with patch.object(p,'weapon_receipt',return_value=copy.deepcopy(s)):
+            p.validate_weapon(s)
+        self.assertIn('hit',p.weapon)
+        p.validate_weapon(s)
+        for change in ('wrong_source','no_native','no_consumer','other_target','wrong_origin','other_profile','replay','lethal'):
+            with self.subTest(change=change):
+                p,s = self.weapon_case()
+                if change == 'wrong_source': s['shot']['request']['source_id'] = 1102
+                elif change == 'no_native': s['native_fire'] = False
+                elif change == 'no_consumer': s['command']['fire'] = False
+                elif change == 'other_target': s['shot']['target_entity_id'] += 1
+                elif change == 'wrong_origin': s['shot']['request']['origin'][0] += 1
+                elif change == 'other_profile': s['weapon']['range'] = 480
+                elif change == 'replay': s['shot']['request']['sequence'] = 1
+                else: s['shot']['destroyed'] = True
+                with self.assertRaises(AssertionError): p.validate_weapon(s)
+        p,s = self.weapon_case()
+        with patch.object(p,'weapon_receipt',return_value=copy.deepcopy(s)): p.validate_weapon(s)
+        s['target']['health'] = 29
+        with self.assertRaises(AssertionError): p.validate_weapon(s)
+
+    @staticmethod
+    def producer_case():
+        p = native.JovianCannonReturnPilot()
+        inventory = dict(manifests=[dict(owner_entity_id='jovian_provisional',entries=[dict(item_id='fabrication_kits',quantity=6)]),
+                                   dict(owner_entity_id='jovian_freight_berth',entries=[])])
+        race = dict(session_generation=0,activity_id=p.ACTIVITY,attached=True,closed=False,
+                    next_checkpoint_index=0,progress_unitless=0,best_time_seconds=-1,last_time_seconds=-1,
+                    reward_pending=False,state_id='idle',failure_reason='',current_time_seconds=0)
+        s = dict(destroyed_targets=0,landed=False,contract=False,lease=False,parked_exact=False,
+            producer=dict(selected_kind='timed_race',active_id='',race=race,tutorial_ids=[],
+                kit=dict(state=0,generation=0),inventory=inventory,cinder_inventory={},reward={},owed=[]))
+        p.initial = copy.deepcopy(s)
+        return p,s
+
+    def test_incidental_epochs_require_physical_home_reset_and_source_causal_terminal(self):
+        p,s = self.producer_case(); p.require_producers(s)
+        race = s['producer']['race']
+        race.update(session_generation=1,state_id='active')
+        s['producer']['active_id'] = p.ACTIVITY; s['producer']['tutorial_ids'] = [p.ACTIVITY]
+        p.require_producers(s)
+        race.update(state_id='failed',failure_reason='returned_to_shipyard',current_time_seconds=40)
+        with self.assertRaises(AssertionError): p.require_producers(s)
+        s.update(landed=True,contract=True,lease=True,parked_exact=True)
+        p.require_producers(s)
+        race.update(session_generation=2,state_id='idle',failure_reason='',current_time_seconds=0)
+        with self.assertRaises(AssertionError): p.require_producers(s)
+        p.stage='board'; p.receipts['board_2'] = dict(actual=True)
+        p.require_producers(s)
+        race.update(session_generation=3,state_id='active'); p.require_producers(s)
+        s.update(landed=False,contract=False,lease=False,parked_exact=False)
+        race.update(state_id='failed',failure_reason='timeout',current_time_seconds=119.99)
+        with self.assertRaises(AssertionError): p.require_producers(s)
+        race['current_time_seconds'] = 120; p.require_producers(s)
+        s.update(landed=True,contract=True,lease=True,parked_exact=True); p.require_producers(s)
+        self.assertEqual(p.race_epochs,[0,1,2,3])
+        race['failure_reason'] = 'returned_to_shipyard'
+        with self.assertRaises(AssertionError): p.require_producers(s)
+
+    def test_no_cargo_transfer_reward_or_extra_tutorial_is_allowed(self):
+        for change in ('cargo','kit_start','reward','debt','tutorial','gate','destroyed'):
+            with self.subTest(change=change):
+                p,s = self.producer_case()
+                if change == 'cargo': s['producer']['inventory']['manifests'][0]['entries'][0]['quantity'] = 4
+                elif change == 'kit_start': s['producer']['kit'].update(state=1,generation=1)
+                elif change == 'reward': s['producer']['reward']['total_receipts'] = 1
+                elif change == 'debt': s['producer']['owed'] = [dict(activity_id=p.ACTIVITY)]
+                elif change == 'tutorial': s['producer']['tutorial_ids'] = ['other_activity']
+                elif change == 'gate': s['producer']['race']['next_checkpoint_index'] = 1
+                else: s['destroyed_targets'] = 1
+                with self.assertRaises(AssertionError): p.require_producers(s)
+
+    def test_home_files_only_allow_exact_causal_race_briefing_and_settled_context(self):
+        for change in (None,'new_namespace','new_reward','extra_tutorial','false_capture','reward_granted','wrong_craft'):
+            with self.subTest(change=change):
+                p = native.JovianCannonReturnPilot(); p.trips = [dict(flight=1)]
+                f = object.__new__(native.JovianCannonReturnFiles)
+                baseline = dict(generation=1,payload=dict(runtime_settings=dict(authored=True),
+                    solo_safe_recovery=dict(mode='unavailable')))
+                f.snapshots = dict(baseline=dict(document=baseline))
+                capture = dict(session_generation=1,race_state=dict(state=4,current_time_seconds=40))
+                solo = dict(location='mudds_home_berth',mode='on_foot',craft_id='jovian_provisional',berth_id='jovian_freight_berth')
+                row = dict(generation=1,reward_requested=False,reward_granted=False,progress=dict(session_state=copy.deepcopy(capture)))
+                payload = dict(runtime_settings=dict(authored=True),solo_safe_recovery=copy.deepcopy(solo),
+                    cinder_timed_race_session=dict(activities=[row]),
+                    tutorial_prompts_seen=dict(schema_version=1,seen_ids=[p.ACTIVITY]))
+                if change == 'new_namespace': payload['cinder_cargo_delivery'] = {}
+                elif change == 'new_reward': payload['game_flow_reward_store'] = {}
+                elif change == 'extra_tutorial': payload['tutorial_prompts_seen']['seen_ids'].append('other_activity')
+                elif change == 'false_capture': row['progress']['session_state']['session_generation'] = 2
+                elif change == 'reward_granted': row['reward_granted'] = True
+                elif change == 'wrong_craft': payload['solo_safe_recovery']['craft_id'] = 'torrent_provisional'
+                document = dict(generation=2,payload=payload)
+                s = dict(menu_ready=False,save=dict(payload=payload,store_id=42),producer=dict(
+                    race=dict(session_generation=1,state_id='failed'),race_capture=capture,solo=solo,
+                    race_save=dict(store_instance_id=42,shares_runtime_settings_store=True,last_save_status=dict(accepted=True))))
+                with patch.object(f,'capture',return_value=document):
+                    if change is None:
+                        f.observe(s,p); self.assertEqual(p.file_homes,{1})
+                    else:
+                        with self.assertRaises(AssertionError): f.observe(s,p)
+        self.assertEqual(native.CAP,300)
+
+
 if __name__ == '__main__':
     unittest.main()
