@@ -434,10 +434,10 @@ func _caption_board_and_exit(enabled: bool) -> bool:
 	_caption_joy_button(JOY_BUTTON_LEFT_STICK, true)
 	while frames < budget:
 		frames += 1
-		var flat := (craft.get_boarding_position() - _game.player.get_interaction_origin()).slide(Vector3.UP)
+		var flat: Vector3 = (craft.get_boarding_position() - _game.player.get_interaction_origin()).slide(Vector3.UP)
 		if flat.length() <= 3.1:
 			break
-		var desired := flat.normalized()
+		var desired: Vector3 = flat.normalized()
 		var camera_yaw := _game.player.get_node_or_null("CameraYaw") as Node3D
 		var reference := camera_yaw.global_basis if camera_yaw != null else _game.player.global_basis
 		var forward := (-reference.z).slide(Vector3.UP).normalized()
@@ -449,7 +449,7 @@ func _caption_board_and_exit(enabled: bool) -> bool:
 	for settle in 4:
 		await get_tree().physics_frame
 		await get_tree().process_frame
-	var reach := (craft.get_boarding_position() - _game.player.get_interaction_origin()).slide(Vector3.UP).length()
+	var reach: float = (craft.get_boarding_position() - _game.player.get_interaction_origin()).slide(Vector3.UP).length()
 	_observations.append({"label": "ordinary raw joypad walk", "physics_frames": frames, "frame_budget": budget,
 		"reach_m": reach, "walked_m": _game.player.global_position.distance_to(spawn), "document": _document()})
 	if not _check(_supported_foot() and _game.boarding_candidate == craft and reach <= 3.1
