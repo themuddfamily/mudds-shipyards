@@ -243,6 +243,10 @@ func _walk_to(target_local: Vector3) -> bool:
 
 func _look(target: Vector3) -> void:
 	for _index in 4:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			_mouse_button(true)
+			await _ticks(1)
+			_mouse_button(false)
 		var desired := _player.global_basis.inverse() * (target - _player.get_interaction_origin()).normalized()
 		var current := _player.global_basis.inverse() * _player.get_interaction_direction().normalized()
 		var yaw := wrapf(atan2(-desired.x, -desired.z) - atan2(-current.x, -current.z), -PI, PI)
