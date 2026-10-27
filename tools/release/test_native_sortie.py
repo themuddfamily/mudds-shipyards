@@ -4933,6 +4933,103 @@ class RetainedHeavyCallerTests(unittest.TestCase):
                     binary.assert_not_called(); launch.assert_not_called()
 
 
+class RetainedHandoffTests(RetainedHeavyCallerTests):
+    """Actual-output-shaped producer handoff; never launch a game."""
+    def producer(self, root):
+        observations = []
+        original_validate = native.RetainedHeavyPilot.validate_observation
+        def record(pilot, sample):
+            original_validate(pilot, sample)
+            observations.append(copy.deepcopy(sample))
+        with patch.object(native.RetainedHeavyPilot, 'validate_observation', record):
+            pilot, sample = self.at_posting()
+            self.tick(pilot, sample)
+            ui = dict(main_visible=True, exit_visible=True, exit_enabled=True,
+                      exit_text='EXIT TO DESKTOP', exit_path='/pause/ExitButton', focus_is_exit=True,
+                      focus_path='/pause/ExitButton')
+            self.tick(pilot, sample, paused=True, ui=ui)
+            for _ in range(20): self.tick(pilot, sample)
+            pilot.finish(0)
+        directory = root/'producer'; directory.mkdir()
+        baseline = self.document()
+        loaded = self.loaded_document(type('Files', (), dict(expected=baseline))())
+        closed = copy.deepcopy(loaded); closed['generation'] += 2
+        closed['payload']['crash_recovery']['state'] = 'clean'
+        closed['payload']['safe_start_recovery']['state'] = 'clean_shutdown'
+        closed['payload']['session_diagnostics']['events'].append(dict(event_code='session_ended', session_id=2))
+        source = root/'gone-profile'/native.RetainedHeavyFiles.RELATIVE_SAVE
+        snapshots = {}
+        for label, document in [('retained-input',baseline),('loaded-title',loaded),
+                                ('next-posting',loaded),('orderly-close',closed)]:
+            document['commit'] = dict(id='commit-'+str(document['generation']),
+                parent_generation=document['generation']-1, parent_id='previous', payload_sha256='a'*64)
+            raw = json.dumps(document).encode(); (directory/(label+'.json')).write_bytes(raw)
+            snapshots[label] = dict(path=str(source), profile_identity=[1,2],
+                sha256=hashlib.sha256(raw).hexdigest(), document=document)
+        for sample in observations: sample['settlement']['store']['path'] = str(source)
+        pilot.result['last_state'] = observations[-1]
+        baseline_raw = (directory/'retained-input.json').read_bytes()
+        result = dict(success=True, route='retained-heavy', binary='/installed/newer', binary_sha256='b'*64,
+            cap_seconds=native.CAP, elapsed_seconds=35, diagnostic_count=0, inputs_released=True,
+            input_helper_reaped=True, game_reaped=True, xvfb_reaped=True, game_pid=1,
+            game_legs=[dict(pid=1,leg=1,exit_code=0,reaped=True,normal_ui_exit=True)],
+            arguments=['/installed/newer','--audio-driver','Dummy','--display-driver','x11',
+                '--rendering-driver','dummy','--disable-render-loop','--native-sortie-observer=heavy-breach'],
+            retained_input=dict(path='/original',bytes=len(baseline_raw),sha256=hashlib.sha256(baseline_raw).hexdigest()),
+            actual_file_snapshots=snapshots, sortie=pilot.result)
+        (directory/'game.log').write_bytes(b'\n'.join(native.PREFIX+json.dumps(sample).encode() for sample in observations)+b'\n')
+        (directory/'result.json').write_text(json.dumps(result))
+        return directory, result, (len(baseline_raw), hashlib.sha256(baseline_raw).hexdigest())
+
+    def admit(self, root, directory, identity, pin='b'*64):
+        profile=root/'target'; profile.mkdir(); (profile/'data').mkdir()
+        output=root/'rollback'; output.mkdir()
+        with patch.object(native.RetainedHeavyFiles,'FIXTURES',{identity}):
+            return native.RetainedHeavyFiles(profile, output, directory/'orderly-close.json', directory, pin)
+
+    def test_guarded_handoff_seeds_exact_producer_bytes_and_requires_immutable_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); directory, result, identity=self.producer(root)
+            files=self.admit(root,directory,identity)
+            self.assertEqual(files.path.read_bytes(), (directory/'orderly-close.json').read_bytes())
+            self.assertEqual(files.expected['payload']['crash_recovery']['session_id'],2)
+            (directory/'orderly-close.json').write_bytes(b'changed')
+            with self.assertRaisesRegex(AssertionError,'immutable'): files.require_retained(files.expected)
+
+    def test_handoff_rejects_unbound_failed_changed_symlink_outside_and_unsupported_sources(self):
+        for mutation in ('pin','failed','hash','symlink','outside','payload','exit','diagnostic','oversize'):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); directory,result,identity=self.producer(root)
+                if mutation=='failed': result['success']=False
+                if mutation=='exit': result['game_legs'][0]['exit_code']=1
+                if mutation=='outside': result['actual_file_snapshots']['next-posting']['path']='/outside/mudds_user_data.json'
+                if mutation=='payload':
+                    doc=result['actual_file_snapshots']['orderly-close']['document']
+                    doc['payload']['runtime_settings']['schema_version']=999
+                    raw=json.dumps(doc).encode(); (directory/'orderly-close.json').write_bytes(raw)
+                    result['actual_file_snapshots']['orderly-close']['sha256']=hashlib.sha256(raw).hexdigest()
+                (directory/'result.json').write_text(json.dumps(result))
+                if mutation=='hash': (directory/'orderly-close.json').write_bytes(b'changed')
+                if mutation=='oversize': (directory/'orderly-close.json').write_bytes(b' '* (native.RetainedHeavyFiles.MAX_DOCUMENT_BYTES+1))
+                if mutation=='symlink':
+                    path=directory/'orderly-close.json'; path.rename(directory/'actual.json'); path.symlink_to(directory/'actual.json')
+                if mutation=='diagnostic':
+                    with (directory/'game.log').open('ab') as stream: stream.write(b'ERROR: failed\n')
+                with self.assertRaises((AssertionError,RuntimeError,ValueError)):
+                    self.admit(root,directory,identity,'c'*64 if mutation=='pin' else 'b'*64)
+
+    def test_actual_output_without_opt_in_and_unpaired_or_other_route_flags_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); directory,result,identity=self.producer(root)
+            profile=root/'target';profile.mkdir();(profile/'data').mkdir();output=root/'rollback';output.mkdir()
+            with patch.object(native.RetainedHeavyFiles,'FIXTURES',{identity}), self.assertRaisesRegex(AssertionError,'exact accepted'):
+                native.RetainedHeavyFiles(profile,output,directory/'orderly-close.json')
+        for route,kwargs in [('retained-heavy',dict(retained_handoff_result=Path('/source'))),
+                             ('corrupt-retained-heavy',dict(retained_handoff_result=Path('/source'),retained_producer_sha256='b'*64))]:
+            with self.assertRaises(AssertionError):
+                native.run(Path('/game'),Path('/unused'),route,retained_data=Path('/input'),**kwargs)
+
+
 class UnsupportedSaveCallerTests(unittest.TestCase):
     """Executable ordinary-input route boundaries, without engine/display launches."""
     def fixture_files(self, root, placement='primary'):

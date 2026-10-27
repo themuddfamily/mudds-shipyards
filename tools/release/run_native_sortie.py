@@ -7646,25 +7646,159 @@ class RetainedHeavyFiles(HabitatRestartFiles):
     })
     RELATIVE_SAVE = Path('data/godot/app_userdata/Mudds Shipyards/mudds_user_data.json')
 
-    def __init__(self, profile, output, fixture):
+    MAX_DOCUMENT_BYTES = 1024 * 1024
+
+    def __init__(self, profile, output, fixture, handoff_result=None, producer_sha256=None):
         super().__init__(profile, output)
-        fixture = Path(fixture)
-        require(fixture.is_file() and not fixture.is_symlink(), 'retained input is a regular raw save fixture')
-        with fixture.open('rb') as stream:
-            raw = stream.read(max(size for size, _ in self.FIXTURES) + 1)
+        self.handoff_sources = {}
+        require((handoff_result is None) == (producer_sha256 is None),
+                'retained handoff requires both successful result directory and producer binary pin')
+        fixture = Path(fixture).absolute()
+        if handoff_result is not None:
+            raw = self.admit_handoff(fixture, Path(handoff_result).absolute(), producer_sha256)
+        else:
+            raw = self.read_fixture(fixture)
         digest = hashlib.sha256(raw).hexdigest()
-        require((len(raw), digest) in self.FIXTURES,
-                'exact accepted earned Heavy orderly-close fixture bytes')
         self.expected = json.loads(raw)
         self.path = self.profile / self.RELATIVE_SAVE
         self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=False)
+        self.require_handoff_immutable()
         with self.path.open('xb') as stream:
             stream.write(raw)
         self.path.chmod(0o644)
         self.fixture = {'path': str(fixture.resolve()), 'bytes': len(raw), 'sha256': digest}
+        if handoff_result is not None:
+            self.fixture.update(handoff_result=str(Path(handoff_result).absolute()), producer_sha256=producer_sha256)
         require(self.capture('retained-input') == self.expected, 'fresh private profile contains only the exact retained input')
 
+    @classmethod
+    def read_fixture(cls, fixture):
+        require(fixture.is_file() and not fixture.is_symlink(), 'retained input is a regular raw save fixture')
+        with fixture.open('rb') as stream:
+            raw = stream.read(max(size for size, _ in cls.FIXTURES) + 1)
+        require((len(raw), hashlib.sha256(raw).hexdigest()) in cls.FIXTURES,
+                'exact accepted earned Heavy orderly-close fixture bytes')
+        return raw
+
+    def handoff_read(self, path, limit):
+        require(path.is_absolute() and path.is_file()
+                and all(not item.is_symlink() for item in (path, *path.parents)),
+                'handoff uses regular files in a non-symlink namespace')
+        before = path.stat()
+        with path.open('rb') as stream: raw = stream.read(limit + 1)
+        require(0 < len(raw) <= limit, 'handoff file within bounded production size')
+        after = path.stat()
+        identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        require(identity == (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns),
+                'handoff source remains immutable while read')
+        self.handoff_sources[path] = (identity, hashlib.sha256(raw).hexdigest())
+        return raw
+
+    def require_handoff_immutable(self):
+        for path, (identity, digest) in self.handoff_sources.items():
+            require(path.is_file() and all(not item.is_symlink() for item in (path, *path.parents)),
+                    'handoff source namespace remains immutable')
+            info = path.stat()
+            require((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) == identity
+                    and hashlib.sha256(path.read_bytes()).hexdigest() == digest,
+                    'handoff source bytes remain immutable')
+
+    def admit_handoff(self, fixture, directory, producer_sha256):
+        require(re.fullmatch(r'[0-9a-f]{64}', producer_sha256) is not None,
+                'explicit expected producer binary SHA256')
+        require(fixture == directory/'orderly-close.json', 'handoff is the exact successful clean-close capture')
+        result = json.loads(self.handoff_read(directory/'result.json', 16 * self.MAX_DOCUMENT_BYTES))
+        require(result.get('success') is True and result.get('route') == 'retained-heavy'
+                and result.get('binary_sha256') == producer_sha256
+                and result.get('diagnostic_count') == 0 and not result.get('error') and not result.get('cleanup_errors')
+                and all(result.get(key) is True for key in
+                        ('inputs_released', 'input_helper_reaped', 'game_reaped', 'xvfb_reaped')),
+                'successful retained producer with exact pinned binary and clean cleanup')
+        require(result.get('cap_seconds') == CAP and 0 < result['elapsed_seconds'] <= CAP,
+                'producer retains the original whole-process deadline')
+        arguments = [result['binary'], '--audio-driver', 'Dummy', '--display-driver', 'x11',
+                     '--rendering-driver', 'dummy', '--disable-render-loop', '--native-sortie-observer=heavy-breach']
+        require(result['arguments'] == arguments, 'producer uses the existing isolated ordinary retained route')
+        legs = result['game_legs']
+        require(len(legs) == 1 and legs[0]['pid'] == result['game_pid'] and legs[0]['leg'] == 1
+                and legs[0]['exit_code'] == 0 and legs[0]['reaped'] is True and legs[0]['normal_ui_exit'] is True,
+                'producer actual normal UI process exit zero')
+        sortie = result['sortie']
+        require(sortie['completion_marker'] == RetainedHeavyPilot.MARKER and sortie['normal_ui_exit'] is True
+                and sortie['stage'] == 'quit_wait'
+                and [row['point'] for row in sortie['visited']] == [list(p) for p in RetainedHeavyPilot.WAYPOINTS]
+                and sortie['walked_m'] > 10, 'producer completed all ordinary walking and normal UI exit')
+        documents = {}
+        snapshots = result['actual_file_snapshots']
+        for label in ('retained-input', 'loaded-title', 'next-posting', 'orderly-close'):
+            raw = self.handoff_read(directory/(label+'.json'), self.MAX_DOCUMENT_BYTES)
+            document = json.loads(raw); metadata = snapshots[label]
+            require(hashlib.sha256(raw).hexdigest() == metadata['sha256'] and document == metadata['document'],
+                    'actual producer captures match successful result hashes and documents')
+            commit = document.get('commit', {}); generation = document.get('generation')
+            require(set(document) == {'schema_version','generation','commit','payload'}
+                    and document['schema_version'] == 1 and isinstance(document['payload'], dict)
+                    and isinstance(generation, int) and not isinstance(generation, bool) and generation > 0
+                    and set(commit) == {'id','parent_generation','parent_id','payload_sha256'}
+                    and commit['parent_generation'] == generation - 1
+                    and all(isinstance(commit[k], str) and 0 < len(commit[k]) <= 128
+                            and all(33 <= ord(c) <= 126 for c in commit[k]) for k in ('id','parent_id'))
+                    and re.fullmatch(r'[0-9a-f]{64}', commit['payload_sha256']) is not None,
+                    'existing committed production outer schema one')
+            documents[label] = document
+        original_raw = self.handoff_read(directory/'retained-input.json', self.MAX_DOCUMENT_BYTES)
+        original = result['retained_input']
+        require((len(original_raw), hashlib.sha256(original_raw).hexdigest()) in self.FIXTURES
+                and original['bytes'] == len(original_raw)
+                and original['sha256'] == hashlib.sha256(original_raw).hexdigest()
+                and 'handoff_result' not in original, 'producer begins with an original accepted fixture')
+        source_path = Path(snapshots['retained-input']['path'])
+        require(source_path.is_absolute() and tuple(source_path.parts[-len(self.RELATIVE_SAVE.parts):]) == self.RELATIVE_SAVE.parts
+                and all(snapshots[label]['path'] == str(source_path)
+                        and snapshots[label]['profile_identity'] == snapshots['retained-input']['profile_identity']
+                        for label in documents), 'all captures belong to one exact original private profile')
+        observations = observations_from_lines(self.handoff_read(directory/'game.log', 256 * self.MAX_DOCUMENT_BYTES).splitlines())
+        require(observations and observations[-1] == sortie['last_state'], 'producer raw observations bind final state')
+        by_frame = {sample['frame']: sample for sample in observations}
+        require(len(by_frame) == len(observations), 'one producer observation per physics frame')
+        for label in ('begin_shift_press', 'awake', 'next_posting'):
+            receipt = sortie['receipts'][label]
+            require(receipt == RetainedHeavyPilot.receipt(by_frame[receipt['frame']]),
+                    'producer receipts are actual raw observations: '+label)
+        exit_receipt = sortie['receipts']['exit_ui']
+        exit_sample = next(sample for sample in observations if sample['sequence'] == exit_receipt['sequence'])
+        ui = exit_sample['ui']
+        require(exit_receipt == {'sequence': exit_sample['sequence'], 'ui': ui}
+                and exit_sample['paused'] and not any(exit_sample['native_keys'].values())
+                and ui['main_visible'] and ui['exit_visible'] and ui['exit_enabled'] and ui['focus_is_exit']
+                and ui['exit_text'] == 'EXIT TO DESKTOP' and ui['exit_path']
+                and ui['focus_path'] == ui['exit_path']
+                and exit_sample['frame'] > sortie['receipts']['next_posting']['frame'],
+                'producer normal UI exit receipt binds actual focused enabled released-key observation')
+        self.expected = documents['retained-input']
+        title = next(sample for sample in observations if sample['menu_ready'] and not sample['paused'])
+        posting = by_frame[sortie['receipts']['next_posting']['frame']]
+        pilot = RetainedHeavyPilot(self.expected, result['game_pid'])
+        for sample in observations:
+            pilot.stage = ('boot' if sample['frame'] <= sortie['receipts']['awake']['frame'] else
+                           'walk_next' if sample['frame'] <= posting['frame'] else 'pause')
+            pilot.next_posting = sortie['receipts']['next_posting'] if sample['frame'] >= posting['frame'] else None
+            pilot.validate_observation(sample)
+        for label, sample in (('loaded-title', title), ('next-posting', posting)):
+            require(sample['settlement']['store']['path'] == str(source_path)
+                    and sample['settlement']['store']['source'] == 'primary'
+                    and documents[label]['generation'] >= sample['settlement']['store']['generation'],
+                    'loaded capture binds actual raw primary generation')
+            self.require_loaded(documents[label], sample)
+        self.require_orderly(documents['orderly-close'], documents['loaded-title'])
+        self.require_retained(documents['orderly-close'])
+        require(documents['orderly-close']['generation'] >= documents['next-posting']['generation'],
+                'producer close follows actual next posting')
+        self.require_handoff_immutable()
+        return self.handoff_read(fixture, self.MAX_DOCUMENT_BYTES)
+
     def require_retained(self, document):
+        self.require_handoff_immutable()
         self.require_preserved(self.expected, document)
         require(document['payload']['solo_safe_recovery'] == self.expected['payload']['solo_safe_recovery'],
                 'actual on-foot Arrow safe-home preference retained')
@@ -10583,12 +10717,15 @@ def game_leg_umask(route, future_format):
     return 0o077 if route == 'unsupported-save' and future_format in ('settings','legacy') else -1
 
 
-def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
+def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None, retained_handoff_result=None, retained_producer_sha256=None):
     require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
             'retained-data input is required only for retained-heavy, corrupt-retained-heavy or unsupported-save')
+    require((retained_handoff_result is None) == (retained_producer_sha256 is None)
+            and (retained_handoff_result is None or route == 'retained-heavy'),
+            'retained handoff flags are paired and exclusive to retained-heavy')
     require((route == 'unsupported-save') == (future_artifact is not None)
             and (future_artifact is None or future_artifact in UnsupportedSaveFiles.SUFFIX),
             'future-artifact is required only for unsupported-save and names one canonical placement')
@@ -10635,7 +10772,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 result['retained_input'] = corrupt_files.fixture
                 result['corrupt_primary'] = dict(bytes=len(corrupt_files.CORRUPT), sha256=corrupt_files.CORRUPT_SHA256)
             if route == 'retained-heavy':
-                retained_files = RetainedHeavyFiles(profile, output, retained_data)
+                retained_files = RetainedHeavyFiles(profile, output, retained_data, retained_handoff_result, retained_producer_sha256)
                 result['retained_input'] = retained_files.fixture
             env = {'PATH':'/usr/local/bin:/usr/bin:/bin', 'HOME':os.environ.get('HOME','/tmp'),
                    'MUDDS_PRIVATE_PROBE_INPUT':'native-sortie-x11', 'GODOT_SILENCE_ROOT_WARNING':'1'}
@@ -11069,6 +11206,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--retained-data', type=Path,
                         help='raw fixture: accepted Heavy save for retained/outer routes, dedicated JSON/CFG fixture for unsupported-save settings/legacy')
+    parser.add_argument('--retained-handoff-result', type=Path, help='successful original-fixture retained-heavy result directory admitting its exact orderly-close.json')
+    parser.add_argument('--retained-producer-sha256', help='required expected binary SHA256 of that successful producer')
     parser.add_argument('--future-artifact', choices=('primary','temporary','backup'),
                         help='required only for unsupported-save; run exactly one canonical future-envelope placement')
     parser.add_argument('--future-format', choices=('outer','settings','legacy'),
@@ -11082,6 +11221,9 @@ def main():
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
     if (args.route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) != (args.retained_data is not None):
         parser.error('--retained-data is required only for --route retained-heavy, corrupt-retained-heavy or unsupported-save')
+    if ((args.retained_handoff_result is None) != (args.retained_producer_sha256 is None)
+            or (args.retained_handoff_result is not None and args.route != 'retained-heavy')):
+        parser.error('--retained-handoff-result and --retained-producer-sha256 require each other and --route retained-heavy')
     if (args.route == 'unsupported-save') != (args.future_artifact is not None):
         parser.error('--future-artifact is required only for --route unsupported-save')
     if args.future_format is not None and args.route != 'unsupported-save':
@@ -11090,7 +11232,7 @@ def main():
         parser.error('--future-format settings/legacy requires --future-artifact primary')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
-    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format)
+    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format,retained_handoff_result=args.retained_handoff_result,retained_producer_sha256=args.retained_producer_sha256)
     print(json.dumps(result,indent=2))
     return 0 if result['success'] and result.get('inputs_released') and result['game_reaped'] and result['xvfb_reaped'] and result['input_helper_reaped'] else 1
 
