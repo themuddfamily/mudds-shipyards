@@ -5914,8 +5914,13 @@ class CinderLightReturnReusePilot(ZenithReturnReusePilot):
                     thrust=32,brake=40,drag=3,response=9,yaw=85,assist=6.4,boost_multiplier=1.45,
                     maximum_hull=110).items()) and s['authored_extra'] == dict(startup=1.8,roll=120,
                     mouse_turn=22,landing_speed=18), 'literal Cinder handling and startup definition')
-        require(s['endpoints'] == initial['endpoints'] and s['parked'] == initial['parked']
-                and (not s['parked_exact'] or s['boarding'] == initial['boarding']), 'unchanged live endpoints')
+        require(all(s['endpoints'][key]==initial['endpoints'][key]
+                    for key in self.FLIGHT_POINTS if key!='capture')
+                and s['capture_position']==initial['capture_position'] and s['parked']==initial['parked'],
+                'unchanged fixed flight endpoints and actual home frame')
+        if s['parked_exact']:
+            require(s['endpoints']==initial['endpoints'] and s['boarding']==initial['boarding']
+                    and s['exit']==initial['exit'], 'exact parked home retains authored handoff endpoints')
         require(s['camera_view'] == initial['camera_view'] == 'CHASE'
                 and s['camera_id'] == s['chase_camera_id'], 'same actual default chase camera')
         if s['paused']:

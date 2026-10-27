@@ -7264,6 +7264,22 @@ class CinderLightReturnReuseTests(unittest.TestCase):
                 p=native.CinderLightReturnReusePilot(); s=self.observation(); s[key]=value
                 with self.assertRaises(AssertionError): p.validate_observation(s)
 
+    def test_airborne_handoff_moves_but_fixed_lanes_and_parked_handoff_do_not(self):
+        for mutation in ('moving_handoff','fixed_lane','parked_handoff'):
+            p=native.CinderLightReturnReusePilot(); initial=self.observation()
+            p.validate_observation(initial)
+            s=self.flight(initial)
+            p.stage='navigate'; p.first_stream=3
+            s['boarding']=[65,16.18,88.15]; s['exit']=s['boarding'][:]
+            s['endpoints']['wing_clear']=[57,16.18,88.15]
+            s['endpoints']['reapproach']=s['boarding'][:]
+            if mutation=='fixed_lane': s['endpoints']['lane'][0]+=1
+            if mutation=='parked_handoff': s['parked_exact']=True
+            with self.subTest(mutation=mutation):
+                if mutation=='moving_handoff': p.validate_observation(s)
+                else:
+                    with self.assertRaises(AssertionError): p.validate_observation(s)
+
     def test_blocked_lift_cannot_be_treated_as_ready(self):
         p=native.CinderLightReturnReusePilot(); s=self.flight(self.observation())
         p.stage='lift'; p.last_state=s; p.first_stream=3
