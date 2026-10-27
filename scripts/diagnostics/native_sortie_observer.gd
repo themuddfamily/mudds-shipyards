@@ -960,8 +960,8 @@ func _guided_colour_observation() -> Dictionary:
 	for role: String in ["nominal", "caution", "danger", "muted"]:
 		var applied: Color = minimap.get("_" + role + "_color")
 		map_colours[role] = applied.to_html(true)
-	var component := hud.get_hero_component_hud_snapshot()
-	var lock := hud.get_sensor_reticle_component_snapshot()
+	var component: Dictionary = hud.get_hero_component_hud_snapshot()
+	var lock: Dictionary = hud.get_sensor_reticle_component_snapshot()
 	var enemy_bar := hud.get("_enemy_health_bar") as ProgressBar
 	return {"selected_enum": _game.runtime_settings.colorblind_palette,
 		"selected_id": str(_game.runtime_settings.get_colorblind_palette_id()),
