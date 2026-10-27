@@ -5918,6 +5918,123 @@ class GuidedExitPilot(Pilot):
         return self.result
 
 
+TRITANOPIA_ROLES = dict(nominal='85f2f2ff', caution='f9e03eff', danger='ff5226ff',
+                        muted='8b8d9eff', primary='edfaffff', nominal_soft='c2f9f9ff')
+COLOUR_GUIDED_ENDPOINTS = frozenset(('on_foot', 'pilot', 'starting', 'online', 'throttle',
+    'range', 'interceptor_health_change', 'interceptor_removed', 'home', 'offline', 'physical_exit', 'paused_quit'))
+
+
+def colour_equal(name, actual, expected):
+    require(actual == expected, f'colour {name}: actual={actual!r} expected={expected!r}')
+
+
+def seed_guided_colour_fixture(profile, preset):
+    colour_equal('fixture preset', preset, 'tritanopia')
+    path = profile / RetainedHeavyFiles.RELATIVE_SAVE.parent / 'settings.cfg'
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    raw = b'[meta]\nschema_version=7\n\n[accessibility]\ncolorblind_palette="tritanopia"\nhigh_contrast_hud=false\n'
+    with path.open('xb') as stream: stream.write(raw)
+    path.chmod(0o600)
+    return dict(kind='isolated legacy Settings input fixture; no Save/Reset/restart claim',
+                relative_path=str(path.relative_to(profile)), sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw), selected_enum=3, selected_id=preset, high_contrast=False)
+
+
+class ColourGuidedExitPilot(GuidedExitPilot):
+    """Opt-in presentation assertions around the unchanged full Guided route."""
+    def __init__(self):
+        super().__init__()
+        self.colour_endpoints = {}
+        self.previous_opponent_health = None
+
+    def validate_colour(self, s):
+        c = s['colour']
+        for field, expected in dict(selected_enum=3, selected_id='tritanopia', hud_id='tritanopia',
+                                    high_contrast=False, fresh=True).items():
+            colour_equal(field, c[field], expected)
+        labels = c['labels']
+        expected = {}
+        mode = c['mode']
+        colour_equal('mode membership '+repr(mode), mode in ('piloting', 'on_foot', 'aboard', 'driving'), True)
+        expected['_mode_label'] = ('caution' if mode == 'piloting' else 'nominal',
+            'PILOTING  //  ' if mode == 'piloting' else 'DRIVING  //  ' if mode == 'driving' else 'ON FOOT  //  ')
+        engine = c['engine']
+        expected['_engine_label'] = ({'ONLINE':'nominal', 'STARTING':'caution'}.get(engine, 'danger'), 'ENGINE  //  '+engine)
+        throttle = labels['_throttle_label']['text']
+        colour_equal('throttle wording '+repr(throttle), throttle in ('THROTTLE  //  REVERSE', 'THROTTLE  //  FORWARD', 'THROTTLE  //  NEUTRAL'), True)
+        expected['_throttle_label'] = ('caution' if throttle.endswith('REVERSE') else 'muted', throttle)
+        damage = c['damage']
+        expected['_damage_status_label'] = ('danger' if damage in ('CRITICAL','DESTROYED') else 'caution' if damage == 'DAMAGED' else 'muted',
+            {'CRITICAL':'HULL  //  !! CRITICAL !!', 'DESTROYED':'HULL  //  !! DESTROYED !!', 'DAMAGED':'HULL  //  ! DAMAGED !'}.get(damage,'HULL  //  OK'))
+        component = c['component']
+        wording = component.get('wording', 'unconfigured')
+        expected['_component_status_label'] = ('danger' if wording in ('critical','failed') else 'caution' if wording == 'degraded' else 'muted', component.get('text',''))
+        lock = c['lock_state']
+        colour_equal('lock membership '+repr(lock), lock in ('acquired','friendly_blocked','invalid','searching'), True)
+        lock_role, lock_text = {'acquired':('nominal','[+]  LOCKED'), 'friendly_blocked':('caution','[=]  FRIENDLY  HOLD FIRE'),
+            'invalid':('muted','[?]  INVALID TARGET'), 'searching':('nominal_soft','[...]  SEARCHING')}[lock]
+        expected['_reticle_state_label'] = (lock_role, lock_text)
+        for field, (role, text) in expected.items():
+            label = labels[field]
+            colour_equal(field+' role', label['role'], role)
+            colour_equal(field+' registrations', label['roles'], [role])
+            colour_equal(field+' modulation', label['modulate'], 'ffffffff')
+            colour_equal(field+' effective colour', label['colour'], TRITANOPIA_ROLES[role])
+            if field in ('_mode_label', '_damage_status_label', '_reticle_state_label'):
+                require(label['text'].startswith(text), f'colour {field} text: actual={label["text"]!r} expected_prefix={text!r}')
+            else:
+                colour_equal(field+' text', label['text'], text)
+        colour_equal('component visibility', labels['_component_status_label']['visible'], bool(component.get('visible',False)) and mode == 'piloting')
+        for role in ('nominal', 'caution', 'danger', 'muted'):
+            colour_equal('minimap '+role, c['minimap_colours'][role], TRITANOPIA_ROLES[role])
+        m = c['minimap']
+        colour_equal('minimap valid', m['valid'], True)
+        colour_equal('contact glyphs', m['contact_glyphs'], dict(friendly='circle_cross',hostile='diamond'))
+        colour_equal('contact shape cue', m['contact_state_has_shape_cue'], True)
+        for marker in m['visible_objective_marker_legend']:
+            colour_equal('objective glyph '+marker['id'], m['objective_marker_glyphs'][marker['id']], marker['glyph'])
+            require(bool(marker['label']) and bool(marker['pattern']), f'colour objective discriminator: actual={marker!r}')
+        enemy = c['enemy']
+        if enemy['visible']:
+            ratio = max(0., min(1., enemy['health']/max(enemy['maximum'], .001)))
+            percentage = math.floor(ratio*100+.5)
+            text = f'{percentage:03d}%  //  '+('BREAKING' if ratio <= .35 else 'ENGAGED')
+            colour_equal('enemy text', enemy['text'], text)
+            require(math.isclose(enemy['percentage'],ratio*100,abs_tol=1e-5), f'colour enemy percentage: actual={enemy["percentage"]!r} expected={ratio*100!r}')
+            colour_equal('enemy colour', enemy['colour'], TRITANOPIA_ROLES['danger' if ratio <= .35 else 'caution'])
+
+    def validate_observation(self, s):
+        super().validate_observation(s)
+        self.validate_colour(s)
+        c = s['colour']
+        def retain(name):
+            if name not in self.colour_endpoints:
+                self.colour_endpoints[name] = copy.deepcopy(s)
+        if s['phase'] == 'APPROACH_SHIP' and not s['seated'] and c['mode'] == 'on_foot': retain('on_foot')
+        if s['piloted'] and s['seated'] and s['active_ship'] and c['mode'] == 'piloting': retain('pilot')
+        if c['engine'] == 'STARTING': retain('starting')
+        if c['engine'] == 'ONLINE': retain('online')
+        if s['piloted'] and c['labels']['_throttle_label']['text'] != 'THROTTLE  //  NEUTRAL': retain('throttle')
+        if s['phase'] == 'TARGET_PRACTICE' and s['destroyed_targets'] > 0: retain('range')
+        if s['opponent_active']:
+            if self.previous_opponent_health is not None and 0 < s['opponent_health'] < self.previous_opponent_health and c['enemy']['visible']:
+                retain('interceptor_health_change')
+            self.previous_opponent_health = s['opponent_health']
+        if s['phase'] == 'RETURN_TO_YARD' and not s['opponent_active'] and not c['enemy']['visible']: retain('interceptor_removed')
+        if s['phase'] == 'SHUT_DOWN' and s['contract'] and s['parked_exact'] and s['lease']:
+            retain('home')
+            if c['engine'] == 'OFFLINE' and s['telemetry']['engine'] == 'OFFLINE': retain('offline')
+        if s['phase'] == 'COMPLETE' and not s['seated'] and not s['piloted'] and s['exit_error'] < .25: retain('physical_exit')
+        if s['paused'] and s['ui']['focus_is_exit'] and s['ui']['exit_enabled']: retain('paused_quit')
+
+    def finish(self, exit_code):
+        result = super().finish(exit_code)
+        colour_equal('observed endpoints', sorted(self.colour_endpoints), sorted(COLOUR_GUIDED_ENDPOINTS))
+        result['colour_preset'] = 'tritanopia'
+        result['colour_endpoints'] = self.colour_endpoints
+        return result
+
+
 class TorrentReturnReusePilot(ArrowReturnReusePilot):
     """Full Guided sortie, then one ordinary same-Torrent home return and UI exit."""
     MODE = 'torrent-return-reuse'
@@ -10456,7 +10573,9 @@ def game_leg_umask(route, future_format):
     return 0o077 if route == 'unsupported-save' and future_format in ('settings','legacy') else -1
 
 
-def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
+def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None, colour_preset=None):
+    require(colour_preset is None or (route == "guided" and colour_preset == "tritanopia"),
+            f"colour-preset requires guided/tritanopia: route={route!r} preset={colour_preset!r}")
     require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
@@ -10494,6 +10613,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
             profile = Path(temporary_profile.name)
             for name in ('data','config','cache','state','runtime','data-dirs','config-dirs','tmp'):
                 (profile/name).mkdir(mode=0o700)
+            if colour_preset is not None:
+                result['colour_fixture'] = seed_guided_colour_fixture(profile, colour_preset)
             if route == 'unsupported-save':
                 unsupported_files = unsupported_class(profile, output, retained_data, future_artifact)
                 result['retained_input'] = unsupported_files.fixture
@@ -10548,6 +10669,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 args = [str(binary),'--audio-driver','Dummy','--display-driver','x11',
                         '--rendering-driver','dummy','--disable-render-loop',
                         '--native-sortie-observer' if route == 'guided' else '--native-sortie-observer='+('sandbox' if route == 'bomber-rearm' else 'heavy-breach' if route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save') else route)]
+                if colour_preset is not None: args.append('--native-sortie-colour='+colour_preset)
                 result.update(arguments=args, display=env['DISPLAY'], xvfb_pid=xvfb.pid,
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
@@ -10609,7 +10731,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": ColourGuidedExitPilot if colour_preset is not None else GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -10937,6 +11059,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     parser.add_argument('--output',required=True,type=Path)
+    parser.add_argument('--colour-preset', choices=('tritanopia',),
+                        help='guided-only private legacy Settings fixture and ordinary live colour assertions')
     parser.add_argument('--retained-data', type=Path,
                         help='raw fixture: accepted Heavy save for retained/outer routes, dedicated JSON/CFG fixture for unsupported-save settings/legacy')
     parser.add_argument('--future-artifact', choices=('primary','temporary','backup'),
@@ -10948,6 +11072,8 @@ def main():
     parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
+    if args.colour_preset is not None and args.route != 'guided':
+        parser.error('--colour-preset requires --route guided')
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
     if (args.route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) != (args.retained_data is not None):
@@ -10960,7 +11086,7 @@ def main():
         parser.error('--future-format settings/legacy requires --future-artifact primary')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
-    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format)
+    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format,colour_preset=args.colour_preset)
     print(json.dumps(result,indent=2))
     return 0 if result['success'] and result.get('inputs_released') and result['game_reaped'] and result['xvfb_reaped'] and result['input_helper_reaped'] else 1
 

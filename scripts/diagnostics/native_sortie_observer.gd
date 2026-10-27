@@ -4,6 +4,7 @@ extends Node
 ## timing overrides, or process shutdown: the external OS-input driver owns those.
 var _game: GameFlow
 var _guided := false
+var _guided_colour := false
 var _guided_sequence := 0
 var _guided_last_gameplay: Dictionary = {}
 const LIFE_ROUTES := {
@@ -111,6 +112,7 @@ func on_startup_completed(main: Node) -> void:
 	_game = main as GameFlow
 	_guided = "--native-sortie-observer" in OS.get_cmdline_args()
 	if _guided:
+		_guided_colour = "--native-sortie-colour=tritanopia" in OS.get_cmdline_args()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = _game.get_node("Player") as PlayerController
 	_spawn = _player.global_position
@@ -785,6 +787,8 @@ func _physics_process(delta: float) -> void:
 		var paused_guided := _guided_last_gameplay.duplicate(true)
 		_guided_sequence += 1
 		paused_guided.merge(_guided_exit_observation(), true)
+		if _guided_colour:
+			paused_guided["colour"] = _guided_colour_observation()
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(paused_guided))
 		return
 	if _cinder_supply:
@@ -874,6 +878,8 @@ func _physics_process(delta: float) -> void:
 		_guided_sequence += 1
 		# Preserve every original unpaused Guided field and predicate verbatim.
 		observation.merge(_guided_exit_observation())
+		if _guided_colour:
+			observation["colour"] = _guided_colour_observation()
 		_guided_last_gameplay = observation.duplicate(true)
 	print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(observation))
 
@@ -931,6 +937,48 @@ func _basic_sortie_observation(craft: HeroShip, parked: Transform3D, tuning: Dic
 		"transition_busy": _game.get("_transition_busy"),
 	}
 	return observation
+
+## Opt-in retained presentation reads only. Never apply settings or repaint here.
+func _guided_colour_observation() -> Dictionary:
+	var hud := _game.hud
+	var labels: Dictionary = {}
+	var entries := hud.get("_palette_targets") as Array
+	for field: String in ["_mode_label", "_engine_label", "_throttle_label", "_damage_status_label", "_component_status_label", "_reticle_state_label"]:
+		var label := hud.get(field) as Label
+		var roles: Array[String] = []
+		for entry: Dictionary in entries:
+			if entry.get("node") == label and entry.get("kind") == &"theme_color" and entry.get("property") == &"font_color":
+				roles.append(str(entry.get("role", &"")))
+		labels[field] = {"text": label.text, "visible": label.visible,
+			"visible_in_tree": label.is_visible_in_tree(), "roles": roles,
+			"role": roles[0] if roles.size() == 1 else "",
+			"state_role_metadata": str(label.get_meta(&"hud_palette_role", &"")),
+			"modulate": label.modulate.to_html(true),
+			"colour": (label.get_theme_color("font_color") * label.modulate).to_html(true)}
+	var minimap := hud.get("_minimap") as Minimap
+	var map_colours: Dictionary = {}
+	for role: String in ["nominal", "caution", "danger", "muted"]:
+		var applied: Color = minimap.get("_" + role + "_color")
+		map_colours[role] = applied.to_html(true)
+	var component := hud.get_hero_component_hud_snapshot()
+	var lock := hud.get_sensor_reticle_component_snapshot()
+	var enemy_bar := hud.get("_enemy_health_bar") as ProgressBar
+	return {"selected_enum": _game.runtime_settings.colorblind_palette,
+		"selected_id": str(_game.runtime_settings.get_colorblind_palette_id()),
+		"hud_id": str(hud.get_hud_palette_id()), "high_contrast": bool(hud.get("_high_contrast")),
+		"mode": str(hud.get("_state_mode")), "engine": str(hud.get("_state_engine")),
+		"damage": str(hud.get("_state_damage")),
+		"component": component, "lock_state": str(lock.get("lock_state", &"searching")),
+		"labels": labels, "minimap_colours": map_colours,
+		"minimap": hud.get_minimap_report(),
+		"minimap_contacts": minimap.get_snapshot().get("contacts", []),
+		"minimap_objectives": minimap.get_snapshot().get("objective_markers", []),
+		"enemy": {"visible": (hud.get("_enemy_panel") as Control).visible,
+			"text": (hud.get("_enemy_status_label") as Label).text,
+			"percentage": enemy_bar.value, "colour": enemy_bar.modulate.to_html(true),
+			"health": _opponent.get_health(), "maximum": _opponent.get_maximum_health()},
+		"fresh": true}
+
 
 ## Default Guided's actual UI consumer needs no support queries or completed
 ## Player-motion receipt while paused. All fields below read retained owners.

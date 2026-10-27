@@ -6719,6 +6719,99 @@ class TorrentArrowHandoffTests(unittest.TestCase):
 
 
 
+class ColourGuidedTests(unittest.TestCase):
+    def colour_observation(self):
+        labels = {}
+        for field, text, role in (
+            ('_mode_label', 'ON FOOT  //  CENTRAL', 'nominal'),
+            ('_engine_label', 'ENGINE  //  OFFLINE', 'danger'),
+            ('_throttle_label', 'THROTTLE  //  NEUTRAL', 'muted'),
+            ('_damage_status_label', 'HULL  //  OK    HULL INTEGRITY  100%', 'muted'),
+            ('_component_status_label', '', 'muted'),
+            ('_reticle_state_label', '[...]  SEARCHING', 'nominal_soft')):
+            labels[field] = dict(text=text, visible=field != '_component_status_label',
+                visible_in_tree=False, roles=[role], role=role, modulate='ffffffff',
+                colour=native.TRITANOPIA_ROLES[role])
+        return {'colour': dict(selected_enum=3, selected_id='tritanopia', hud_id='tritanopia',
+            high_contrast=False, fresh=True, mode='on_foot', engine='OFFLINE', damage='HEALTHY',
+            component={}, lock_state='searching', labels=labels,
+            minimap_colours={r:native.TRITANOPIA_ROLES[r] for r in ('nominal','caution','danger','muted')},
+            minimap=dict(valid=True,contact_glyphs=dict(friendly='circle_cross',hostile='diamond'),
+                contact_state_has_shape_cue=True, visible_objective_marker_legend=[],objective_marker_glyphs={}),
+            enemy=dict(visible=False))}
+
+    def test_continuous_colour_rejects_wrong_role_paint_text_shape_and_selection(self):
+        pilot = native.ColourGuidedExitPilot()
+        sample = self.colour_observation()
+        pilot.validate_colour(sample)
+        mutations = (
+            lambda c:c.update(selected_enum=0),
+            lambda c:c.update(fresh=False),
+            lambda c:c['labels']['_engine_label'].update(role='nominal'),
+            lambda c:c['labels']['_engine_label'].update(roles=['danger','danger']),
+            lambda c:c['labels']['_engine_label'].update(colour='ff6b64ff'),
+            lambda c:c['labels']['_engine_label'].update(modulate='ffffff80'),
+            lambda c:c['labels']['_engine_label'].update(text='ONLINE'),
+            lambda c:c['minimap_colours'].update(danger='ff6b64ff'),
+            lambda c:c['minimap']['contact_glyphs'].update(hostile='circle'))
+        for mutation in mutations:
+            bad = copy.deepcopy(sample); mutation(bad['colour'])
+            with self.subTest(sample=bad), self.assertRaisesRegex(AssertionError,'actual=.*expected='):
+                pilot.validate_colour(bad)
+
+    def test_visible_enemy_uses_actual_health_percentage_and_breaking_role(self):
+        sample = self.colour_observation()
+        sample['colour']['enemy'] = dict(visible=True,health=17,maximum=85,percentage=20,
+            text='020%  //  BREAKING',colour=native.TRITANOPIA_ROLES['danger'])
+        pilot=native.ColourGuidedExitPilot(); pilot.validate_colour(sample)
+        sample['colour']['enemy']['text']='100%  //  ENGAGED'
+        with self.assertRaisesRegex(AssertionError,'enemy text: actual=.*expected='):
+            pilot.validate_colour(sample)
+
+    def test_missing_endpoint_prevents_success_after_original_finish(self):
+        pilot = native.ColourGuidedExitPilot()
+        pilot.colour_endpoints={name:{} for name in native.COLOUR_GUIDED_ENDPOINTS if name != 'starting'}
+        with patch.object(native.GuidedExitPilot,'finish',return_value={}):
+            with self.assertRaisesRegex(AssertionError,'observed endpoints: actual=.*expected='):
+                pilot.finish(0)
+            pilot.colour_endpoints['starting']={}
+            self.assertEqual(pilot.finish(0)['colour_preset'],'tritanopia')
+
+    def test_fixture_is_private_exclusive_and_preserves_unrelated_profile_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile=Path(tmp)
+            parent=profile/native.RetainedHeavyFiles.RELATIVE_SAVE.parent
+            parent.mkdir(parents=True)
+            sentinel=parent/'unrelated.txt'; sentinel.write_bytes(b'unchanged')
+            receipt=native.seed_guided_colour_fixture(profile,'tritanopia')
+            cfg=profile/receipt['relative_path']
+            self.assertEqual(cfg.read_bytes(),b'[meta]\nschema_version=7\n\n[accessibility]\ncolorblind_palette="tritanopia"\nhigh_contrast_hud=false\n')
+            self.assertEqual(cfg.stat().st_mode & 0o777,0o600)
+            self.assertEqual(sentinel.read_bytes(),b'unchanged')
+            self.assertEqual({p.name for p in parent.iterdir()},{'settings.cfg','unrelated.txt'})
+            with self.assertRaises(FileExistsError): native.seed_guided_colour_fixture(profile,'tritanopia')
+            self.assertEqual(sentinel.read_bytes(),b'unchanged')
+
+    def test_colour_option_rejects_non_guided_before_launch_and_default_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/'output'
+            with self.assertRaisesRegex(AssertionError,'colour-preset requires guided/tritanopia'):
+                native.run(Path('/unused'),output,'sandbox',colour_preset='tritanopia')
+            self.assertFalse(output.exists())
+        with patch.object(sys,'argv',['run_native_sortie.py','/unused','--output','/unused',
+                                     '--route','sandbox','--colour-preset','tritanopia']):
+            with self.assertRaises(SystemExit) as error: native.main()
+            self.assertEqual(error.exception.code,2)
+        with patch.object(sys,'argv',['run_native_sortie.py','/unused','--output','/unused']), \
+             patch.object(native,'validate_binary',return_value=Path('/game')), \
+             patch.object(native,'run',return_value=dict(success=True,inputs_released=True,
+                 game_reaped=True,xvfb_reaped=True,input_helper_reaped=True)) as run:
+            self.assertEqual(native.main(),0)
+            self.assertIsNone(run.call_args.kwargs['colour_preset'])
+        self.assertIs(native.ColourGuidedExitPilot.update,native.GuidedExitPilot.update)
+        self.assertEqual(native.CAP,300)
+
+
 class GuidedExitTests(unittest.TestCase):
     PHASES = ['APPROACH_SHIP', 'START_ENGINES', 'LAUNCH', 'TARGET_PRACTICE',
               'INTERCEPTOR_ENGAGEMENT', 'RETURN_TO_YARD', 'SHUT_DOWN', 'COMPLETE']
