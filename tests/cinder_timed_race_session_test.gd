@@ -244,7 +244,49 @@ func _run() -> void:
 	director.free()
 	await _test_countdown_checkpoint_rejection_and_reentry()
 	_test_checkpoint_translation_mismatch_fails_closed()
+	_test_canonical_persistence_acknowledgement()
 	_finish()
+
+
+## Pure component regression; ordinary packaged flight remains a separate gate.
+func _test_canonical_persistence_acknowledgement() -> void:
+	var director := ActivityDirector.new()
+	director.register_definition(ROUTE)
+	root.add_child(director)
+	var session := Session.new(1, 1.0, 120.0)
+	_check(session.attach(director, 0).accepted, "codec fixture attaches its own route authority")
+	var started := session.start(0)
+	var generation := int(started.session_generation)
+	_check(session.advance_physics(1.0, generation).accepted, "codec fixture advances countdown to active")
+	_check(session.advance_physics(1.0 / 60.0, generation).accepted, "codec fixture advances one actual physics delta")
+	var raw := session.capture_persistence_state()
+	var before := raw.duplicate(true)
+	var codec := CinderRaceSessionPersistence.new()
+	var canonical: Dictionary = codec.call("_canonical_state", raw)
+	_check(
+		raw.race_state.race_elapsed_seconds == 0.016666666666666666
+		and canonical.race_state.race_elapsed_seconds == 0.0166666666666667
+		and raw.race_state.race_elapsed_seconds != canonical.race_state.race_elapsed_seconds,
+		"production codec reproduces the exact observed distinct elapsed float pair"
+	)
+	var wrong := canonical.duplicate(true)
+	wrong["session_generation"] = generation + 1
+	session.acknowledge_persisted_capture(wrong)
+	_check(session.get_acknowledged_persistence_state().is_empty(), "wrong-generation canonical capture is rejected")
+	session.acknowledge_persisted_capture(canonical)
+	var acknowledged := session.get_acknowledged_persistence_state()
+	_check(raw == before and acknowledged == before and session.capture_persistence_state() == before,
+		"canonical acknowledgement retains every raw live field without mutation")
+	_check(JSON.parse_string(JSON.stringify(acknowledged)) == canonical,
+		"full canonical acknowledgement equals the full production persisted state")
+	wrong = canonical.duplicate(true)
+	wrong.race_state["race_elapsed_seconds"] = 0.02
+	session.acknowledge_persisted_capture(wrong)
+	_check(session.get_acknowledged_persistence_state() == before,
+		"wrong-clock acknowledgement cannot replace the accepted raw capture")
+	session.close(session.get_session_generation())
+	session = null
+	director.free()
 
 
 func _connect_session_observers(

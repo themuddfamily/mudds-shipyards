@@ -26,6 +26,8 @@ const LIFE_ROUTES := {
 var _cinder_supply := false
 var _hauler_supply := false
 var _supply_sequence := 0
+var _cinder_light_reuse := false
+var _cinder_light_last: Dictionary = {}
 var _zenith_reuse := false
 var _zenith_handback := false
 var _handback_torrent: HeroShip
@@ -153,6 +155,16 @@ func on_startup_completed(main: Node) -> void:
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
 		_connect_handoff([_ship, _handback_torrent])
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_cinder_light_reuse = "--native-sortie-observer=cinder-light-return-reuse" in OS.get_cmdline_args()
+	if _cinder_light_reuse:
+		_life_mode = "cinder-light-return-reuse"
+		_life_config = LIFE_ROUTES["life-arm"].duplicate(true)
+		_life_config.ship = ^"ShipyardWorld/FleetExpansionProductionBinding/cinder_light_interceptor"
+		_ship = _game.get_node(_life_config.ship) as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_zenith_reuse = "--native-sortie-observer=zenith-return-reuse" in OS.get_cmdline_args()
@@ -793,6 +805,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if _zenith_handback:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_handback_observation()))
+		return
+	if _cinder_light_reuse:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_cinder_light_observation(), "", true, true))
 		return
 	if _zenith_reuse:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_observation()))
@@ -2039,6 +2054,110 @@ func _heavy_breach_fire_gate(picket: StandoffPicketOpponent) -> Dictionary:
 	return gate
 
 
+## Opt-in Dock06 facts only. Paused callbacks refresh UI and retain completed gameplay.
+func _cinder_light_observation() -> Dictionary:
+	if get_tree().paused:
+		var paused := _cinder_light_last.duplicate(true)
+		_arrow_sequence += 1
+		var page := _game.hud.get("_pause_main_page") as Control
+		var exit_button := page.find_child("ExitButton", true, false) as Button if is_instance_valid(page) else null
+		var focus := get_viewport().gui_get_focus_owner()
+		paused.merge({"sequence": _arrow_sequence, "paused": true,
+			"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),
+				"tab": Input.is_physical_key_pressed(KEY_TAB), "return": Input.is_physical_key_pressed(KEY_ENTER)},
+			"ui": {"main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
+				"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "",
+				"focus_is_exit": is_instance_valid(exit_button) and focus == exit_button,
+				"exit_path": str(exit_button.get_path()) if is_instance_valid(exit_button) else "",
+				"exit_visible": is_instance_valid(exit_button) and exit_button.is_visible_in_tree(),
+				"exit_enabled": is_instance_valid(exit_button) and not exit_button.disabled,
+				"exit_text": exit_button.text if is_instance_valid(exit_button) else ""}}, true)
+		return paused
+	var result := _arrow_observation(false, true, null, true, true)
+	result["mode"] = "cinder-light-return-reuse"
+	if not bool(result.get("actors_current", false)):
+		return result
+	var home := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var dock := home.get_dock_transform()
+	var boarding := _ship.get_boarding_position()
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var command := _ship.get_last_ship_command()
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var raw_race_ack := _game.cinder_race_session.get_acknowledged_persistence_state()
+	var live := _ship.get_weapon_fire_status()
+	live["overheated"] = bool(_ship.get("_weapon_overheated"))
+	var endpoints := {"clear": _v(dock * Vector3(0,12,-20)),
+		"raised_departure": [44,50,85.3], "raised_range": [22,50,-24.7], "lane": [22,25.28,-24.7],
+		"return_range": [22,50,-24.7], "return_departure": [44,50,85.3],
+		"raised_capture": [94,50,85.3], "wing_clear": _v(boarding + Vector3(-8,0,0)),
+		"reapproach": _v(boarding)}
+	result.merge({"admission": _life_observation(), "endpoints": endpoints,
+		"input_stream": source.get_stream_id(), "source_enabled": source.is_enabled_owner(),
+		"application_focused": bool(source.get("_application_focused")),
+		"command": command.to_dictionary() if command != null else {},
+		"camera_view": str(_ship.get_camera_view()),
+		"chase_camera_id": (_ship.get("_camera") as Camera3D).get_instance_id(),
+		"cockpit_camera_id": (_ship.get("_cockpit_camera") as Camera3D).get_instance_id(),
+		"authored_extra": {"startup": _ship.engine_start_time, "roll": _ship.roll_speed_degrees,
+			"mouse_turn": _ship.maximum_mouse_turn_degrees, "landing_speed": _ship.landing_maximum_speed},
+		"lift": {"active": bool(_ship.get("_departure_lift_active")),
+			"origin": _v(_ship.get("_departure_lift_origin")), "up": _v(_ship.get("_departure_lift_up")),
+			"height": float(_ship.get("_departure_lift_height"))},
+		"landing": {"active": _ship.is_landing_active(), "elapsed": float(_ship.get("_landing_elapsed")),
+			"timeout_seconds": float(_ship.get("_landing_timeout_seconds")),
+			"stall_elapsed": float(_ship.get("_landing_stall_elapsed")),
+			"stall_timeout_seconds": HeroShip.LANDING_STALL_TIMEOUT_SECONDS,
+			"last_abort_reason": str(_ship.get("_landing_last_abort_reason"))},
+		"weapon_source": _game.combat_authority.get_source_id(_ship),
+		"weapon": _game.combat_authority.get_weapon_profile(_ship, &"cinder_light_repeater"),
+		"weapon_live": live, "fire_gate": _cinder_light_fire_gate(),
+		"muzzle_origins": [_v((_ship.get("_muzzle_left") as Marker3D).global_position),
+			_v((_ship.get("_muzzle_right") as Marker3D).global_position)],
+		"store_id": store.get_instance_id(), "race_id": _game.cinder_race_session.get_instance_id(),
+		"race": _game.cinder_race_session.get_presentation_snapshot(),
+		"race_acknowledged": raw_race_ack,
+		"race_acknowledged_canonical": JSON.parse_string(JSON.stringify(raw_race_ack)),
+		"race_save": _game.get_cinder_race_session_persistence_report(),
+		"save": {"path": ProjectSettings.globalize_path(str(store.get("_path"))),
+			"source": str(store.get_loaded_source()), "generation": store.get_generation(),
+			"payload": store.get_snapshot()}}, true)
+	_cinder_light_last = result.duplicate(true)
+	return result
+
+
+## First contacts reproduce existing production camera convergence and resolver exclusions.
+func _cinder_light_fire_gate() -> Dictionary:
+	var target := _game.world.get_node(^"ExteriorTargetRange/TargetDrone01") as Node3D
+	var camera := _ship.get_camera()
+	var muzzle := _ship.get("_muzzle_left") as Marker3D if bool(_ship.get("_fire_from_left")) else _ship.get("_muzzle_right") as Marker3D
+	var origin := camera.global_position
+	var direction := camera.project_ray_normal(camera.get_viewport().get_visible_rect().size * 0.5).normalized()
+	var endpoint := origin + direction * 1000.0
+	var space := _ship.get_world_3d().direct_space_state
+	var camera_query := PhysicsRayQueryParameters3D.create(origin, endpoint, HeroShip.WEAPON_AIM_MASK, [_ship.get_rid()])
+	camera_query.collide_with_areas = true
+	var camera_hit := space.intersect_ray(camera_query)
+	var convergence: Vector3 = camera_hit.get("position", endpoint)
+	var resolver := _game.combat_authority.get_resolver()
+	var exclusions: Array[RID] = resolver.call("_collect_source_exclusions", _ship)
+	var muzzle_query := PhysicsRayQueryParameters3D.create(muzzle.global_position,
+		muzzle.global_position + (convergence - muzzle.global_position).normalized() * 320.0,
+		PhysicsLayers.HITSCAN_QUERY_MASK, exclusions)
+	muzzle_query.collide_with_areas = true
+	muzzle_query.hit_from_inside = true
+	var muzzle_hit := space.intersect_ray(muzzle_query)
+	var camera_body := camera_hit.get("collider") as Node
+	var muzzle_body := muzzle_hit.get("collider") as Node
+	return {"frame": Engine.get_physics_frames(), "ship_id": _ship.get_instance_id(),
+		"target_id": target.get_instance_id(), "muzzle_name": str(muzzle.name),
+		"muzzle_local": _v(muzzle.position), "muzzle_origin": _v(muzzle.global_position),
+		"camera_origin": _v(origin), "camera_direction": _v(direction), "convergence": _v(convergence),
+		"camera_collider": str(camera_body.get_path()) if is_instance_valid(camera_body) else "",
+		"muzzle_collider": str(muzzle_body.get_path()) if is_instance_valid(muzzle_body) else "",
+		"clear": (camera_body == target or (is_instance_valid(camera_body) and target.is_ancestor_of(camera_body)))
+			and (muzzle_body == target or (is_instance_valid(muzzle_body) and target.is_ancestor_of(muzzle_body)))}
+
+
 ## The accepted LIFE-ARM admission and this live Zenith share the same actors.
 ## All flight, source, target, landing and persistence fields are detached reads.
 func _zenith_observation(handback: bool = false) -> Dictionary:
@@ -2108,7 +2227,7 @@ func _zenith_handback_observation() -> Dictionary:
 
 
 func _arrow_observation(torrent: bool = false, zenith: bool = false,
-		detached_craft: HeroShip = null, include_target: bool = true) -> Dictionary:
+		detached_craft: HeroShip = null, include_target: bool = true, cinder_light: bool = false) -> Dictionary:
 	var craft: HeroShip = detached_craft if detached_craft != null else _ship
 	var initial: Dictionary = _handoff_initial.get(str(craft.get_ship_id()), {})
 	var parked: Transform3D = initial.get("pose", _parked)
@@ -2119,12 +2238,12 @@ func _arrow_observation(torrent: bool = false, zenith: bool = false,
 		and owner.call("get_main") == _game \
 		and _ember_node_current(_player) and _game.player == _player \
 		and _ember_node_current(_game.world) and _ember_node_current(craft) \
-		and _game.get_node_or_null(^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip")) == craft
+		and _game.get_node_or_null(^"ShipyardWorld/FleetExpansionProductionBinding/cinder_light_interceptor" if cinder_light else ^"ZenithInterceptor" if zenith else (^"TorrentInterceptor" if torrent else ^"ArrowReconShip")) == craft
 	var result := {"mode": ("torrent-arrow-handoff" if _torrent_handoff else ("torrent-damaged-return" if _torrent_damaged else "torrent-return-reuse")) if torrent else "arrow-return-reuse", "sequence": _arrow_sequence,
 		"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "actors_current": current}
 	if not current:
 		return result
-	var berth := (_game.world.get_berth_node(craft.get_home_berth_id()) if torrent or zenith else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
+	var berth := (_game.world.get_berth_node(craft.get_home_berth_id()) if torrent or zenith or cinder_light else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
 	var capsule := _player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
 	var shape := capsule.shape as CapsuleShape3D if is_instance_valid(capsule) else null
 	var seat := craft.get("_pilot_seat_anchor") as Node3D

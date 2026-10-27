@@ -7199,6 +7199,285 @@ class ZenithReturnReuseTests(unittest.TestCase):
             self.assertEqual(native.ZenithReturnReusePilot.WEAPON_CAP,25)
 
 
+class CinderLightReturnReuseTests(unittest.TestCase):
+    """Literal combined observer fixtures protect this finite production caller."""
+    @staticmethod
+    def observation():
+        s=ZenithReturnReuseTests.observation()
+        s.update(store_id=160,race_id=161,mode='cinder-light-return-reuse',definition_id='cinder_light_interceptor',home_id='dock_06_interceptor',
+            parked=[64,5.26,85.3],position=[64,5.26,85.3],boarding=[64,4.18,88.15],exit=[64,4.18,88.15],
+            capture_position=[94,13.26,85.3],hull=110,weapon_source=1108,weapon=dict(range=320,damage=18),
+            authored_extra=dict(startup=1.8,roll=120,mouse_turn=22,landing_speed=18),
+            lift=dict(active=False,origin=[0,0,0],up=[0,1,0],height=0),
+            weapon_live=dict(ready=False,status='offline',reason='engine_not_online',heat=0,
+                             cooldown_remaining=0,recovery_remaining=0,overheated=False),
+            fire_gate=dict(frame=100,ship_id=s['ship_id'],target_id=s['target_instance_id'],clear=False,
+                           muzzle_name='LeftMuzzle',muzzle_local=[-2.82,.42,-3.42],muzzle_origin=[1,2,3]),
+            muzzle_origins=[[1,2,3],[1,2,3]],
+            race=dict(session_generation=0,state_id='idle',reward_pending=False,grants_rewards=False,
+                      next_checkpoint_index=0,penalty_seconds=0,best_time_seconds=-1,progress_unitless=0,
+                      failure_reason='',current_time_seconds=0),race_acknowledged={},race_acknowledged_canonical={},race_save={})
+        s['ship_tuning'].update(cooldown=.28,maximum_speed=102,boost_speed=120,thrust=32,brake=40,
+            drag=3,response=9,yaw=85,assist=6.4,boost_multiplier=1.45,maximum_hull=110)
+        s['admission'].update(mode=s['mode'],ship_name='cinder_light_interceptor',
+            ship_definition_id=s['definition_id'],home_berth_id=s['home_id'],boarding=s['boarding'][:],
+            ship_tuning=copy.deepcopy(s['ship_tuning']))
+        s['endpoints']=dict(clear=[44,17.26,85.3],raised_departure=[44,50,85.3],raised_range=[22,50,-24.7],
+            lane=[22,25.28,-24.7],return_range=[22,50,-24.7],return_departure=[44,50,85.3],
+            raised_capture=[94,50,85.3],wing_clear=[56,4.18,88.15],reapproach=s['boarding'][:])
+        return s
+
+    @staticmethod
+    def flight(s,frame=101):
+        result=ZenithReturnReuseTests.flight_sample(s,frame)
+        result['mode']='cinder-light-return-reuse'
+        result['fire_gate']['clear']=True
+        result['weapon_live'].update(ready=True,status='ready',reason='')
+        return result
+
+    @staticmethod
+    def hit(s,ordinal,frame):
+        s=copy.deepcopy(s); s.update(frame=frame,sequence=frame-99,native_fire=True)
+        s['command']['fire']=True
+        health=82-18*ordinal
+        request=dict(source_id=1108,source_entity_id=s['ship_id'],weapon_id='cinder_light_repeater',
+                     sequence=ordinal,presentation_receipt_id=40+ordinal,origin=[1,2,3],direction=[0,0,-1],range=320,damage=18)
+        s['shot']=dict(present=True,accepted=True,resolved=True,hit=True,damaged=True,destroyed=False,status='damaged',
+            source_id=1108,source_entity_id=s['ship_id'],target_entity_id=s['target_instance_id'],
+            damageable_id=s['target_adapter_id'],applied_damage=18,remaining_health=health,request=request,
+            damage_result=dict(accepted=True,applied_damage=18,health=health,maximum_health=100,destroyed=False))
+        s['target']['health']=health
+        s['target']['hit_source']={k:request[k] for k in ('source_id','source_entity_id','weapon_id','sequence','presentation_receipt_id')}
+        s['weapon_live'].update(ready=False,status='cooldown',reason='weapon_cooldown',heat=.28,cooldown_remaining=.28)
+        return s
+
+    def test_literal_initial_cinder_admission_and_actual_goals(self):
+        p=native.CinderLightReturnReusePilot(); s=self.observation(); p.validate_observation(s)
+        self.assertEqual(p.admission.mode,s['mode'])
+        self.assertEqual(p.admission.service_goal(13,s['admission']),('light_lane',[56,4.2,88.15]))
+        self.assertEqual(p.admission.service_goal(14,s['admission']),('light_marker',[64,4.18,88.15]))
+        self.assertEqual(p.FLIGHT_POINTS,('clear','raised_departure','raised_range','lane','return_range','return_departure','raised_capture','capture'))
+
+    def test_wrong_marker_tuning_or_actor_rejected(self):
+        for key,value in (('boarding',[64,4.18,85.3]),('home_id','central_berth'),('hull',109),('actors_current',False)):
+            with self.subTest(key=key):
+                p=native.CinderLightReturnReusePilot(); s=self.observation(); s[key]=value
+                with self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_airborne_handoff_moves_but_fixed_lanes_and_parked_handoff_do_not(self):
+        for mutation in ('moving_handoff','fixed_lane','parked_handoff'):
+            p=native.CinderLightReturnReusePilot(); initial=self.observation()
+            p.validate_observation(initial)
+            s=self.flight(initial)
+            p.stage='navigate'; p.first_stream=3
+            s['boarding']=[65,16.18,88.15]; s['exit']=s['boarding'][:]
+            s['endpoints']['wing_clear']=[57,16.18,88.15]
+            s['endpoints']['reapproach']=s['boarding'][:]
+            if mutation=='fixed_lane': s['endpoints']['lane'][0]+=1
+            if mutation=='parked_handoff': s['parked_exact']=True
+            with self.subTest(mutation=mutation):
+                if mutation=='moving_handoff': p.validate_observation(s)
+                else:
+                    with self.assertRaises(AssertionError): p.validate_observation(s)
+
+    def test_blocked_lift_cannot_be_treated_as_ready(self):
+        p=native.CinderLightReturnReusePilot(); s=self.flight(self.observation())
+        p.stage='lift'; p.last_state=s; p.first_stream=3
+        p.lifts[0]={'active':{},'powered':{}}
+        s['lift']=dict(active=False,origin=s['parked'][:],up=[0,1,0],height=12)
+        s['position']=[64,15.26,85.3]
+        with self.assertRaises(AssertionError): p.update(s,1)
+
+    def test_lift_requires_active_and_powered_receipts_before_steering(self):
+        for record in ({},{'active':{}},{'active':{},'powered':{}}):
+            p=native.CinderLightReturnReusePilot(); s=self.flight(self.observation())
+            p.stage='lift'; p.last_state=s; p.first_stream=3; p.lifts[0]=record
+            s['lift']=dict(active=False,origin=s['parked'][:],up=[0,1,0],height=12)
+            s['position']=[64,17.26,85.3]
+            if not record:
+                keys,dx,dy,_=p.update(s,1)
+                self.assertEqual((keys,dx,dy),({'w'},0,0)); self.assertEqual(p.stage,'lift')
+            elif 'powered' not in record:
+                with self.assertRaises(AssertionError): p.update(s,1)
+            else:
+                keys,dx,dy,_=p.update(s,1)
+                self.assertEqual((dx,dy),(0,0)); self.assertEqual(p.stage,'navigate')
+                self.assertIn('completed',p.lifts[0])
+
+    def test_fire_waits_for_actual_ready_current_contact_and_neutral(self):
+        for blocked in ('contact','ready','consumed','caller_cooldown','none'):
+            p=native.CinderLightReturnReusePilot(); sample=self.flight(self.observation())
+            p.initial=self.observation(); p.first_stream=3; p.stage='weapon_aim'; p.last_state=sample; p.frame=sample['frame']
+            sample['target']['position']=[sample['camera'][0],sample['camera'][1],sample['camera'][2]-50]
+            sample['fire_gate']['frame']=sample['frame']
+            if blocked=='contact': sample['fire_gate']['clear']=False
+            if blocked=='ready': sample['weapon_live']['ready']=False
+            if blocked=='consumed': sample['command']['fire']=True
+            if blocked=='caller_cooldown': p.tap_cooldown=2
+            controls=p.update(sample,1)
+            self.assertEqual('f' in controls[0],blocked=='none')
+            self.assertEqual(p.stage,'weapon_fire' if blocked=='none' else 'weapon_aim')
+            if blocked=='caller_cooldown':
+                self.assertIsNone(p.pre_fire)
+                controls=p.update(sample,2.01)
+                self.assertIn('f',controls[0]); self.assertEqual(p.tap_key,'f')
+                self.assertEqual(p.stage,'weapon_fire')
+
+    def test_two_fresh_authoritative_hits_with_release_and_ready(self):
+        p=native.CinderLightReturnReusePilot(); base=self.flight(self.observation())
+        p.initial=self.observation(); p.stage='weapon_fire'; p.first_stream=3; p.pre_fire=copy.deepcopy(base)
+        p.observed_previous=copy.deepcopy(base)
+        first=self.hit(base,0,102); p.validate_weapon(first)
+        self.assertEqual(first['target']['health'],82)
+        p.releases=[p.weapon_receipt(first)]; p.recoveries=[dict(ready=True)]
+        neutral=copy.deepcopy(first); neutral.update(native_fire=False,frame=119)
+        neutral['command']['fire']=False; neutral['weapon_live'].update(heat=0, cooldown_remaining=0,ready=True)
+        p.observed_previous=neutral; p.pre_fire=copy.deepcopy(neutral)
+        p.pre_fire['fire_gate']['muzzle_name']='RightMuzzle'
+        second=self.hit(base,1,120); p.validate_weapon(second)
+        self.assertEqual(len(p.hits),2); self.assertEqual(second['target']['health'],64)
+        p.observed_previous=second
+        retained=copy.deepcopy(second); retained.update(frame=121,native_fire=False)
+        retained['command']['fire']=False
+        retained['weapon_live'].update(heat=.28-.5/60,cooldown_remaining=.28-1/60)
+        p.validate_weapon(retained)
+
+    def test_second_hit_before17_ticks_and_stale_source_are_rejected(self):
+        for changed in ('too_early','source','muzzle','contact','damage'):
+            p=native.CinderLightReturnReusePilot(); base=self.flight(self.observation())
+            p.initial=self.observation(); p.stage='weapon_fire'; p.first_stream=3; p.pre_fire=copy.deepcopy(base)
+            p.observed_previous=copy.deepcopy(base)
+            first=self.hit(base,0,102); p.validate_weapon(first)
+            p.releases=[p.weapon_receipt(first)]; p.recoveries=[dict(ready=True)]
+            neutral=copy.deepcopy(first); neutral['native_fire']=False; neutral['command']['fire']=False
+            p.observed_previous=neutral; p.pre_fire=copy.deepcopy(neutral)
+            p.pre_fire['fire_gate']['muzzle_name']='RightMuzzle'
+            second=self.hit(base,1,118 if changed=='too_early' else 120)
+            if changed=='source': second['shot']['request']['source_id']=1104
+            if changed=='muzzle': second['shot']['request']['origin']=[5,2,3]
+            if changed=='contact': second['shot']['target_entity_id']+=1
+            if changed=='damage': second['shot']['damage_result']['applied_damage']=28
+            with self.subTest(changed=changed),self.assertRaises(AssertionError): p.validate_weapon(second)
+
+    def test_neutral_live_decay_and_no_third_fire(self):
+        p=native.CinderLightReturnReusePilot(); base=self.flight(self.observation())
+        p.initial=self.observation(); p.stage='weapon_fire'; p.first_stream=3; p.pre_fire=copy.deepcopy(base)
+        p.observed_previous=copy.deepcopy(base); first=self.hit(base,0,102); p.validate_weapon(first)
+        p.observed_previous=first
+        bad=copy.deepcopy(first); bad.update(frame=103,native_fire=False); bad['command']['fire']=False
+        with self.assertRaises(AssertionError): p.validate_weapon(bad)
+        p.stage='navigate'; p.flight=1
+        with self.assertRaises(AssertionError): p.validate_weapon(first)
+
+    @staticmethod
+    def race_home(p,s):
+        p.stage='land'
+        s.update(phase='SHUT_DOWN',landed=True,parked_exact=True,lease=True,lease_token='current-home',
+                 contract=True,landing_active=False)
+
+    @staticmethod
+    def race_reboard(p,s):
+        p.stage='board'
+        s.update(phase='BOARDING',transition_busy=True,boarding_reserved=True,native_interact=True,
+                 control_enabled=False,candidate=True,station_candidate=False,reboard_blocked=False,boarding_distance=0)
+        p.receipts['board_2']=p.receipt(s)
+        p.receipts['board_2']['frame']=s['frame']-1
+
+    def test_literal_race_order_and_terminal_immutability(self):
+        p=native.CinderLightReturnReusePilot(); s=self.observation()
+        for generation,state in ((0,'idle'),(1,'countdown'),(1,'active'),(1,'failed'),(2,'idle'),(3,'countdown'),(3,'active'),(3,'failed')):
+            s['frame']+=1
+            s['race'].update(session_generation=generation,state_id=state,
+                             failure_reason='returned_to_shipyard' if state=='failed' else '')
+            if state=='failed': self.race_home(p,s)
+            if (generation,state)==(2,'idle'): self.race_reboard(p,s)
+            p.validate_race(s)
+        for key,value in (('failure_reason','timeout'),('current_time_seconds',1)):
+            bad=copy.deepcopy(s); bad['race'][key]=value
+            if key=='failure_reason': bad['race']['current_time_seconds']=120
+            with self.subTest(key=key),self.assertRaises(AssertionError): p.validate_race(bad)
+        p.validate_race(s)
+
+    def test_returned_home_requires_actual_strict_current_home(self):
+        for missing in ('landed','parked_exact','lease','contract'):
+            p=native.CinderLightReturnReusePilot(); s=self.observation()
+            for state in ('idle','countdown','active'):
+                s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state)
+                p.validate_race(s)
+            self.race_home(p,s)
+            s['race'].update(state_id='failed',failure_reason='returned_to_shipyard')
+            s[missing]=False
+            with self.subTest(missing=missing),self.assertRaises(AssertionError): p.validate_race(s)
+
+    def test_terminal_reset_requires_actual_requested_physical_boarding(self):
+        for missing in ('stage','native_interact','boarding_reserved','transition_busy','identity'):
+            p=native.CinderLightReturnReusePilot(); s=self.observation()
+            for state in ('idle','countdown','active','failed'):
+                s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state,
+                                 failure_reason='returned_to_shipyard' if state=='failed' else '')
+                if state=='failed': self.race_home(p,s)
+                p.validate_race(s)
+            self.race_reboard(p,s); s['race'].update(session_generation=2,state_id='idle',failure_reason='')
+            if missing=='stage': p.stage='reapproach'
+            elif missing=='identity': p.receipts['board_2']['ship_id']+=1
+            else: s[missing]=False
+            with self.subTest(missing=missing),self.assertRaises(AssertionError): p.validate_race(s)
+
+    def test_genuine_timeout_retains_its_terminal_through_actual_home(self):
+        p=native.CinderLightReturnReusePilot(); s=self.observation()
+        for state in ('idle','countdown','active'):
+            s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state)
+            p.validate_race(s)
+        s['race'].update(state_id='failed',failure_reason='timeout',current_time_seconds=119)
+        with self.assertRaises(AssertionError): p.validate_race(s)
+        s['race']['current_time_seconds']=120; p.validate_race(s)
+        self.race_home(p,s); p.validate_race(s)
+        bad=copy.deepcopy(s); bad['race']['failure_reason']='returned_to_shipyard'
+        with self.assertRaises(AssertionError): p.validate_race(bad)
+        bad=copy.deepcopy(s); bad['race']['current_time_seconds']=121
+        with self.assertRaises(AssertionError): p.validate_race(bad)
+        bad=copy.deepcopy(s); bad['race']['next_checkpoint_index']=1
+        with self.assertRaises(AssertionError): p.validate_race(bad)
+
+    def test_persisted_race_matches_full_production_canonical_acknowledgement(self):
+        # These exact distinct floats are the observed production JSON boundary.
+        raw=dict(session_generation=1,race_state=dict(race_elapsed_seconds=0.016666666666666666,
+            current_lap=0,next_checkpoint_index=0,penalty_seconds=0,best_time_seconds=-1))
+        canonical=copy.deepcopy(raw)
+        canonical['race_state']['race_elapsed_seconds']=0.0166666666666667
+        self.assertNotEqual(raw,canonical)
+        before=copy.deepcopy(raw)
+        s=self.observation(); p=native.CinderLightReturnReusePilot()
+        s.update(menu_ready=False,race_acknowledged=raw,race_acknowledged_canonical=canonical,
+            race_save=dict(configured=True,shares_runtime_settings_store=True,
+                           last_save_status=dict(accepted=True)))
+        s['race']['session_generation']=1
+        s['save']['payload']['cinder_timed_race_session']=dict(schema_version=1,activities=[dict(
+            activity_id='cinder_reach_checkpoint_route',reward_requested=False,reward_granted=False,
+            progress=dict(session_state=copy.deepcopy(canonical)))])
+        with tempfile.TemporaryDirectory() as directory:
+            files=native.CinderLightReturnReuseFiles(Path(directory),Path(directory))
+            files.observe(s,p)
+            self.assertEqual(raw,before)
+            for field,value in (('session_generation',2),('race_elapsed_seconds',0.02),
+                                ('next_checkpoint_index',1)):
+                bad=copy.deepcopy(s)
+                state=bad['race_acknowledged_canonical']
+                (state if field=='session_generation' else state['race_state'])[field]=value
+                with self.subTest(field=field),self.assertRaises(AssertionError):
+                    files.observe(bad,p)
+            bad=copy.deepcopy(s); bad['race_acknowledged_canonical']=copy.deepcopy(raw)
+            with self.assertRaises(AssertionError): files.observe(bad,p)
+        self.assertEqual(raw,before)
+
+    def test_forbidden_durable_namespace_rejected_before_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files=native.CinderLightReturnReuseFiles(Path(directory),Path(directory))
+            p=native.CinderLightReturnReusePilot(); s=self.observation()
+            s['save']['payload']['game_flow_reward_store']={}
+            with self.assertRaises(AssertionError): files.observe(s,p)
+
+
 class ZenithTorrentHandbackTests(unittest.TestCase):
     """Reuse literal craft/claim fixtures; packaged OS input supplies qualification."""
     @staticmethod
