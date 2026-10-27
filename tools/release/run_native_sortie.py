@@ -35,6 +35,7 @@ Use --route life-tow for Central service coexistence during real walking/boardin
 Use --route habitat-loop for fresh hub/door/bunk sleep-wake/common-room/hub walking.
 Use --route habitat-restart for real bunk sleep, normal UI quit, and cold awake controls.
 Use --route crew-recovery for ordinary Jovian engineer admission, owned kill and cold helm continuation.
+Use --route courier-recovery for a real running Courier pilot cut, owned kill and cold home helm continuation.
 The default is Guided through normal HUD Exit and actual process exit zero.
 No source/pack overrides. 300 seconds is the fixed whole-process sortie cap.
 This establishes Linux/Xvfb OS-input behavior, not native GPU or human acceptance.
@@ -10237,6 +10238,7 @@ class CinderSupplyFiles(HabitatRestartFiles):
                 else: pilot.file_home = True
 
 class CrewRecoveryFiles(HabitatRestartFiles):
+    CUT_LABEL = 'crew-committed'
     CONTEXT = {'location': 'mudds_home_berth', 'mode': 'crew',
                'craft_id': 'jovian_provisional', 'berth_id': 'jovian_freight_berth'}
 
@@ -10294,11 +10296,11 @@ class CrewRecoveryFiles(HabitatRestartFiles):
         require(cls.protected(cold) == cls.protected(cut), 'cold boot preserves all unrelated actual payload')
 
     def kill(self, process, desktop, leg_result, log_path):
-        require('crew-committed' in self.snapshots and process.poll() is None,
+        require(self.CUT_LABEL in self.snapshots and process.poll() is None,
                 'only a live committed crew game may be interrupted')
         desktop.keys([]); desktop.mouse(0, 0, False)
         interrupted = self.path.read_bytes()
-        require(hashlib.sha256(interrupted).hexdigest() == self.snapshots['crew-committed']['sha256'],
+        require(hashlib.sha256(interrupted).hexdigest() == self.snapshots[self.CUT_LABEL]['sha256'],
                 'same independently captured committed bytes immediately before kill')
         process.kill()
         code = process.wait(timeout=15)
@@ -10539,6 +10541,256 @@ class CrewRecoveryPilot(LifeTowPilot):
                     last_state=self.last_state, awake=self.awake, cut_ready=self.cut_ready)
 
 
+class CourierRecoveryFiles(CrewRecoveryFiles):
+    """Actual running-Courier bytes, owned interruption, unchanged cold profile."""
+    CONTEXT = {'location': 'mudds_home_berth', 'mode': 'pilot',
+               'craft_id': 'torrent_provisional', 'berth_id': 'central_berth'}
+    CUT_LABEL = 'courier-pilot-committed'
+
+    def observe(self, s, pilot):
+        if s['paused']: return
+        if 'title' not in self.snapshots:
+            self.capture('title', s['save'])
+        if not pilot.cold and pilot.stage == 'walk' and 'before-boarding' not in self.snapshots:
+            self.capture('before-boarding', s['save'])
+        if not pilot.cold and pilot.stage == 'courier_wait' and 'before-dispatch' not in self.snapshots:
+            self.capture('before-dispatch', s['save'])
+        if not pilot.cold and pilot.stage == 'courier_cut' and not pilot.file_context_accepted:
+            if s['save']['context'] != self.CONTEXT: return
+            pilot.require_cut(s)
+            committed = self.capture(self.CUT_LABEL, s['save'])
+            require(committed['payload']['solo_safe_recovery'] == self.CONTEXT
+                    and s['save']['retry_seconds'] == 0
+                    and committed['generation'] >= s['save']['context_generation']
+                    > self.snapshots['before-boarding']['document']['generation'],
+                    'accepted real pilot context after ordinary boarding remains current at running Courier cut')
+            self.require_preserved(self.snapshots['before-dispatch']['document'], committed)
+            backup = Path(str(self.path)+'.bak')
+            require(backup.is_file() and not backup.is_symlink(), 'real ordinary predecessor file at running cut')
+            predecessor_raw = backup.read_bytes()
+            predecessor = json.loads(predecessor_raw)
+            require(predecessor['generation'] == committed['commit']['parent_generation']
+                    and predecessor['commit']['id'] == committed['commit']['parent_id'],
+                    'independent actual running-cut bytes bind their real committed predecessor')
+            self.output.joinpath('courier-predecessor.json').write_bytes(predecessor_raw)
+            self.snapshots[self.CUT_LABEL]['observation'] = copy.deepcopy(s)
+            pilot.file_context_accepted = True
+        if pilot.cold and 'cold-title' not in self.snapshots and s['recovery']['available']:
+            cold = self.capture('cold-title', s['save'])
+            self.require_interrupted_cold(cold, self.snapshots[self.CUT_LABEL]['document'])
+            pilot.file_context_accepted = True
+        if pilot.cold and pilot.awake and 'cold-awake' not in self.snapshots:
+            awake = self.capture('cold-awake', s['save'])
+            self.require_preserved(self.snapshots[self.CUT_LABEL]['document'], awake)
+
+
+class CourierRecoveryPilot(CourierPilot):
+    """Unmodified Guided prefix to running cut; fresh UI recovery and real helm."""
+    MARKER = 'NATIVE_COURIER_RECOVERY_OK'
+    IDS = ('main_id', 'world_id', 'player_id', 'ship_id', 'berth_instance_id',
+           'source_id', 'area_id', 'seat_id', 'combat_authority_id')
+    begin_quit = HabitatRestartPilot.begin_quit
+    ui_update = HabitatRestartPilot.ui_update
+
+    def __init__(self, cold=False, expected_pid=None):
+        super().__init__()
+        self.cold, self.expected_pid = cold, expected_pid
+        self.initial = self.last_state = self.previous_observed = None
+        self.sequence = 0
+        self.receipts = {}
+        self.file_context_accepted = self.cut_ready = self.awake = False
+        self.quit_requested = self.resume_pressed = self.begin_pressed = False
+        self.ui_key = None
+        self.ui_until = self.ui_release_until = 0
+        self.ui_last_focus = None
+        self.ui_edges = []
+        self.native_edges = []
+
+    @staticmethod
+    def receipt(s):
+        return copy.deepcopy(s)
+
+    @staticmethod
+    def require_pilot(s):
+        require(s['actors_current'] and s['piloting'] and s['piloted'] and s['seated']
+                and s['seated_at_pilot'] and s['active_ship'] and not s['remote_piloted']
+                and s['boarding_reserved'] and s['boarding_current']
+                and s['source_enabled'] and s['application_focused']
+                and s['combat_source'] == 1101 and s['stream'] > 0
+                and not s['transition_busy'] and s['control_enabled'],
+                'fresh current registered Torrent pilot seat, boarding reservation and ordinary local source')
+
+    @classmethod
+    def require_cold_retired(cls, s):
+        c = s['courier']
+        require(c['state'] == 'idle' and c['outcome'] == 'pending' and c['generation'] == 0
+                and not c['active'] and not c['seen_alive'] and not c['hit'] and not c['kill']
+                and not c['roster_ids'] and c['completed_runs'] == 0 and not c['outcome_counts']
+                and c['coordinator_member_count'] == 0 and c['coordinator_target_id'] == 0,
+                'cold Main has no restored encounter, duplicated terminal or stale roster/coordinator')
+        actors = c['actors']
+        require(len(actors) == 3 and {a['name'] for a in actors}
+                == {'CourierRunner', 'WingSkirmisherLead', 'WingSkirmisherWing'}
+                and len({a['id'] for a in actors}) == 3
+                and all(a['current'] and a['id'] > 0 and not a['active'] and not a['registered']
+                        and not a['fire_authorized'] and a['pending_receipts'] == 0
+                        and a['shots_fired'] == 0 for a in actors),
+                'fresh production runner and both wings have no old registered source, fire or pending receipt')
+
+    def require_cut(self, s):
+        self.require_pilot(s)
+        c = s['courier']
+        require(s['phase'] == 'INTERCEPTOR_ENGAGEMENT' and s['destroyed_targets'] == 4
+                and not s['targets'] and s['opponent_active'] and s['opponent_id'] == self.defender_id
+                and math.isclose(s['opponent_health'], 17., abs_tol=1e-6)
+                and len(self.defender_wounds) == 2 and self.defender_pulse is None
+                and not s['command_fire'] and s['telemetry']['hull'] > 0
+                and norm(sub(s['position'], s['parked'])) > 20 and not s['lease'] and not s['landed'],
+                'actual four range kills, original live defender and airborne same-craft running cut')
+        require(all(math.isclose(c[k], v, rel_tol=1e-6, abs_tol=1e-6) for k, v in self.CONFIG.items())
+                and c['scenario'] == 'courier_intercept' and c['state'] == 'running'
+                and c['generation'] == 1 and c['outcome'] == 'pending' and c['active'] and c['seen_alive']
+                and self.courier_identity == (c['director_id'], c['actor_id'], c['generation'])
+                and math.isclose(c['health'], c['maximum_health'], abs_tol=1e-6)
+                and not c['hit'] and not c['kill'] and c['completed_runs'] == 0 and not c['outcome_counts']
+                and 0 <= c['escape_progress'] < 1 and c['roster_ids'] == [c['actor_id']],
+                'first real unhurt Courier is still running without a fabricated terminal')
+        dispatch = c['dispatch']
+        require(dispatch and dispatch['generation'] == 1
+                and 4.5-1/60-1e-6 <= dispatch['arming_maximum_seconds'] <= 4.5+1/60+1e-6
+                and self.wait_frame <= dispatch['frame'] <= s['frame'],
+                'actual default four-and-a-half-second physics dispatch preceded committed cut')
+        actors = c['actors']
+        require(len(actors) == 3 and all(a['current'] for a in actors)
+                and any(a['id'] == c['actor_id'] and a['active'] and a['registered']
+                        and a['fire_authorized'] for a in actors)
+                and all(not a['active'] and not a['registered'] and not a['fire_authorized']
+                        and a['pending_receipts'] == 0 for a in actors if a['id'] != c['actor_id']),
+                'real running runner owns authority while both undispatched escorts stay retired')
+
+    def validate_observation(self, s):
+        require(s.get('mode') == 'courier-recovery' and s['pid'] == self.expected_pid
+                and s['sequence'] == self.sequence+1, 'exact Courier recovery PID and consecutive observer stream')
+        self.sequence = s['sequence']
+        self.last_state = s
+        if s['paused']:
+            require(self.cold and self.initial is not None and s['main_id'] == self.initial['main_id']
+                    and self.stage in ('restart_pause', 'restart_exit_wait'), 'only normal terminal cold pause UI')
+            return
+        require(s['actors_current'] and s['ship_definition_id'] == 'torrent_provisional'
+                and s['home_id'] == 'central_berth' and not s['destroyed']
+                and s['default_sampler'] and s['tuning_unchanged'] and not s['remote_piloted']
+                and s['physics_ticks'] == 60 and s['time_scale'] == 1,
+                'current original solo Torrent, authored controls, tuning and physical pacing')
+        if self.initial is None:
+            require(s['phase'] == 'INTRO' and s['lease'] and s['parked_exact']
+                    and not s['piloted'] and not s['seated'] and not s['boarding_reserved'],
+                    'ordinary fresh Boot starts unseated at occupied home before Resume or Begin Shift')
+            self.initial = copy.deepcopy(s)
+        require(all(s[k] > 0 and s[k] == self.initial[k] for k in self.IDS)
+                and s['tuning'] == self.initial['tuning'], 'stable process-qualified actors and input source throughout each leg')
+        previous = self.previous_observed
+        if previous:
+            require(s['frame'] == previous['frame']+1, 'consecutive actual unpaused Courier recovery physics frames')
+            if s['native_interact'] != previous['native_interact']:
+                self.native_edges.append(dict(frame=s['frame'], pressed=s['native_interact'], stage=self.stage))
+        self.previous_observed = copy.deepcopy(s)
+        if self.cold: self.require_cold_retired(s)
+
+    def update(self, s, now):
+        require(self.last_state is s, 'only latest validated recovery sample drives OS inputs')
+        self.frame = s['frame']
+        if not self.cold:
+            if self.stage == 'courier_cut':
+                self.require_cut(s)
+                if self.file_context_accepted:
+                    self.cut_ready = True
+                    self.receipts['running_cut'] = self.receipt(s)
+                return {'Prior'}, 0, 0, False
+            controls = super().update(s, now)
+            if self.stage == 'courier_attack':
+                # The inherited ordinary prefix has just admitted the real
+                # runner. No courier attack input from that method is emitted.
+                self.enter('courier_cut', s)
+                return {'Prior'}, 0, 0, False
+            return controls
+        if self.stage in ('restart_pause', 'restart_exit_wait'):
+            return self.ui_update(s, now)
+        keys = set()
+        if self.stage == 'boot':
+            r = s['recovery']
+            if self.file_context_accepted and r['resume_visible'] and r['resume_enabled']:
+                require('home berth' in r['summary'] and 'previous flight position is not restored' in r['summary']
+                        and 'Saved activity progress is kept' in r['summary'], 'actual recovery offer discloses safe-home policy')
+                if self.ui_key is None and now >= self.ui_release_until:
+                    self.ui_key = 'Return' if r['focus_resume'] else 'Tab'
+                    self.ui_until = now+.08
+                    self.ui_edges.append(dict(sequence=s['sequence'], key=self.ui_key, pressed=True,
+                                              focus_resume=r['focus_resume']))
+                    if self.ui_key == 'Return':
+                        self.resume_pressed = True
+                        self.receipts['resume_ui'] = self.receipt(s)
+            if self.resume_pressed and not r['available'] and self.ui_key is None:
+                status = r['hud_result']
+                require(status.get('accepted') is True and status.get('choice') == 'normal_start'
+                        and status.get('automatic_choice') is False and s['phase'] == 'INTRO'
+                        and not s['piloted'] and not s['seated'] and s['recovery_pending'],
+                        'actual accepted Resume remains deferred and unseated until normal Begin Shift')
+                self.receipts['resume_accepted'] = self.receipt(s)
+                self.enter('begin_shift', s)
+        elif self.stage == 'begin_shift':
+            if s['menu_ready'] and self.tap_key is None and not s['native_interact'] and not self.begin_pressed:
+                self.tap('e', now)
+                if self.tap_key == 'e':
+                    self.begin_pressed = True
+                    self.receipts['begin_shift_ui'] = self.receipt(s)
+            if s['phase'] == 'BOARDING':
+                require(self.begin_pressed and s['boarding_reserved'] and s['boarding_current']
+                        and not s['seated'] and s['transition_busy'], 'actual Begin Shift starts fresh physical boarding')
+                self.receipts.setdefault('fresh_boarding', self.receipt(s))
+            if s['phase'] == 'START_ENGINES' and not s['transition_busy']:
+                self.require_pilot(s)
+                require(self.begin_pressed and 'fresh_boarding' in self.receipts
+                        and any(e['pressed'] and e['stage'] == 'begin_shift' for e in self.native_edges)
+                        and s['parked_exact'] and s['lease'] and s['landed'] and norm(s['velocity']) <= .01
+                        and s['telemetry']['engine'] == 'OFFLINE' and not s['recovery_pending'],
+                        'fresh real seated pilot at exact occupied home, no airborne pose or old claim restore')
+                self.receipts['awake'] = self.receipt(s)
+                self.awake = True
+                self.tap_key = None
+                self.enter('helm_throttle', s)
+        elif self.stage == 'helm_throttle':
+            self.require_pilot(s)
+            keys.add('w')
+            if (s['telemetry']['engine'] == 'ONLINE' and s['command_throttle'] > 0
+                    and s['flight_demand'] and s['native_forward']):
+                require(s['command_valid'] and s['command_stream'] == s['stream'],
+                        'real normal W command is valid on the fresh current source stream')
+                self.receipts['throttle'] = self.receipt(s)
+                keys.clear()
+                self.begin_quit(s)
+        if self.ui_key is not None:
+            if now < self.ui_until: keys.add(self.ui_key)
+            else:
+                self.ui_edges.append(dict(sequence=s['sequence'], key=self.ui_key, pressed=False))
+                self.ui_key = None
+                self.ui_release_until = now+.10
+        if self.tap_key is not None:
+            if now < self.tap_until or self.frame < self.tap_frame+6: keys.add(self.tap_key)
+            else:
+                self.tap_key = None
+                self.tap_cooldown = now+.3
+                self.tap_release_frame = self.frame
+        return keys, 0, 0, False
+
+    def report(self):
+        return dict(stage=self.stage, stages=self.stages, phases=self.phases, receipts=self.receipts,
+                    native_edges=self.native_edges, ui_edges=self.ui_edges, cold=self.cold,
+                    awake=self.awake, cut_ready=self.cut_ready, last_state=self.last_state,
+                    defender_wounds=copy.deepcopy(self.defender_wounds),
+                    process_identity=dict(pid=self.expected_pid, **{k:self.initial[k] for k in self.IDS}) if self.initial else None)
+
+
 def capture_guided_shutdown(profile, output):
     """Retain the real post-exit file before private-profile cleanup; no writes to it."""
     candidates = list((profile/'data').rglob('mudds_user_data.json'))
@@ -10584,7 +10836,7 @@ def game_leg_umask(route, future_format):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-recovery", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
@@ -10683,7 +10935,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
                                     BeaconSettlementFiles(profile, output) if route in ('beacon-settlement', 'beacon-home') else None)
-                restart_files = (CrewRecoveryFiles(profile, output) if route == 'crew-recovery' else
+                restart_files = (CourierRecoveryFiles(profile, output) if route == 'courier-recovery' else
+                                 CrewRecoveryFiles(profile, output) if route == 'crew-recovery' else
                                  HabitatRestartFiles(profile, output) if route == 'habitat-restart' else None)
                 result['game_legs'] = []
                 for leg in range(2 if restart_files or corrupt_files or unsupported_files else 1):
@@ -10734,6 +10987,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              (RetainedHeavyPilot(corrupt_files.expected, game.pid) if leg else
                               CorruptRetainedRepairPilot(corrupt_files.expected, game.pid)) if corrupt_files else
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
+                             CourierRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CourierRecoveryFiles) else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
                         "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
@@ -10801,7 +11055,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                             received_at = time.monotonic()
                                             for observation in observations:
                                                 outbound_timing.observe(observation, received_at)
-                                        if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, BomberRearmPilot, LifeTowPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
+                                        if isinstance(pilot, (ZenithTorrentHandbackPilot, GuidedExitPilot, BomberRearmPilot, LifeTowPilot, CourierRecoveryPilot, ArrowReturnReusePilot, CinderSupplyPilot, HeavyBreachPilot, RaceHomePilot)):
                                             for observation in observations:
                                                 pilot.validate_observation(observation)
                                                 if breach_files: breach_files.observe(observation, pilot)
@@ -10877,7 +11131,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     'normal UI OS0 follows actual awake cabin and real throttle response')
                             closed = restart_files.capture('second-orderly-close')
                             restart_files.require_orderly(closed, restart_files.snapshots['cold-title']['document'])
-                            restart_files.require_preserved(restart_files.snapshots['crew-committed']['document'], closed)
+                            restart_files.require_preserved(restart_files.snapshots[restart_files.CUT_LABEL]['document'], closed)
                             leg_result['sortie'] = pilot.report()
                         game = None
                     elif restart_files:
@@ -10923,7 +11177,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     result['actual_file_snapshots'] = restart_files.snapshots
                     if isinstance(restart_files, CrewRecoveryFiles):
                         restart_files.require_two_legs(result['game_legs'], time.monotonic()-start)
-                    result['sortie'] = {'completion_marker': CrewRecoveryPilot.MARKER if isinstance(restart_files, CrewRecoveryFiles) else HabitatRestartPilot.MARKER,
+                    result['sortie'] = {'completion_marker': CourierRecoveryPilot.MARKER if isinstance(restart_files, CourierRecoveryFiles) else CrewRecoveryPilot.MARKER if isinstance(restart_files, CrewRecoveryFiles) else HabitatRestartPilot.MARKER,
                                         'legs': [item['sortie'] for item in result['game_legs']],
                                         'distinct_processes': True, 'same_profile': str(profile),
                                         'same_input_helper_pid': desktop.process.pid,
@@ -10977,7 +11231,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 result['partial_sortie'].update(courier_dispatch=pilot.dispatch, courier_withdrawal=pilot.courier_withdrawal,
                     withdraw_waypoint=pilot.withdraw_waypoint, escape_heading=pilot.escape_heading, defender_kill=pilot.defender_kill)
             if isinstance(pilot, HeavyBreachPilot): result['partial_sortie'] = pilot.report()
-            if isinstance(pilot, HabitatRestartPilot):
+            if isinstance(pilot, (HabitatRestartPilot, CourierRecoveryPilot)):
                 result['partial_restart'] = pilot.report()
             if isinstance(pilot, (HabitatLoopPilot, LifeTowPilot)):
                 result['partial_sortie'].update(last_state=pilot.last_state, visited=pilot.visited,
@@ -11075,7 +11329,7 @@ def main():
                         help='unsupported-save format, default outer; settings/legacy require primary and their dedicated fixture')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-recovery', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-escorted-withdrawal wounds the runner once, waits for both actual escorts, kills the defender and verifies withdrawal through strict home/physical exit; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':

@@ -66,6 +66,8 @@ var _ember_started := false
 var _player: PlayerController
 var _ship: HeroShip
 var _opponent: RangeOpponent
+var _courier_recovery := false
+var _courier_recovery_sequence := 0
 var _courier_mode := false
 var _courier_escape_mode := false
 var _courier_escorted_mode := false
@@ -214,11 +216,14 @@ func on_startup_completed(main: Node) -> void:
 		_torrent_damage_authority.connect(&"authoritative_shot_submitted", _capture_torrent_incoming)
 		_ship.component_repair_progressed.connect(_capture_torrent_repair)
 		_game.tree_exiting.connect(_disconnect_torrent_damage)
+	_courier_recovery = "--native-sortie-observer=courier-recovery" in OS.get_cmdline_args()
+	if _courier_recovery:
+		process_mode = Node.PROCESS_MODE_ALWAYS
 	_courier_escape_mode = "--native-sortie-observer=courier-escape" in OS.get_cmdline_args()
 	_courier_escorted_mode = "--native-sortie-observer=courier-escorted-withdrawal" in OS.get_cmdline_args()
 	_courier_withdraw_phase_mode = "--native-sortie-observer=courier-withdraw-phase" in OS.get_cmdline_args() or _courier_escorted_mode
 	_courier_withdraw_distance_mode = "--native-sortie-observer=courier-withdraw-distance" in OS.get_cmdline_args()
-	_courier_mode = "--native-sortie-observer=courier-intercept" in OS.get_cmdline_args() or _courier_escape_mode or _courier_withdraw_phase_mode or _courier_withdraw_distance_mode
+	_courier_mode = _courier_recovery or "--native-sortie-observer=courier-intercept" in OS.get_cmdline_args() or _courier_escape_mode or _courier_withdraw_phase_mode or _courier_withdraw_distance_mode
 	if _courier_mode:
 		_courier = _game.get_node("CourierRunner") as CourierRunnerOpponent
 		_courier_director = _game.get_node("EncounterScenarios") as EncounterScenarioDirector
@@ -832,6 +837,12 @@ func _craft_tuning(craft: HeroShip) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if _courier_recovery and _game != null:
+		_courier_recovery_sequence += 1
+		var recovery_sample: Dictionary = _habitat_restart_pause_observation() if get_tree().paused else _courier_recovery_observation()
+		recovery_sample.merge({"mode": "courier-recovery", "sequence": _courier_recovery_sequence, "pid": OS.get_process_id()}, true)
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(recovery_sample, "", true, true))
+		return
 	if _crew_recovery and _game != null:
 		_crew_sequence += 1
 		var crew_sample: Dictionary = _habitat_restart_pause_observation() if get_tree().paused else _crew_recovery_observation()
@@ -953,17 +964,17 @@ func _basic_sortie_observation(craft: HeroShip, parked: Transform3D, tuning: Dic
 	for target: Node in get_tree().get_nodes_in_group("shipyard_targets"):
 		if target is Node3D and not bool(target.get_meta("destroyed", false)):
 			targets.append({"name": str(target.name), "position": _v((target as Node3D).global_position)})
-	var source := (craft.get("_default_local_command_source") as LocalShipInputSource) if _beacon_entry or _torrent_reuse or _zenith_handback else craft.get_local_input_source()
+	var source := (craft.get("_default_local_command_source") as LocalShipInputSource) if _beacon_entry or _torrent_reuse or _zenith_handback or _courier_recovery else craft.get_local_input_source()
 	var berth := _game.world.get_berth_node(craft.get_home_berth_id()) as ShipBerth
 	var camera_yaw := _player.get_node("%CameraYaw") as Node3D
 	var command := craft.get_last_ship_command()
 	var shot := _game.get_last_player_shot_result()
 	var capture: Dictionary = {} if _beacon_entry and _beacon_mode != "beacon-home" and not _race_home and not _patrol_relay_home else _game.world.get_landing_assist_report(craft, craft.get_home_berth_id())
-	var contract := (craft.get("_landing_contract") as Dictionary).duplicate(true) if _beacon_entry or _torrent_reuse or _zenith_handback else craft.get_landing_contract_report()
-	if _beacon_entry or _torrent_reuse or _zenith_handback:
+	var contract := (craft.get("_landing_contract") as Dictionary).duplicate(true) if _beacon_entry or _torrent_reuse or _zenith_handback or _courier_recovery else craft.get_landing_contract_report()
+	if _beacon_entry or _torrent_reuse or _zenith_handback or _courier_recovery:
 		contract["berth_id"] = craft.get("_landing_berth_id")
-	var reserved_ship_id: StringName = berth.get("_reserved_ship_id") if _beacon_entry or _torrent_reuse or _zenith_handback else berth.get_reserved_ship_id()
-	var telemetry: Dictionary = {"engine_state": craft.get("_engine_state"), "hull": craft.get("_hull"), "landed": craft.get("_landed")} if _beacon_entry or _zenith_handback else craft.get_telemetry()
+	var reserved_ship_id: StringName = berth.get("_reserved_ship_id") if _beacon_entry or _torrent_reuse or _zenith_handback or _courier_recovery else berth.get_reserved_ship_id()
+	var telemetry: Dictionary = {"engine_state": craft.get("_engine_state"), "hull": craft.get("_hull"), "landed": craft.get("_landed")} if _beacon_entry or _zenith_handback or _courier_recovery else craft.get_telemetry()
 	var observation := {
 		"frame": Engine.get_physics_frames(), "phase": GameFlow.Phase.keys()[_game.phase],
 		"menu_ready": StartupLoader.is_title_menu_ready(_game) and not is_instance_valid(get_parent().call("get_loading_screen")),
@@ -2620,4 +2631,74 @@ func _crew_recovery_observation() -> Dictionary:
 		"engine_online": craft.get_telemetry().engine_state == HeroShip.ENGINE_ONLINE,
 		"command_throttle": command.throttle if command != null else 0.0,
 		"flight_demand": craft.has_manual_flight_intent(), "native_forward": Input.is_action_pressed("move_forward")}, true)
+	return result
+
+
+## One running encounter / cold home-pilot observation. Every getter reads the
+## fresh Main's existing owners; no restore, save, boarding or input is invoked.
+func _courier_recovery_observation() -> Dictionary:
+	_capture_courier_receipt()
+	var actors: Array = []
+	for path: NodePath in [^"CourierRunner", ^"WingSkirmisherLead", ^"WingSkirmisherWing"]:
+		var member := _game.get_node(path) as Node3D
+		actors.append({"id": member.get_instance_id(), "name": str(member.name),
+			"current": _ember_node_current(member) and member.get_parent() == _game,
+			"active": bool(member.call(&"is_active")),
+			"registered": bool(member.call(&"is_combat_source_registered")),
+			"fire_authorized": _courier_director.is_fire_authorized(member),
+			"pending_receipts": int(member.call(&"get_pending_shot_receipt_count")),
+			"shots_fired": int(member.call(&"get_shots_fired")),
+			"health": float(member.call(&"get_health"))})
+	_capture_courier_escort_chronology(actors)
+	var result := _basic_sortie_observation(_ship, _parked, _tuning)
+	var courier := _courier_observation()
+	var roster_ids: Array = []
+	for member: Node3D in _courier_director.get_roster():
+		roster_ids.append(member.get_instance_id())
+	courier.merge({"actors": actors, "roster_ids": roster_ids,
+		"dispatch": _courier_dispatch.duplicate(true),
+		"completed_runs": _courier_director.get_completed_run_count(),
+		"outcome_counts": _courier_director.get_outcome_counts()})
+	courier.merge(_courier_coordinator_observation())
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var area := _ship.get_node(^"ShipBoardingArea") as ShipBoardingArea
+	var seat := _ship.get("_pilot_seat_anchor") as Node3D
+	var berth := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var command := _ship.get_last_ship_command()
+	var focus := get_viewport().gui_get_focus_owner()
+	var resume := (_game.hud.get("_session_recovery_action_buttons") as Dictionary).get(&"continue") as Button
+	result.merge({"paused": false, "main_id": _game.get_instance_id(), "world_id": _game.world.get_instance_id(),
+		"actors_current": _ember_node_current(_player) and _player.get_parent() == _game
+			and _ember_node_current(_ship) and _ship.get_parent() == _game
+			and _ship in _game.get_flyable_ships() and _ember_node_current(source)
+			and _ember_node_current(area) and _ember_node_current(seat) and _ember_node_current(berth),
+		"ship_definition_id": str(_ship.get_ship_id()), "home_id": str(_ship.get_home_berth_id()),
+		"berth_instance_id": berth.get_instance_id(), "source_id": source.get_instance_id(),
+		"area_id": area.get_instance_id(), "seat_id": seat.get_instance_id(),
+		"combat_authority_id": _game.combat_authority.get_instance_id(),
+		"combat_source": _game.combat_authority.get_source_id(_ship),
+		"piloting": bool(_game.get("_piloting")), "remote_piloted": _ship.is_remote_piloted(),
+		"seated_at_pilot": _player.is_seated_at(seat),
+		"boarding_reserved": bool(area.get("_has_reservation")) and area.get("_reservation_token") == _player,
+		"boarding_current": _game.get("_boarding_area") == area,
+		"recovery_pending": bool(_game.get("_solo_safe_recovery_pending")),
+		"stream": source.get_stream_id(), "delivery_generation": source.get_delivery_generation(),
+		"command_valid": command != null and command.is_valid(),
+		"command_stream": command.stream_id if command != null else -1,
+		"command_throttle": command.throttle if command != null else 0.0,
+		"flight_demand": _ship.has_manual_flight_intent(),
+		"native_forward": Input.is_action_pressed("move_forward"),
+		"physics_ticks": Engine.physics_ticks_per_second, "time_scale": Engine.time_scale,
+		"courier": courier,
+		"recovery": {"available": not _game.get_recovery_available_snapshot().is_empty(),
+			"resume_visible": is_instance_valid(resume) and resume.is_visible_in_tree(),
+			"resume_enabled": is_instance_valid(resume) and not resume.disabled,
+			"focus_resume": is_instance_valid(resume) and focus == resume,
+			"summary": _game.get_session_recovery_save_summary(),
+			"hud_result": (_game.get("_session_recovery_hud_status") as Dictionary).duplicate(true)},
+		"save": {"path": ProjectSettings.globalize_path(str(store.get("_path"))), "source": str(store.get_loaded_source()),
+			"generation": store.get_generation(), "context": (_game.get("_solo_safe_recovery_context") as Dictionary).duplicate(true),
+			"context_generation": int(_game.get("_solo_safe_recovery_observed_store_generation")),
+			"retry_seconds": float(_game.get("_solo_safe_recovery_retry_remaining_seconds"))}}, true)
 	return result

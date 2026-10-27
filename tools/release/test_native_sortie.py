@@ -7959,5 +7959,205 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class CourierRecoverySafetyTests(unittest.TestCase):
+    def document(self, cold=False):
+        value = CrewRecoverySafetyTests.document(self, cold)
+        value['payload']['solo_safe_recovery'] = copy.deepcopy(native.CourierRecoveryFiles.CONTEXT)
+        value['payload']['tutorial_prompts_seen'] = {'schema_version': 1, 'seen_ids': ['real_prefix']}
+        value['payload']['independent_progress'] = {'terminal': False, 'receipts': []}
+        return value
+
+    def sample(self):
+        return dict(mode='courier-recovery', sequence=1, pid=42, frame=400, paused=False,
+            main_id=1, world_id=2, player_id=3, ship_id=4, berth_instance_id=5,
+            source_id=6, area_id=7, seat_id=8, combat_authority_id=9,
+            actors_current=True, ship_definition_id='torrent_provisional', home_id='central_berth',
+            phase='INTERCEPTOR_ENGAGEMENT', piloting=True, piloted=True, seated=True, active_ship=True,
+            seated_at_pilot=True, remote_piloted=False, boarding_reserved=True, boarding_current=True,
+            source_enabled=True, application_focused=True, combat_source=1101, stream=2,
+            transition_busy=False, control_enabled=True, default_sampler=True, tuning_unchanged=True,
+            physics_ticks=60, time_scale=1, tuning={'mouse': .002}, destroyed=False,
+            targets=[], destroyed_targets=4, opponent_active=True, opponent_id=12, opponent_health=17.,
+            command_fire=False, native_interact=False, position=[0, 8, -73], parked=[0, 0, 0],
+            velocity=[0, 0, 0], lease=False, parked_exact=False, landed=False,
+            telemetry={'hull': 89., 'engine': 'ONLINE'}, native_forward=False,
+            command_valid=True, command_stream=2, command_throttle=0, flight_demand=False,
+            courier=dict(native.CourierPilot.CONFIG, scenario='courier_intercept', director_id=10,
+                actor_id=11, generation=1, state='running', outcome='pending', active=True, seen_alive=True,
+                hit={}, kill={}, health=78., maximum_health=78., escape_progress=.001,
+                completed_runs=0, outcome_counts={}, roster_ids=[11],
+                dispatch={'frame': 399, 'generation': 1, 'arming_maximum_seconds': 4.5-1/60},
+                coordinator_member_count=0, coordinator_target_id=0,
+                actors=[dict(id=i, name=name, current=True, active=i == 11, registered=i == 11,
+                    fire_authorized=i == 11, pending_receipts=0, shots_fired=0)
+                    for i, name in ((11, 'CourierRunner'), (13, 'WingSkirmisherLead'), (14, 'WingSkirmisherWing'))]),
+            recovery=dict(available=False, resume_visible=False, resume_enabled=False, focus_resume=False,
+                summary='Safe recovery boards Torrent at its home berth; the previous flight position is not restored. Saved activity progress is kept.',
+                hud_result={}))
+
+    def cut_pilot(self):
+        pilot = native.CourierRecoveryPilot(expected_pid=42)
+        pilot.stage = 'courier_cut'; pilot.wait_frame = 100; pilot.defender_id = 12
+        pilot.defender_wounds = [{'frame': 101}, {'frame': 120}]
+        pilot.courier_identity = (10, 11, 1)
+        return pilot
+
+    def cold_sample(self):
+        s = self.sample()
+        s.update(phase='INTRO', piloting=False, piloted=False, seated=False, seated_at_pilot=False,
+                 boarding_reserved=False, boarding_current=False, lease=True, parked_exact=True,
+                 landed=True, position=[0, 0, 0], telemetry={'hull': 100, 'engine': 'OFFLINE'},
+                 source_enabled=False, targets=[{'name': str(i)} for i in range(4)], destroyed_targets=0,
+                 recovery_pending=False)
+        s['courier'].update(scenario='none', generation=0, state='idle', active=False, seen_alive=False,
+                            roster_ids=[], dispatch={}, health=78.)
+        for actor in s['courier']['actors']:
+            actor.update(active=False, registered=False, fire_authorized=False)
+        return s
+
+    def test_running_cut_requires_original_real_prefix_and_exact_default_dispatch(self):
+        pilot = self.cut_pilot(); s = self.sample()
+        pilot.require_cut(s)
+        mutations = [lambda s: s.update(destroyed_targets=3), lambda s: s.update(opponent_active=False),
+            lambda s: s.update(opponent_id=15), lambda s: s.update(opponent_health=0),
+            lambda s: s.update(command_fire=True), lambda s: s.update(lease=True),
+            lambda s: s['courier'].update(generation=2), lambda s: s['courier'].update(outcome='cleared'),
+            lambda s: s['courier'].update(state='concluded'), lambda s: s['courier'].update(health=44.),
+            lambda s: s['courier'].update(completed_runs=1), lambda s: s['courier'].update(roster_ids=[11, 13]),
+            lambda s: s['courier']['dispatch'].update(arming_maximum_seconds=2.5),
+            lambda s: s['courier']['actors'][1].update(registered=True),
+            lambda s: s['courier']['actors'][0].update(fire_authorized=False)]
+        for change in mutations:
+            bad = copy.deepcopy(s); change(bad)
+            with self.subTest(change=change), self.assertRaises(AssertionError): pilot.require_cut(bad)
+
+    def test_no_courier_attack_input_leaks_from_inherited_real_prefix(self):
+        p = self.cut_pilot(); p.stage = 'courier_wait'; s = self.sample(); p.last_state = s
+        def dispatched(_pilot, _state, _now):
+            _pilot.stage = 'courier_attack'
+            return {'w', 'Shift_L'}, 12, 3, True
+        with patch.object(native.CourierPilot, 'update', dispatched):
+            self.assertEqual(p.update(s, 1), ({'Prior'}, 0, 0, False))
+        self.assertEqual(p.stage, 'courier_cut')
+        p.file_context_accepted = True
+        self.assertEqual(p.update(s, 2), ({'Prior'}, 0, 0, False))
+        self.assertTrue(p.cut_ready)
+
+    def test_fresh_process_rejects_old_runner_wing_source_receipt_and_terminal(self):
+        s = self.cold_sample(); native.CourierRecoveryPilot.require_cold_retired(s)
+        for change in [lambda s: s['courier'].update(generation=1),
+                       lambda s: s['courier'].update(completed_runs=1),
+                       lambda s: s['courier'].update(outcome_counts={'withdrawn': 1}),
+                       lambda s: s['courier'].update(coordinator_target_id=4),
+                       lambda s: s['courier'].update(roster_ids=[11]),
+                       lambda s: s['courier']['actors'][0].update(registered=True),
+                       lambda s: s['courier']['actors'][1].update(fire_authorized=True),
+                       lambda s: s['courier']['actors'][2].update(pending_receipts=1),
+                       lambda s: s['courier']['actors'][2].update(shots_fired=1),
+                       lambda s: s['courier']['actors'].pop()]:
+            bad = copy.deepcopy(s); change(bad)
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                native.CourierRecoveryPilot.require_cold_retired(bad)
+
+    def test_real_pilot_requires_current_seat_boarding_and_source_ownership(self):
+        s=self.sample(); native.CourierRecoveryPilot.require_pilot(s)
+        for key, value in [('boarding_reserved',False), ('boarding_current',False), ('seated_at_pilot',False),
+                           ('source_enabled',False), ('combat_source',999), ('remote_piloted',True),
+                           ('active_ship',False), ('transition_busy',True)]:
+            bad=dict(s); bad[key]=value
+            with self.subTest(key=key), self.assertRaises(AssertionError): native.CourierRecoveryPilot.require_pilot(bad)
+
+    def test_stream_checks_pid_actors_sequences_and_physics_without_cross_process_id_assumption(self):
+        p=native.CourierRecoveryPilot(cold=True,expected_pid=42); s=self.cold_sample()
+        p.validate_observation(s)
+        for key, value in [('pid',43), ('sequence',3), ('ship_id',99), ('source_id',99), ('time_scale',2)]:
+            bad=copy.deepcopy(s); bad.update(sequence=2,frame=401); bad[key]=value
+            other=native.CourierRecoveryPilot(cold=True,expected_pid=42); other.validate_observation(copy.deepcopy(s))
+            with self.subTest(key=key),self.assertRaises(AssertionError): other.validate_observation(bad)
+        # Distinct PIDs may reuse identical numeric Godot object IDs.
+        other=native.CourierRecoveryPilot(cold=True,expected_pid=43)
+        other.validate_observation(dict(s,pid=43))
+
+    def test_actual_resume_is_accepted_and_deferred_until_normal_begin_shift(self):
+        p=native.CourierRecoveryPilot(cold=True,expected_pid=42); s=self.cold_sample()
+        p.file_context_accepted=True
+        s['recovery'].update(available=True,resume_visible=True,resume_enabled=True,focus_resume=True)
+        p.validate_observation(s)
+        self.assertEqual(p.update(s,1)[0],{'Return'})
+        s=copy.deepcopy(s); s.update(sequence=2,frame=401)
+        s['recovery'].update(available=False,hud_result={'accepted':True,'choice':'normal_start','automatic_choice':False})
+        s['recovery_pending']=True
+        p.validate_observation(s); p.update(s,1.2)
+        s=copy.deepcopy(s); s.update(sequence=3,frame=402)
+        p.validate_observation(s); self.assertFalse(p.update(s,1.4)[0])
+        self.assertEqual(p.stage,'begin_shift'); self.assertIn('resume_accepted',p.receipts)
+        s=copy.deepcopy(s);s.update(sequence=4,frame=403,menu_ready=True)
+        p.validate_observation(s); self.assertIn('e',p.update(s,1.6)[0]);self.assertTrue(p.begin_pressed)
+        self.assertFalse(s['piloted'])
+
+    def test_cold_helm_needs_real_positive_current_stream_command(self):
+        s=self.cold_sample();s.update(phase='START_ENGINES',piloting=True,piloted=True,seated=True,
+            seated_at_pilot=True,boarding_reserved=True,boarding_current=True,source_enabled=True,
+            telemetry={'engine':'ONLINE','hull':100},command_throttle=1,flight_demand=True,native_forward=True)
+        for field,value in [('command_stream',99),('command_valid',False)]:
+            p=native.CourierRecoveryPilot(cold=True,expected_pid=42);p.stage='helm_throttle';p.last_state=s
+            bad=copy.deepcopy(s);bad[field]=value;p.last_state=bad
+            with self.subTest(field=field),self.assertRaises(AssertionError):p.update(bad,1)
+        p=native.CourierRecoveryPilot(cold=True,expected_pid=42);p.stage='helm_throttle';p.last_state=s
+        self.assertFalse(p.update(s,1)[0]);self.assertEqual(p.stage,'restart_pause');self.assertIn('throttle',p.receipts)
+
+    def test_running_cut_reads_real_bytes_parent_and_protected_boundary_without_requiring_dispatch_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);profile=root/'profile';(profile/'data').mkdir(parents=True)
+            output=root/'output';output.mkdir();files=native.CourierRecoveryFiles(profile,output)
+            path=profile/'data/mudds_user_data.json';before=self.document();before.update(generation=3,commit={'id':'before'})
+            before['payload']['solo_safe_recovery']={'mode':'unavailable'}
+            path.write_text(json.dumps(before));sample=dict(path=str(path),source='primary',generation=3)
+            files.capture('before-boarding',sample)
+            cut=self.document();path.write_text(json.dumps(cut));files.capture('before-dispatch',dict(sample,generation=4))
+            # A real preceding tutorial commit is permitted; its exact bytes and
+            # parent binding remain independently captured without fake equality.
+            predecessor=copy.deepcopy(before);predecessor['payload']['tutorial_prompts_seen']['seen_ids']=[]
+            Path(str(path)+'.bak').write_text(json.dumps(predecessor))
+            s=self.sample();s['save']=dict(sample,generation=4,context=copy.deepcopy(files.CONTEXT),context_generation=4,retry_seconds=0)
+            pilot=self.cut_pilot();files.observe(s,pilot)
+            self.assertTrue(pilot.file_context_accepted)
+            self.assertEqual(files.snapshots[files.CUT_LABEL]['document'],cut)
+            self.assertEqual((output/'courier-predecessor.json').read_bytes(),Path(str(path)+'.bak').read_bytes())
+            self.assertEqual((output/(files.CUT_LABEL+'.json')).read_bytes(),path.read_bytes())
+            self.assertEqual(files.snapshots[files.CUT_LABEL]['observation'],s)
+            for change in [lambda d:d['payload']['solo_safe_recovery'].update(position=[0,8,-73]),
+                           lambda d:d['payload']['independent_progress'].update(terminal=True),
+                           lambda d:d['commit'].update(parent_id='fake')]:
+                bad=copy.deepcopy(cut);change(bad);path.write_text(json.dumps(bad));pilot.file_context_accepted=False
+                with self.subTest(change=change),self.assertRaises(AssertionError):files.observe(s,pilot)
+
+    def test_cold_file_preserves_exact_pilot_preference_and_all_unrelated_progress(self):
+        cut,cold=self.document(),self.document(True)
+        native.CourierRecoveryFiles.require_interrupted_cold(cold,cut)
+        for change in [lambda d:d['payload']['solo_safe_recovery'].update(mode='crew'),
+                       lambda d:d['payload']['solo_safe_recovery'].update(transform=[1,2,3]),
+                       lambda d:d['payload']['independent_progress'].update(terminal=True),
+                       lambda d:d['payload'].update(game_flow_reward_store={'total_receipts':1}),
+                       lambda d:d['payload']['crash_recovery'].update(session_id=1)]:
+            bad=copy.deepcopy(cold);change(bad)
+            with self.subTest(change=change),self.assertRaises(AssertionError):native.CourierRecoveryFiles.require_interrupted_cold(bad,cut)
+
+    def test_courier_owned_kill_uses_its_exact_cut_bytes_and_original_two_leg_deadline(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);profile=root/'profile';profile.mkdir();output=root/'out';output.mkdir()
+            files=native.CourierRecoveryFiles(profile,output);files.path=profile/'mudds_user_data.json'
+            files.path.write_text(json.dumps(self.document()))
+            files.snapshots[files.CUT_LABEL]={'sha256':hashlib.sha256(files.path.read_bytes()).hexdigest()}
+            process=Mock();process.poll.side_effect=[None,-9];process.wait.return_value=-9
+            leg={}
+            with patch.object(native,'drain_game_output'): files.kill(process,Mock(),leg,output/'game.log')
+            self.assertEqual(leg,{'exit_code':-9,'reaped':True,'signal':'SIGKILL'})
+            legs=[dict(leg,pid=42),dict(pid=43,exit_code=0,reaped=True,normal_ui_exit=True)]
+            files.require_two_legs(legs,299.9)
+            with self.assertRaises(AssertionError):files.require_two_legs(legs,300)
+
+
 if __name__ == '__main__':
     unittest.main()
