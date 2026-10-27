@@ -7289,7 +7289,7 @@ class CinderLightReturnReuseTests(unittest.TestCase):
                 self.assertIn('completed',p.lifts[0])
 
     def test_fire_waits_for_actual_ready_current_contact_and_neutral(self):
-        for blocked in ('contact','ready','consumed','none'):
+        for blocked in ('contact','ready','consumed','caller_cooldown','none'):
             p=native.CinderLightReturnReusePilot(); sample=self.flight(self.observation())
             p.initial=self.observation(); p.first_stream=3; p.stage='weapon_aim'; p.last_state=sample; p.frame=sample['frame']
             sample['target']['position']=[sample['camera'][0],sample['camera'][1],sample['camera'][2]-50]
@@ -7297,9 +7297,15 @@ class CinderLightReturnReuseTests(unittest.TestCase):
             if blocked=='contact': sample['fire_gate']['clear']=False
             if blocked=='ready': sample['weapon_live']['ready']=False
             if blocked=='consumed': sample['command']['fire']=True
+            if blocked=='caller_cooldown': p.tap_cooldown=2
             controls=p.update(sample,1)
             self.assertEqual('f' in controls[0],blocked=='none')
             self.assertEqual(p.stage,'weapon_fire' if blocked=='none' else 'weapon_aim')
+            if blocked=='caller_cooldown':
+                self.assertIsNone(p.pre_fire)
+                controls=p.update(sample,2.01)
+                self.assertIn('f',controls[0]); self.assertEqual(p.tap_key,'f')
+                self.assertEqual(p.stage,'weapon_fire')
 
     def test_two_fresh_authoritative_hits_with_release_and_ready(self):
         p=native.CinderLightReturnReusePilot(); base=self.flight(self.observation())
@@ -7347,16 +7353,74 @@ class CinderLightReturnReuseTests(unittest.TestCase):
         p.stage='navigate'; p.flight=1
         with self.assertRaises(AssertionError): p.validate_weapon(first)
 
-    def test_literal_race_order_and_timeout(self):
+    @staticmethod
+    def race_home(p,s):
+        p.stage='land'
+        s.update(phase='SHUT_DOWN',landed=True,parked_exact=True,lease=True,lease_token='current-home',
+                 contract=True,landing_active=False)
+
+    @staticmethod
+    def race_reboard(p,s):
+        p.stage='board'
+        s.update(phase='BOARDING',transition_busy=True,boarding_reserved=True,native_interact=True,
+                 control_enabled=False,candidate=True,station_candidate=False,reboard_blocked=False,boarding_distance=0)
+        p.receipts['board_2']=p.receipt(s)
+        p.receipts['board_2']['frame']=s['frame']-1
+
+    def test_literal_race_order_and_terminal_immutability(self):
         p=native.CinderLightReturnReusePilot(); s=self.observation()
         for generation,state in ((0,'idle'),(1,'countdown'),(1,'active'),(1,'failed'),(2,'idle'),(3,'countdown'),(3,'active'),(3,'failed')):
+            s['frame']+=1
             s['race'].update(session_generation=generation,state_id=state,
                              failure_reason='returned_to_shipyard' if state=='failed' else '')
+            if state=='failed': self.race_home(p,s)
+            if (generation,state)==(2,'idle'): self.race_reboard(p,s)
             p.validate_race(s)
-        bad=copy.deepcopy(s); bad['race'].update(failure_reason='timeout',current_time_seconds=119)
+        for key,value in (('failure_reason','timeout'),('current_time_seconds',1)):
+            bad=copy.deepcopy(s); bad['race'][key]=value
+            if key=='failure_reason': bad['race']['current_time_seconds']=120
+            with self.subTest(key=key),self.assertRaises(AssertionError): p.validate_race(bad)
+        p.validate_race(s)
+
+    def test_returned_home_requires_actual_strict_current_home(self):
+        for missing in ('landed','parked_exact','lease','contract'):
+            p=native.CinderLightReturnReusePilot(); s=self.observation()
+            for state in ('idle','countdown','active'):
+                s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state)
+                p.validate_race(s)
+            self.race_home(p,s)
+            s['race'].update(state_id='failed',failure_reason='returned_to_shipyard')
+            s[missing]=False
+            with self.subTest(missing=missing),self.assertRaises(AssertionError): p.validate_race(s)
+
+    def test_terminal_reset_requires_actual_requested_physical_boarding(self):
+        for missing in ('stage','native_interact','boarding_reserved','transition_busy','identity'):
+            p=native.CinderLightReturnReusePilot(); s=self.observation()
+            for state in ('idle','countdown','active','failed'):
+                s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state,
+                                 failure_reason='returned_to_shipyard' if state=='failed' else '')
+                if state=='failed': self.race_home(p,s)
+                p.validate_race(s)
+            self.race_reboard(p,s); s['race'].update(session_generation=2,state_id='idle',failure_reason='')
+            if missing=='stage': p.stage='reapproach'
+            elif missing=='identity': p.receipts['board_2']['ship_id']+=1
+            else: s[missing]=False
+            with self.subTest(missing=missing),self.assertRaises(AssertionError): p.validate_race(s)
+
+    def test_genuine_timeout_retains_its_terminal_through_actual_home(self):
+        p=native.CinderLightReturnReusePilot(); s=self.observation()
+        for state in ('idle','countdown','active'):
+            s['race'].update(session_generation=0 if state=='idle' else 1,state_id=state)
+            p.validate_race(s)
+        s['race'].update(state_id='failed',failure_reason='timeout',current_time_seconds=119)
+        with self.assertRaises(AssertionError): p.validate_race(s)
+        s['race']['current_time_seconds']=120; p.validate_race(s)
+        self.race_home(p,s); p.validate_race(s)
+        bad=copy.deepcopy(s); bad['race']['failure_reason']='returned_to_shipyard'
         with self.assertRaises(AssertionError): p.validate_race(bad)
-        bad['race']['current_time_seconds']=120; p.validate_race(bad)
-        bad['race']['next_checkpoint_index']=1
+        bad=copy.deepcopy(s); bad['race']['current_time_seconds']=121
+        with self.assertRaises(AssertionError): p.validate_race(bad)
+        bad=copy.deepcopy(s); bad['race']['next_checkpoint_index']=1
         with self.assertRaises(AssertionError): p.validate_race(bad)
 
     def test_forbidden_durable_namespace_rejected_before_capture(self):

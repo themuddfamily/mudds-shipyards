@@ -5999,9 +5999,27 @@ class CinderLightReturnReusePilot(ZenithReturnReusePilot):
                 and race['best_time_seconds'] == -1 and race['progress_unitless'] == 0,
                 'only literal automatic default race with zero checkpoint/reward progress')
         if signature[1] == 'failed':
+            terminal=next((row['race'] for row in self.race_states
+                           if row['signature']==signature),None)
             require(race['failure_reason'] == 'returned_to_shipyard' or
                     race['failure_reason'] == 'timeout' and race['current_time_seconds'] >= 120,
                     'actual return-home failure or genuine existing timeout')
+            if terminal is not None:
+                require(all(race[k]==terminal[k] for k in ('failure_reason','current_time_seconds')),
+                        'same-generation terminal reason and elapsed clock remain immutable through home')
+            elif race['failure_reason']=='returned_to_shipyard':
+                self.require_home(s)
+                require(self.stage=='land' and s['phase']=='SHUT_DOWN' and not s['landing_active'],
+                        'new returned-to-shipyard terminal follows actual completed strict current home')
+        if signature==(2,'idle') and (not self.race_states or self.race_states[-1]['signature']!=signature):
+            request=self.receipts.get('board_2',{})
+            require(self.stage=='board' and request.get('candidate') and not request.get('station_candidate')
+                    and not request.get('reboard_blocked') and request.get('boarding_distance',99)<=7
+                    and request.get('player_id')==s['player_id'] and request.get('ship_id')==s['ship_id']
+                    and request.get('frame',s['frame'])<s['frame'] and s['native_interact']
+                    and s['phase']=='BOARDING' and s['transition_busy'] and s['boarding_reserved']
+                    and not s['control_enabled'],
+                    'generation-two reset only follows requested actual same-player physical E boarding')
         if not self.race_states or self.race_states[-1]['signature'] != signature:
             if self.race_states:
                 prior=self.race_states[-1]['signature']
@@ -6110,14 +6128,16 @@ class CinderLightReturnReusePilot(ZenithReturnReusePilot):
             dx,dy,align=self.weapon_aim(s,sub(s['target']['position'],s['camera']))
             gate=s['fire_gate']
             if (align>.99998 and norm(s['ship_velocity'])<=.02 and self.mouse_pending is None
-                    and self.tap_key is None and not s['native_fire'] and not s['command']['fire']
-                    and s['weapon_live']['ready'] and gate['clear']):
+                    and self.tap_key is None and now>=self.tap_cooldown and s['frame']>=self.tap_release_frame+6
+                    and not s['native_fire'] and not s['command']['fire'] and s['weapon_live']['ready'] and gate['clear']):
                 require(gate['frame']==s['frame'] and gate['ship_id']==s['ship_id']
                         and gate['target_id']==s['target_instance_id'] and gate['muzzle_name']==('LeftMuzzle' if not self.hits else 'RightMuzzle')
                         and norm(sub(gate['muzzle_local'],[-2.82,.42,-3.42] if not self.hits else [2.82,.42,-3.42]))<1e-6,
                         'current camera and correct next-muzzle first contacts')
+                self.tap('f',now)
+                require(self.tap_key=='f','caller-local cooldown admitted an actual new F request')
                 self.pre_fire=copy.deepcopy(s)
-                self.tap('f',now); self.enter('weapon_fire',s); dx=dy=0
+                self.enter('weapon_fire',s); dx=dy=0
         elif self.stage=='weapon_fire':
             keys.add('Prior')
             if len(self.hits)>len(self.releases) and self.tap_key is None and not s['native_fire'] and not s['command']['fire']:
