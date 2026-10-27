@@ -493,17 +493,14 @@ func _caption_board_and_exit(enabled: bool) -> bool:
 				and not bool(event.after.presentation.visible) and not bool(event.after.hud.visible),
 				"OFF observes producer without fresh caption request/admission/view"):
 			return false
-	if not await _caption_wait(func() -> bool: return _game.phase == GameFlow.Phase.START_ENGINES
-			and not bool(_game.get("_transition_busy")), 2.0 * _game.canopy_motion_time + _game.boarding_motion_time + 1.0):
+	if not await _caption_wait(func() -> bool: return _game.phase == GameFlow.Phase.START_ENGINES and not bool(_game.get("_transition_busy")), 2.0 * _game.canopy_motion_time + _game.boarding_motion_time + 1.0):
 		return _check(false, "ordinary canopy and physical boarding settle START_ENGINES")
 	if not _check(craft.is_piloted() and _game.player.is_seated_at(craft.get_pilot_seat_anchor())
 			and _caption_home(craft, berth, parked), "physical pilot seated in unchanged landed OFFLINE home craft"):
 		return false
 	_observations.append({"label": "actual seated START_ENGINES", "snapshot": _caption_snapshot(), "document": _document()})
 	await _caption_tap_e()
-	if not await _caption_wait(func() -> bool: return _supported_foot()
-			and not bool(_game.get("_transition_busy")) and not craft.is_piloted(),
-			2.0 * _game.canopy_motion_time + _game.disembarking_motion_time + 1.0):
+	if not await _caption_wait(func() -> bool: return _supported_foot() and not bool(_game.get("_transition_busy")) and not craft.is_piloted(), 2.0 * _game.canopy_motion_time + _game.disembarking_motion_time + 1.0):
 		return _check(false, "second raw E performs normal physical exterior exit")
 	# The normal capture runs at transition completion; leave it and support one
 	# ordinary physics pair before observing its durable on-foot recovery mode.
