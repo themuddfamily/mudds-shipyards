@@ -1086,7 +1086,7 @@ func _capture_rendered_home() -> void:
 		"rendering_method": RenderingServer.get_current_rendering_method(),
 		"rendering_driver": RenderingServer.get_current_rendering_driver_name(),
 		"device_name": device.get_device_name() if device != null else "",
-		"draw_calls": viewport.get_render_info(Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+		"draw_calls": viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
 		"rendered_frame": Engine.get_frames_drawn()}
 
 

@@ -506,6 +506,12 @@ func _run() -> void:
 		StartupLoaderType.format_cli_output(&"unknown") == "",
 		"unsupported output mode remains empty"
 	)
+	# The privacy assertions above prove this observer stayed lazy during early
+	# CLI compilation. Load it only now so semantic errors cannot hide until an
+	# exported private sortie opts in to the otherwise-unloaded script.
+	var observer_script := load("res://scripts/diagnostics/native_sortie_observer.gd") as Script
+	_check(observer_script != null and observer_script.can_instantiate(),
+		"lazy native sortie observer loads and can instantiate after early CLI privacy checks")
 	if _failures.is_empty():
 		print("STARTUP_CLI_PRIVACY_TEST_OK")
 		quit(0)
