@@ -5482,7 +5482,14 @@ class EmberOutboundPilot(ArrowReturnReusePilot):
             if button:
                 require(button['visible'] and button['enabled'] and button.get('path'), 'actual enabled visible HUD button')
                 target = button['center']
-                dx, dy = [round(a-b) for a,b in zip(target, s['ui']['mouse'])]
+                viewport, window = s['ui']['viewport_size'], s['ui']['window_size']
+                require(len(viewport) == len(window) == 2
+                        and all(math.isfinite(v) and v > 0 for v in viewport+window),
+                        'actual positive viewport and physical window geometry for HUD click')
+                # HUD rectangles and mouse positions are logical viewport units;
+                # XTest relative movement uses physical window pixels.
+                dx, dy = [round((a-b)*physical/logical) for a,b,physical,logical in
+                          zip(target, s['ui']['mouse'], window, viewport)]
                 return set(), dx, dy, True
         pulse = self.input_pulse
         if pulse:

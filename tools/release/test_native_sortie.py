@@ -4405,6 +4405,21 @@ class EmberOutboundTests(unittest.TestCase):
         s['frame'] += 1; s['sequence'] += 1
         p.validate_observation(copy.deepcopy(s))
 
+    def test_hud_click_converts_actual_viewport_units_at_two_window_scales(self):
+        for window in ([1280,720], [800,450]):
+            with self.subTest(window=window):
+                p = native.EmberOutboundPilot()
+                s = self.observation()
+                s['ui'].update(viewport_size=[1600,900], window_size=window, mouse=[800,450])
+                button = {'visible':True,'enabled':True,'path':'/HUD/ActivityBoardButton',
+                          'center':[760,348.5]}
+                keys, dx, dy, pressed = p.pulse(s,1,button=button)
+                self.assertEqual(keys,set()); self.assertTrue(pressed)
+                self.assertEqual((dx,dy),(round(-40*window[0]/1600),round(-101.5*window[1]/900)))
+                reached = [800+dx*1600/window[0],450+dy*900/window[1]]
+                self.assertLessEqual(abs(reached[0]-760),1600/window[0]/2)
+                self.assertLessEqual(abs(reached[1]-348.5),900/window[1]/2)
+
     def test_route_deadline_is_local_and_exact(self):
         self.assertEqual(native.route_cap('ember-outbound'),1800)
         for route in ('guided','arrow-return-reuse','hulk-home','crew-recovery'):

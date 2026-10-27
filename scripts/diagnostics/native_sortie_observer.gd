@@ -785,11 +785,14 @@ func _ember_outbound_ui() -> Dictionary:
 					"text": child.text, "center": [rect.get_center().x, rect.get_center().y]}
 				break
 	var mouse := get_viewport().get_mouse_position()
+	var viewport_size := get_viewport().get_visible_rect().size
+	var window_size := DisplayServer.window_get_size()
 	var focus := get_viewport().gui_get_focus_owner()
 	return {"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "", "main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
 		"activity_visible": is_instance_valid(activity) and activity.is_visible_in_tree(),
 		"destinations_visible": is_instance_valid(destinations) and destinations.is_visible_in_tree(),
-		"mouse": [mouse.x, mouse.y], "mouse_down": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
+		"mouse": [mouse.x, mouse.y], "viewport_size": [viewport_size.x, viewport_size.y],
+		"window_size": [window_size.x, window_size.y], "mouse_down": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
 		"activity": _ember_outbound_button("ActivityBoardButton"),
 		"convoy": _ember_outbound_button("ConvoyEscortActivityButton"),
 		"destinations": _ember_outbound_button("PlanetaryDestinationOpenButton"),
