@@ -4409,13 +4409,33 @@ class EmberOutboundTests(unittest.TestCase):
         self.assertEqual(native.route_cap('ember-outbound'),1800)
         for route in ('guided','arrow-return-reuse','hulk-home','crew-recovery'):
             self.assertEqual(native.route_cap(route),300)
-        p = native.EmberOutboundPilot(); p.started=10
+        p = native.EmberOutboundPilot(); p.started=10; p.admission_frame=1
         p.check_deadline(1809.99)
         with self.assertRaisesRegex(AssertionError,'1800-second'):
             p.check_deadline(1810)
         p.stage='launch';p.stage_started=20;p.stage_frame=0;p.frame=241
         with self.assertRaisesRegex(AssertionError,'240-observation'):
             p.check_deadline(21)
+
+    def test_original_prefix_deadline_ends_only_at_actual_ember_admission(self):
+        p = native.EmberOutboundPilot(); p.started = 10
+        p.check_deadline(309.99)
+        p.receipts['departed'] = {}
+        with self.assertRaisesRegex(AssertionError, '300-second Arrow'):
+            p.check_deadline(310)
+        p.admission_frame = 1000
+        p.check_deadline(310)
+
+    def test_departed_pilot_cannot_lose_seat_or_reservation_in_transit(self):
+        for changes in ({'seated':False}, {'piloted':False}, {'active_ship':False},
+                        {'seated_at_pilot':False}, {'boarding_reserved':False}):
+            with self.subTest(changes=changes):
+                p, s = self.start()
+                p.receipts['departed'] = {}
+                s.update(seated=True, piloted=True, active_ship=True,
+                         seated_at_pilot=True, boarding_reserved=True)
+                with self.assertRaisesRegex(AssertionError, 'continuous same reservation-backed'):
+                    self.tick(p, s, **changes)
 
     def test_same_actor_and_default_sampler_are_required(self):
         for key,value in (('ship_id',999),('seat_id',999),('source_id',999),

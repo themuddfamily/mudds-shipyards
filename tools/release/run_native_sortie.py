@@ -5376,6 +5376,8 @@ class EmberOutboundPilot(ArrowReturnReusePilot):
     def check_deadline(self, now):
         if self.started is not None:
             require(now-self.started < self.CAP, 'original 1800-second Ember outbound deadline')
+            if self.admission_frame is None:
+                require(now-self.started < CAP, 'original 300-second Arrow and menu admission prefix deadline')
         if self.stage_started is not None and self.stage in ('launch', 'climb', 'align'):
             require(now-self.stage_started <= 4 and self.frame-self.stage_frame <= 240,
                     'original 240-observation Arrow '+self.stage+' allowance')
@@ -5447,6 +5449,21 @@ class EmberOutboundPilot(ArrowReturnReusePilot):
             require(s['paused'] and self.last_gameplay is not None, 'paused UI explicitly retains stale gameplay')
             require(s['position'] == self.last_gameplay['position'] and s['player'] == self.last_gameplay['player'],
                     'paused UI cannot manufacture movement')
+        if 'departed' in self.receipts:
+            host = s['ember']['host']
+            automatic_surface_exit = (host.get('phase_id') in ('disembarking', 'surface_outbound')
+                and host.get('attached') and s['landed'] and s['engine'] == 'OFFLINE'
+                and s['caldera']['lease'] and s['caldera']['strict'] and s['caldera']['exact']
+                and host.get('identities', {}).get('ship_instance_id') == s['ship_id']
+                and host.get('identities', {}).get('player_instance_id') == s['player_id'])
+            if automatic_surface_exit:
+                if host['phase_id'] == 'disembarking': self.disembarking_seen = True
+                else:
+                    require(self.disembarking_seen, 'surface foot state follows actual automatic Host disembark')
+            else:
+                require(s['seated'] and s['piloted'] and s['active_ship']
+                        and s['seated_at_pilot'] and s['boarding_reserved'],
+                        'continuous same reservation-backed Arrow pilot until strict automatic caldera exit')
         if s['seated'] and not s['transition_busy']:
             require(s['piloted'] and s['active_ship'] and s['seated_at_pilot'] and s['boarding_reserved'],
                     'same actual reservation-backed Arrow pilot')
