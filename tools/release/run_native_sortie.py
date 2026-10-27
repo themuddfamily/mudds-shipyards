@@ -10719,7 +10719,7 @@ class CourierRecoveryPilot(CourierPilot):
         keys = set()
         if self.stage == 'boot':
             r = s['recovery']
-            if self.file_context_accepted and r['resume_visible'] and r['resume_enabled']:
+            if self.file_context_accepted and r['available'] and r['resume_visible'] and r['resume_enabled']:
                 require('home berth' in r['summary'] and 'previous flight position is not restored' in r['summary']
                         and 'Saved activity progress is kept' in r['summary'], 'actual recovery offer discloses safe-home policy')
                 if self.ui_key is None and now >= self.ui_release_until:
