@@ -7959,5 +7959,100 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+
+class BulwarkGunnerDriverTests(unittest.TestCase):
+    """Inert guards for the selected ordinary solo member; no engine is launched."""
+    def hit_state(self):
+        pilot = native.BulwarkGunnerPilot()
+        pilot.stage = 'fire'
+        pilot.power_frame = pilot.online_frame = 10
+        pilot.charge_seen = True
+        pilot.receipts['fire'] = {'frame': 9, 'crew': {'ammunition':2}}
+        state = {key: i+1 for i,key in enumerate(pilot.IDS)}
+        state.update(frame=38, sequence=38, phase='IN_FLIGHT_CABIN', player=[0,0,0], position=[0,0,0],
+                     engine='ONLINE', seated=True, seated_at_pilot=False, piloted=False,
+                     lease=False, lease_free=True, lease_token='', parked_exact=False, contract=False,
+                     native_interact=False, native_fire=True, native_thrust=False, native_landing=False,
+                     docked_latch=False, cabin={}, handoff={}, local_player=[1.25,1.3,.65],
+                     crew=dict(ammunition=1,cooldown=4.75,target_id='DRONE-03'))
+        shot = dict(frame=38,source_id=1107,source_entity_id=state['ship_id'],weapon_id='picket_siege_lance',
+                    sequence=1,presentation_receipt_id=0,range=560,damage=22,accepted=True,resolved=True,
+                    hit=True,damaged=True,status='damaged',target_entity_id=100,damageable_id=101,
+                    applied_damage=22,remaining_health=78,damage_result=dict(accepted=True,health=78))
+        state.update(shot_count=1,shot=shot,target=dict(instance_id=100,adapter_id=101,health=78,
+                    hit_source={key:shot[key] for key in ('source_id','source_entity_id','weapon_id','sequence','presentation_receipt_id')}))
+        return pilot,state
+
+    def test_route_cap_changes_only_the_new_explicit_member(self):
+        self.assertEqual(native.CAP,300)
+        self.assertEqual(native.ROUTE_CAPS,{'bulwark-gunner':450})
+        for route in ('guided','sandbox','cinder-supply','zenith-return-reuse','crew-recovery'):
+            self.assertEqual(native.route_cap(route),300)
+        self.assertEqual(native.route_cap('bulwark-gunner'),450)
+
+    def test_literal_supported_Dock03_path_and_reverse_clear_are_frozen(self):
+        goals = [point for _,point in native.BulwarkGunnerPilot.OUTBOUND]
+        self.assertEqual(goals[-4:],[[37,4.2,68.3],[52,4.2,68.3],[50.2,6.6,59.2],[49,6.6,59.2]])
+        self.assertEqual(native.BulwarkGunnerPilot.CLEAR,
+                         ([50.2,6.6,59.2],[52,4.2,68.3],[37,4.2,68.3]))
+        self.assertEqual(goals.count([22,4.2,68.3]),1)
+
+    def test_hit_requires_real_resolver_damage_and_original_source(self):
+        pilot,state = self.hit_state()
+        pilot.validate_hit(state)
+        self.assertEqual(pilot.hit['target']['health'],78)
+        for field,value in (('source_id',1102),('weapon_id','bulwark_sustained_pulse_cannon'),
+                            ('accepted',False),('damaged',False),('applied_damage',21),
+                            ('remaining_health',79),('target_entity_id',999),('damageable_id',999),
+                            ('range',561),('frame',36)):
+            with self.subTest(field=field):
+                p,s = self.hit_state(); s['shot'][field]=value
+                with self.assertRaises(AssertionError): p.validate_hit(s)
+
+    def test_hit_requires_wake_charge_ammo_and_one_submission(self):
+        for mutation in ('no_power','no_online','no_charge','ammo','cooldown','target','repeat'):
+            with self.subTest(mutation=mutation):
+                pilot,state = self.hit_state()
+                if mutation=='no_power': pilot.power_frame=None
+                elif mutation=='no_online': pilot.online_frame=None
+                elif mutation=='no_charge': pilot.charge_seen=False
+                elif mutation=='ammo': state['crew']['ammunition']=2
+                elif mutation=='cooldown': state['crew']['cooldown']=0
+                elif mutation=='target': state['crew']['target_id']='free_aim'
+                elif mutation=='repeat': state['shot_count']=2
+                with self.assertRaises(AssertionError): pilot.validate_hit(state)
+
+    def test_receipt_is_detached_and_hit_cannot_replay_through_return(self):
+        pilot,state=self.hit_state(); pilot.validate_hit(state)
+        state['shot']['sequence']=2
+        self.assertEqual(pilot.hit['shot']['sequence'],1)
+        with self.assertRaises(AssertionError): pilot.validate_hit(state)
+
+    def test_physical_gunner_requires_claim_frame_and_no_helm(self):
+        state=dict(crew=dict(seated=True,seated_at_anchor=True,current=True,tagged=True,
+                            role='gunner',seat_id='gunner_station',generation=1,authority_id=5),
+                   cabin=dict(registered=True),piloted=False,seated_at_pilot=False,
+                   flight_demand=False,command_fire=False,handoff=dict(piloting=False))
+        pilot=native.BulwarkGunnerPilot(); pilot.require_gunner(state)
+        for key in ('current','tagged','seated_at_anchor'):
+            bad=copy.deepcopy(state); bad['crew'][key]=False
+            with self.assertRaises(AssertionError): pilot.require_gunner(bad)
+        for key in ('piloted','flight_demand','command_fire'):
+            bad=copy.deepcopy(state); bad[key]=True
+            with self.assertRaises(AssertionError): pilot.require_gunner(bad)
+        bad=copy.deepcopy(state); bad['cabin']['registered']=False
+        with self.assertRaises(AssertionError): pilot.require_gunner(bad)
+
+    def test_finish_cannot_accept_an_exit_before_full_physical_member(self):
+        pilot=native.BulwarkGunnerPilot()
+        pilot.quit_requested=True; pilot.stage='quit_wait'; pilot.neutral_frames=90
+        with self.assertRaises(AssertionError): pilot.finish(0)
+        pilot.hit={'real':'hit'}; pilot.hits=[{'first':'hit'},{'second':'hit'}]
+        pilot.receipts.update(walk_clear={},fresh_reseat={},pilot_reclaimed={},empty_refused={})
+        with self.assertRaises(AssertionError): pilot.finish(1)
+        pilot.finish(0)
+        self.assertEqual(pilot.result['completion_marker'],'NATIVE_BULWARK_GUNNER_OK')
+        self.assertEqual(pilot.result['complete_craft_journey'],'NOT_COMPLETED')
+
 if __name__ == '__main__':
     unittest.main()
