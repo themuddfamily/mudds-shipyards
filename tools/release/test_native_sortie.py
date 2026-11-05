@@ -20,6 +20,65 @@ spec.loader.exec_module(native)
 
 
 class NativeSortieSafetyTests(unittest.TestCase):
+    def test_jovian_kit_brake_window_resets_on_an_intermediate_raw_tick(self):
+        pilot = native.JovianKitDeliveryPilot()
+        pilot.stage = 'brake'
+        for frame in range(1, 62):
+            pilot.observe_windows({'frame': frame, 'command': {'brake': True, 'throttle': 0},
+                                   'ship_velocity': [.501 if frame == 30 else .5, 0, 0]})
+        self.assertEqual(pilot.braked_frame, 31)
+        self.assertLess(61-pilot.braked_frame, 60)
+        for frame in range(62, 92):
+            pilot.observe_windows({'frame': frame, 'command': {'brake': True, 'throttle': 0},
+                                   'ship_velocity': [.5, 0, 0]})
+        self.assertEqual(91-pilot.braked_frame, 60)
+        pilot.stage_since = 10
+        pilot.check_deadline(20)
+        with self.assertRaisesRegex(AssertionError, 'local brake deadline'):
+            pilot.check_deadline(20.001)
+        self.assertEqual(native.CAP, 300)
+
+    def test_jovian_kit_walk_requires_fifteen_consecutive_settled_raw_ticks(self):
+        pilot = native.JovianKitDeliveryPilot()
+        pilot.stage, pilot.route, pilot.walk_index = 'walk', [[0, 0, 0]], 0
+        for frame in range(1, 21):
+            pilot.observe_windows({'frame': frame, 'player': [.1, .2, .1],
+                                   'velocity': [.11 if frame == 10 else 0, 0, 0],
+                                   'grounded': True, 'supported': True})
+        self.assertEqual(pilot.arrival_frame, 11)
+        self.assertLess(20-pilot.arrival_frame, 14)
+        for frame in range(21, 26):
+            pilot.observe_windows({'frame': frame, 'player': [.1, .2, .1], 'velocity': [0, 0, 0],
+                                   'grounded': True, 'supported': True})
+        self.assertEqual(25-pilot.arrival_frame, 14)
+
+    def test_jovian_kit_protected_data_only_allows_the_observed_start_briefing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = native.JovianKitDeliveryFiles(Path(directory), Path(directory))
+            before = {'generation': 2, 'payload': {'unrelated': {'retain': 42}}}
+            after = {'generation': 3, 'payload': {'unrelated': {'retain': 42},
+                'tutorial_prompts_seen': {'schema_version': 1, 'seen_ids': ['cinder_platform_supply_run']}}}
+            with self.assertRaisesRegex(AssertionError, 'actual started cargo briefing'):
+                files.require_preserved(before, after)
+            files.briefing_observed = True
+            files.require_preserved(before, after)
+            for mutate in (lambda d: d['payload']['unrelated'].update(retain=43),
+                           lambda d: d['payload']['tutorial_prompts_seen']['seen_ids'].append('unobserved')):
+                bad = copy.deepcopy(after); mutate(bad)
+                with self.assertRaises(AssertionError): files.require_preserved(before, bad)
+
+    def test_jovian_kit_normal_exit_requires_the_complete_home_journey(self):
+        pilot = native.JovianKitDeliveryPilot()
+        pilot.quit_requested, pilot.stage = True, 'quit_wait'
+        with self.assertRaisesRegex(AssertionError, 'complete physical kit journey'):
+            pilot.finish(0)
+        pilot.file_home = pilot.file_paid = True
+        pilot.receipts['home_usable'] = {'frame': 120}
+        with self.assertRaises(AssertionError): pilot.finish(1)
+        pilot.finish(0)
+        self.assertEqual(pilot.result['completion_marker'], 'NATIVE_JOVIAN_KIT_DELIVERY_OK')
+        self.assertTrue(pilot.result['normal_ui_exit'])
+
     def outbound_observation(self, sequence=1, **changes):
         s = dict(pid=42, mode='beacon-home', sequence=sequence, frame=sequence,
                  paused=False, main_id=2, player_id=3, ship_id=4,

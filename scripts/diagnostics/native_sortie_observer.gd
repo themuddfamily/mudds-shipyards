@@ -24,6 +24,10 @@ const LIFE_ROUTES := {
 		"door": ^"HabitatSpine/MainAccess"},
 }
 var _cinder_supply := false
+var _jovian_kit := false
+var _kit_started: Array[Dictionary] = []
+var _kit_transfers: Array[Dictionary] = []
+var _kit_last_gameplay: Dictionary = {}
 var _hauler_supply := false
 var _supply_sequence := 0
 var _zenith_reuse := false
@@ -129,6 +133,15 @@ func on_startup_completed(main: Node) -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_hauler_supply = "--native-sortie-observer=hauler-supply" in OS.get_cmdline_args()
+	_jovian_kit = "--native-sortie-observer=jovian-kit-delivery" in OS.get_cmdline_args()
+	if _jovian_kit:
+		_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
+		_game.cargo_delivery_activity.started.connect(_capture_kit_start)
+		_game.cargo_transfer_authority.transfer_committed.connect(_capture_kit_transfer)
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
 	_cinder_supply = "--native-sortie-observer=cinder-supply" in OS.get_cmdline_args() or _hauler_supply
 	if _cinder_supply:
 		if _hauler_supply:
@@ -282,6 +295,11 @@ func _disconnect_courier_withdraw() -> void:
 
 
 func _exit_tree() -> void:
+	if _jovian_kit and is_instance_valid(_game):
+		if _game.cargo_delivery_activity != null and _game.cargo_delivery_activity.started.is_connected(_capture_kit_start):
+			_game.cargo_delivery_activity.started.disconnect(_capture_kit_start)
+		if _game.cargo_transfer_authority != null and _game.cargo_transfer_authority.transfer_committed.is_connected(_capture_kit_transfer):
+			_game.cargo_transfer_authority.transfer_committed.disconnect(_capture_kit_transfer)
 	_disconnect_courier_withdraw()
 	_disconnect_torrent_damage()
 	_disconnect_handoff()
@@ -847,6 +865,17 @@ func _physics_process(delta: float) -> void:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_ember_observation()))
 		return
 	if _game == null:
+		return
+	if _jovian_kit:
+		_supply_sequence += 1
+		var kit_sample := _kit_last_gameplay.duplicate(true) if get_tree().paused else _jovian_kit_observation()
+		if not get_tree().paused:
+			_kit_last_gameplay = kit_sample.duplicate(true)
+		kit_sample.merge(_jovian_kit_ui(), true)
+		kit_sample.merge({"mode": "jovian-kit-delivery", "sequence": _supply_sequence,
+			"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "paused": get_tree().paused,
+			"gameplay_snapshot_fresh": not get_tree().paused}, true)
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(kit_sample, "", true, true))
 		return
 	if _guided and get_tree().paused:
 		# Keep the last gameplay frame explicitly stale. Only UI/identity/retained
@@ -2536,6 +2565,171 @@ func _cinder_supply_observation() -> Dictionary:
 			"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "", "focus_name": str(focus.name) if is_instance_valid(focus) else "", "focus_text": focus.text if focus is Button else "",
 			"focus_activity": str(row.get_meta(&"activity_id", &"")) if is_instance_valid(row) else "", "focus_enabled": focus is BaseButton and not focus.disabled, "focus_visible": is_instance_valid(focus) and focus.is_visible_in_tree(),
 			"focus_is_exit": focus == exit_button and exit_button != null, "exit_path": str(exit_button.get_path()) if exit_button != null else "", "exit_visible": exit_button != null and exit_button.is_visible_in_tree(), "exit_enabled": exit_button != null and not exit_button.disabled, "exit_text": exit_button.text if exit_button != null else ""}}
+
+
+## Passive signal copies preserve the actual transaction clock and receipt.
+func _capture_kit_start(snapshot: Dictionary) -> void:
+	_kit_started.append({"snapshot": snapshot.duplicate(true), "frame": Engine.get_physics_frames(),
+		"physics_step": int(_game.get("_cargo_delivery_physics_step_count")),
+		"activity_id": _game.cargo_delivery_activity.get_instance_id()})
+
+
+func _capture_kit_transfer(receipt: Dictionary) -> void:
+	_kit_transfers.append(receipt.duplicate(true))
+
+
+func _jovian_kit_ui() -> Dictionary:
+	var focus := get_viewport().gui_get_focus_owner()
+	var hud := _game.hud as GameHUD
+	var main_page := hud.get("_pause_main_page") as Control
+	var activity_page := hud.get("_activity_selection_page") as Control
+	var exit_button := main_page.find_child("ExitButton", true, false) as Button if main_page != null else null
+	var dismiss := hud.find_child("RuntimeStatusDismissButton", true, false) as Button
+	return {"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),
+		"tab": Input.is_physical_key_pressed(KEY_TAB), "return": Input.is_physical_key_pressed(KEY_ENTER)},
+		"ui": {"main_visible": main_page != null and main_page.is_visible_in_tree(),
+			"activity_visible": activity_page != null and activity_page.is_visible_in_tree(),
+			"notice_visible": dismiss != null and dismiss.is_visible_in_tree() and not dismiss.disabled,
+			"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "",
+			"focus_name": str(focus.name) if is_instance_valid(focus) else "",
+			"focus_text": focus.text if focus is Button else "",
+			"focus_enabled": focus is BaseButton and not focus.disabled,
+			"focus_visible": is_instance_valid(focus) and focus.is_visible_in_tree(),
+			"focus_is_exit": exit_button != null and focus == exit_button,
+			"exit_path": str(exit_button.get_path()) if exit_button != null else "",
+			"exit_visible": exit_button != null and exit_button.is_visible_in_tree(),
+			"exit_enabled": exit_button != null and not exit_button.disabled,
+			"exit_text": exit_button.text if exit_button != null else ""}}
+
+
+func _jovian_kit_observation() -> Dictionary:
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var home := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var yaw := _player.get_node(^"%CameraYaw") as Node3D
+	var capsule := _player.get_node(^"PlayerCollision") as CollisionShape3D
+	var support: Dictionary = {}
+	if not _player.is_seated() and not bool(_game.get("_transition_busy")):
+		support = query_cinder_supply_support(_player, _ship, false)
+	var collider := support.get("collider") as Node
+	var area := _ship.get_node(^"ShipBoardingArea") as ShipBoardingArea
+	var activity := _game.cargo_delivery_activity
+	var authority := _game.cargo_transfer_authority
+	var store := _game.get("_runtime_settings_user_data_store") as UserDataStore
+	var payload := store.get_snapshot() if store != null else {}
+	var command := _ship.get_last_ship_command()
+	var dock := home.get_dock_transform()
+	# The public landing report validates leases, which may retire stale claims.
+	# Observe its existing retained operands without invoking that mutating path.
+	var contract := (_ship.get("_landing_contract") as Dictionary).duplicate(true)
+	contract.merge({"phase": str(_ship.get("_landing_phase")),
+		"berth_id": str(_ship.get("_landing_berth_id")),
+		"reservation_token_bound": not str(_ship.get("_landing_reservation_token")).is_empty()
+			and _ship.get("_landing_reservation_token") == home.get("_reservation_token")
+			and _ship.get("_landing_reserved_ship_id") == _ship.get_ship_id()}, true)
+	var source_handle: Dictionary = _game.get("_cargo_delivery_source_handle")
+	var destination_handle: Dictionary = _game.get("_cargo_delivery_destination_handle")
+	var default_controls := not _player.is_remote_driven()
+	for action: StringName in [&"move_left", &"move_right", &"move_forward", &"move_back", &"sprint_boost", &"interact", &"brake", &"landing_assist", &"pause", &"ui_accept"]:
+		var authored: Dictionary = ProjectSettings.get_setting("input/" + str(action), {})
+		var expected: Array = []
+		var actual: Array = []
+		for event: InputEvent in authored.get("events", []):
+			expected.append(event.as_text())
+		for event: InputEvent in InputMap.action_get_events(action):
+			actual.append(event.as_text())
+		default_controls = default_controls and expected == actual \
+			and is_equal_approx(InputMap.action_get_deadzone(action), float(authored.get("deadzone", -1.0)))
+	var native_control: Dictionary = {}
+	for action: StringName in [&"move_forward", &"move_back", &"move_left", &"move_right", &"pitch_up", &"pitch_down", &"roll_left", &"roll_right", &"sprint_boost", &"brake", &"hover", &"fire", &"barrel_roll", &"landing_assist", &"interact"]:
+		native_control[str(action)] = Input.is_action_pressed(action)
+	var return_marker: Dictionary = {}
+	var minimap := _game.hud.get("_minimap") as Minimap
+	if is_instance_valid(minimap):
+		for marker: Dictionary in minimap.get_snapshot().get("objective_markers", []):
+			if str(marker.get("id", &"")) == "active_jovian_delivery_return":
+				var point := marker.get("position", Vector2.INF) as Vector2
+				return_marker = {"generation": int(marker.get("generation", -1)),
+					"active": bool(marker.get("active", false)), "position_xz": [point.x, point.y]}
+	return {"actors_current": get_parent().call("get_main") == _game and _ember_node_current(_game.world)
+			and _game.player == _player and _game.get_node_or_null(^"JovianLightFreighter") == _ship
+			and _ember_node_current(_player) and _ember_node_current(_ship),
+		"main_id": _game.get_instance_id(), "world_id": _game.world.get_instance_id(),
+		"player_id": _player.get_instance_id(), "ship_id": _ship.get_instance_id(),
+		"source_id": source.get_instance_id() if source != null else 0,
+		"seat_id": _ship.get_pilot_seat_anchor().get_instance_id(), "home_node_id": home.get_instance_id(),
+		"ship_definition_id": str(_ship.get_ship_id()), "phase": GameFlow.Phase.keys()[_game.phase],
+		"menu_ready": StartupLoader.is_title_menu_ready(_game) and not is_instance_valid(get_parent().call("get_loading_screen")),
+		"player": _v(_player.global_position), "spawn": _v(_spawn), "velocity": _v(_player.velocity),
+		"walk_forward": _v(-yaw.global_basis.z), "walk_right": _v(yaw.global_basis.x),
+		"walk_tuning": {"walk": _player.walk_speed, "sprint": _player.sprint_speed,
+			"acceleration": _player.ground_acceleration, "deceleration": _player.ground_deceleration,
+			"air_acceleration": _player.air_acceleration, "jump": _player.jump_velocity,
+			"gravity": _player.gravity_multiplier, "terminal": _player.terminal_velocity,
+			"facing": _player.facing_speed, "mouse": _player.mouse_sensitivity, "invert_y": _player.invert_mouse_y},
+		"grounded": _player.is_on_floor(), "supported": _ember_node_current(collider),
+		"support_collider": str(collider.get_path()) if _ember_node_current(collider) else "",
+		"capsule_id": capsule.get_instance_id(), "shape_id": capsule.shape.get_instance_id(),
+		"capsule_geometry": [(capsule.shape as CapsuleShape3D).radius, (capsule.shape as CapsuleShape3D).height],
+		"capsule_enabled": not capsule.disabled, "completed_motion": _life_completed_motion(),
+		"default_controls": default_controls, "mouse_captured": Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,
+		"station_seated": _player.is_station_seated(), "game_station_seated": bool(_game.get("_station_seated")),
+		"sleeping": _player.is_sleeping(), "control_enabled": _player.is_control_enabled(), "player_camera": _player.get_camera().current,
+		"seated": _player.is_seated(), "seated_at_pilot": _player.is_seated_at(_ship.get_pilot_seat_anchor()),
+		"piloted": _ship.is_piloted(), "remote_piloted": _ship.is_remote_piloted(),
+		"active_ship": _game.active_ship == _ship, "ship_camera": _ship.get_camera().current,
+		"transition_busy": bool(_game.get("_transition_busy")),
+		"boarding_reserved": bool(area.get("_has_reservation")) and area.get("_reservation_token") == _player,
+		"boarding_owner_current": _game.get("_boarding_area") == area,
+		"candidate": _game.boarding_candidate == _ship,
+		"station_candidate": is_instance_valid(_game.station_interaction_candidate),
+		"reboard_blocked": _game.get("_reboard_blocked_ship") == _ship,
+		"boarding_distance": _player.get_interaction_origin().distance_to(_ship.get_boarding_position()),
+		"boarding": _v(_ship.get_boarding_position()), "interaction_origin": _v(_player.get_interaction_origin()),
+		"position": _v(_ship.global_position), "parked": _v(_parked.origin),
+		"back": _v(_ship.global_basis.z), "ship_velocity": _v(_ship.velocity),
+		"tuning": _tuning, "tuning_unchanged": _sortie_tuning() == _tuning,
+		"default_sampler": source != null and _ship.get("_command_source") == source and source.get_input_provider() == null,
+		"source_enabled": source != null and source.is_enabled_owner(),
+		"source_peers": [source.get_authority_peer_id(), source.get_local_peer_id()] if source != null else [],
+		"application_focused": source != null and bool(source.get("_application_focused")),
+		"native_interact": Input.is_action_pressed("interact"), "native_control": native_control,
+		"command": command.to_dictionary() if command != null else {},
+		"engine": str(_ship.get("_engine_state")), "landed": bool(_ship.get("_landed")),
+		"landing_active": _ship.is_landing_active(), "destroyed": _ship.is_destroyed(), "hull": float(_ship.get("_hull")),
+		"physics_ticks": Engine.physics_ticks_per_second, "physics_delta": _game.get_physics_process_delta_time(), "time_scale": Engine.time_scale,
+		"exit_seconds": 2.0 * _game.canopy_motion_time + _game.disembarking_motion_time + 1.0,
+		"shutdown_seconds": HeroShip.AUTOMATIC_ENGINE_IDLE_SHUTDOWN_SECONDS + 1.0,
+		"home": {"id": str(_ship.get_home_berth_id()), "lease": _cinder_supply_lease(home),
+			"lease_free": home.get_reservation_owner() == null and home.get_occupant() == null
+				and str(home.get("_reservation_token")).is_empty()
+				and not (_game.get("_berth_tokens") as Dictionary).has(_ship.get_instance_id())
+				and not (_game.get("_reserved_berth_ids") as Dictionary).has(_ship.get_instance_id()),
+			"capture": _cinder_supply_capture(home), "contract": _cinder_supply_contract(home),
+			"dock": _v(dock.origin), "position_error": _ship.global_position.distance_to(dock.origin),
+			"angle_error": rad_to_deg(_ship.global_basis.orthonormalized().get_rotation_quaternion().angle_to(dock.basis.orthonormalized().get_rotation_quaternion())),
+			"contract_report": contract},
+		"kit": {"activity_id": activity.get_instance_id(), "authority_id": authority.get_instance_id(),
+			"snapshot": activity.get_snapshot(), "capture": activity.capture_persistence_state(),
+			"canonical_capture": JSON.parse_string(JSON.stringify(activity.capture_persistence_state())),
+			"inventory": JSON.parse_string(JSON.stringify(authority.to_dictionary())),
+			"source_manifest": authority.get_manifest_snapshot(source_handle),
+			"destination_manifest": authority.get_manifest_snapshot(destination_handle),
+			"source_current": _game.get("_cargo_delivery_source_ship") == _ship,
+			"destination_current": _game.get("_cargo_delivery_destination") == home,
+			"selected_kind": str(_game.get("_selected_activity_kind")),
+			"active_id": str(_game.get("_active_activity_id")),
+			"active_generation": int(_game.get("_active_activity_generation")),
+			"selection_locked": bool(_game.get("_activity_selection_locked")),
+			"physics_step": int(_game.get("_cargo_delivery_physics_step_count")),
+			"starts": _kit_started.duplicate(true), "transfers": _kit_transfers.duplicate(true),
+			"objective": _game.hud.get_activity_objective_report(),
+			"return_marker": return_marker,
+			"tutorial_active": str(_game.get("_activity_tutorial_active_id")),
+			"owed": (_game.get("_owed_game_flow_activity_rewards") as Array).duplicate(true)},
+		"paid_slot": (payload.get("jovian_cargo_session", {}) as Dictionary).duplicate(true),
+		"reward_record": (payload.get("game_flow_reward_store", {}) as Dictionary).duplicate(true),
+		"save": {"path": ProjectSettings.globalize_path(str(store.get("_path"))) if store != null else "",
+			"source": str(store.get_loaded_source()) if store != null else "", "generation": store.get_generation() if store != null else -1}}
 
 
 func _cinder_supply_lease(berth: ShipBerth) -> bool:
