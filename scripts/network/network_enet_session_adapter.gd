@@ -4865,8 +4865,16 @@ func _receive_boarding_intent(wire: Dictionary) -> void:
 	var payload := _accept_secure_rpc(source_peer_id, wire, &"boarding")
 	if payload.is_empty():
 		return
-	var departure_status: StringName = &""
-	if _boarding_departure_guard.is_valid():
+	process_authenticated_boarding_intent(source_peer_id, payload)
+
+
+## Trusted host entry: the caller derives all actor/seat fields after an
+## authenticated explicit landed-crew request. Ordinary ledger/finalizer apply.
+func process_authenticated_boarding_intent(source_peer_id: int, payload: Dictionary, refusal: StringName = &"") -> void:
+	if not is_server() or not get_admitted_peer_ids().has(source_peer_id):
+		return
+	var departure_status: StringName = refusal
+	if departure_status.is_empty() and _boarding_departure_guard.is_valid():
 		departure_status = _boarding_departure_guard.call(source_peer_id, payload)
 	var result: Dictionary = _boarding.accept_intent(source_peer_id, payload) \
 		if departure_status.is_empty() else _result(false, departure_status)

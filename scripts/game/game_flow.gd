@@ -5684,6 +5684,8 @@ func _ensure_ember_surface_loop_host_bound(streaming_ready: bool) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if is_instance_valid(hud):
+		hud.update_landed_crew_admission(_network_landed_crew_admission_is_ready())
 	if not _initialized:
 		return
 	# A freed craft is still an Object variant at typed activity boundaries.
@@ -7940,6 +7942,9 @@ func _on_network_crew_command_result(result: Dictionary) -> void:
 
 
 func _on_hud_presentation_intent_requested(kind: StringName, payload: Dictionary) -> void:
+	if kind == &"landed_crew":
+		_request_network_landed_crew_admission()
+		return
 	if kind == &"recovery":
 		var choice := StringName(str(payload.get("choice", &"")))
 		var result := choose_session_start_recovery(choice)
@@ -11549,7 +11554,8 @@ func _network_boarding_departure_status(peer_id: int, request: Dictionary) -> St
 	var journey := get_network_planetary_journey_snapshot()
 	if action in [NetworkBoardingIntentType.ACTION_BOARD, NetworkBoardingIntentType.ACTION_BOARD_ANY] \
 			and journey.get("phase") == &"landed" and request.get("ship_id") == journey.get("ship_id"):
-		if not _network_planetary_journey.restored_cabin_admission_is_current(peer_id, request):
+		if not _network_planetary_journey.restored_cabin_admission_is_current(peer_id, request) \
+				and not _network_planetary_journey.live_landed_cabin_admission_is_current(peer_id, request):
 			return &"surface_return_requires_retained_body"
 	if action != NetworkBoardingIntentType.ACTION_DISEMBARK:
 		return &""
@@ -14221,7 +14227,8 @@ func _finalize_network_boarding_result(result: Dictionary, _request: Dictionary)
 			and (not retained_surface or (retained_surface_current \
 				and simulation_before == _network_remote_body_simulation \
 				and simulation_before.get_body(avatar) == retained_body)) \
-			and (not initial_restored_attachment or _network_planetary_journey._restored_surface_session_is_current()):
+			and (not initial_restored_attachment or _network_planetary_journey._restored_surface_session_is_current() \
+				or _network_planetary_journey.live_landed_cabin_admission_is_current(peer_id, _request, occupancy, true)):
 		_network_planetary_journey.note_restored_crew_admitted(peer_id, avatar)
 		return result.duplicate(true)
 	var simulation := _network_remote_body_simulation
@@ -14293,7 +14300,8 @@ func _on_network_boarding_intent_result(result: Dictionary) -> void:
 		if journey.get("phase") == &"landed" and journey.get("ship_id") == ship_id:
 			var current_request := occupancy.duplicate(true)
 			current_request["action"] = NetworkBoardingIntentType.ACTION_BOARD
-			if not _network_planetary_journey.restored_cabin_admission_is_current(peer_id, current_request, occupancy):
+			if not _network_planetary_journey.restored_cabin_admission_is_current(peer_id, current_request, occupancy) \
+					and not _network_planetary_journey.live_landed_cabin_admission_is_current(peer_id, current_request, occupancy):
 				_network_hatch_audit["last_hatch_status"] = &"surface_return_requires_retained_body"
 				return
 		var admitted := admit_network_remote_body(peer_id, avatar_id, craft)
@@ -14656,7 +14664,17 @@ func _send_network_client_boarding_intent() -> Dictionary:
 	)
 	if not intent.is_valid():
 		return _refuse_network_client_boarding(&"invalid_boarding_intent")
-	var sent: Dictionary = network_session.send_boarding_intent(intent.to_dictionary())
+	var sent: Dictionary
+	if bool(_network_client_boarding_request.get("landed_crew_admission", false)):
+		if _network_client_boarding_request.get("landed_crew_context") != _network_landed_crew_local_context(craft):
+			return _refuse_network_client_boarding(&"landed_crew_context_retired")
+		var journey := get_network_planetary_journey_snapshot()
+		sent = network_session.send_planetary_journey_ready({"kind": &"join_landed_crew",
+			"journey_epoch": int(journey.get("journey_epoch", 0)), "world_id": journey.get("world_id"),
+			"ship_id": journey.get("ship_id"), "origin_revision": int(journey.get("origin_revision", -1)),
+			"sequence": _network_client_boarding_sequence, "client_tick": _network_client_boarding_tick_stamp()})
+	else:
+		sent = network_session.send_boarding_intent(intent.to_dictionary())
 	_network_client_boarding_audit["requests"] = \
 		int(_network_client_boarding_audit["requests"]) + 1
 	_network_client_boarding_audit["last_seat_id"] = seat_id
@@ -14813,6 +14831,11 @@ func _confirm_network_client_boarding(answer: Dictionary = {}) -> void:
 			_present_network_client_ember_passenger_departure(craft, area, int(request.ember_journey_epoch))
 			return
 		_release_network_client_boarding_presentation(craft, area)
+		return
+	if request.has("landed_crew_admission") and (not _network_landed_crew_scene_is_ready(craft) \
+			or request.get("landed_crew_context") != _network_landed_crew_local_context(craft)):
+		_send_network_client_boarding_release(StringName(request.get("ship_id", &"")), seat_id, role)
+		hud.toast("Crew admission refused", "The landed crew context changed; the berth was returned")
 		return
 	if request.has("ember_journey_epoch") and not _network_client_ember_passenger_surface_is_current():
 		# Hand an expired grant back through the existing ordered ledger seam.
@@ -27833,3 +27856,118 @@ func _present_network_remote_passenger_craft_lost(craft: HeroShip, sample: Dicti
 		hud.toast("Crew safe recovery", "%s was lost. Returned to the shipyard deck." % craft.get_display_name(), 3.0)
 	_publish_network_crew_role_status()
 	return true
+
+
+## A passive observer streams the current world before this explicit action is
+## offered. Neither the button nor streaming creates a body or a seat claim.
+func _network_landed_crew_scene_is_ready(craft: HeroShip) -> bool:
+	var journey := get_network_planetary_journey_snapshot()
+	if not _network_client_ember_surface_scene_is_current(craft, int(journey.get("journey_epoch", 0))):
+		return false
+	var bootstrap := _network_passenger_surface_bootstrap()
+	var binding: Node = ember_streaming_binding
+	if journey.get("world_id") == AuroraExpeditionType.WORLD_ID:
+		binding = aurora_streaming_binding
+	elif journey.get("world_id") == RimeExpeditionType.WORLD_ID:
+		binding = rime_streaming_binding
+	var state: Dictionary = binding.get_snapshot()
+	var operation := _network_craft_pose_stream.latest_sample(craft.get_ship_id()).get("operation_presentation", {}) as Dictionary
+	var frame := craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var coordinate_frame := bootstrap.get_coordinate_frame_for_session()
+	var observed := coordinate_frame.orbital_to_world_streaming_position(
+		state.get("last_absolute_coordinate", {}), coordinate_frame.get_generation())
+	var host_focus := coordinate_frame.orbital_to_world_streaming_position(
+		journey.get("absolute_focus", {}), coordinate_frame.get_generation())
+	return state.get("last_actor_kind") == &"ship" and int(state.get("last_actor_instance_id", 0)) == craft.get_instance_id() \
+		and bool(observed.get("accepted", false)) and bool(host_focus.get("accepted", false)) \
+		and (observed.get("position", Vector3.INF) as Vector3).distance_to(craft.global_position) < 0.25 \
+		and (host_focus.get("position", Vector3.INF) as Vector3).distance_to(craft.global_position) < 0.25 \
+		and bootstrap.get_location_generation() > 0 \
+		and bool((state.get("last_tick_result", {}) as Dictionary).get("accepted", false)) \
+		and int(state.get("bound_coordinate_frame_generation", -1)) == bootstrap.get_coordinate_frame_for_session().get_generation() \
+		and int(state.get("current_coordinate_frame_generation", -2)) == bootstrap.get_coordinate_frame_for_session().get_generation() \
+		and bool(operation.get("docked", false)) and not bool(operation.get("landing", true)) \
+		and is_instance_valid(frame) and frame.is_inside_tree() and frame.get_moving_frame() == craft
+
+
+func _network_landed_crew_admission_is_ready() -> bool:
+	if not _network_client_boarding_is_live() or not _network_session_is_live() \
+			or _transition_busy or _piloting or _station_seated or _driving \
+			or not _network_client_boarding_claim.is_empty() or not _network_client_boarding_request.is_empty() \
+			or not _network_client_ember_passenger_surface.is_empty() or not _network_client_ember_passenger_retired.is_empty() \
+			or (_network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound()):
+		return false
+	var craft := _find_flyable_ship_by_id(StringName(get_network_planetary_journey_snapshot().get("ship_id", &"")))
+	return craft is HalyardCrewTransport and _network_landed_crew_scene_is_ready(craft)
+
+
+func _request_network_landed_crew_admission() -> Dictionary:
+	if not _network_landed_crew_admission_is_ready():
+		hud.toast("Crew admission unavailable", "Wait for the current landed ship and surface")
+		return {"accepted": false, "status": &"landed_crew_unavailable"}
+	var craft := _find_flyable_ship_by_id(StringName(get_network_planetary_journey_snapshot().ship_id))
+	_network_client_boarding_request = {"action": NetworkBoardingIntentType.ACTION_BOARD,
+		"role": NETWORK_CABIN_BERTH_ROLE, "craft": craft, "ship_id": craft.get_ship_id(),
+		"area": craft.get_node("ShipBoardingArea"), "seats": [network_cabin_berth_seat_id(craft.get_ship_id(), 1)],
+		"seat_index": 0, "sequence": -1, "elapsed": 0.0, "landed_crew_admission": true,
+		"landed_crew_context": _network_landed_crew_local_context(craft)}
+	return _send_network_client_boarding_intent()
+
+
+## Query the actual host capsule and authored hull deck before choosing a
+## ledger berth. Include live bodies and seats; a nominal empty berth alone
+## does not establish physical vacancy.
+func _network_landed_crew_berth_is_safe(craft: HeroShip, seat_id: StringName) -> bool:
+	if not craft is HalyardCrewTransport or not is_instance_valid(player):
+		return false
+	var collision := player.get_node("PlayerCollision") as CollisionShape3D
+	var capsule := collision.shape as CapsuleShape3D
+	var cabin := craft.get_in_flight_cabin_report()
+	var frame := cabin.get("frame") as MovingInteriorFrame
+	if capsule == null or not bool(cabin.get("supported", false)) or not is_instance_valid(frame) \
+			or not frame.is_inside_tree() or frame.is_queued_for_deletion() or frame.get_moving_frame() != craft:
+		return false
+	var stand := _network_cabin_berth_transform(craft, seat_id, player)
+	var bounds := cabin.get("local_bounds", AABB()) as AABB
+	var up := stand.basis.y.normalized()
+	var center := stand * collision.transform
+	var local_center := craft.to_local(center.origin)
+	var radius := capsule.radius + player.safe_margin
+	if not bounds.has_point(local_center + Vector3(radius, capsule.height * 0.5, radius)) \
+			or not bounds.has_point(local_center - Vector3(radius, capsule.height * 0.5, radius)):
+		return false
+	var space := player.get_world_3d().direct_space_state
+	var floor_query := PhysicsRayQueryParameters3D.create(stand.origin + up * 0.3, stand.origin - up * 0.8,
+		PhysicsLayers.WORLD | PhysicsLayers.SHIP)
+	var hit := space.intersect_ray(floor_query)
+	var collider := hit.get("collider") as Node
+	if not is_instance_valid(collider) or (collider != craft and not craft.is_ancestor_of(collider)) \
+			or (hit.get("normal", Vector3.ZERO) as Vector3).dot(up) < cos(player.floor_max_angle):
+		return false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.transform = center
+	query.transform.origin += up * (player.safe_margin + 0.03)
+	query.collision_mask = player.collision_mask | player.collision_layer
+	query.collide_with_areas = false
+	return space.intersect_shape(query, 1).is_empty()
+
+
+func _network_landed_crew_local_context(craft: HeroShip) -> Dictionary:
+	if not is_instance_valid(craft) or not _network_client_boarding_is_live():
+		return {}
+	var journey := get_network_planetary_journey_snapshot()
+	var bootstrap := _network_passenger_surface_bootstrap()
+	var scene := bootstrap.get_loaded_instance() if is_instance_valid(bootstrap) else null
+	var frame := craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not is_instance_valid(scene) or not is_instance_valid(frame):
+		return {}
+	return {"session_id": network_session.get_instance_id(), "session_epoch": _network_hud_session_epoch,
+		"journey_epoch": int(journey.get("journey_epoch", 0)), "world_id": journey.get("world_id"),
+		"ship_id": craft.get_ship_id(), "craft_id": craft.get_instance_id(), "scene_id": scene.get_instance_id(),
+		"frame_id": frame.get_instance_id(), "location_generation": bootstrap.get_location_generation(),
+		"coordinate_generation": bootstrap.get_coordinate_frame_for_session().get_generation(),
+		"origin_revision": int(journey.get("origin_revision", -1)),
+		"peer_generation": int(journey.get("peer_generation", 0)),
+		"session_generation": int(journey.get("session_generation", 0)),
+		"migration_generation": int(journey.get("migration_generation", 0))}

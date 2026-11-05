@@ -34,6 +34,8 @@ var _home_return_crew: Dictionary = {}
 var _home_approach := false
 var _restored_surface_session: Dictionary = {}
 var _restored_crew_admissions: Dictionary = {}
+var _live_crew_ticket: Dictionary = {}
+var _live_crew_admissions: Dictionary = {}
 var _client_revision := 0
 var _client_session_id := 0
 var _client_session_epoch := -1
@@ -341,12 +343,12 @@ func client_actor_sample(local_sample: Dictionary) -> Dictionary:
 		return {"available": true, "position": _flow.player.global_position,
 			"actor_kind": &"player", "actor_instance_id": _flow.player.get_instance_id()}
 	var craft: Node3D = _flow._find_flyable_ship_by_id(StringName(_state.get("ship_id", &"")))
-	# An observer still at Mudds retains its own nearby origin. Aboard peers
-	# observe the host craft; its absolute focus remains canonical across each
-	# machine's independent local-origin transaction.
-	if is_surface_arrival() and (not is_instance_valid(craft) or craft.get_instance_id() != _craft_instance_id):
+	# Landed observers prepare the actual streamed world before an explicit
+	# admission can be offered. This changes streaming focus, never the player
+	# pose or authority. The common-world owner still performs every rebase.
+	if not is_instance_valid(craft) or (is_surface_arrival() and craft.get_instance_id() != _craft_instance_id):
 		return local_sample
-	if not _flow._network_client_boarding_holds(craft):
+	if not _flow._network_client_boarding_holds(craft) and _state.get("phase") != &"landed":
 		return local_sample
 	# Origin previews must describe the actual local interpolated actor. A
 	# newer host-focus packet cannot stand in for this replica's real pose.
@@ -418,6 +420,9 @@ func consume_state(packet: Dictionary) -> void:
 		_state.erase("ember_survey")
 
 func consume_ready(peer_id: int, payload: Dictionary) -> void:
+	if payload.get("kind") == &"join_landed_crew":
+		_consume_live_landed_crew_request(peer_id, payload)
+		return
 	if not is_active() or not _flow.network_session.is_server():
 		return
 	if int(payload.get("journey_epoch", -1)) != int(_state.journey_epoch) \
@@ -457,6 +462,8 @@ func cancel(reason: StringName) -> Dictionary:
 	_state.clear()
 	_restored_surface_session.clear()
 	_restored_crew_admissions.clear()
+	_live_crew_ticket.clear()
+	_live_crew_admissions.clear()
 	_home_return_context.clear()
 	_home_return_crew.clear()
 	_home_approach = false
@@ -482,6 +489,8 @@ func detach() -> void:
 	_state.clear()
 	_restored_surface_session.clear()
 	_restored_crew_admissions.clear()
+	_live_crew_ticket.clear()
+	_live_crew_admissions.clear()
 	_home_return_context.clear()
 	_home_return_crew.clear()
 	_home_approach = false
@@ -878,3 +887,119 @@ func _home_dock_is_current() -> bool:
 		and handoff.get("state") == &"landed" and handoff.get("target_id") == _home_return_context.home_berth_id \
 		and handoff.get("physical_token") == _flow._berth_tokens.get(craft.get_instance_id()) \
 		and int(handoff.get("entity_generation", 0)) == int(_flow._network_landing_entities.get(craft.get_ship_id(), -1))
+
+
+func _live_landed_context(peer_id: int) -> Dictionary:
+	if not is_active() or _state.get("phase") != &"landed" or not _restored_surface_session.is_empty() \
+			or peer_id <= 1 or not _flow._network_session_is_live() or not _flow.network_session.is_server() \
+			or not _flow.network_session.get_admitted_peer_ids().has(peer_id):
+		return {}
+	var craft: HeroShip = _flow.active_ship
+	if not craft is HalyardCrewTransport or craft.get_instance_id() != _craft_instance_id \
+			or craft.get_ship_id() != get_ship_id() or not _flow._network_ember_passenger_host_is_current(craft) \
+			or craft.is_landing_active() or craft.is_destroyed():
+		return {}
+	var bootstrap: PlanetaryStreamingBootstrap = _flow._network_passenger_surface_bootstrap(get_world_id())
+	var scene: Node3D = bootstrap.get_loaded_instance()
+	var frame: MovingInteriorFrame = craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not is_instance_valid(scene) or not scene.is_inside_tree() or scene.is_queued_for_deletion() \
+			or not is_instance_valid(frame) or not frame.is_inside_tree() or frame.get_moving_frame() != craft:
+		return {}
+	var generation := int((_flow.network_session.get("_peer_generations") as Dictionary).get(peer_id, 0))
+	if generation <= 0:
+		return {}
+	var context := {"session_id": _flow.network_session.get_instance_id(), "session_epoch": _flow._network_hud_session_epoch,
+		"migration": _flow.network_session.get_migration_snapshot(), "peer_generation": generation,
+		"journey_epoch": _epoch, "world_id": get_world_id(), "ship_id": get_ship_id(),
+		"craft_id": craft.get_instance_id(), "scene_id": scene.get_instance_id(), "frame_id": frame.get_instance_id(),
+		"location_generation": bootstrap.get_location_generation(), "origin_revision": int(_state.get("origin_revision", -1))}
+	if get_world_id() == WORLD_ID:
+		context["landing_generation"] = _flow.ember_surface_loop_host.get_generation()
+		context["attachment_generation"] = _flow.ember_surface_loop_host.get_attachment_generation()
+		context["surface_token"] = _flow.ember_surface_loop_host.get("_berth_token")
+		var berth: Node = _flow.ember_surface_loop_host.get("_berth")
+		context["berth_id"] = berth.get_instance_id()
+	else:
+		context["surface_token"] = _arrival_owner(get_world_id()).get("_surface_token")
+		var berth: Node = _arrival_owner(get_world_id()).get("_berth")
+		context["berth_id"] = berth.get_instance_id()
+	return context
+
+
+## Scoped only to this synchronous explicit request and its ordinary ledger
+## finalization. Generic BOARD and retained exterior return cannot borrow it.
+func live_landed_cabin_admission_is_current(peer_id: int, request: Dictionary,
+		confirmed: Dictionary = {}, body_created: bool = false) -> bool:
+	if _live_crew_ticket.is_empty() or int(_live_crew_ticket.get("peer_id", 0)) != peer_id \
+			or _live_crew_ticket.get("context") != _live_landed_context(peer_id):
+		return false
+	var expected := _live_crew_ticket.request as Dictionary
+	for key in ["peer_id", "avatar_id", "ship_id", "ship_generation", "frame_id", "frame_generation",
+		"seat_id", "seat_generation", "role"]:
+		if request.get(key) != expected.get(key):
+			return false
+	if request.get("action") != NetworkBoardingIntent.ACTION_BOARD:
+		return false
+	var avatar := StringName(expected.avatar_id)
+	var simulation: NetworkRemoteBodySimulation = _flow.get_network_remote_body_simulation()
+	if _flow._network_ember_passenger_surfaces.has(avatar) or not is_instance_valid(simulation) \
+			or simulation.get("_session") != _flow.network_session:
+		return false
+	if body_created:
+		return _flow._network_boarded_body_is_current(peer_id, avatar, _flow.active_ship)
+	if simulation.has_body(avatar):
+		return false
+	for occupancy: Dictionary in _flow.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(occupancy.get("peer_id", 0)) == peer_id or occupancy.get("avatar_id") == avatar:
+			if confirmed.is_empty() or occupancy != confirmed:
+				return false
+	return _flow._network_landed_crew_berth_is_safe(_flow.active_ship, StringName(expected.seat_id))
+
+
+func _consume_live_landed_crew_request(peer_id: int, payload: Dictionary) -> void:
+	if not _flow.network_session.is_server() or not _flow.network_session.get_admitted_peer_ids().has(peer_id):
+		return
+	# Even a refusal has the ordinary pending-request answer and visible reason.
+	if not payload.get("sequence") is int or not payload.get("client_tick") is int:
+		return
+	var request: Dictionary = NetworkBoardingIntent.create(peer_id, _flow.network_client_boarding_avatar_id(peer_id),
+		get_ship_id(), 1, StringName("frame_%s" % get_ship_id()), 1,
+		_flow.network_cabin_berth_seat_id(get_ship_id(), 1), 1, _flow.NETWORK_CABIN_BERTH_ROLE,
+		int(payload.get("sequence", -1)), int(payload.get("client_tick", -1)), NetworkBoardingIntent.ACTION_BOARD).to_dictionary()
+	var context := _live_landed_context(peer_id)
+	var eligible: bool = not context.is_empty() and payload.get("journey_epoch") == _epoch \
+		and payload.get("world_id") == get_world_id() and payload.get("ship_id") == get_ship_id() \
+		and payload.get("origin_revision") == _state.get("origin_revision") \
+		and int(_live_crew_admissions.get(peer_id, 0)) != int(context.get("peer_generation", 0))
+	var refusal: StringName = &"landed_crew_unavailable"
+	if not context.is_empty():
+		refusal = &"landed_crew_context_retired"
+		if int(_live_crew_admissions.get(peer_id, 0)) == int(context.peer_generation):
+			refusal = &"landed_crew_already_admitted"
+	var chosen: Dictionary = {}
+	if eligible:
+		refusal = &"landed_crew_no_safe_berth"
+		var ledger: Dictionary = _flow.network_session.get_boarding_snapshot()
+		for occupancy: Dictionary in ledger.get("occupancies", []):
+			if int(occupancy.get("peer_id", 0)) == peer_id or occupancy.get("avatar_id") == request.avatar_id:
+				eligible = false
+				refusal = &"avatar_already_occupied"
+		if eligible:
+			for seat: Dictionary in ledger.get("seats", []):
+				if seat.get("ship_id") != get_ship_id() or seat.get("role") != _flow.NETWORK_CABIN_BERTH_ROLE:
+					continue
+				var occupied := false
+				for held: Dictionary in ledger.get("occupancies", []):
+					occupied = occupied or held.get("seat_id") == seat.get("seat_id")
+				if not occupied and _flow._network_landed_crew_berth_is_safe(_flow.active_ship, StringName(seat.seat_id)):
+					chosen = seat
+					break
+	if not chosen.is_empty():
+		for key in ["ship_generation", "frame_id", "frame_generation", "seat_id", "seat_generation"]:
+			request[key] = chosen[key]
+		_live_crew_ticket = {"peer_id": peer_id, "context": context, "request": request.duplicate(true)}
+	_flow.network_session.process_authenticated_boarding_intent(peer_id, request,
+		refusal if chosen.is_empty() else &"")
+	if not chosen.is_empty() and _flow._network_boarded_body_is_current(peer_id, StringName(request.avatar_id), _flow.active_ship):
+		_live_crew_admissions[peer_id] = int(context.peer_generation)
+	_live_crew_ticket.clear()
