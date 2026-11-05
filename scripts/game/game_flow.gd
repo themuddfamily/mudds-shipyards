@@ -793,6 +793,7 @@ var _network_host_boarding_refused_seat: StringName = &""
 ## {peer_id, craft, source}. Server-only; see `_bind_network_remote_pilot()`.
 var _network_remote_pilots: Dictionary = {}
 var _network_cinder_pilot_exteriors: Dictionary = {}
+var _network_cinder_pilot_publication_generations: Dictionary = {}
 var _network_client_cinder_pilot_exterior: Dictionary = {}
 var _network_cinder_departure_sequence := 0
 ## Client-only: the helm stream this peer sends while it holds a ledger pilot
@@ -11540,7 +11541,7 @@ func _network_boarding_departure_status(peer_id: int, request: Dictionary) -> St
 	var avatar := StringName(request.get("avatar_id", &""))
 	var action := StringName(request.get("action", &""))
 	if _network_cinder_pilot_exteriors.has(avatar):
-		return &"pilot_exterior_already_admitted"
+		return _network_cinder_pilot_reboarding_status(peer_id, request)
 	if action == NetworkBoardingIntentType.ACTION_DISEMBARK \
 			and request.get("role") == NetworkBoardingIntentType.ROLE_PILOT:
 		var candidate := _find_flyable_ship_by_id(StringName(request.get("ship_id", &"")))
@@ -13818,6 +13819,8 @@ func _adopt_network_moving_interior_occupant(
 	var record := _network_moving_interior_records.get(entity_id, {}) as Dictionary
 	var identity := NetworkRemoteBodySimulationType.get_remote_body_identity(occupant)
 	var body_generation := int(identity.get("entity_generation", 1))
+	if remote_pilot_peer_id > 0:
+		body_generation = maxi(body_generation, int(_network_cinder_pilot_publication_generations.get(entity_id, 1)))
 	if not record.is_empty() and NetworkRemoteBodySimulationType.is_remote_body(occupant) \
 			and int(record.get("generation", 1)) != body_generation:
 		_retire_network_moving_interior_record(entity_id, &"physical_actor_replaced")
@@ -14120,6 +14123,7 @@ func _ensure_network_remote_body_simulation() -> NetworkRemoteBodySimulationType
 
 func _release_all_network_remote_bodies(reason: StringName) -> void:
 	_network_cinder_pilot_exteriors.clear()
+	_network_cinder_pilot_publication_generations.clear()
 	_retire_network_client_cinder_pilot_exterior()
 	for context: Dictionary in _network_ember_passenger_surfaces.values():
 		_clear_network_rime_pad_guard(instance_from_id(int(context.body_id)) as PlayerController, context)
@@ -14140,6 +14144,9 @@ func _advance_network_remote_bodies(tick: int) -> void:
 			continue
 		var body := _network_remote_body_simulation.get_body(avatar) as PlayerController
 		var record := _network_remote_body_simulation.get_body_record(avatar)
+		if is_instance_valid(body) and bool(record.get("departure_completed", false)) \
+				and body.get_interaction_origin().distance_to((context.craft as HeroShip).get_boarding_position()) > BOARDING_FALLBACK_REACH:
+			context["boarding_lockout_cleared"] = true
 		if is_instance_valid(body) and body.is_on_floor() and bool(record.get("departure_completed", false)) \
 				and not bool(context.get("authorized", false)):
 			var authorized: Dictionary = (context.binding as Node).call(&"authorize_cargo_terminal_actor", body, context.craft)
@@ -14268,7 +14275,7 @@ func _network_cinder_pilot_exterior_epoch() -> Vector3i:
 		int(epoch.get("migration_generation", 0)))
 
 
-func _network_cinder_pilot_exterior_is_current(context: Dictionary) -> bool:
+func _network_cinder_pilot_exterior_is_current(context: Dictionary, accepted_pilot_claim: Dictionary = {}) -> bool:
 	if context.is_empty() or not is_inside_tree() or is_queued_for_deletion() \
 			or not _network_session_is_live() or context.get("session") != network_session \
 			or not network_session.is_server() \
@@ -14296,7 +14303,8 @@ func _network_cinder_pilot_exterior_is_current(context: Dictionary) -> bool:
 		return false
 	for held: Dictionary in network_session.get_boarding_snapshot().get("occupancies", []):
 		if int(held.get("peer_id", 0)) == int(context.peer_id) and held.get("avatar_id") == context.avatar:
-			return false
+			if accepted_pilot_claim.is_empty() or held != accepted_pilot_claim:
+				return false
 	if context.has("body_id"):
 		if not is_instance_valid(_network_remote_body_simulation):
 			return false
@@ -14315,6 +14323,34 @@ func _network_cinder_pilot_exterior_is_current(context: Dictionary) -> bool:
 					body.global_position, capsule.radius, capsule.height, body.floor_snap_length):
 				return false
 	return true
+
+
+## Only this exact exterior pilot can reclaim its original helm. The old
+## seven-metre lockout and current host physical approach both remain real.
+func _network_cinder_pilot_reboarding_status(peer_id: int, request: Dictionary,
+		accepted_pilot_claim: Dictionary = {}) -> StringName:
+	var avatar := StringName(request.get("avatar_id", &""))
+	var context := _network_cinder_pilot_exteriors.get(avatar, {}) as Dictionary
+	var craft := context.get("craft") as HeroShip
+	if context.is_empty() or peer_id != int(context.get("peer_id", 0)) \
+			or request.get("action") != NetworkBoardingIntentType.ACTION_BOARD \
+			or request.get("role") != NetworkBoardingIntentType.ROLE_PILOT \
+			or not is_instance_valid(craft) or request.get("ship_id") != craft.get_ship_id() \
+			or request.get("seat_id") != StringName("%s_pilot" % craft.get_ship_id()):
+		return &"pilot_exterior_already_admitted"
+	if not _network_cinder_pilot_exterior_is_current(context, accepted_pilot_claim):
+		return &"cinder_pilot_exterior_retired"
+	var body := _network_remote_body_simulation.get_body(avatar) as PlayerController
+	var record := _network_remote_body_simulation.get_body_record(avatar)
+	var area := craft.get_node_or_null(^"ShipBoardingArea") as ShipBoardingArea
+	if not bool(context.get("boarding_lockout_cleared", false)) \
+			or not bool(record.get("departure_completed", false)) or record.get("seat_state") != &"standing" \
+			or not is_instance_valid(body) or body.is_seated() or not body.is_on_floor() \
+			or not is_instance_valid(area) or area.get_ship() != craft or not area.is_available_for(body) \
+			or not body.get_nearby_interactables().has(area) \
+			or body.get_interaction_origin().distance_to(craft.get_boarding_position()) > BOARDING_FALLBACK_REACH:
+		return &"cinder_pilot_reboard_requires_supported_hatch"
+	return &""
 
 
 func _finalize_network_cinder_pilot_exterior(result: Dictionary, occupancy: Dictionary, craft: HeroShip) -> Dictionary:
@@ -14428,6 +14464,20 @@ func _network_boarded_body_is_current(peer_id: int, avatar: StringName, craft: H
 ## Trusted adapter finalization runs after the ledger commits, before copied
 ## notifications or the peer's answer. A refusal releases only that exact claim.
 func _finalize_network_boarding_result(result: Dictionary, _request: Dictionary) -> Dictionary:
+	var pilot_claim := result.get("occupancy", {}) as Dictionary
+	var exterior_avatar := StringName(pilot_claim.get("avatar_id", &""))
+	if result.get("status") == &"boarded" and _network_cinder_pilot_exteriors.has(exterior_avatar):
+		var reboarding_status := _network_cinder_pilot_reboarding_status(int(pilot_claim.get("peer_id", 0)), _request, pilot_claim)
+		if not reboarding_status.is_empty():
+			network_session.release_exact_server_boarding_occupancy(pilot_claim)
+			return {"accepted": false, "status": reboarding_status}
+		var context := _network_cinder_pilot_exteriors[exterior_avatar] as Dictionary
+		# End exactly the accepted body's walking publication before the normal
+		# pilot handler binds a new helm and publishes the seated occupant.
+		_network_cinder_pilot_publication_generations[exterior_avatar] = int(context.generation) + 1
+		_retire_network_moving_interior_record(exterior_avatar, &"cinder_pilot_reboarded")
+		release_network_remote_body(exterior_avatar, &"cinder_pilot_reboarded")
+		return result.duplicate(true)
 	if result.get("status") == &"disembarked":
 		var released := result.get("occupancy", {}) as Dictionary
 		var departing := _find_flyable_ship_by_id(StringName(released.get("ship_id", &"")))
@@ -14784,6 +14834,10 @@ func _network_client_boarding_holds(craft: HeroShip) -> bool:
 ## cockpit it asks for an atomic swap into the pilot seat, anywhere else in the
 ## cabin it asks to leave (see `_request_network_client_boarding()`).
 func _network_client_claims_pilot_seat(craft: HeroShip) -> bool:
+	if not _network_client_cinder_pilot_exterior.is_empty() \
+			and _network_client_cinder_pilot_exterior.get("craft") == craft \
+			and _network_client_cinder_pilot_exterior_is_current():
+		return true
 	if not craft.supports_in_flight_cabin_access():
 		return true
 	return phase == Phase.IN_FLIGHT_CABIN and craft == _cabin_ship
@@ -15069,6 +15123,8 @@ func _confirm_network_client_boarding(answer: Dictionary = {}) -> void:
 		_send_network_client_boarding_release(StringName(request.get("ship_id", &"")), seat_id, role)
 		_retire_network_client_ember_passenger_surface()
 		return
+	if role == NetworkBoardingIntentType.ROLE_PILOT and not _network_client_cinder_pilot_exterior.is_empty():
+		_retire_network_client_cinder_pilot_exterior()
 	_network_client_boarding_claim = {
 		"ship_id": StringName(request.get("ship_id", &"")),
 		"seat_id": seat_id,

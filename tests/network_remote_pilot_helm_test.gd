@@ -2118,6 +2118,12 @@ func _assert_cinder_pilot_exterior_cycle(cut: String) -> bool:
 		and binding.get_cargo_reward_handoff_snapshot() == payment_before, "actor handoff and rejected requests change no stock or payment")
 	if not _failures.is_empty():
 		return false
+	if cut == "disconnect":
+		if not await _assert_cinder_pilot_reboard_and_exit(body, generation):
+			return false
+		body = simulation.get_body(_cinder_avatar) as PlayerController
+		generation = int(simulation.get_body_record(_cinder_avatar).get("entity_generation", 0))
+		stream_id = int(_cinder_client.get_network_remote_body_intent_source().get_audit().get("stream_id", 0))
 	var weak_body := weakref(body)
 	var release_before := int(simulation.get_audit().get("released", 0))
 	match cut:
@@ -2160,3 +2166,108 @@ func _cinder_exterior_support(body: PlayerController) -> Node:
 	query.collide_with_areas = false
 	var hit := body.get_world_3d().direct_space_state.intersect_ray(query)
 	return hit.get("collider") as Node
+
+## Follow the real deck out of the original lockout and back to its hatch.
+## Both legs share the existing fifteen-second / 240-input bound.
+func _walk_cinder_exterior_to(local_goal: Vector3, budget: Dictionary) -> bool:
+	var actions: Array[StringName] = [&"move_left", &"move_right", &"move_forward", &"move_back"]
+	var reached := false
+	while int(budget.iterations) < 240 and Time.get_ticks_msec() < int(budget.deadline):
+		var body := _host.get_network_remote_body_simulation().get_body(_cinder_avatar) as PlayerController
+		if not is_instance_valid(body):
+			break
+		var target := _cinder_hauler.to_global(local_goal)
+		if (target - body.global_position).slide(Vector3.UP).length() <= 0.25 and body.is_on_floor():
+			reached = true
+			break
+		var actor := _cinder_client.player
+		var local_target := _cinder_client_hauler.to_global(local_goal)
+		var offset := (local_target - actor.global_position).slide(Vector3.UP)
+		var yaw := actor.get_node("%CameraYaw") as Node3D
+		var direction := offset.normalized()
+		var forward := -yaw.global_basis.z.slide(Vector3.UP).normalized()
+		var right := yaw.global_basis.x.slide(Vector3.UP).normalized()
+		var axes := Vector2(direction.dot(right), -direction.dot(forward))
+		var held: Array[bool] = [axes.x < -0.1, axes.x > 0.1, axes.y < -0.1, axes.y > 0.1]
+		for index in actions.size():
+			if held[index]:
+				Input.action_press(actions[index])
+			else:
+				Input.action_release(actions[index])
+		budget["iterations"] = int(budget.iterations) + 1
+		await _drive(1)
+	for action in actions:
+		Input.action_release(action)
+	var settled := await _wait_until(func() -> bool:
+		var body := _host.get_network_remote_body_simulation().get_body(_cinder_avatar) as PlayerController
+		return is_instance_valid(body) and body.is_on_floor() and body.velocity.length() <= 0.1, 3.0)
+	return reached and settled
+
+
+func _assert_cinder_pilot_reboard_and_exit(body: PlayerController, generation: int) -> bool:
+	var simulation := _host.get_network_remote_body_simulation()
+	var exit_local := _cinder_hauler.to_local(_cinder_hauler.get_exit_transform().origin)
+	var budget := {"iterations": 0, "deadline": Time.get_ticks_msec() + 15000}
+	var clear_goal := Vector3(exit_local.x, exit_local.y, 8.0)
+	var clear := await _walk_cinder_exterior_to(clear_goal, budget)
+	_check(clear and _cinder_client._reboard_blocked_ship == null
+		and bool((_host._network_cinder_pilot_exteriors.get(_cinder_avatar, {}) as Dictionary).get("boarding_lockout_cleared", false)),
+		"same A physically walks beyond the existing seven-metre boarding lockout on supported Cinder deck")
+	if not _failures.is_empty():
+		return false
+	var returned := await _walk_cinder_exterior_to(exit_local, budget)
+	var area := _cinder_hauler.get_node(^"ShipBoardingArea") as ShipBoardingArea
+	_check(returned and body.is_on_floor() and body.get_nearby_interactables().has(area)
+		and body.get_interaction_origin().distance_to(_cinder_hauler.get_boarding_position()) <= GameFlow.BOARDING_FALLBACK_REACH,
+		"same unchanged authoritative body returns to actual available hatch within ordinary reach")
+	var support := _cinder_exterior_support(body)
+	print("CINDER_EXTERIOR_OPERANDS phase=reboard_approach body=%s generation=%s position=%s support=%s range=%s iterations=%s" % [body.get_instance_id(), generation,
+		body.global_position, str(support.get_path()) if is_instance_valid(support) else "NONE", body.get_interaction_origin().distance_to(_cinder_hauler.get_boarding_position()), budget.iterations])
+	if not _failures.is_empty():
+		return false
+	var old_body := weakref(body)
+	var releases := int(simulation.get_audit().get("released", 0))
+	_cinder_departure_answers.clear()
+	Input.action_press("interact")
+	await _drive(2)
+	Input.action_release("interact")
+	var boarded := await _wait_until(func() -> bool:
+		return _cinder_client.player.is_seated_at(_cinder_client_hauler.get_pilot_seat_anchor())
+			and not _cinder_client._transition_busy and _cinder_hauler.is_remote_piloted(), 8.0)
+	var pilot_claims: Array = []
+	for claim: Dictionary in _server.get_boarding_snapshot().get("occupancies", []):
+		if claim.get("avatar_id") == _cinder_avatar:
+			pilot_claims.append(claim)
+	var latest := _stranger.get_moving_interior_latest_relationship(_cinder_avatar)
+	_check(boarded and pilot_claims.size() == 1 and pilot_claims[0].get("role") == BoardingIntent.ROLE_PILOT,
+		"same A's normal hatch E regains exactly one current pilot grant and physical pilot seat")
+	_check(old_body.get_ref() == null and not simulation.has_body(_cinder_avatar)
+		and int(simulation.get_audit().get("released", 0)) == releases + 1
+		and _host._network_cinder_pilot_exteriors.is_empty(), "accepted pilot reclaim retires that exact exterior body once before binding helm")
+	var producer = _cinder_client.get_network_remote_body_intent_source()
+	_check(_cinder_client._network_client_cinder_pilot_exterior.is_empty() and producer != null and not producer.is_bound()
+		and int(latest.get("entity_generation", 0)) > generation
+		and int(latest.get("occupancy_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED,
+		"normal pilot confirmation retires exterior client prediction and replaces its publication with a newer seated generation")
+	if not _failures.is_empty():
+		return false
+	var consumed := await _wait_until(func() -> bool:
+		var pilots: Array = _host.get_network_remote_pilot_audit().get("pilots", [])
+		return pilots.size() == 1 and int(pilots[0].get("delivered", 0)) > 0, 8.0)
+	_check(consumed, "reclaimed helm consumes fresh commands from the same authenticated A")
+	if not _failures.is_empty():
+		return false
+	_boarding_sequence = _cinder_client._network_client_boarding_sequence
+	_cinder_departure_answers.clear()
+	var departure := _cinder_client._request_network_client_boarding(_cinder_client_hauler,
+		_cinder_client_hauler.get_node(^"ShipBoardingArea") as ShipBoardingArea)
+	_check(bool(departure.get("accepted", false)), "same reclaimed pilot can request another normal confirmed departure")
+	var exited := await _wait_until(func() -> bool:
+		var replacement := simulation.get_body(_cinder_avatar) as PlayerController
+		var source = _cinder_client.get_network_remote_body_intent_source()
+		return is_instance_valid(replacement) and replacement.is_on_floor()
+			and bool(simulation.get_body_record(_cinder_avatar).get("departure_completed", false))
+			and source != null and source.is_bound() and source.get_entity_generation() > generation, 10.0)
+	_check(exited, "same A exits again into a fresh supported body and usable exterior binding for the original retirement cut")
+	_boarding_sequence = _cinder_client._network_client_boarding_sequence
+	return _failures.is_empty()
