@@ -10495,9 +10495,13 @@ class HaulerWeaponPilot(CinderHaulerSupplyPilot):
             return
         require(event['kind'] == 'terminal' and ('launch', flight) in self.flight_events,
                 'terminal belongs to an actually observed production launch')
-        samples = self.airborne.get(flight, [])
-        require(len(samples) >= 2 and all(x['frame'] < event['frame'] for x in samples)
-                and samples[1]['record']['elapsed'] > samples[0]['record']['elapsed']
+        # Physics callbacks and the preceding observer can share a frame stamp.
+        # Require two genuinely earlier advancing samples without discarding
+        # those observations because another valid live sample shares the stamp.
+        samples = [x for x in self.airborne.get(flight, []) if x['frame'] < event['frame']]
+        require(len(samples) >= 2
+                and samples[1]['frame'] > samples[0]['frame']
+                and samples[1]['record']['elapsed'] > samples[0]['record']['elapsed'] > 0
                 and norm(sub(samples[1]['record']['position'], samples[0]['record']['position'])) > 0,
                 'two advancing positive-age displaced airborne observations precede terminal')
         request, result = event['request'], event['result']

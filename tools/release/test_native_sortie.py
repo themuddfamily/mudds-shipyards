@@ -415,6 +415,16 @@ class NativeSortieSafetyTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
                 pilot.validate_flight_event(bad, state)
 
+    def test_hauler_weapon_earlier_airborne_proof_survives_same_stamp_live_sample(self):
+        pilot, state = self.hauler_weapon_hit_pilot()
+        # Actual stream has many earlier airborne samples plus a valid live
+        # observation sharing the later pool callback's physics frame stamp.
+        pilot.airborne[1].append(dict(frame=30, health=100,
+            record=dict(elapsed=.15, position=[0, 0, -22.5])))
+        event = self.hauler_weapon_event('terminal')
+        pilot.validate_flight_event(event, state)
+        self.assertIn('hit', pilot.weapon_receipts)
+
     def test_hauler_weapon_second_flight_requires_real_cadence_and_lifetime_miss(self):
         pilot, state = self.hauler_weapon_hit_pilot()
         hit = self.hauler_weapon_event('terminal')

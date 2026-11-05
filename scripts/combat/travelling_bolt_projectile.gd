@@ -400,7 +400,14 @@ func _advance_slot(slot_index: int, delta: float) -> void:
 	# the resolver, which owns occlusion, faction policy and the damage commit.
 	var contact := _detect_contact(slot, previous_position, next_position)
 	if contact.is_finite():
-		_terminate_slot(slot_index, contact, &"impact")
+		# The detector's surface point is rounded to real_t. Re-sweeping only
+		# to that boundary can stop a micrometre outside the same collider.
+		# Preserve the contact for presentation, but let the sole authority
+		# re-query the segment we actually detected, within the ticket's range.
+		var resolver_endpoint := (slot.origin as Vector3) + (slot.direction as Vector3) * minf(
+			travelled + float(slot.radius), float(slot.range)
+		)
+		_terminate_slot(slot_index, contact, &"impact", resolver_endpoint)
 		return
 	if float(slot.elapsed) >= float(slot.lifetime) - 0.000001:
 		_terminate_slot(slot_index, next_position, &"lifetime")
@@ -442,7 +449,7 @@ func _detect_contact(
 ## The only place a bolt ends. Every terminal path — contact, lifetime, range —
 ## goes through the one authority call, so a bolt that reaches its flight
 ## ceiling without touching anything is still an authoritative resolved miss.
-func _terminate_slot(slot_index: int, terminal_position: Vector3, reason: StringName) -> void:
+func _terminate_slot(slot_index: int, terminal_position: Vector3, reason: StringName, resolver_endpoint: Vector3 = Vector3.INF) -> void:
 	var slot: Dictionary = _slots[slot_index]
 	var record := _slot_record(slot)
 	record["terminal_reason"] = reason
@@ -450,9 +457,10 @@ func _terminate_slot(slot_index: int, terminal_position: Vector3, reason: String
 	var authority := get_bound_authority()
 	var flight_id := int(slot.flight_id)
 	var segment_start := slot.previous_position as Vector3
-	if segment_start.distance_to(terminal_position) <= 0.000001:
+	var segment_end := resolver_endpoint if resolver_endpoint.is_finite() else terminal_position
+	if segment_start.distance_to(segment_end) <= 0.000001:
 		# A degenerate final step still needs a real displacement to sweep.
-		segment_start = terminal_position - (slot.direction as Vector3) * maxf(
+		segment_start = segment_end - (slot.direction as Vector3) * maxf(
 			float(slot.radius), 0.05
 		)
 	var source_reference: WeakRef = slot.get("source") as WeakRef
@@ -466,7 +474,7 @@ func _terminate_slot(slot_index: int, terminal_position: Vector3, reason: String
 		source_entity,
 		flight_id,
 		segment_start,
-		terminal_position,
+		segment_end,
 		int(record.get("receipt_id", -1))
 	)
 	_resolved_count += 1

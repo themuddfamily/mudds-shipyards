@@ -133,6 +133,46 @@ func _run() -> void:
 	)
 	pool.set_reduced_flash_enabled(false)
 
+	# Raw ordinary-7a77 oblique sphere contact: the rounded detector surface
+	# was ~1 micrometre outside the real collider. Ending the authority ray at
+	# that boundary missed despite the longer detection ray intersecting it.
+	var oblique_origin := Vector3(0.8020022511482239, 26.97530174255371, -77.73822021484375)
+	var oblique_direction := Vector3(-0.44587379693984985, -0.6611312627792358, -0.6034086346626282)
+	cargo.global_position = oblique_origin
+	var sphere := StaticBody3D.new()
+	sphere.collision_layer = Layers.TARGET
+	sphere.collision_mask = 0
+	host.add_child(sphere)
+	sphere.global_position = Vector3(-11.711319923400879, 7.773430824279785, -95.79975891113281)
+	var sphere_collision := CollisionShape3D.new()
+	var sphere_shape := SphereShape3D.new()
+	sphere_shape.radius = 2.35
+	sphere_collision.shape = sphere_shape
+	sphere.add_child(sphere_collision)
+	var sphere_damageable := Damageable.new()
+	sphere_damageable.maximum_health = TARGET_HEALTH
+	sphere_damageable.faction_id = &"range_defence"
+	sphere.add_child(sphere_damageable)
+	await physics_frame
+	await physics_frame
+	var oblique_launch := pool.launch(cargo, Cargo.WEAPON_ID, oblique_origin, oblique_direction)
+	_check(bool(oblique_launch.get("accepted", false)) and is_equal_approx(sphere_damageable.get_health(), TARGET_HEALTH),
+		"raw oblique sphere flight opens without instant damage")
+	for _index in 240:
+		if pool.get_active_bolt_count() == 0:
+			break
+		await physics_frame
+	_check(is_equal_approx(sphere_damageable.get_health(), TARGET_HEALTH - definition.damage_per_hit)
+		and pool.get_active_bolt_count() == 0 and authority.get_active_projectile_flight_count() == 0
+		and int(pool.get_statistics().get("resolved", 0)) == 2,
+		"raw oblique sphere contact commits exactly26 through the authoritative re-sweep and retires")
+	for _index in 80:
+		await physics_frame
+	_check(is_equal_approx(sphere_damageable.get_health(), TARGET_HEALTH - definition.damage_per_hit)
+		and authority.get_active_projectile_flight_count() == 0
+		and int(pool.get_statistics().get("resolved", 0)) == 2,
+		"oblique hit cannot replay damage after its original flight lifetime")
+
 	authority.forget_source(cargo, 1109)
 	host.queue_free()
 	await process_frame
