@@ -89,6 +89,9 @@ var _ordinary_sleep_stage := ""
 var _ordinary_sleep_retained: Dictionary = {}
 var _ordinary_two_client_passenger_reconnect := false
 var _ordinary_reconnect_stage := ""
+var _ordinary_two_client_main_reentry := false
+var _ordinary_main_reentry_stage := ""
+var _ordinary_main_reentry_retained: Dictionary = {}
 var _ordinary_two_client_passenger_loss := false
 var _ordinary_passenger_loss_retained: Dictionary = {}
 var _ordinary_two_client_pilot_loss := false
@@ -127,8 +130,11 @@ func _peer_profile() -> Dictionary:
 		return {"client_roles": ["client"], "private_environment": true,
 			"total_seconds": 180.0, "abort_exit_grace_seconds": 10.0}
 	if _ordinary_two_client_board:
-		return {"client_roles": ["client", "client_b"], "private_environment": true,
+		var profile := {"client_roles": ["client", "client_b"], "private_environment": true,
 			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
+		if _ordinary_two_client_main_reentry:
+			profile["dedicated_headless_authority"] = true
+		return profile
 	return {}
 
 func _init() -> void:
@@ -145,12 +151,13 @@ func _run() -> void:
 	_ordinary_two_client_destruction_recovery = "--ordinary-two-client-destruction-recovery" in args
 	_ordinary_two_client_sleep = "--ordinary-two-client-sleep" in args
 	_ordinary_two_client_passenger_reconnect = "--ordinary-two-client-passenger-reconnect" in args
+	_ordinary_two_client_main_reentry = "--ordinary-two-client-main-reentry" in args
 	_ordinary_two_client_passenger_loss = "--ordinary-two-client-passenger-loss" in args or _ordinary_two_client_passenger_reconnect
 	_ordinary_two_client_pilot_loss = "--ordinary-two-client-pilot-loss" in args
 	_ordinary_two_client_authority_stop = "--ordinary-two-client-authority-stop" in args
 	_ordinary_two_client_seat_race = "--ordinary-two-client-seat-race" in args
 	_ordinary_two_client_late_join = "--ordinary-two-client-late-join" in args
-	_ordinary_two_client_moving = "--ordinary-two-client-moving" in args or _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_sleep or _ordinary_two_client_destruction_recovery or _ordinary_two_client_seat_race or _ordinary_two_client_late_join
+	_ordinary_two_client_moving = "--ordinary-two-client-moving" in args or _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_sleep or _ordinary_two_client_destruction_recovery or _ordinary_two_client_seat_race or _ordinary_two_client_late_join or _ordinary_two_client_main_reentry
 	_ordinary_two_client_board = "--ordinary-two-client-board" in args or _ordinary_two_client_moving
 	if _ordinary_two_client_board:
 		args.erase("--ordinary-two-client-board")
@@ -158,6 +165,7 @@ func _run() -> void:
 		args.erase("--ordinary-two-client-authority-stop")
 		args.erase("--ordinary-two-client-pilot-loss")
 		args.erase("--ordinary-two-client-passenger-reconnect")
+		args.erase("--ordinary-two-client-main-reentry")
 		args.erase("--ordinary-two-client-passenger-loss")
 		args.erase("--ordinary-two-client-sleep")
 		args.erase("--ordinary-two-client-destruction-recovery")
@@ -398,12 +406,87 @@ func _orchestrate() -> void:
 	print("HALYARD_NETWORK_PASSENGER_ROUTE: %d checks, %d failures" % [_checks, _failures.size()])
 	if _failures.is_empty():
 		_print_peer_success()
-		if bool(profile.get("dedicated_headless_authority", false)):
+		if bool(profile.get("dedicated_headless_authority", false)) and not _ordinary_two_client_main_reentry:
 			print("JOVIAN_NETWORK_TWO_CLIENT_REDEPART_HEADLESS_AUTHORITY_OK checks=%d" % _checks)
 	quit(0 if _failures.is_empty() else 1)
 
 func _check_peer_execution_receipts(_peers: Dictionary) -> void:
-	pass
+	if not _ordinary_two_client_main_reentry:
+		return
+	_check(_peers.size() == 3 and _peers.has("host") and _peers.has("client") and _peers.has("client_b"),
+		"fresh-Main route retains exactly its original three owned actors")
+	var displays: Array[String] = []
+	var actor_pids: Array[int] = []
+	for role: String in ["host", "client", "client_b"]:
+		var receipt := _read(role + ".script_ready")
+		var launch := _read(role + ".launch_arguments")
+		var arguments: Array = launch.get("engine_arguments", [])
+		var actual_arguments: Array = receipt.get("os_arguments", [])
+		var pid := int(receipt.get("pid", 0))
+		_check(int(launch.get("wrapper_pid", 0)) > 0 and int(launch.get("wrapper_pid", 0)) == int(_peers.get(role, 0))
+			and pid > 0 and not actor_pids.has(pid) and pid == int(_read(role + ".done").get("pid", 0))
+			and pid == int(FileAccess.get_file_as_string(_directory.path_join(role + ".pid"))),
+			"%s launch and exit receipts belong to the original distinct owned actor" % role)
+		actor_pids.append(pid)
+		_check(actual_arguments.size() == arguments.size() + 1 and not actual_arguments.is_empty()
+			and str(actual_arguments[0]) == OS.get_executable_path(), "%s actual OS argv has the exact selected executable and argument count" % role)
+		for index in arguments.size():
+			_check(index + 1 < actual_arguments.size() and str(actual_arguments[index + 1]) == str(arguments[index]),
+				"%s actual OS argv matches requested argument %d" % [role, index])
+		_check(_ordinary_main_reentry_argument(arguments, "--audio-driver") == "Dummy"
+			and str(receipt.get("audio_driver", "")) == "Dummy", "%s requested and actual audio is Dummy" % role)
+		_check(not bool(receipt.get("has_wayland_display", true)) and str(receipt.get("wayland_display", "missing")).is_empty(),
+			"%s inherits no Wayland desktop connection" % role)
+		for folder: String in ["data", "config", "cache", "state", "runtime", "tmp", "data-dirs", "config-dirs"]:
+			_check(str(receipt.get(folder.replace("-", "_"), "")) == _directory.path_join(role + "-profile").path_join(folder),
+				"%s uses its private %s environment" % [role, folder])
+		var display := str(receipt.get("display", ""))
+		if role == "host":
+			_check(str(receipt.get("display_driver", "")) == "headless" and "--headless" in arguments
+				and _ordinary_main_reentry_argument(arguments, "--display-driver").is_empty()
+				and not bool(receipt.get("has_display", true)) and display.is_empty()
+				and str(launch.get("executable", "")) == "/bin/sh",
+				"actual authority is headless without X11 or an inherited desktop connection")
+		else:
+			_check(str(receipt.get("display_driver", "")) == "X11"
+				and _ordinary_main_reentry_argument(arguments, "--display-driver") == "x11" and not "--headless" in arguments
+				and _ordinary_main_reentry_argument(arguments, "--rendering-driver") == "dummy" and "--disable-render-loop" in arguments
+				and bool(receipt.get("has_display", false)) and not display.is_empty() and not displays.has(display)
+				and display != OS.get_environment("DISPLAY") and str(launch.get("executable", "")) == "xvfb-run",
+				"%s uses explicit X11/dummy rendering on its own private Xvfb" % role)
+			displays.append(display)
+		var log_path := _directory.path_join(role + ".log")
+		var log_text := FileAccess.get_file_as_string(log_path)
+		_check(FileAccess.file_exists(log_path) and not log_text.is_empty(), "%s actual actor log is retained" % role)
+		for diagnostic: String in ["ERROR:", "WARNING:", "SCRIPT ERROR:", "ObjectDB instances leaked", "Orphan StringName"]:
+			_check(not log_text.contains(diagnostic), "%s actual actor log has no %s diagnostic" % [role, diagnostic])
+
+
+func _ordinary_main_reentry_argument(arguments: Array, option: String) -> String:
+	var index := arguments.find(option)
+	return str(arguments[index + 1]) if index >= 0 and index + 1 < arguments.size() else ""
+
+
+func _ordinary_main_reentry_os_arguments() -> Array[String]:
+	# procfs reports length zero. Read a bounded stream, split raw NUL bytes,
+	# then decode each argument; engine option parsing cannot alter this source.
+	var arguments: Array[String] = []
+	var file := FileAccess.open("/proc/%d/cmdline" % OS.get_process_id(), FileAccess.READ)
+	if file == null:
+		return arguments
+	var bytes := file.get_buffer(65536)
+	var read_error := file.get_error()
+	file.close()
+	if read_error not in [OK, ERR_FILE_EOF] or bytes.is_empty() or bytes.size() >= 65536 or bytes[bytes.size() - 1] != 0:
+		return arguments
+	var argument := PackedByteArray()
+	for value: int in bytes:
+		if value == 0:
+			arguments.append(argument.get_string_from_utf8())
+			argument.clear()
+		else:
+			argument.append(value)
+	return arguments
 
 func _print_peer_success() -> void:
 	if _halyard_seat_rejection:
@@ -412,6 +495,8 @@ func _print_peer_success() -> void:
 		print("NETWORK_PASSENGER_DESTRUCTION_ONLY_OK checks=%d" % _checks)
 	elif _network_bunk_refusal_only:
 		print("NETWORK_BUNK_REFUSAL_ONLY_OK checks=%d" % _checks)
+	elif _ordinary_two_client_main_reentry:
+		print("HALYARD_ORDINARY_TWO_CLIENT_MAIN_REENTRY_OK checks=%d" % _checks)
 	elif _ordinary_two_client_late_join:
 		print("HALYARD_ORDINARY_TWO_CLIENT_LATE_JOIN_OK checks=%d" % _checks)
 	elif _ordinary_two_client_seat_race:
@@ -483,6 +568,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 		args.append("--network-passenger-destruction-only")
 	elif _network_bunk_refusal_only:
 		args.append("--network-bunk-refusal-only")
+	elif _ordinary_two_client_main_reentry:
+		args.append("--ordinary-two-client-main-reentry")
 	elif _ordinary_two_client_late_join:
 		args.append("--ordinary-two-client-late-join")
 	elif _ordinary_two_client_seat_race:
@@ -2883,21 +2970,41 @@ func _ordinary_run(args: PackedStringArray) -> void:
 	_directory = args[1]
 	_port = int(args[2])
 	_profile_deadline = Time.get_ticks_msec() + 300000
+	var os_arguments: Array[String] = []
+	if _ordinary_two_client_main_reentry:
+		os_arguments = _ordinary_main_reentry_os_arguments()
+		if not _ordinary_require(not os_arguments.is_empty(), "selected Linux actor reads its complete bounded actual OS argv from its own procfs entry"):
+			await _ordinary_main_reentry_finish_failed_startup()
+			return
 	_write(_role + ".script_ready", {"pid": OS.get_process_id(), "display": OS.get_environment("DISPLAY"),
 		"data": OS.get_environment("XDG_DATA_HOME"), "config": OS.get_environment("XDG_CONFIG_HOME"),
 		"cache": OS.get_environment("XDG_CACHE_HOME"), "runtime": OS.get_environment("XDG_RUNTIME_DIR"),
 		"state": OS.get_environment("XDG_STATE_HOME"), "tmp": OS.get_environment("TMPDIR"),
-		"wayland_display": OS.get_environment("WAYLAND_DISPLAY")})
-	_game = Main.instantiate() as GameFlow
-	_store_path = "user://halyard-ordinary-boarding-peer.json"
-	var store := UserDataStore.new(_store_path)
-	store.load()
-	_game.configure_runtime_settings_persistence(store)
-	root.add_child(_game)
-	await _ticks(4)
-	_craft = _game.get_node("HalyardCrewTransport") as HalyardCrewTransport
-	_player = _game.get_node("Player") as PlayerController
-	_ordinary_player_id = _player.get_instance_id()
+		"data_dirs": OS.get_environment("XDG_DATA_DIRS"), "config_dirs": OS.get_environment("XDG_CONFIG_DIRS"),
+		"wayland_display": OS.get_environment("WAYLAND_DISPLAY"),
+		"has_display": OS.has_environment("DISPLAY"), "has_wayland_display": OS.has_environment("WAYLAND_DISPLAY"),
+		"display_driver": DisplayServer.get_name(), "audio_driver": AudioServer.get_driver_name(), "os_arguments": os_arguments})
+	if _ordinary_two_client_main_reentry:
+		# All three actors use the same real Boot/Main RPC hierarchy. The suite
+		# observer belongs to SceneTree, so normal reload cannot destroy it.
+		var boot_scene := load("res://scenes/boot.tscn") as PackedScene
+		var boot := boot_scene.instantiate() as StartupLoader
+		root.add_child(boot)
+		current_scene = boot
+		if not await _ordinary_main_reentry_acquire_main(0, 60.0):
+			await _ordinary_main_reentry_finish_failed_startup()
+			return
+	else:
+		_game = Main.instantiate() as GameFlow
+		_store_path = "user://halyard-ordinary-boarding-peer.json"
+		var store := UserDataStore.new(_store_path)
+		store.load()
+		_game.configure_runtime_settings_persistence(store)
+		root.add_child(_game)
+		await _ticks(4)
+		_craft = _game.get_node("HalyardCrewTransport") as HalyardCrewTransport
+		_player = _game.get_node("Player") as PlayerController
+		_ordinary_player_id = _player.get_instance_id()
 	_write(_role + ".main_ready", {"pid": OS.get_process_id(), "player_id": str(_ordinary_player_id)})
 	if _ordinary_require(_game.hud is GameHUD and _game.phase == GameFlow.Phase.INTRO,
 		"fresh Main starts with real HUD and original Player at Intro"):
@@ -2920,7 +3027,7 @@ func _ordinary_run(args: PackedStringArray) -> void:
 	for action in ORDINARY_WALK_ACTIONS + [&"interact", &"sprint_boost", &"brake", &"ui_accept", &"fire", &"landing_assist"]:
 		_ordinary_action(action, false)
 		Input.action_release(action)
-	if _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_destruction_recovery:
+	if _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_destruction_recovery or _ordinary_two_client_main_reentry:
 		_ordinary_action(&"pause", false)
 		Input.action_release(&"pause")
 		# A failed new UI boundary must not leave this owned actor paused.
@@ -2932,13 +3039,19 @@ func _ordinary_run(args: PackedStringArray) -> void:
 	# In authority-stop the host already stopped once and each client already
 	# received its actual transport event. Teardown cannot become another stop
 	# or a client-initiated leave. Failed pre-stop routes still close normally.
-	if not (_ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss) or (is_instance_valid(_game.network_session) \
-		and _game.network_session.is_session_active()):
-		_game.shutdown_network_session(&"halyard_ordinary_boarding_done")
-	_game.release_mouse_capture()
-	_game.queue_free()
+	if is_instance_valid(_game):
+		if not (_ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss) or (is_instance_valid(_game.network_session) \
+			and _game.network_session.is_session_active()):
+			_game.shutdown_network_session(&"halyard_ordinary_boarding_done")
+		_game.release_mouse_capture()
+		if not _ordinary_two_client_main_reentry:
+			_game.queue_free()
+	if _ordinary_two_client_main_reentry and is_instance_valid(current_scene):
+		current_scene.queue_free()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	await _ticks(3)
-	DirAccess.remove_absolute(_store_path)
+	if not _store_path.is_empty():
+		DirAccess.remove_absolute(_store_path)
 	_write(_role + ".done", {"checks": _checks, "failures": _failures,
 		"complete": _ordinary_complete, "pid": OS.get_process_id()})
 	for failure in _failures:
@@ -3004,6 +3117,8 @@ func _ordinary_host() -> void:
 		"both consumed client confirmations preserve authoritative distinct seats and stationary craft"):
 		return
 	if _ordinary_two_client_moving and not await _ordinary_moving_host(manifest):
+		return
+	if _ordinary_two_client_main_reentry and not await _ordinary_main_reentry_host():
 		return
 	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_host(manifest):
 		return
@@ -3076,6 +3191,10 @@ func _ordinary_client() -> void:
 	var source := _game.get_network_remote_body_intent_source()
 	_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(source.get_entity_id()),
 		"entity_generation": source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+	if _ordinary_two_client_main_reentry:
+		# This outer coroutine survives the awaited re-entry continuation. Its
+		# observer must not itself keep the retired RefCounted body stream alive.
+		source = null
 	_write(_role + ".cabin", _ordinary_walking_identity)
 	if not await _wait_file("host." + _role + "_body", 8.0):
 		return
@@ -3107,6 +3226,8 @@ func _ordinary_client() -> void:
 		return
 	_write(_role + ".retained", {})
 	if _ordinary_two_client_moving and not await _ordinary_moving_client(manifest):
+		return
+	if _ordinary_two_client_main_reentry and not await _ordinary_main_reentry_client():
 		return
 	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_client():
 		return
@@ -3585,7 +3706,7 @@ func _ordinary_late_received_dock() -> Dictionary:
 		"boarding": _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"])}
 
 func _ordinary_late_consumed_dock(docked: Dictionary) -> bool:
-	if not (_ordinary_local_pilot_is_current() if _role == "client" else (_ordinary_reconnect_unclaimed_cabin() if _ordinary_two_client_passenger_reconnect else _ordinary_late_unclaimed_station())):
+	if not (_ordinary_local_pilot_is_current() if _role == "client" else (_ordinary_local_passenger_is_current() if _ordinary_two_client_main_reentry else (_ordinary_reconnect_unclaimed_cabin() if _ordinary_two_client_passenger_reconnect else _ordinary_late_unclaimed_station()))):
 		return false
 	var sample := _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
 	var operation := sample.get("operation_presentation", {}) as Dictionary
@@ -5111,6 +5232,13 @@ func _ordinary_failure_snapshot(description: String) -> Dictionary:
 		"original_player_id": str(_ordinary_player_id), "walking_identity": _ordinary_walking_identity,
 		"moving_selected": _ordinary_two_client_moving,
 		"shared_abort": _ordinary_fields(_read("abort"), ["role", "description", "snapshot"])}
+	if _ordinary_two_client_main_reentry:
+		snapshot["main_reentry"] = {"stage": _ordinary_main_reentry_stage,
+			"current_scene": _ordinary_node_identity(current_scene),
+			"retained": _ordinary_fields(_ordinary_main_reentry_retained,
+				["old_peer", "old_avatar", "old_entity_generation", "old_stream", "old_player_id", "old_main_id", "old_adapter_id", "deadline"]),
+			"docked": _read("host.late_docked"), "fresh_menu": _read("client_b.main_reentry_menu"),
+			"joined": _read("client_b.main_reentry_joined"), "fresh_cabin": _read("client_b.main_reentry_cabin")}
 	if _ordinary_two_client_passenger_reconnect:
 		snapshot["passenger_reconnect"] = {"stage": _ordinary_reconnect_stage,
 			"joined": _read("client_b.reconnect_joined"), "capture": _read("host.reconnect_capture"),
@@ -5145,6 +5273,10 @@ func _ordinary_failure_snapshot(description: String) -> Dictionary:
 			(snapshot.authority_stop as Dictionary)["original_end_reason"] = _ordinary_authority_adapter.get_session_end_reason_snapshot()
 	if not is_instance_valid(_game) or not is_instance_valid(_craft) or not is_instance_valid(_player):
 		snapshot["missing"] = "Main, craft or Player unavailable"
+		return snapshot
+	if _ordinary_two_client_main_reentry and not is_instance_valid(_game.network_session):
+		snapshot["offline_main"] = {"phase": _game.phase, "player": _ordinary_node_identity(_player),
+			"adapters": _game.get_network_session_adapter_nodes().size(), "claim": _game.get("_network_client_boarding_claim")}
 		return snapshot
 	if _ordinary_two_client_destruction_recovery:
 		snapshot["destruction_recovery"] = _ordinary_destruction_snapshot()
@@ -6538,6 +6670,9 @@ func _ordinary_destruction_client() -> bool:
 # Only the host's native ENet cut is staged; return, join, landing and seating
 # are driven by the original actors' real input and production HUD buttons.
 func _ordinary_cabin_identity(role: String) -> Dictionary:
+	if _ordinary_two_client_main_reentry and role == "client_b" \
+		and FileAccess.file_exists(_directory.path_join("client_b.main_reentry_cabin")):
+		return _read("client_b.main_reentry_cabin")
 	if _ordinary_two_client_passenger_reconnect and role == "client_b" \
 		and FileAccess.file_exists(_directory.path_join("client_b.reconnect_cabin")):
 		return _read("client_b.reconnect_cabin")
@@ -6881,3 +7016,511 @@ func _ordinary_passenger_reconnect_client() -> bool:
 		_ordinary_action(&"move_forward", false)
 	_write(_role + ".reconnect_complete", {})
 	return await _wait_file("host.reconnect_complete", 8.0)
+
+
+# SERVER-BASELINE Main re-entry is the complete ordinary BOARD/MOVING journey,
+# a real home return, then B's normal Restart Shift. Only the observer survives
+# reload; no actor, transport cut, pose, claim or retained Main is substituted.
+func _ordinary_main_reentry_acquire_main(previous_boot_id: int, seconds: float) -> bool:
+	if not await _ordinary_boundary(func():
+		var boot := current_scene as StartupLoader
+		if not is_instance_valid(boot) or boot.get_instance_id() == previous_boot_id \
+			or boot.scene_file_path != "res://scenes/boot.tscn" or bool(boot.get("_running")):
+			return false
+		var main := boot.get_main() as GameFlow
+		var screen := boot.get_loading_screen()
+		return is_instance_valid(main) and main.get_parent() == boot \
+			and main.scene_file_path == "res://scenes/main.tscn" \
+			and (not is_instance_valid(screen) or not screen.is_inside_tree()) \
+			and StartupLoader.is_title_menu_ready(main),
+		seconds, "actual current Boot finishes construction and dismisses loading before observer acquires fresh Main"):
+		return false
+	_game = (current_scene as StartupLoader).get_main() as GameFlow
+	_craft = _game.get_node("HalyardCrewTransport") as HalyardCrewTransport
+	_player = _game.get_node("Player") as PlayerController
+	_ordinary_player_id = _player.get_instance_id()
+	return _ordinary_require(_game.phase == GameFlow.Phase.INTRO and _game.hud is GameHUD,
+		"current Boot supplies the actual ready Intro Main, Player and Halyard")
+
+
+func _ordinary_main_reentry_finish_failed_startup() -> void:
+	paused = false
+	for action in ORDINARY_WALK_ACTIONS + [&"interact", &"sprint_boost", &"brake", &"ui_accept", &"fire", &"landing_assist", &"pause"]:
+		_ordinary_action(action, false)
+		Input.action_release(action)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(current_scene):
+		current_scene.queue_free()
+	await _ticks(3)
+	_write(_role + ".done", {"checks": _checks, "failures": _failures, "complete": false, "pid": OS.get_process_id()})
+	for failure in _failures:
+		push_error(failure)
+	quit(1)
+
+
+func _ordinary_main_reentry_authority_current() -> bool:
+	var retained := _ordinary_main_reentry_retained
+	var berth := _ordinary_late_join_retained.berth as ShipBerth
+	return _game == retained.get("game") and _craft == retained.get("craft") \
+		and _game.network_session == retained.get("session") and _craft.get_crew_role_authority() == retained.get("owner") \
+		and _player.get_instance_id() == _ordinary_player_id and _ordinary_late_host_docked() \
+		and StringName((_game.get("_berth_tokens") as Dictionary).get(_craft.get_instance_id(), &"")) == retained.get("lease") \
+		and berth.get_occupant() == _craft and berth.get_reservation_owner() == _craft \
+		and int((_game.network_session.get_remote_ship_command_snapshot().get("audit", {}) as Dictionary).get("resets", -1)) == int(retained.helm_resets) \
+		and int(_ordinary_pilot_loss_events.get("server_disconnected", -1)) == 0 \
+		and int(_ordinary_pilot_loss_events.get("session_stopped", -1)) == 0
+
+
+func _ordinary_main_reentry_server_retired() -> bool:
+	var old := _ordinary_main_reentry_retained
+	var peer := int(old.old_peer)
+	var avatar := StringName(old.old_avatar)
+	var simulation := _game.get_network_remote_body_simulation()
+	var owner := old.owner as CrewSeatRoleAuthority
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var current := _ordinary_manifest(int(_ordinary_late_join_retained.peer), peer)
+	return _ordinary_main_reentry_authority_current() and not admitted.has(peer) \
+		and (old.body as WeakRef).get_ref() == null and simulation.get_body(avatar) == null \
+		and simulation.get_body_record(avatar).is_empty() and simulation.get_body_count() == int(old.body_count) - 1 \
+		and int(simulation.get_audit().get("released", -1)) == int(old.body_releases) + 1 \
+		and owner.get_assignment(peer, avatar).is_empty() and (owner.get_snapshot().get("assignments", []) as Array).is_empty() \
+		and (owner.get_snapshot().get("intents", []) as Array).is_empty() \
+		and int(owner.get_snapshot().get("event_sequence", -1)) == int(old.role_sequence) + 1 \
+		and _game.network_session.get_crew_assignment(peer, avatar).is_empty() \
+		and _game.network_session.get_crew_moving_interior_relationship(peer, avatar).is_empty() \
+		and int(_game.network_session.get_crew_command_snapshot().get("tracked_stream_count", -1)) == 0 \
+		and (current.passenger_boarding as Dictionary).is_empty() and (current.passenger_seat as Dictionary).is_empty() \
+		and _ordinary_publication(avatar).is_empty() \
+		and _game.network_session.get_movement_avatar_snapshot(avatar).is_empty() \
+		and int(_ordinary_pilot_loss_events.get("transport_peer_disconnected", -1)) == 1 \
+		and int(_ordinary_pilot_loss_events.get("adapter_peer_disconnected", -1)) == 1
+
+
+func _ordinary_main_reentry_host() -> bool:
+	_ordinary_main_reentry_stage = "original_return"
+	var final_manifest := _read("host.moving_reseat_checked")
+	var pilot := int(final_manifest.pilot_peer)
+	var passenger := int(final_manifest.passenger_peer)
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var berth := _game.call(&"_resolve_berth_node", _craft.get_home_berth_id()) as ShipBerth
+	if not _ordinary_require(helm != null and berth != null and _ordinary_pilot_is_current(pilot)
+		and _ordinary_passenger_is_current(passenger), "full original moving prefix retains both genuine actors before home return"):
+		return false
+	_ordinary_late_join_retained = {"peer": pilot, "peer_generation": int(final_manifest.pilot_peer_generation),
+		"session": _game.network_session, "helm": helm, "berth": berth,
+		"fields": _ordinary_late_pilot_fields(pilot), "landing_generation": 0,
+		"landing_request_before": int(helm.get_roll_receipt().get("landing_request", 0))}
+	_write("host.reconnect_return_go", {})
+	if not await _ordinary_boundary(func():
+		var report: Dictionary = _game.call(&"_get_landing_assist_report_for_ship", _craft)
+		return _ordinary_late_host_pilot_current() and _ordinary_passenger_is_current(passenger) \
+			and _craft.velocity.length() <= 0.1 and bool(report.get("valid", false)) \
+			and bool(report.get("assist_capture_accepted", false)) and report.get("selected_berth_id") == berth.berth_id \
+			and berth.get_reservation_owner() == null and not bool(_craft.get_telemetry().get("landed", true)) \
+			and not _craft.is_landing_active(),
+		20.0, "original A reverse/brake inputs return the unchanged hull with seated B to accepted home capture within twenty seconds"):
+		return false
+	_write("host.reconnect_capture", {"report": _game.call(&"_get_landing_assist_report_for_ship", _craft), "sample": _ordinary_hull_sample()})
+	var dock_deadline := Time.get_ticks_msec() + 24000
+	_write("host.late_landing_go", {"dock_deadline_unix": Time.get_unix_time_from_system() + 24.0})
+	if not await _ordinary_boundary(func():
+		var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		return _ordinary_late_host_pilot_current() and _ordinary_passenger_is_current(passenger) and _craft.is_landing_active() \
+			and bool((remote.get("landing_result", {}) as Dictionary).get("accepted", false)) \
+			and int(helm.get_roll_receipt().get("landing_request", 0)) == int(_ordinary_late_join_retained.landing_request_before) + 1 \
+			and handoff.get("state") == &"landing_pending" and int(handoff.get("entity_generation", 0)) > 0,
+		8.0, "A's sole real landing edge starts the original occupied crew's current home handoff"):
+		return false
+	var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	_ordinary_late_join_retained.landing_generation = int(handoff.entity_generation)
+	_write("host.late_landing_accepted", {})
+	if not await _ordinary_boundary(func(): return _ordinary_late_host_docked() and _ordinary_passenger_is_current(passenger),
+		maxf(0.0, float(dock_deadline - Time.get_ticks_msec()) / 1000.0),
+		"actual original hull completes strict compatible home docking and committed occupied lease within twenty-four seconds"):
+		return false
+	var position := _craft.global_position - _game.world.global_position
+	_write("host.late_docked", {"fields": _ordinary_late_pilot_fields(pilot), "landing_generation": int(handoff.entity_generation),
+		"target_id": berth.berth_id, "station_position": [position.x, position.y, position.z],
+		"world_position": [_craft.global_position.x, _craft.global_position.y, _craft.global_position.z],
+		"pose_tick": int(_game.get("_network_boarding_server_tick"))})
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".late_dock_consumed", 8.0):
+			return false
+	var simulation := _game.get_network_remote_body_simulation()
+	var avatar := GameFlow.network_client_boarding_avatar_id(passenger)
+	var body := simulation.get_body(avatar) as PlayerController
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	_ordinary_main_reentry_retained = {"game": _game, "craft": _craft, "session": _game.network_session,
+		"owner": owner, "lease": StringName((_game.get("_berth_tokens") as Dictionary).get(_craft.get_instance_id(), &"")),
+		"old_peer": passenger, "old_avatar": avatar, "old_entity_generation": int(final_manifest.passenger_body.entity_generation),
+		"body": weakref(body), "body_releases": simulation.get_audit().released, "body_count": simulation.get_body_count(),
+		"helm_resets": (_game.network_session.get_remote_ship_command_snapshot().get("audit", {}) as Dictionary).get("resets", -1),
+		"role_sequence": owner.get_snapshot().event_sequence, "manifest": _ordinary_manifest(pilot, passenger)}
+	_ordinary_pilot_loss_arm(passenger)
+	if not _ordinary_require(_ordinary_main_reentry_authority_current() and _ordinary_manifest_current(_ordinary_main_reentry_retained.manifest),
+		"both consumed arrivals retain original scene, seats, authority, hull and committed home lease before Restart Shift"):
+		return false
+	_write("host.main_reentry_restart_go", {"manifest": _ordinary_main_reentry_retained.manifest,
+		"main": _ordinary_node_identity(_game), "player": _ordinary_node_identity(_player),
+		"adapter": _ordinary_node_identity(_game.network_session), "body": _ordinary_node_identity(body),
+		"body_record": simulation.get_body_record(avatar), "movement": _game.network_session.get_movement_avatar_snapshot(avatar),
+		"roster": _game.network_session.get_admitted_peer_ids(), "lease": str(_ordinary_main_reentry_retained.lease),
+		"berth_id": str(berth.berth_id), "landing_generation": int(_ordinary_late_join_retained.landing_generation)})
+	_ordinary_main_reentry_stage = "normal_restart_retirement"
+	if not await _wait_file("client_b.main_reentry_restart_sent", 8.0) \
+		or not await _ordinary_boundary(_ordinary_main_reentry_server_retired, 8.0,
+		"normal B Restart Shift retires exactly its old admitted body, chair, claim, publication and command stream while A and home lease survive"):
+		return false
+	_write("host.main_reentry_retired", {"old_peer": passenger, "old_avatar": str(avatar),
+		"events": _ordinary_pilot_loss_events.duplicate(true), "body_releases": simulation.get_audit().released})
+	if not await _wait_file("client_b.main_reentry_menu", 60.0) \
+		or not _ordinary_require(_ordinary_main_reentry_server_retired(), "fresh offline B menu cannot revive its retired server identity or replace A"):
+		return false
+	_write("host.main_reentry_menu_checked", {})
+	_ordinary_main_reentry_stage = "fresh_join_and_physical_boarding"
+	if not await _wait_file("client_b.main_reentry_joined", 20.0):
+		return false
+	var joined := _read("client_b.main_reentry_joined")
+	var fresh_peer := int(joined.get("peer_id", 0))
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	if not _ordinary_require(_ordinary_main_reentry_authority_current() and fresh_peer > 1 and fresh_peer != passenger and fresh_peer != pilot \
+		and admitted.size() == 2 and admitted.has(pilot) and admitted.has(fresh_peer) \
+		and _ordinary_peer_generation(fresh_peer) == int(joined.get("peer_generation", 0)) \
+		and simulation.get_body_count() == int(_ordinary_main_reentry_retained.body_count) - 1 and simulation.get_body(avatar) == null \
+		and _game.network_session.get_crew_assignment(passenger, avatar).is_empty(),
+		"fresh menu Manual Join admits one new B lifecycle without body or claim and preserves original A/authority/home lease"):
+		return false
+	_write("host.main_reentry_join_checked", {})
+	if not await _wait_file("client_b.main_reentry_cabin", 120.0):
+		return false
+	var fresh_avatar := GameFlow.network_client_boarding_avatar_id(fresh_peer)
+	var cabin := _read("client_b.main_reentry_cabin")
+	if not await _ordinary_boundary(func():
+		var fresh_body := simulation.get_body(fresh_avatar) as PlayerController
+		return _ordinary_main_reentry_authority_current() and _ordinary_moving_walker_current(fresh_peer) \
+			and fresh_body != null and _ordinary_main_reentry_body_count(fresh_peer) == 1 \
+			and simulation.get_body_count() == int(_ordinary_main_reentry_retained.body_count) \
+			and int(simulation.get_body_record(fresh_avatar).get("entity_generation", 0)) == int(cabin.get("entity_generation", -1)) \
+			and simulation.get_body(avatar) == null and (owner.get_snapshot().get("assignments", []) as Array).is_empty(),
+		8.0, "fresh B exterior hatch E creates exactly one new supported authoritative walking body while old body and chair remain retired"):
+		return false
+	_write("host.main_reentry_body_checked", {})
+	if not await _wait_file("client_b.main_reentry_seated", 30.0) \
+		or not await _ordinary_boundary(func(): return _ordinary_main_reentry_authority_current() \
+			and _ordinary_passenger_is_current(fresh_peer) and _ordinary_main_reentry_body_count(fresh_peer) == 1 \
+			and simulation.get_body_count() == int(_ordinary_main_reentry_retained.body_count),
+		8.0, "fresh B physically walks to and claims the real crew_port_00 chair with one new body and seat"):
+		return false
+	var fresh := _ordinary_manifest(pilot, fresh_peer)
+	if not _ordinary_require(_ordinary_manifest_current(fresh) and simulation.get_body(avatar) == null \
+		and (_ordinary_main_reentry_retained.body as WeakRef).get_ref() == null \
+		and int(simulation.get_audit().released) == int(_ordinary_main_reentry_retained.body_releases) + 1,
+		"new canonical grants match server exactly while every original B body/claim remains retired"):
+		return false
+	_write("host.main_reentry_fresh_seats", fresh)
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".main_reentry_fresh_retained", 8.0):
+			return false
+	_ordinary_main_reentry_stage = "renewed_original_A_flight"
+	var delivered := int(helm.get_audit().get("delivered", 0))
+	var start := _craft.global_position
+	_write("host.main_reentry_flight_go", {})
+	if not await _ordinary_boundary(func(): return _ordinary_pilot_is_current(pilot) and _ordinary_passenger_is_current(fresh_peer) \
+		and _game.network_session == _ordinary_main_reentry_retained.session and _craft == _ordinary_main_reentry_retained.craft \
+		and _craft.get_command_source() == helm and _ordinary_manifest(pilot, fresh_peer) == fresh \
+		and _craft.global_position.distance_to(start) > 5.0 and _craft.velocity.length() > 0.1 \
+		and not bool(_craft.get_telemetry().get("landed", true)) and int(helm.get_audit().get("delivered", 0)) > delivered \
+		and _craft.get_last_ship_command().throttle > 0.0 and simulation.get_body(avatar) == null \
+		and _game.network_session.get_movement_avatar_snapshot(avatar).is_empty() \
+		and _ordinary_main_reentry_body_count(fresh_peer) == 1 and simulation.get_body_count() == int(_ordinary_main_reentry_retained.body_count),
+		8.0, "original A ordinary throttle delivers through its retained helm and flies the same hull over five metres with fresh seated B"):
+		return false
+	_write("host.main_reentry_flown", {})
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".main_reentry_complete", 8.0):
+			return false
+	_write("host.main_reentry_complete", {})
+	return true
+
+
+func _ordinary_main_reentry_body_count(peer: int) -> int:
+	var simulation := _game.get_network_remote_body_simulation()
+	var count := 0
+	for entity: StringName in simulation.get_body_entity_ids():
+		if int(simulation.get_body_record(entity).get("owner_peer_id", 0)) == peer:
+			count += 1
+	return count
+
+
+func _ordinary_main_reentry_pilot_current() -> bool:
+	var saved := _ordinary_main_reentry_retained
+	var grant := saved.helm_grant as Dictionary
+	var capture: Callable = grant.get("capture", Callable())
+	var source := _craft.get_local_input_source()
+	return _ordinary_local_pilot_is_current() and _game == saved.game and _craft == saved.craft \
+		and _game.network_session == saved.session and source == saved.source \
+		and capture.is_valid() and source.command_produced.is_connected(capture) \
+		and (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) == grant \
+		and int(_ordinary_pilot_loss_events.session_stopped) == 0 and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+
+
+func _ordinary_main_reentry_offline_fresh() -> bool:
+	var old := _ordinary_main_reentry_retained
+	for key: String in ["boot", "main", "player", "adapter", "transport", "body_source", "frame", "presenter"]:
+		if (old.get(key) as WeakRef).get_ref() != null:
+			return false
+	var prediction: Callable = old.prediction
+	if prediction.is_valid() and bool(prediction.call()):
+		return false
+	var players := 0
+	for body: Node in _game.find_children("*", "CharacterBody3D", true, false):
+		if body is PlayerController:
+			players += 1
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	var presenter := _game.get_network_moving_interior_presenter()
+	for action in ORDINARY_WALK_ACTIONS + [&"interact", &"sprint_boost", &"brake", &"ui_accept", &"fire", &"landing_assist", &"pause"]:
+		if Input.is_action_pressed(action):
+			return false
+	return _profile_deadline == int(old.deadline) and _game.get_instance_id() != int(old.old_main_id) \
+		and _player.get_instance_id() != int(old.old_player_id) and players == 1 \
+		and _game.phase == GameFlow.Phase.INTRO and not paused and not _player.is_seated() \
+		and not _player.is_control_enabled() and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE \
+		and _game.get_network_session_adapter_nodes().is_empty() and _game.network_session == null \
+		and _game.multiplayer.multiplayer_peer is OfflineMultiplayerPeer and _game.multiplayer.get_unique_id() == 1 \
+		and str(_game.get("_network_session_mode")).is_empty() \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and (_game.get("_network_remote_helm") as Dictionary).is_empty() \
+		and (_game.get("_network_client_helm_input_sources") as Dictionary).is_empty() \
+		and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_pending_seat") == null \
+		and _game.get("_network_engineer_source") == null and not bool(_game.get("_piloting")) \
+		and (source == null or not source.is_bound()) and not frame._local_prediction_is_current(_player) \
+		and (presenter == null or (not bool(presenter.get_presentation_audit().get("attached", true)) \
+			and presenter.get_drawn_entity_ids().is_empty())) \
+		and int(_ordinary_pilot_loss_events.session_stopped) == 1 and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+
+
+func _ordinary_main_reentry_restart() -> bool:
+	var body_source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	var presenter := _game.get_network_moving_interior_presenter()
+	var prediction := (frame.get("_occupants") as Dictionary).get(_player.get_instance_id(), {}) as Dictionary
+	if not _ordinary_require(body_source != null and body_source.is_bound() and presenter != null \
+		and frame._local_prediction_is_current(_player), "original seated B records its real live body stream, prediction and presenter before normal restart"):
+		return false
+	_ordinary_main_reentry_retained = {"boot": weakref(current_scene), "main": weakref(_game), "player": weakref(_player),
+		"adapter": weakref(_game.network_session), "transport": weakref(_game.network_session.get("_peer")),
+		"body_source": weakref(body_source), "frame": weakref(frame), "presenter": weakref(presenter),
+		"prediction": prediction.get("prediction_admission", Callable()), "deadline": _profile_deadline,
+		"old_boot_id": current_scene.get_instance_id(), "old_main_id": _game.get_instance_id(),
+		"old_player_id": _ordinary_player_id, "old_adapter_id": _game.network_session.get_instance_id(),
+		"old_peer": _ordinary_peer_id, "old_peer_generation": _ordinary_initial_peer_generation,
+		"old_avatar": body_source.get_entity_id(), "old_entity_generation": body_source.get_entity_generation(),
+		"old_stream": int(body_source.get_audit().get("stream_id", -1)),
+		"body_audit": body_source.get_audit(), "body_source_id": body_source.get_instance_id(),
+		"old_claim": (_game.get("_network_client_boarding_claim") as Dictionary).duplicate(true)}
+	# Do not let harness-owned RefCounted references keep the old stream alive.
+	body_source = null
+	prediction = {}
+	_ordinary_pilot_loss_arm(_ordinary_peer_id)
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 5.0, "original docked B opens normal Pause through actual input"):
+		return false
+	var reload_deadline := Time.get_ticks_msec() + 60000
+	_write("client_b.main_reentry_restart_sent", {"old_peer": _ordinary_peer_id,
+		"old_boot_id": str(_ordinary_main_reentry_retained.old_boot_id),
+		"old_main_id": str(_ordinary_main_reentry_retained.old_main_id), "old_player_id": str(_ordinary_player_id),
+		"old_adapter_id": str(_ordinary_main_reentry_retained.old_adapter_id),
+		"old_avatar": str(_ordinary_main_reentry_retained.old_avatar), "old_stream": _ordinary_main_reentry_retained.old_stream,
+		"old_body_source_id": str(_ordinary_main_reentry_retained.body_source_id), "old_body": _ordinary_main_reentry_retained.body_audit,
+		"old_claim": _ordinary_main_reentry_retained.old_claim, "reload_deadline_unix": Time.get_unix_time_from_system() + 60.0})
+	if not await _ordinary_button("RestartButton"):
+		return false
+	# Reload owns old Boot/Main destruction. The persistent SceneTree harness
+	# only discovers the new current scene and observes its actual title menu.
+	_game = null
+	_player = null
+	_craft = null
+	if not await _ordinary_main_reentry_acquire_main(int(_ordinary_main_reentry_retained.old_boot_id),
+		maxf(0.0, float(reload_deadline - Time.get_ticks_msec()) / 1000.0)):
+		return false
+	if not _ordinary_require(Time.get_ticks_msec() < reload_deadline and _ordinary_main_reentry_offline_fresh(),
+		"normal Restart Shift creates one fresh offline Main/Player and retires old Boot/Main/Player/adapter/transport/body stream/prediction/input within the original sixty seconds"):
+		return false
+	_write("client_b.main_reentry_menu", {"main_id": str(_game.get_instance_id()), "player_id": str(_ordinary_player_id),
+		"boot_id": str(current_scene.get_instance_id()), "adapter_count": _game.get_network_session_adapter_nodes().size(),
+		"profile_deadline": _profile_deadline, "events": _ordinary_pilot_loss_events.duplicate(true)})
+	if not await _wait_file("host.main_reentry_menu_checked", 8.0) \
+		or not await _ordinary_button("IntroBeginShiftButton") \
+		or not await _ordinary_boundary(func(): return _game.phase == GameFlow.Phase.APPROACH_SHIP \
+			and _player.is_control_enabled() and _player.is_on_floor(), 5.0,
+		"fresh offline Begin Shift starts the new Player at its authored supported station spawn"):
+		return false
+	var spawn: Transform3D = _game.world.get_player_spawn()
+	if not _ordinary_require(_player.global_position.distance_to(spawn.origin) < 0.8,
+		"fresh B begins at ordinary authored spawn rather than retained cabin or staged exterior"):
+		return false
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 5.0, "fresh B opens normal Pause for the ordinary browser") \
+		or not await _ordinary_button("ServerBrowserButton"):
+		return false
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	(_game.hud.get("_server_browser_player_name") as LineEdit).text = "Halyard client_b fresh Main"
+	if not await _ordinary_button("ServerBrowserManualJoinButton") \
+		or not await _ordinary_boundary(_ordinary_authenticated, 20.0, "fresh B normal browser Manual Join authenticates a new independent peer lifecycle"):
+		return false
+	_ordinary_peer_id = _game.network_session.multiplayer.get_unique_id()
+	var admission := (_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary
+	_ordinary_initial_peer_generation = int(admission.get("peer_generation", 0))
+	_ordinary_walking_identity = {}
+	var adapters := _game.get_network_session_adapter_nodes()
+	if not _ordinary_require(adapters.size() == 1 and adapters[0] == _game.network_session \
+		and str(adapters[0].name) == GameFlow.NETWORK_SESSION_NODE_NAME \
+		and _game.network_session.get_instance_id() != int(_ordinary_main_reentry_retained.old_adapter_id) \
+		and _ordinary_peer_id != int(_ordinary_main_reentry_retained.old_peer) \
+		and _profile_deadline == int(_ordinary_main_reentry_retained.deadline),
+		"fresh B has exactly one new canonical NetworkSession and a new peer without resetting any profile deadline"):
+		return false
+	if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("ResumeButton") \
+		or not await _ordinary_boundary(func(): return not paused and _ordinary_late_unclaimed_station(), 8.0,
+		"normal browser Back and Resume leave fresh B at the supported station without inherited body, seat or helm"):
+		return false
+	var dismiss := _game.hud.find_child("RuntimeStatusDismissButton", true, false) as Button
+	if dismiss != null and dismiss.is_visible_in_tree() and not dismiss.disabled:
+		if not await _ordinary_activate(dismiss):
+			return false
+	_write("client_b.main_reentry_joined", {"peer_id": _ordinary_peer_id, "peer_generation": _ordinary_initial_peer_generation,
+		"player_id": str(_ordinary_player_id), "adapter_id": str(_game.network_session.get_instance_id()), "pid": OS.get_process_id()})
+	if not await _wait_file("host.main_reentry_join_checked", 8.0):
+		return false
+	return await _ordinary_main_reentry_exterior_board()
+
+
+func _ordinary_main_reentry_exterior_board() -> bool:
+	# Same authored spawn/walking/exterior hatch and real chair as _ordinary_client.
+	for target: Vector3 in ORDINARY_HALYARD_APPROACH:
+		if not await _ordinary_walk_to(target, false):
+			return false
+	if not await _ordinary_walk_to(_craft.get_boarding_position(), false):
+		return false
+	await _ordinary_look(_craft.get_boarding_position() + Vector3.UP * 1.2)
+	var area := _craft.get_node("ShipBoardingArea") as ShipBoardingArea
+	if not await _ordinary_boundary(func(): return _game.boarding_candidate == _craft and bool(_game.get("_near_ship")) \
+		and _player.get_nearby_interactables().has(area), 5.0,
+		"fresh B authored exterior walk discovers the actual Halyard hatch candidate and boarding area"):
+		return false
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_supported_cabin, 12.0,
+		"fresh B exterior hatch E admits the new Player into a supported body-bound cabin"):
+		return false
+	var source := _game.get_network_remote_body_intent_source()
+	if not _ordinary_require(source.get_entity_id() != StringName(_ordinary_main_reentry_retained.old_avatar) \
+		and source.get_entity_generation() > 0 and source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_ordinary_peer_id),
+		"fresh exterior boarding binds a new admitted entity and stream rather than the retired original identity"):
+		return false
+	_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(source.get_entity_id()),
+		"entity_generation": source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+	_write("client_b.main_reentry_cabin", _ordinary_walking_identity)
+	if not await _wait_file("host.main_reentry_body_checked", 8.0) \
+		or not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+		return false
+	await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+	if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+		and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(), 5.0,
+		"fresh B actual cabin walk discovers the authored crew_port_00 passenger chair"):
+		return false
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+		"fresh B genuine chair E physically seats the new Player with its consumed current passenger role"):
+		return false
+	_write("client_b.main_reentry_seated", _ordinary_walking_identity)
+	return true
+
+
+func _ordinary_main_reentry_client() -> bool:
+	_ordinary_main_reentry_stage = "original_return"
+	var final_manifest := _read("host.moving_reseat_checked")
+	if not _ordinary_require(_ordinary_consumed_manifest_current(final_manifest),
+		"both original clients enter home return only after all original BOARD and seven MOVING stages"):
+		return false
+	if _role == "client":
+		_ordinary_main_reentry_retained = {"game": _game, "craft": _craft, "session": _game.network_session,
+			"source": _craft.get_local_input_source(),
+			"helm_grant": (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {})}
+		_ordinary_pilot_loss_arm(int(final_manifest.passenger_peer))
+		# Reuse the existing exact real-input return solver's pilot-grant gate.
+		_ordinary_passenger_loss_retained = {"source": _ordinary_main_reentry_retained.source,
+			"helm_grant": _ordinary_main_reentry_retained.helm_grant}
+	if not await _wait_file("host.reconnect_return_go", 8.0):
+		return false
+	if _role == "client" and not await _ordinary_reconnect_return_inputs():
+		return false
+	if _role == "client_b" and not await _wait_file("host.reconnect_capture", 20.0):
+		return false
+	if not await _wait_file("host.late_landing_go", 8.0):
+		return false
+	var go := _read("host.late_landing_go")
+	if _role == "client":
+		await _ordinary_press(&"landing_assist")
+		_write("client.late_landing_sent", {"helm": _ordinary_fields(_game.get("_network_remote_helm"), ["landing_request_id", "sequence", "stream_id"])})
+	if not await _wait_file("host.late_landing_accepted", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"brake", false)
+	if not await _wait_file("host.late_docked", maxf(0.0, float(go.dock_deadline_unix) - Time.get_unix_time_from_system())):
+		return false
+	var docked := _read("host.late_docked")
+	if not await _ordinary_boundary(func(): return _ordinary_late_consumed_dock(docked) \
+		and (_role == "client" or _craft.get_network_operation_telemetry_presentation().get("engine_state") == HeroShip.ENGINE_OFFLINE),
+		8.0, "both original clients consume the actual strict home dock and current occupied lease before any restart"):
+		return false
+	_write(_role + ".late_dock_consumed", _ordinary_late_received_dock())
+	if not await _wait_file("host.main_reentry_restart_go", 8.0):
+		return false
+	_ordinary_main_reentry_stage = "normal_restart_and_rejoin"
+	if _role == "client_b":
+		if not await _ordinary_main_reentry_restart():
+			return false
+	else:
+		if not await _wait_file("host.main_reentry_retired", 8.0):
+			return false
+		var old_avatar := GameFlow.network_client_boarding_avatar_id(int(final_manifest.passenger_peer))
+		if not await _ordinary_boundary(func():
+			var presenter := _game.get_network_moving_interior_presenter()
+			return _ordinary_main_reentry_pilot_current() \
+				and _game.network_session.get_moving_interior_latest_relationship(old_avatar).is_empty() \
+				and presenter != null and old_avatar not in presenter.get_drawn_entity_ids(),
+			8.0, "original A consumes old B retirement without losing its original cockpit, input callback or session"):
+			return false
+		if not await _wait_file("client_b.main_reentry_menu", 60.0) \
+			or not await _wait_file("client_b.main_reentry_joined", 20.0) \
+			or not await _wait_file("client_b.main_reentry_cabin", 120.0) \
+			or not await _wait_file("client_b.main_reentry_seated", 30.0):
+			return false
+	if not await _wait_file("host.main_reentry_fresh_seats", 8.0):
+		return false
+	var fresh := _read("host.main_reentry_fresh_seats")
+	if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(fresh), 8.0,
+		"A and fresh B consume exactly the server's current admission/body/frame/seat/ownership and honest roles"):
+		return false
+	_write(_role + ".main_reentry_fresh_retained", {})
+	if not await _wait_file("host.main_reentry_flight_go", 8.0):
+		return false
+	_ordinary_main_reentry_stage = "renewed_original_A_flight"
+	if _role == "client":
+		_ordinary_action(&"move_forward", true, 0.35)
+	if not await _wait_file("host.main_reentry_flown", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return _craft.velocity.length() > 0.1 and _ordinary_moving_engine_online() \
+		and _ordinary_consumed_manifest_current(fresh) \
+		and (_ordinary_main_reentry_pilot_current() if _role == "client" else \
+			(_profile_deadline == int(_ordinary_main_reentry_retained.deadline) \
+			and int(_ordinary_pilot_loss_events.session_stopped) == 1 and int(_ordinary_pilot_loss_events.server_disconnected) == 0)),
+		8.0, "both clients consume renewed actual flight with retained original A controls and fresh B's current canonical grants"):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", false)
+	_write(_role + ".main_reentry_complete", {})
+	return await _wait_file("host.main_reentry_complete", 8.0)
