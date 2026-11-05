@@ -100,6 +100,8 @@ var _ordinary_late_join_retained: Dictionary = {}
 var _ordinary_seat_race_stage := ""
 var _ordinary_seat_race_retained: Dictionary = {}
 var _ordinary_seat_race_first_seen: Dictionary = {}
+var _ordinary_two_client_egress := false
+var _ordinary_egress_retained: Dictionary = {}
 var _ordinary_two_client_moving := false
 # Shared ordinary prefix/orchestration is also enabled for its moving continuation.
 var _ordinary_two_client_board := false
@@ -149,10 +151,12 @@ func _run() -> void:
 	_ordinary_two_client_pilot_loss = "--ordinary-two-client-pilot-loss" in args
 	_ordinary_two_client_authority_stop = "--ordinary-two-client-authority-stop" in args
 	_ordinary_two_client_seat_race = "--ordinary-two-client-seat-race" in args
+	_ordinary_two_client_egress = "--ordinary-two-client-egress" in args
 	_ordinary_two_client_late_join = "--ordinary-two-client-late-join" in args
 	_ordinary_two_client_moving = "--ordinary-two-client-moving" in args or _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_sleep or _ordinary_two_client_destruction_recovery or _ordinary_two_client_seat_race or _ordinary_two_client_late_join
-	_ordinary_two_client_board = "--ordinary-two-client-board" in args or _ordinary_two_client_moving
+	_ordinary_two_client_board = "--ordinary-two-client-board" in args or _ordinary_two_client_moving or _ordinary_two_client_egress
 	if _ordinary_two_client_board:
+		args.erase("--ordinary-two-client-egress")
 		args.erase("--ordinary-two-client-board")
 		args.erase("--ordinary-two-client-moving")
 		args.erase("--ordinary-two-client-authority-stop")
@@ -412,6 +416,8 @@ func _print_peer_success() -> void:
 		print("NETWORK_PASSENGER_DESTRUCTION_ONLY_OK checks=%d" % _checks)
 	elif _network_bunk_refusal_only:
 		print("NETWORK_BUNK_REFUSAL_ONLY_OK checks=%d" % _checks)
+	elif _ordinary_two_client_egress:
+		print("HALYARD_ORDINARY_TWO_CLIENT_EGRESS_OK checks=%d" % _checks)
 	elif _ordinary_two_client_late_join:
 		print("HALYARD_ORDINARY_TWO_CLIENT_LATE_JOIN_OK checks=%d" % _checks)
 	elif _ordinary_two_client_seat_race:
@@ -483,6 +489,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 		args.append("--network-passenger-destruction-only")
 	elif _network_bunk_refusal_only:
 		args.append("--network-bunk-refusal-only")
+	elif _ordinary_two_client_egress:
+		args.append("--ordinary-two-client-egress")
 	elif _ordinary_two_client_late_join:
 		args.append("--ordinary-two-client-late-join")
 	elif _ordinary_two_client_seat_race:
@@ -2627,8 +2635,9 @@ func _shared_client() -> void:
 
 
 ## Selected ordinary boarding helpers reuse the accepted Jovian input contracts.
-func _ordinary_observe_supported_cabin(role: String, peer: int) -> bool:
-	var receipt := _read(role + ".cabin")
+func _ordinary_observe_supported_cabin(role: String, peer: int, receipt: Dictionary = {}) -> bool:
+	if receipt.is_empty():
+		receipt = _read(role + ".cabin")
 	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
 	var simulation := _game.get_network_remote_body_simulation()
 	var body := simulation.get_body(avatar) as PlayerController
@@ -3003,6 +3012,8 @@ func _ordinary_host() -> void:
 	if not _ordinary_require(_ordinary_manifest_current(manifest),
 		"both consumed client confirmations preserve authoritative distinct seats and stationary craft"):
 		return
+	if _ordinary_two_client_egress and not await _ordinary_egress_host(manifest):
+		return
 	if _ordinary_two_client_moving and not await _ordinary_moving_host(manifest):
 		return
 	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_host(manifest):
@@ -3106,6 +3117,8 @@ func _ordinary_client() -> void:
 		"consumed client body/frame/seat/ownership generations match host and honest role UI"):
 		return
 	_write(_role + ".retained", {})
+	if _ordinary_two_client_egress and not await _ordinary_egress_client(manifest):
+		return
 	if _ordinary_two_client_moving and not await _ordinary_moving_client(manifest):
 		return
 	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_client():
@@ -6538,6 +6551,9 @@ func _ordinary_destruction_client() -> bool:
 # Only the host's native ENet cut is staged; return, join, landing and seating
 # are driven by the original actors' real input and production HUD buttons.
 func _ordinary_cabin_identity(role: String) -> Dictionary:
+	if _ordinary_two_client_egress and role == "client_b" \
+		and FileAccess.file_exists(_directory.path_join("client_b.egress_cabin")):
+		return _read("client_b.egress_cabin")
 	if _ordinary_two_client_passenger_reconnect and role == "client_b" \
 		and FileAccess.file_exists(_directory.path_join("client_b.reconnect_cabin")):
 		return _read("client_b.reconnect_cabin")
@@ -6881,3 +6897,242 @@ func _ordinary_passenger_reconnect_client() -> bool:
 		_ordinary_action(&"move_forward", false)
 	_write(_role + ".reconnect_complete", {})
 	return await _wait_file("host.reconnect_complete", 8.0)
+
+
+# Select-only shared egress capability. Reuse the existing normal-spawn BOARD
+# prefix and its 300s whole clock; no pose, damage, repair or stock is staged.
+# The engineer role uses this same departure owner after standing from its chair.
+func _ordinary_egress_host_retained(baseline: Dictionary) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var berth_id := _craft.get_home_berth_id()
+	return _ordinary_pilot_is_current(pilot) \
+		and _ordinary_late_pilot_fields(pilot) == (_ordinary_egress_retained.pilot as Dictionary) \
+		and _craft.get_command_source() == _ordinary_egress_retained.helm \
+		and _craft.get_crew_role_authority() == _ordinary_egress_retained.authority \
+		and berth_id == _ordinary_egress_retained.home \
+		and (_game.get("_berth_tokens") as Dictionary).get(_craft.get_instance_id()) == _ordinary_egress_retained.token \
+		and _game._ship_owns_exact_occupied_berth(_craft, berth_id) \
+		and int((_craft as HalyardCrewTransport).get_engineer_repair_state().get("resource_units", -1)) == int(_ordinary_egress_retained.stock) \
+		and not bool((_craft as HalyardCrewTransport).get_engineer_repair_state().get("active", true)) \
+		and ((_craft as HalyardCrewTransport).get_engineer_gameplay_state().get("selection", {}) as Dictionary).is_empty() \
+		and _craft.global_position.distance_to(_ordinary_egress_retained.position) < 0.05 \
+		and _craft.velocity.length() <= 0.1 and not _craft.is_landing_active() \
+		and bool(_craft.get_telemetry().get("landed", false)) \
+		and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_OFFLINE
+
+
+func _ordinary_egress_host(baseline: Dictionary) -> bool:
+	var peer := int(baseline.passenger_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var old_body: WeakRef = weakref(simulation.get_body(avatar))
+	var old_assignment: Dictionary = owner.get_assignment(peer, avatar)
+	var released := int(simulation.get_audit().get("released", 0))
+	_ordinary_egress_retained = {"pilot": _ordinary_late_pilot_fields(int(baseline.pilot_peer)),
+		"helm": _craft.get_command_source(), "authority": owner, "home": _craft.get_home_berth_id(),
+		"token": (_game.get("_berth_tokens") as Dictionary).get(_craft.get_instance_id()),
+		"position": _craft.global_position, "stock": int((_craft as HalyardCrewTransport).get_engineer_repair_state().get("resource_units", -1))}
+	if not _ordinary_require(int(_ordinary_egress_retained.stock) == HalyardCrewTransport.ENGINEER_REPAIR_RESOURCE_CAPACITY \
+		and _ordinary_egress_host_retained(baseline),
+		"egress starts with genuine offline home lease, original A helm and untouched six kits"):
+		return false
+	_write("host.egress_go", {})
+	if not await _wait_file("client_b.egress_stood", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return owner.get_assignment(peer, avatar).is_empty() \
+		and simulation.get_body(avatar) != null and simulation.get_body(avatar).is_on_floor() \
+		and not simulation.get_body(avatar).is_seated() and _ordinary_egress_host_retained(baseline),
+		8.0, "ordinary stand releases only B chair while A helm/home and real supported B body remain"):
+		return false
+	_write("host.egress_stand_checked", {})
+	if not await _wait_file("client_b.egress_hatch", 15.0):
+		return false
+	if not _ordinary_require(simulation.get_body(avatar) != null \
+		and simulation.get_body(avatar).is_on_floor() \
+		and _craft.to_local(simulation.get_body(avatar).global_position).distance_to(Vector3(-1.75, 0.52, HalyardCrewTransport.AIRSTAIR_Z)) < 0.5 \
+		and _ordinary_egress_host_retained(baseline), "authoritative current B walks to the actual supported port threshold"):
+		return false
+	_write("host.egress_depart_go", {})
+	if not await _wait_file("client_b.egress_exterior", 12.0):
+		return false
+	if not _ordinary_require(simulation.get_body(avatar) == null and old_body.get_ref() == null \
+		and int(simulation.get_audit().get("released", 0)) == released + 1 \
+		and owner.get_assignment(peer, avatar).is_empty() and owner.get_last_intent(peer, avatar).is_empty() \
+		and _ordinary_egress_host_retained(baseline),
+		"accepted departure retires B body, role and intent once while exact A helm/home/stock stay held"):
+		return false
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if not _ordinary_require(int(held.get("peer_id", 0)) != peer or held.get("ship_id") != _craft.get_ship_id(),
+			"departed B holds no retired cabin berth"):
+			return false
+	_write("host.egress_retired", {})
+	if not await _wait_file("client_b.egress_cabin", 35.0):
+		return false
+	if not _ordinary_observe_supported_cabin("client_b", peer, _read("client_b.egress_cabin")) \
+		or not _ordinary_require(simulation.get_body(avatar) != null \
+		and int(simulation.get_audit().get("admitted", 0)) >= 3 \
+		and _ordinary_egress_host_retained(baseline), "normal hatch reentry admits a new supported body without restoring retired chair or helm"):
+		return false
+	_write("host.egress_body", {})
+	if not await _wait_file("client_b.egress_reseated", 15.0):
+		return false
+	if not await _ordinary_boundary(func(): return _ordinary_passenger_is_current(peer) \
+		and int(owner.get_assignment(peer, avatar).get("claim_sequence", 0)) > int(old_assignment.get("claim_sequence", 0)) \
+		and _ordinary_egress_host_retained(baseline), 8.0,
+		"later real chair E grants B distinct authenticated passenger claim and preserves A helm/home/stock"):
+		return false
+	var fresh := _ordinary_manifest(int(baseline.pilot_peer), peer)
+	if not _ordinary_require(_ordinary_manifest_current(fresh), "fresh cabin and passenger generations match actual current host ownership"):
+		return false
+	_write("host.egress_fresh", fresh)
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".egress_complete", 8.0):
+			return false
+	return _ordinary_require(_ordinary_egress_host_retained(baseline), "both original clients finish with unchanged A pilot, home and six kits")
+
+
+func _ordinary_egress_exterior_current() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	return _ordinary_same_identity() and _player.get_instance_id() == _ordinary_player_id \
+		and _player.is_on_floor() and _player.is_control_enabled() and not _player.is_seated() \
+		and not bool(_game.get("_transition_busy")) and not bool(_game.get("_piloting")) \
+		and _game.phase in [GameFlow.Phase.APPROACH_SHIP, GameFlow.Phase.COMPLETE] \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and (source == null or not source.is_bound()) and not frame.is_occupant_registered(_player) \
+		and not bool(_player.get_cabin_containment_report().get("active", true))
+
+
+func _ordinary_egress_client(baseline: Dictionary) -> bool:
+	if not await _wait_file("host.egress_go", 8.0):
+		return false
+	if _role == "client":
+		if not await _wait_file("host.egress_fresh", 90.0):
+			return false
+		var fresh := _read("host.egress_fresh")
+		if not await _ordinary_boundary(func(): return _ordinary_local_pilot_is_current() \
+			and _ordinary_consumed_manifest_current(fresh), 8.0,
+			"original A consumes B's fresh claim while retaining original real enabled pilot owner"):
+			return false
+		_write("client.egress_complete", {})
+		return true
+	var old_source := _game.get_network_remote_body_intent_source()
+	var old_stream := int(old_source.get_audit().get("stream_id", 0))
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_supported_cabin, 8.0,
+		"B ordinary stand leaves current passenger chair into supported cabin"):
+		return false
+	_write("client_b.egress_stood", {})
+	if not await _wait_file("host.egress_stand_checked", 8.0):
+		return false
+	# Clear the seat row through the existing central aisle, then use the
+	# port threshold. Aim above the small hatch toggle so its facing gate
+	# leaves the normal LEAVE CRAFT boarding prompt owning this departure.
+	if not await _ordinary_walk_to(_craft.to_global(Vector3(0.0, 0.52, HalyardCrewTransport.AIRSTAIR_Z)), true) \
+		or not await _ordinary_walk_to(_craft.to_global(Vector3(-1.75, 0.52, HalyardCrewTransport.AIRSTAIR_Z)), true):
+		return false
+	await _ordinary_look(_craft.to_global(Vector3(-8.0, 12.0, HalyardCrewTransport.AIRSTAIR_Z)))
+	if not await _ordinary_boundary(func(): return _game.boarding_candidate == _craft \
+		and _game.station_interaction_candidate == null and _ordinary_supported_cabin(), 8.0,
+		"same B stands at real hatch with ordinary departure candidate and no seat or toggle interception"):
+		return false
+	_write("client_b.egress_hatch", {})
+	if not await _wait_file("host.egress_depart_go", 8.0):
+		return false
+	var confirmations := int(_game.get_network_client_boarding_audit().get("confirmations", 0))
+	var start_ms := Time.get_ticks_msec()
+	await _ordinary_press(&"interact")
+	var last := _player.global_position
+	var generation := -1
+	var crossed_hatch := false
+	var crossed_ramp := false
+	var samples := 0
+	var settled := 0
+	while Time.get_ticks_msec() - start_ms < 12000 and not _ordinary_aborted():
+		var point := _craft.to_local(_player.global_position)
+		if _game.phase == GameFlow.Phase.DISEMBARKING:
+			if generation < 0:
+				generation = int(_game.get("_transition_generation"))
+			crossed_hatch = crossed_hatch or (point.x < -2.45 and point.x > -2.85)
+			crossed_ramp = crossed_ramp or (point.x < -2.85 and point.x > -4.25 and point.y < 0.4)
+			samples += 1
+		if not _ordinary_require(_player.get_instance_id() == _ordinary_player_id \
+			and _player.global_position.distance_to(last) < 0.75 \
+			and absf(point.z - HalyardCrewTransport.AIRSTAIR_Z) < 0.4,
+			"same Player continuously follows its Halyard hatch/airstair without recall or world-pose jump"):
+			return false
+		last = _player.global_position
+		if _ordinary_egress_exterior_current():
+			settled = settled + 1 if _player.velocity.length() < 0.1 else 0
+			if settled >= 15:
+				break
+		else:
+			settled = 0
+		await _ticks(1)
+	if not _ordinary_require(settled == 15 and crossed_hatch and crossed_ramp and samples > 10 \
+		and generation >= 0 and int(_game.get("_transition_generation")) == generation \
+		and int(_game.get_network_client_boarding_audit().get("confirmations", 0)) == confirmations + 1 \
+		and _player.global_position.distance_to((_craft as HalyardCrewTransport).get_interior_exit_transform().origin) < 0.35 \
+		and _player.global_position.distance_to(_game.world.get_player_spawn().origin) > 10.0,
+		"one authenticated confirmation completes real port ramp route and fifteen supported settled ticks within twelve seconds without cancellation"):
+		return false
+	var walk_start := _player.global_position
+	await _ordinary_look(_craft.to_global(Vector3(-5.2, 0.5, 8.0)))
+	_ordinary_action(&"move_forward", true)
+	for _index in 20:
+		await _ticks(1)
+		if not _ordinary_require(_ordinary_egress_exterior_current(), "ordinary exterior walking remains supported with original Player and retired cabin owner"):
+			_ordinary_release_walk()
+			return false
+	_ordinary_release_walk()
+	var displacement := _player.global_position.distance_to(walk_start)
+	if not _ordinary_require(displacement > 0.25 and displacement < 5.0,
+		"twenty ordinary walking ticks displace the supported exterior Player by point two five to five metres"):
+		return false
+	_write("client_b.egress_exterior", {"displacement": displacement, "route_samples": samples,
+		"elapsed_ms": Time.get_ticks_msec() - start_ms, "player_id": str(_ordinary_player_id)})
+	if not await _wait_file("host.egress_retired", 8.0):
+		return false
+	if not await _ordinary_walk_to(_craft.to_global(Vector3(-5.2, HalyardCrewTransport.LANDING_CONTACT_Y, 3.5)), false) \
+		or not await _ordinary_boundary(func(): return _game.get("_reboard_blocked_ship") == null, 8.0,
+			"B walks clear until the real ordinary reboard guard releases") \
+		or not await _ordinary_walk_to(_craft.get_boarding_position(), false):
+		return false
+	await _ordinary_look(_craft.get_boarding_position() + Vector3.UP * 1.2)
+	if not await _ordinary_boundary(func(): return _game.boarding_candidate == _craft \
+		and _game.station_interaction_candidate == null, 8.0, "normal returned hatch approach offers genuine cabin reboard"):
+		return false
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_supported_cabin, 8.0,
+		"new authenticated hatch E admits same Player into supported cabin within eight seconds"):
+		return false
+	var source := _game.get_network_remote_body_intent_source()
+	if not _ordinary_require(source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_ordinary_peer_id) \
+		and source.get_entity_generation() > 0 and int(source.get_audit().get("stream_id", 0)) > old_stream,
+		"reboard keeps actual avatar generation semantics and opens a distinct current intent stream"):
+		return false
+	_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(source.get_entity_id()),
+		"entity_generation": source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+	_write("client_b.egress_cabin", _ordinary_walking_identity)
+	if not await _wait_file("host.egress_body", 8.0) \
+		or not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+		return false
+	await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+	if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+		and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+		8.0, "B physically returns from normal hatch to authored supported passenger chair"):
+		return false
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+		"later distinct ordinary E seats returned B with current confirmed passenger role"):
+		return false
+	_write("client_b.egress_reseated", {})
+	if not await _wait_file("host.egress_fresh", 8.0):
+		return false
+	var fresh := _read("host.egress_fresh")
+	if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(fresh), 8.0,
+		"B consumes fresh exact body/frame/claim identity without accidental helm ownership"):
+		return false
+	_write("client_b.egress_complete", {})
+	return true

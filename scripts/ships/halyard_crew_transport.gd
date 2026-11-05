@@ -2436,6 +2436,23 @@ func get_interior_exit_transform() -> Transform3D:
 	return _interior_exit_marker.global_transform
 
 
+## A standing berth holder departs across the real port threshold and airstair,
+## not via the pilot's seat exit. The final exterior pose belongs to
+## get_interior_exit_transform(); these intermediate poses follow the existing
+## deck (y=.50) and wedge (-2.62,.52 to -4.35,-1.08) without crossing the hull.
+func get_passenger_exterior_exit_waypoints() -> Array[Transform3D]:
+	var poses: Array[Transform3D] = []
+	var facing := Basis(Vector3.UP, PI * 0.5)
+	for point: Vector3 in [
+		Vector3(-1.75, 0.52, AIRSTAIR_Z),
+		Vector3(-2.62, 0.52, AIRSTAIR_Z),
+		Vector3(-4.35, LANDING_CONTACT_Y, AIRSTAIR_Z),
+		Vector3(-4.55, LANDING_CONTACT_Y, AIRSTAIR_Z),
+	]:
+		poses.append(global_transform * Transform3D(facing, point))
+	return poses
+
+
 func get_interior_bounds() -> AABB:
 	return INTERIOR_BOUNDS
 

@@ -11123,7 +11123,7 @@ func _cancel_network_exterior_transition(craft_lost: bool = false) -> void:
 		var exit_pose: Transform3D = loss_pose if craft_lost or not is_instance_valid(craft) or craft.is_destroyed() else recovery_pose
 		if not craft_lost and is_instance_valid(craft) and craft.is_inside_tree() \
 				and not craft.is_destroyed() and player.is_inside_tree():
-			exit_pose = player.settle_exit_onto_support(craft.get_exit_transform())
+			exit_pose = player.settle_exit_onto_support(_get_exterior_exit_transform(craft, passenger_exit))
 		player.force_recovery_to_on_foot(exit_pose)
 		player.set_camera_active(true)
 		player.set_control_enabled(true)
@@ -12157,13 +12157,22 @@ func _consume_network_ember_passenger_retirement(epoch: int, ship_id: StringName
 		hud.toast("Crew safe recovery", "Shared visit ended — recalled to Mudds", 5.0, true)
 
 
+## Passenger and pilot endpoints are separate on the crew carrier. Reuse this
+## selection for cancellation recovery while the same intact craft still owns
+## the transition; destructive owner loss keeps its independently cached recall.
+func _get_exterior_exit_transform(craft: HeroShip, passenger_exit: bool) -> Transform3D:
+	if passenger_exit and craft is HalyardCrewTransport:
+		return (craft as HalyardCrewTransport).get_interior_exit_transform()
+	return craft.get_exit_transform()
+
+
 ## Shared exterior motion after local physical acceptance or a confirmed
 ## remote departure. It owns avatar/camera presentation, never a berth lease.
 func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool = false) -> void:
 	if not is_instance_valid(transition_ship) \
 			or (not passenger_exit and active_ship != transition_ship) \
-			or (passenger_exit and (not transition_ship is JovianLightFreighter \
-				or not _network_client_boarding_is_live())):
+			or (passenger_exit and ((not transition_ship is JovianLightFreighter \
+				and not transition_ship is HalyardCrewTransport) or not _network_client_boarding_is_live())):
 		return
 	var entry := _get_ship_entry_descriptor(transition_ship)
 	var entry_noun := str(entry.get("noun", "canopy"))
@@ -12180,7 +12189,7 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool
 		_network_exterior_player_id = player.get_instance_id()
 		# Main teardown can reach session cleanup after its craft subtree has
 		# left the tree. Retain supported recovery poses before any await.
-		_network_exterior_recovery_pose = player.settle_exit_onto_support(transition_ship.get_exit_transform())
+		_network_exterior_recovery_pose = player.settle_exit_onto_support(_get_exterior_exit_transform(transition_ship, passenger_exit))
 		_network_exterior_loss_pose = world.get_player_spawn()
 	if passenger_exit:
 		player.set_control_enabled(false)
@@ -12203,12 +12212,17 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool
 		transition_ship.get_camera().current = false
 	player.set_camera_active(true)
 	var exterior_waypoints := transition_ship.get_exterior_exit_waypoints()
-	if passenger_exit:
+	var authored_exit := _get_exterior_exit_transform(transition_ship, passenger_exit)
+	if passenger_exit and transition_ship is HalyardCrewTransport:
+		# The crew carrier leaves through its own port hatch and supported ramp.
+		# Its pilot seat retains the existing separate exit contract.
+		exterior_waypoints = (transition_ship as HalyardCrewTransport).get_passenger_exterior_exit_waypoints()
+	elif passenger_exit:
 		# A berth holder starts aft of the pilot's seat-swap reach. Clear the
 		# cockpit jamb before joining the unchanged six-point hatch/stair route.
 		exterior_waypoints.push_front(transition_ship.global_transform \
 			* Transform3D(Basis.IDENTITY, Vector3(-1.10, 0.52, -6.70)))
-	var exit_pose: Transform3D = player.settle_exit_onto_support(transition_ship.get_exit_transform())
+	var exit_pose: Transform3D = player.settle_exit_onto_support(authored_exit)
 	var motion_started: bool = player.begin_on_foot_exterior_exit(
 		exit_pose, disembarking_motion_time, transition_ship, exterior_waypoints
 	) if passenger_exit else player.begin_disembark(
@@ -15091,7 +15105,7 @@ func _release_network_client_boarding_presentation(
 	# observer's local flight flags are not authoritative landed/engine state.
 	var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
 	var operation := sample.get("operation_presentation", {}) as Dictionary
-	var physical_passenger_exit := craft is JovianLightFreighter \
+	var physical_passenger_exit := (craft is JovianLightFreighter or craft is HalyardCrewTransport) \
 		and not sample.is_empty() and not bool(sample.get("destroyed", false)) \
 		and bool(operation.get("landed", false)) and bool(operation.get("docked", false)) \
 		and not bool(operation.get("landing", true)) \
