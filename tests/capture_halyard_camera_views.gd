@@ -6,7 +6,9 @@ extends SceneTree
 const HALYARD_SCENE := preload("res://scenes/ships/halyard_crew_transport.tscn")
 const RESOLUTION := Vector2i(5120, 720)
 const PANEL_SIZE := Vector2i(1280, 720)
-const OUTPUT_PATH := "/tmp/halyard_camera_views.png"
+var _output_dir: String = ""
+var _lod_review := false
+var _phase: String = "initializing"
 
 var _failures := PackedStringArray()
 
@@ -16,6 +18,22 @@ func _init() -> void:
 
 
 func _run() -> void:
+	for argument: String in OS.get_cmdline_user_args():
+		if argument == "--lod-review":
+			_lod_review = true
+		elif argument.begins_with("--output-dir="):
+			_output_dir = argument.trim_prefix("--output-dir=")
+	if _output_dir.is_empty():
+		_output_dir = OS.get_environment("HALYARD_CAPTURE_OUTPUT_DIR")
+	if _output_dir.is_empty():
+		_output_dir = "user://halyard-camera-views-%d" % OS.get_process_id()
+	_output_dir = ProjectSettings.globalize_path(_output_dir)
+	if DirAccess.make_dir_recursive_absolute(_output_dir) != OK:
+		_failures.append("owned output directory cannot be created")
+		_finish()
+		return
+	create_timer(270.0).timeout.connect(_on_watchdog)
+	print("HALYARD_CAMERA_CAPTURE_BEGIN: lod_review=%s output=%s" % [_lod_review, _output_dir])
 	root.size = RESOLUTION
 	root.msaa_3d = Viewport.MSAA_4X
 	var row := HBoxContainer.new()
@@ -23,17 +41,19 @@ func _run() -> void:
 	row.add_theme_constant_override("separation", 0)
 	root.add_child(row)
 	await _add_panel(row, &"CHASE // 20 M", &"chase_near", false, 20.0, false)
-	await _add_panel(row, &"CHASE // 44 M", &"chase_far", false, 44.0, false)
+	await _add_panel(row, &"LOD FIXTURE // 150 M" if _lod_review else &"CHASE // 44 M", &"chase_far", false, 150.0 if _lod_review else 44.0, false)
 	await _add_panel(row, &"IMPAIRED // 44 M", &"impaired_far", false, 44.0, true)
 	await _add_panel(row, &"COCKPIT // FLIGHT DECK", &"cockpit", true, 20.0, false)
+	_phase = "composite strip"
+	print("HALYARD_CAMERA_CAPTURE_PHASE: ", _phase)
 	for _frame in 12:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	_check(image != null and not image.is_empty(), "production-camera frame renders")
 	if image != null and not image.is_empty():
-		_check(image.save_png(OUTPUT_PATH) == OK, "production-camera frame saves")
-		print("HALYARD_CAMERA_VIEWS_CAPTURE: ", OUTPUT_PATH)
+		_check(image.save_png(_output_dir.path_join("halyard_camera_views.png")) == OK, "production-camera frame saves")
+		print("HALYARD_CAMERA_VIEWS_CAPTURE: ", _output_dir.path_join("halyard_camera_views.png"))
 	_finish()
 
 
@@ -45,6 +65,8 @@ func _add_panel(
 		distance: float,
 		impaired: bool
 	) -> void:
+	_phase = String(file_stem)
+	print("HALYARD_CAMERA_CAPTURE_PHASE: ", _phase)
 	var container := SubViewportContainer.new()
 	container.custom_minimum_size = PANEL_SIZE
 	container.stretch = true
@@ -72,6 +94,10 @@ func _add_panel(
 		StringName(ship.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_ONLINE,
 		"%s observes the production powered-flight presentation" % label_text
 	)
+	if _lod_review and file_stem == &"chase_far":
+		# Fixture-only source sanity: ordinary production Halyard remains capped
+		# at 44m. The exact same ShipCamera is allowed to separate to 150m here.
+		ship.maximum_chase_camera_distance = 160.0
 	ship.set_chase_camera_distance(distance)
 	ship.set_cockpit_view(cockpit)
 	if impaired:
@@ -86,7 +112,7 @@ func _add_panel(
 	var panel_image := viewport.get_texture().get_image()
 	_check(
 		panel_image != null and not panel_image.is_empty()
-			and panel_image.save_png("/tmp/halyard_camera_%s.png" % file_stem) == OK,
+			and panel_image.save_png(_output_dir.path_join("halyard_camera_%s.png" % file_stem)) == OK,
 		"%s saves a standalone 16:9 review frame" % label_text
 	)
 	var camera := ship.get_camera()
@@ -95,6 +121,20 @@ func _add_panel(
 			and ((camera.name == &"CockpitCamera") == cockpit),
 		"%s uses the production %s camera" % [label_text, "cockpit" if cockpit else "chase"]
 	)
+	if camera == null:
+		return
+	var lod: Dictionary = ship.get_halyard_whole_lod_report()
+	var actual_camera: Camera3D = viewport.get_camera_3d()
+	_check(actual_camera == camera and int(lod.camera_id) == camera.get_instance_id(),
+		"%s LOD samples the actual current production camera" % label_text)
+	if _lod_review and file_stem == &"chase_far":
+		_check(float(lod.camera_distance) > 120.0 and bool(lod.far) and bool(lod.far_visible)
+			and int(lod.visible_close_nodes) == 0, "fixture-only 150m ShipCamera selects the complete far exterior")
+	else:
+		_check(not bool(lod.far), "%s retains authored close representation" % label_text)
+	print("HALYARD_CAMERA_LOD: panel=%s camera=%d distance=%.3f far=%s close_reason=%s fixture_only=%s" % [
+		file_stem, lod.camera_id, lod.camera_distance, lod.far, lod.close_reason,
+		_lod_review and file_stem == &"chase_far"])
 	if impaired:
 		var vane := ship.get_node(
 			^"HalyardTransportVisual/EngineDamageIsolationVane"
@@ -203,8 +243,17 @@ func _check(condition: bool, message: String) -> void:
 
 
 func _finish() -> void:
+	Input.action_release(&"hover")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _failures.is_empty():
 		print("HALYARD_CAMERA_VIEWS_CAPTURE_OK")
 		quit(0)
 		return
+	quit(1)
+
+
+func _on_watchdog() -> void:
+	Input.action_release(&"hover")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	push_error("HALYARD_CAMERA_CAPTURE_WATCHDOG: phase=%s exceeded 270s" % _phase)
 	quit(1)

@@ -1800,7 +1800,236 @@ func _test_berth_and_production_roster() -> void:
 		"the fleet dock integration audit stays clean: %s" % str(comb_audit.get("errors", []))
 	)
 
+	await _test_whole_lod_main(game, transport as HalyardCrewTransport, world)
 	await _clean_up(game)
+
+
+# Component distance/camera fixtures are source coverage. They do not qualify
+# ordinary flight separation or the full CRAFT-ACCEPT transition-image gate.
+func _test_whole_lod_main(game: GameFlow, ship: HalyardCrewTransport, world: ShipyardWorld) -> void:
+	var was_paused: bool = paused
+	paused = true
+	var camera: Camera3D = Camera3D.new()
+	camera.name = "HalyardLodComponentCamera"
+	var saved_camera: Camera3D = root.get_camera_3d()
+	root.add_child(camera)
+	camera.make_current()
+	var original_resources: Array = ship.get_halyard_whole_lod_report().resource_ids
+	var original_nodes: int = int(ship.get_halyard_whole_lod_report().global_descendant_nodes)
+	for epoch: int in 2:
+		_check(not ship.is_destroyed() and not ship.is_piloted() and bool(ship.get("_landed"))
+			and StringName(ship.get("_engine_state")) == HeroShip.ENGINE_OFFLINE
+			and ship.get_component_damage().get_worst_integrity() >= 1.0,
+			"whole LOD epoch %d starts healthy settled OFFLINE" % epoch)
+		camera.global_position = ship.get_halyard_visual_root().global_position
+		ship.call("_update_halyard_whole_lod_from_camera")
+		var home: ShipBerth = world.get_berth_node(ship.get_home_berth_id())
+		var area: ShipBoardingArea = ship.get_node("ShipBoardingArea") as ShipBoardingArea
+		var role: CrewSeatRoleAuthority = ship.get_crew_role_authority()
+		_check(home.get_occupant() == ship and home.get_reservation_owner() == ship
+			and home.get_reserved_ship_id() == ship.get_ship_id() and not home.get_reservation_token(ship).is_empty()
+			and not area.is_reserved() and area.get_reservation_token() == null
+			and (role == null or (role.get_snapshot().get("assignments", []) as Array).is_empty())
+			and not player_is_claimed(game.player as PlayerController)
+			and not game.player.has_meta(ship.get_solo_crew_occupant_metadata_key())
+			and ship.get_command_source() != null and ship.get_command_source().get_stream_id() >= 0,
+			"LOD epoch %d resolves actual own home, empty claims and live source/stream" % epoch)
+		var baseline: Dictionary = _whole_lod_authority_snapshot(game, ship, world)
+		var retained: Dictionary = ship.get_halyard_whole_lod_report()
+		_check(int(retained.other_nodes) == 0 and int(retained.close_nodes) > 0 and int(retained.far_nodes) > 0,
+			"whole LOD exhaustively classifies every actual ship renderer")
+		_check(not bool(retained.shared_hidden_by_close), "no selected static geometry owns a shared cue descendant")
+		var far_root: Node3D = ship.get("_whole_lod_far_root") as Node3D
+		_check(far_root.find_children("*", "CollisionObject3D", true, false).is_empty()
+			and far_root.find_children("*", "CollisionShape3D", true, false).is_empty()
+			and far_root.find_children("*", "Marker3D", true, false).is_empty(),
+			"far presentation contains no collision, interaction or authority anchors")
+		var rogue: MeshInstance3D = MeshInstance3D.new()
+		rogue.mesh = SphereMesh.new()
+		ship.add_child(rogue)
+		_check(int(ship.get_halyard_whole_lod_report().other_nodes) == 1,
+			"RED: an unclassified renderer anywhere in the actual ship fails whole-craft coverage")
+		rogue.free()
+		_check(int(retained.far_triangles) * 4 <= int(retained.close_triangles)
+			and int(retained.far_triangles) > 0
+			and int(retained.far_submissions) <= int(retained.close_submissions),
+			"whole LOD far static triangles <=25%% close and submissions <=close (%d/%d tris; %d/%d submissions)" % [
+			retained.far_triangles, retained.close_triangles, retained.far_submissions, retained.close_submissions])
+		for pair: Array in [[0.0, false], [100.0, false], [120.0, false], [121.0, true],
+			[120.0, true], [110.0, true], [100.0, true], [99.0, false]]:
+			var distance: float = float(pair[0])
+			var expected_far: bool = bool(pair[1])
+			camera.global_position = ship.get_halyard_visual_root().global_position + Vector3(distance, 0.0, 0.0)
+			ship.call("_update_halyard_whole_lod_from_camera")
+			var report: Dictionary = ship.get_halyard_whole_lod_report()
+			_check(bool(report.far) == expected_far and bool(report.far_visible) == expected_far
+				and ((int(report.visible_close_nodes) == 0) if expected_far else int(report.visible_close_nodes) > 0),
+				"epoch %d actual viewport camera %.0fm selects exactly one whole exterior" % [epoch, distance])
+			_check(int(report.camera_id) == camera.get_instance_id()
+				and is_equal_approx(float(report.camera_distance), distance),
+				"LOD measures the actual current camera and presentation origin")
+			_check(_whole_lod_authority_snapshot(game, ship, world) == baseline,
+				"LOD switch preserves actual authority, shapes, anchors, claims, sources, resources and shared state")
+			for invalid: float in [-1.0, INF, -INF, NAN]:
+				ship.update_halyard_whole_lod(invalid)
+				_check(bool(ship.get_halyard_whole_lod_report().far) == expected_far,
+					"negative/nonfinite component distance retains selection")
+		_check(ship.get_halyard_render_allocation_report().exact_counts,
+			"original close/shared allocation census remains literal with far sibling")
+		_check(ship.get_halyard_whole_lod_report().resource_ids == original_resources
+			and int(ship.get_halyard_whole_lod_report().global_descendant_nodes) == original_nodes,
+			"all-ship global node/resource cost includes both retained representations")
+		if epoch == 0:
+			game.get_parent().remove_child(game)
+			await process_frame
+			root.add_child(game)
+			await process_frame
+			camera.make_current()
+			_check(ship.get_halyard_whole_lod_report().resource_ids == original_resources,
+				"retained Main re-entry keeps the same LOD mesh/material/multimesh resources")
+	# HeroShip's existing delayed loss/reset owner hides/shows the old root.
+	# The sibling follows that signal synchronously, with no independent timer.
+	ship.update_halyard_whole_lod(150.0)
+	var visual: Node3D = ship.get_halyard_visual_root()
+	visual.hide()
+	_check(not bool(ship.get_halyard_whole_lod_report().far_visible)
+		and int(ship.get_halyard_whole_lod_report().visible_close_nodes) == 0,
+		"shared hull visibility signal immediately hides far sibling")
+	visual.show()
+	_check(bool(ship.get_halyard_whole_lod_report().far_visible),
+		"shared hull visibility restoration revives the selected far sibling")
+	_check(visual.get_signal_connection_list(&"visibility_changed").size() == 1,
+		"retained Main re-entry leaves one LOD visibility listener")
+	await _test_whole_lod_overrides(game, ship, camera)
+	_evidence.append("HALYARD_WHOLE_LOD_SOURCE: close=%d far=%d triangles; close=%d far=%d submissions; retained-Main epochs=2; ordinary_view=NOT_RUN" % [
+		ship.get_halyard_whole_lod_report().close_triangles, ship.get_halyard_whole_lod_report().far_triangles,
+		ship.get_halyard_whole_lod_report().close_submissions, ship.get_halyard_whole_lod_report().far_submissions])
+	if is_instance_valid(saved_camera):
+		saved_camera.make_current()
+	camera.queue_free()
+	paused = was_paused
+	await process_frame
+
+
+func _test_whole_lod_overrides(game: GameFlow, ship: HalyardCrewTransport, camera: Camera3D) -> void:
+	var player: PlayerController = game.player as PlayerController
+	var cockpit: Camera3D = ship.get("_cockpit_camera") as Camera3D
+	var far_position: Vector3 = ship.get_halyard_visual_root().global_position + Vector3(150.0, 0.0, 0.0)
+	camera.global_position = far_position
+	camera.name = "CockpitCamera"
+	camera.make_current()
+	ship.call("_update_halyard_whole_lod_from_camera")
+	_check(ship.get_halyard_whole_lod_report().far, "unrelated camera named CockpitCamera cannot force close")
+	cockpit.make_current()
+	ship.update_halyard_whole_lod(150.0)
+	_check(not ship.get_halyard_whole_lod_report().far
+		and ship.get_halyard_whole_lod_report().close_reason == &"own_cockpit",
+		"actual own cockpit forces close despite injected far distance")
+	camera.make_current()
+	ship.update_halyard_whole_lod(150.0)
+	_check(ship.get_halyard_whole_lod_report().far, "leaving own cockpit resumes actual distance selection")
+	var prior_transform: Transform3D = player.global_transform
+	var prior_view: PlayerController.CameraViewMode = player.get_camera_view_mode()
+	var prior_control: bool = bool(player.get("_control_enabled"))
+	var prior_camera: Camera3D = camera
+	player.global_position = ship.to_global(HalyardCrewTransport.CABIN_STAND_LOCAL_ORIGIN)
+	var admitted: Dictionary = ship.get_moving_interior_component().register_occupant(player)
+	_check(bool(admitted.get("registered", false)), "source fixture physically registers own aboard Player")
+	_check(player.set_cabin_containment(ship, ship.get_interior_bounds(), player.global_transform),
+		"source fixture binds actual Player containment to this craft")
+	player.set_camera_view_mode(PlayerController.CameraViewMode.FIRST_PERSON)
+	player.get_camera().make_current()
+	ship.update_halyard_whole_lod(150.0)
+	_check(not ship.get_halyard_whole_lod_report().far
+		and ship.get_halyard_whole_lod_report().close_reason == &"aboard_first_person",
+		"actual current aboard first-person Player camera forces close")
+	prior_camera.make_current()
+	ship.update_halyard_whole_lod(150.0)
+	_check(ship.get_halyard_whole_lod_report().far, "cached aboard Player cannot override unrelated current camera")
+	player.clear_cabin_containment()
+	ship.get_moving_interior_component().unregister_occupant(player, false, &"lod_fixture_complete")
+	var seat: Node3D = ship.get("_pilot_seat_anchor") as Node3D
+	# Real Player transition owner methods, held paused so no simulated journey
+	# or authority acquisition is inferred from this deterministic source fixture.
+	player.begin_boarding(player.global_transform, seat, 10.0, ship)
+	ship.update_halyard_whole_lod(150.0)
+	_check(not ship.get_halyard_whole_lod_report().far
+		and ship.get_halyard_whole_lod_report().close_reason == &"own_boarding",
+		"live own boarding frame and seat force close even after camera handoff")
+	player.call("_complete_boarding")
+	_check(player.begin_disembark(player.global_transform, 10.0, ship), "own disembark transition fixture starts")
+	ship.update_halyard_whole_lod(150.0)
+	_check(not ship.get_halyard_whole_lod_report().far
+		and ship.get_halyard_whole_lod_report().close_reason == &"own_disembark",
+		"live own disembark frame forces close")
+	player.call("_complete_disembark")
+	ship.update_halyard_whole_lod(150.0)
+	_check(ship.get_halyard_whole_lod_report().far, "completed own transition releases forced close")
+	# An unrelated live frame/anchor cannot acquire this craft's override.
+	var unrelated: Node3D = Node3D.new()
+	root.add_child(unrelated)
+	var unrelated_seat: Marker3D = Marker3D.new()
+	unrelated.add_child(unrelated_seat)
+	player.begin_boarding(player.global_transform, unrelated_seat, 10.0, unrelated)
+	ship.update_halyard_whole_lod(150.0)
+	_check(ship.get_halyard_whole_lod_report().far, "unrelated boarding frame/seat cannot force this craft close")
+	player.call("_complete_boarding")
+	player.begin_disembark(player.global_transform, 0.0, unrelated)
+	unrelated.queue_free()
+	player.global_transform = prior_transform
+	player.set_camera_view_mode(prior_view)
+	player.set("_control_enabled", prior_control)
+	camera.global_position = ship.get_halyard_visual_root().global_position
+	camera.make_current()
+	ship.call("_update_halyard_whole_lod_from_camera")
+
+
+func _whole_lod_authority_snapshot(game: GameFlow, ship: HalyardCrewTransport, world: ShipyardWorld) -> Dictionary:
+	var shapes: Array[Dictionary] = []
+	for raw: Node in ship.find_children("*", "CollisionShape3D", true, false):
+		var shape: CollisionShape3D = raw as CollisionShape3D
+		var owner: CollisionObject3D = shape.get_parent() as CollisionObject3D
+		shapes.append({"node": shape.get_instance_id(), "resource": shape.shape.get_instance_id() if shape.shape != null else 0,
+			"transform": shape.transform, "disabled": shape.disabled,
+			"owner": owner.get_instance_id() if owner != null else 0,
+			"layers": owner.collision_layer if owner != null else 0, "mask": owner.collision_mask if owner != null else 0})
+	var anchors: Array[Dictionary] = []
+	for raw: Node in ship.find_children("*", "Marker3D", true, false):
+		var marker: Marker3D = raw as Marker3D
+		anchors.append({"node": marker.get_instance_id(), "parent": marker.get_parent().get_instance_id(), "transform": marker.transform})
+	var home: ShipBerth = world.get_berth_node(ship.get_home_berth_id())
+	var area: ShipBoardingArea = ship.get_node("ShipBoardingArea") as ShipBoardingArea
+	var role: CrewSeatRoleAuthority = ship.get_crew_role_authority()
+	var model: ShipComponentDamage = ship.get_component_damage()
+	var source: ShipCommandSource = ship.get_command_source()
+	var report: Dictionary = ship.get_halyard_whole_lod_report()
+	var shared: Array[Dictionary] = []
+	var shared_geometry: Array = ship.get("_whole_lod_shared_geometry") as Array
+	var interior: Node3D = ship.get_interior_root()
+	for raw: Node in ship.find_children("*", "Node3D", true, false):
+		var node: Node3D = raw as Node3D
+		if node is OmniLight3D or (node is GeometryInstance3D and shared_geometry.has(node as GeometryInstance3D)) \
+				or interior.is_ancestor_of(node):
+			shared.append({"id": node.get_instance_id(), "transform": node.transform, "visible": node.visible, "effective_visible": node.is_visible_in_tree(),
+				"energy": (node as OmniLight3D).light_energy if node is OmniLight3D else 0.0})
+	var authority: LiveCombatAuthority = game.get_node("CombatAuthority") as LiveCombatAuthority
+	return {"ship": ship.get_instance_id(), "world": world.get_instance_id(), "player": game.player.get_instance_id(),
+		"definition": ship.get_ship_definition().get_instance_id(), "rid": ship.get_rid(),
+		"transform": ship.transform, "layers": ship.collision_layer, "mask": ship.collision_mask,
+		"shapes": shapes, "anchors": anchors, "shared": shared,
+		"model": model.get_instance_id(), "ledger": model.get_ledger_snapshot(), "revision": model.get_revision(),
+		"generation": model.get_ledger_generation(), "hull": ship.get("_hull"),
+		"source": source.get_instance_id() if source != null else 0, "stream": source.get_stream_id() if source != null else -1,
+		"combat_source": authority.get_source_id(ship), "emitters": ship.get_weapon_component_emitter_snapshot(),
+		"boarding": area.get_instance_id(), "boarding_reserved": area.is_reserved(), "boarding_token": area.get_reservation_token(),
+		"role": role.get_instance_id() if role != null else 0, "claims": role.get_snapshot().get("assignments", []) if role != null else [],
+		"home": home.get_instance_id(), "home_occupant": home.get_occupant(), "home_owner": home.get_reservation_owner(),
+		"home_token": home.get_reservation_token(ship), "home_reserved_ship": home.get_reserved_ship_id(),
+		"berth_tokens": (game.get("_berth_tokens") as Dictionary).duplicate(true),
+		"reserved_berths": (game.get("_reserved_berth_ids") as Dictionary).duplicate(true),
+		"geometry": report.geometry, "resources": report.resource_ids, "global_nodes": report.global_descendant_nodes,
+		"model_connections": model.get_signal_connection_list(&"component_state_changed"),
+		"repair_connections": model.get_signal_connection_list(&"component_repair_committed")}
 
 
 func _clean_up(game: Node) -> void:
@@ -1897,3 +2126,7 @@ func _test_interior_furnishing_ranges(craft: HeroShip) -> void:
 				geometry.material_override, geometry.cast_shadow]
 			and geometry.visibility_range_end == 100.0,
 			"reentry retains authored furniture identity, pose, material and visibility authority")
+
+
+func player_is_claimed(player: PlayerController) -> bool:
+	return player.is_seated() or player.get("_seat_anchor") != null

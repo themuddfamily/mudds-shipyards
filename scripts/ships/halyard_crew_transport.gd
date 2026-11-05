@@ -414,6 +414,19 @@ var _fitout_surface_cache: Dictionary = {}
 var _fitout_consolidation_report: Dictionary = {}
 var _walkable_interior: Node3D
 var _crew_cabin: Node3D
+# Both representations are constructed once. Original close/shared paths stay
+# intact; the far sibling follows the same banked presentation transform.
+const WHOLE_LOD_FAR_DISTANCE := 120.0
+const WHOLE_LOD_CLOSE_DISTANCE := 100.0
+var _whole_lod_far_root: Node3D
+var _whole_lod_close_geometry: Array[GeometryInstance3D] = []
+var _whole_lod_shared_geometry: Array[GeometryInstance3D] = []
+var _whole_lod_close_visibility: Dictionary = {}
+var _whole_lod_far := false
+var _whole_lod_camera_id := 0
+var _whole_lod_camera_distance := 0.0
+var _whole_lod_close_reason: StringName = &""
+
 var _port_hatch_door: MeshInstance3D
 var _port_hatch_door_seal: MeshInstance3D
 var _port_hatch_blocker: CollisionShape3D
@@ -641,6 +654,7 @@ func _physics_process(delta: float) -> void:
 	_cleanup_detached_passenger_pings()
 	_elapsed_halyard += delta
 	_update_halyard_presentation(delta)
+	_update_halyard_whole_lod_from_camera()
 
 
 func apply_damage(
@@ -2790,8 +2804,266 @@ func _build_halyard_variant(_controller: HeroShip) -> bool:
 	_bind_optional_interior_frame()
 	if not replace_variant_visual_root(_halyard_visual):
 		return false
-	_consolidate_halyard_fitout()
+	_build_halyard_whole_lod()
 	return true
+
+
+func _build_halyard_whole_lod() -> void:
+	_whole_lod_far_root = Node3D.new()
+	_whole_lod_far_root.name = "HalyardFarExterior"
+	_whole_lod_far_root.visible = false
+	add_child(_whole_lod_far_root)
+	_halyard_visual.visibility_changed.connect(_sync_halyard_far_transform_visibility)
+	# Retain the shaped pressure envelope, hatch aperture and unmistakable open
+	# arch. These low-cost macroforms share immutable close mesh/material stock;
+	# costly service fittings, nozzle rings and window seals remain close only.
+	var macroforms: Array[String] = [
+		"HullCore", "PressureBodyShoulders", "HullCrown", "HullBelly", "HullKeel",
+		"PortNoseCheek", "StarboardNoseCheek", "PortNoseCapCheek", "StarboardNoseCapCheek",
+		"PortFlightDeckQuarterlight", "StarboardFlightDeckQuarterlight", "NoseRoof",
+		"NoseBelly", "NoseCapRoof", "NoseCapBelly", "FlightDeckGlazing",
+		"GlazingCentrePost", "FlightDeckPressureFrame", "AftHull", "AftPressureCap",
+		"DorsalServiceSpine", "BowDockingArchSegment01", "BowDockingArchSegment03",
+		"BowDockingArchShadeBatch", "BowDockingArchStrut00", "BowDockingArchStrut01",
+		"BowDockingTargetPlate", "TailYoke", "TailYokeCap", "TailYokeBand",
+		"PortYokePylon", "StarboardYokePylon", "PortYokeBrace", "StarboardYokeBrace",
+		"PortYokeTipFairing", "StarboardYokeTipFairing", "PortWindowFrame", "StarboardWindowFrame",
+		"PortWindowSill", "StarboardWindowSill", "PortIdentificationBand", "StarboardIdentificationBand",
+		"AirstairTreadBatch", "AirstairNosingBatch", "AirstairStringer", "AirstairHatchSurround",
+		"PortNavLight", "StarboardNavLight", "PortForwardNavLight", "StarboardForwardNavLight",
+	]
+	for node_name: String in macroforms:
+		var original: GeometryInstance3D = _halyard_visual.get_node(NodePath(node_name)) as GeometryInstance3D
+		var proxy: GeometryInstance3D = original.duplicate() as GeometryInstance3D
+		_whole_lod_far_root.add_child(proxy)
+	# Box panes keep the twenty separated luminous windows instead of flattening
+	# the craft's signature into an unbroken emissive stripe.
+	for node_name: String in ["CabinWindowPaneBatch", "CabinWindowGlowBatch"]:
+		var original: MultiMeshInstance3D = _halyard_visual.get_node(NodePath(node_name)) as MultiMeshInstance3D
+		var proxy: MultiMeshInstance3D = original.duplicate() as MultiMeshInstance3D
+		var stock: BoxMesh = BoxMesh.new()
+		stock.size = original.multimesh.mesh.get_aabb().size
+		proxy.multimesh = original.multimesh.duplicate() as MultiMesh
+		proxy.multimesh.mesh = stock
+		_whole_lod_far_root.add_child(proxy)
+	for engine_index: int in 4:
+		var engine_x: float = [-3.75, -1.45, 1.45, 3.75][engine_index]
+		_manufactured_loft(_whole_lod_far_root, "Engine%02dHousing" % engine_index,
+			Vector3(engine_x, 1.55, 0.0), PackedVector3Array([
+				Vector3(0.50, 0.50, 10.70), Vector3(0.83, 0.83, 11.76),
+				Vector3(0.80, 0.80, 13.28)]), _halyard_materials.hull_shade, 8, 0.86)
+	for side: float in [-1.0, 1.0]:
+		for leg_z: float in [-5.20, 4.80]:
+			var prefix: String = ("Port" if side < 0.0 else "Starboard") + ("Forward" if leg_z < 0.0 else "Aft")
+			_lod_box(prefix + "GearStrut", Vector3(side * 1.95, -0.37, leg_z),
+				Vector3(0.32, 0.88, 0.32), _halyard_materials.dark)
+			_lod_box(prefix + "GearFoot", Vector3(side * 2.08, -0.98, leg_z),
+				Vector3(1.20, 0.20, 1.65), _halyard_materials.structure)
+		# The shared firing effects/muzzles stay untouched; retain the two small
+		# roof mounts as low-poly solids at their original locations.
+		_lod_box(("Port" if side < 0.0 else "Starboard") + "DefensiveMount",
+			Vector3(side * 1.75, 4.12, -6.30), Vector3(0.68, 0.28, 0.68), _halyard_materials.structure)
+		_lod_box(("Port" if side < 0.0 else "Starboard") + "DefensiveBarrel",
+			Vector3(side * 1.75, 4.24, -7.05), Vector3(0.20, 0.20, DEFENSIVE_BARREL_LENGTH), _halyard_materials.dark)
+	_consolidate_halyard_fitout()
+	for raw: Node in _halyard_visual.find_children("*", "GeometryInstance3D", true, false):
+		var geometry: GeometryInstance3D = raw as GeometryInstance3D
+		if _is_halyard_shared_exterior(geometry):
+			_whole_lod_shared_geometry.append(geometry)
+		else:
+			_whole_lod_close_geometry.append(geometry)
+			_whole_lod_close_visibility[geometry.get_instance_id()] = geometry.visible
+	_whole_lod_far_root.transform = _halyard_visual.transform
+
+
+func _lod_box(node_name: String, at: Vector3, size: Vector3, material: Material) -> void:
+	var proxy: MeshInstance3D = MeshInstance3D.new()
+	var stock: ArrayMesh = ShipChamferedStock.chamfered_box_mesh(size, minf(size.x, minf(size.y, size.z)) * 0.08)
+	proxy.name = node_name
+	proxy.position = at
+	proxy.mesh = stock
+	proxy.material_override = material
+	_whole_lod_far_root.add_child(proxy)
+
+
+func _is_halyard_shared_exterior(geometry: GeometryInstance3D) -> bool:
+	if geometry == _engine_damage_vane or (geometry is MeshInstance3D and (
+			_engine_cores.has(geometry as MeshInstance3D) or _engine_plumes.has(geometry as MeshInstance3D))) \
+			or geometry.name in [&"PortDefensiveMuzzleLens", &"StarboardDefensiveMuzzleLens"]:
+		return true
+	var ancestor: Node = geometry
+	while ancestor != null and ancestor != _halyard_visual:
+		if String(ancestor.name).contains("CanopyHinge"):
+			return true
+		ancestor = ancestor.get_parent()
+	return false
+
+
+# This accepts a distance only for deterministic component coverage. Production
+# always measures the current viewport camera in the wrapper below.
+func update_halyard_whole_lod(distance: float) -> void:
+	if not is_finite(distance) or distance < 0.0 or not is_instance_valid(_whole_lod_far_root):
+		return
+	_whole_lod_close_reason = _halyard_whole_lod_close_reason()
+	var far: bool = _whole_lod_far
+	if not _whole_lod_close_reason.is_empty():
+		far = false
+	elif distance > WHOLE_LOD_FAR_DISTANCE:
+		far = true
+	elif distance < WHOLE_LOD_CLOSE_DISTANCE:
+		far = false
+	if far != _whole_lod_far:
+		# No await or callbacks: a render frame can see only the completed swap.
+		for geometry: GeometryInstance3D in _whole_lod_close_geometry:
+			geometry.visible = false if far else bool(_whole_lod_close_visibility[geometry.get_instance_id()])
+		_whole_lod_far = far
+	_sync_halyard_far_transform_visibility()
+
+
+func _update_halyard_whole_lod_from_camera() -> void:
+	if not is_instance_valid(_whole_lod_far_root) or not is_inside_tree():
+		return
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	if camera != null:
+		_whole_lod_camera_id = camera.get_instance_id()
+		_whole_lod_camera_distance = camera.global_position.distance_to(_halyard_visual.global_position)
+		update_halyard_whole_lod(_whole_lod_camera_distance)
+	_sync_halyard_far_transform_visibility()
+
+
+func _sync_halyard_far_transform_visibility() -> void:
+	if is_instance_valid(_whole_lod_far_root):
+		_whole_lod_far_root.transform = _halyard_visual.transform
+		_whole_lod_far_root.visible = _whole_lod_far and _halyard_visual.is_visible_in_tree()
+
+
+func _halyard_whole_lod_close_reason() -> StringName:
+	if not is_inside_tree():
+		return &""
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	if camera != null and camera == _cockpit_camera:
+		return &"own_cockpit"
+	# The production Player is a direct child of Main. Fixture Players can also
+	# own the actual current camera. Resolve identity, never a camera name.
+	var current_ancestor: Node = camera
+	var player: PlayerController = null
+	while current_ancestor != null:
+		if current_ancestor is PlayerController:
+			player = current_ancestor as PlayerController
+			break
+		current_ancestor = current_ancestor.get_parent()
+	if player != null and camera == player.get_camera() and player.is_first_person_active():
+		var cabin: Dictionary = player.get_cabin_containment_report()
+		if bool(cabin.get("active", false)) and cabin.get("frame") == self \
+				and is_instance_valid(_moving_interior_component) \
+				and _moving_interior_component.is_occupant_registered(player):
+			return &"aboard_first_person"
+	# A transition can hand its camera to the ship before the physical motion
+	# ends. Find this Main's actual Player as well as a camera-owned fixture.
+	var owner_node: Node = self
+	while owner_node != null:
+		var candidate: PlayerController = owner_node.get_node_or_null("Player") as PlayerController
+		if candidate != null:
+			player = candidate
+			break
+		owner_node = owner_node.get_parent()
+	if player != null and player.is_inside_tree():
+		var state: int = int(player.get("_embodiment_state"))
+		var frame: Node3D = player.get("_transition_frame") as Node3D
+		var anchor: Node3D = player.get("_seat_anchor") as Node3D
+		var own_frame: bool = is_instance_valid(frame) and (frame == self or is_ancestor_of(frame))
+		var own_anchor: bool = is_instance_valid(anchor) and is_ancestor_of(anchor)
+		if state == PlayerController.EmbodimentState.BOARDING and own_anchor and (own_frame or frame == null):
+			return &"own_boarding"
+		if state == PlayerController.EmbodimentState.DISEMBARKING and own_frame:
+			return &"own_disembark"
+	return &""
+
+
+# Literal all-ship census. Interior, stateful exterior and transient effects are
+# listed separately from the static budget; no filtered reference-root claim.
+func get_halyard_whole_lod_report() -> Dictionary:
+	var groups: Dictionary = {"close": [], "far": [], "shared": [], "interior": [], "other": []}
+	var rows: Array[Dictionary] = []
+	var resources: Dictionary = {}
+	var visible_close: int = 0
+	for raw: Node in find_children("*", "GeometryInstance3D", true, false):
+		var geometry: GeometryInstance3D = raw as GeometryInstance3D
+		var kind: String = "other"
+		if _whole_lod_close_geometry.has(geometry):
+			kind = "close"
+		elif _whole_lod_far_root != null and _whole_lod_far_root.is_ancestor_of(geometry):
+			kind = "far"
+		elif _whole_lod_shared_geometry.has(geometry) or (is_instance_valid(_damage_presentation) and _damage_presentation.is_ancestor_of(geometry)):
+			kind = "shared"
+		elif _walkable_interior != null and _walkable_interior.is_ancestor_of(geometry):
+			kind = "interior"
+		groups[kind].append(geometry)
+		if kind == "close" and geometry.is_visible_in_tree():
+			visible_close += 1
+		var mesh: Mesh = null
+		var copies: int = 1
+		if geometry is MeshInstance3D:
+			mesh = (geometry as MeshInstance3D).mesh
+		elif geometry is CPUParticles3D:
+			mesh = (geometry as CPUParticles3D).mesh
+			copies = (geometry as CPUParticles3D).amount
+		elif geometry is MultiMeshInstance3D:
+			var multi: MultiMesh = (geometry as MultiMeshInstance3D).multimesh
+			if multi != null:
+				mesh = multi.mesh
+				copies = multi.visible_instance_count if multi.visible_instance_count >= 0 else multi.instance_count
+				resources[multi.get_instance_id()] = true
+		var active_materials: Array[int] = []
+		var triangles: int = 0
+		var submissions: int = 0
+		if mesh != null:
+			resources[mesh.get_instance_id()] = true
+			for surface: int in mesh.get_surface_count():
+				var material: Material = (geometry as MeshInstance3D).get_active_material(surface) if geometry is MeshInstance3D else mesh.surface_get_material(surface)
+				active_materials.append(material.get_instance_id() if material != null else 0)
+				if material != null:
+					resources[material.get_instance_id()] = true
+			triangles = mesh.get_faces().size() / 3 * copies
+			submissions = mesh.get_surface_count() if copies > 0 else 0
+		elif geometry is SpriteBase3D:
+			triangles = 2
+			submissions = 1
+		if geometry.material_override != null:
+			resources[geometry.material_override.get_instance_id()] = true
+		rows.append({"node": geometry.get_instance_id(), "path": String(get_path_to(geometry)),
+			"kind": kind, "triangles": triangles, "submissions": submissions,
+			"mesh": mesh.get_instance_id() if mesh != null else 0,
+			"material": geometry.material_override.get_instance_id() if geometry.material_override != null else 0,
+			"surface_materials": active_materials, "transform": geometry.transform, "children": geometry.get_child_count()})
+	var close_triangles: int = 0
+	var far_triangles: int = 0
+	var close_submissions: int = 0
+	var far_submissions: int = 0
+	for row: Dictionary in rows:
+		if row.kind == "close":
+			close_triangles += int(row.triangles)
+			close_submissions += int(row.submissions)
+		elif row.kind == "far":
+			far_triangles += int(row.triangles)
+			far_submissions += int(row.submissions)
+	var resource_ids: Array = resources.keys()
+	resource_ids.sort()
+	var shared_hidden_by_close: bool = false
+	for close_geometry: GeometryInstance3D in _whole_lod_close_geometry:
+		for shared_geometry: GeometryInstance3D in _whole_lod_shared_geometry:
+			shared_hidden_by_close = shared_hidden_by_close or close_geometry.is_ancestor_of(shared_geometry)
+	return {"far": _whole_lod_far, "close_visible": visible_close > 0,
+		"shared_hidden_by_close": shared_hidden_by_close,
+		"far_visible": _whole_lod_far_root.is_visible_in_tree() if _whole_lod_far_root != null else false,
+		"visible_close_nodes": visible_close, "close_nodes": groups.close.size(),
+		"far_nodes": groups.far.size(), "other_nodes": groups.other.size(),
+		"close_triangles": close_triangles, "far_triangles": far_triangles,
+		"close_submissions": close_submissions, "far_submissions": far_submissions,
+		"geometry": rows, "resource_ids": resource_ids,
+		"global_descendant_nodes": find_children("*", "Node", true, false).size(),
+		"global_geometry_nodes": rows.size(), "camera_id": _whole_lod_camera_id,
+		"camera_distance": _whole_lod_camera_distance, "close_reason": _whole_lod_close_reason}
 
 
 ## Phase 10 §2 scene-node trim, run as the last step of the transport's own build
