@@ -2,11 +2,56 @@ extends SceneTree
 
 const Interceptor := preload("res://scripts/ships/cinder_light_interceptor.gd")
 
+class IsolatedFilesystem extends UserDataFilesystem:
+	var files: Dictionary = {}
+
+	func file_exists(path: String) -> bool:
+		return files.has(path)
+
+	func directory_exists(_path: String) -> bool:
+		return false
+
+	func ensure_parent_directory(_path: String) -> Error:
+		return OK
+
+	func read_bytes(path: String, maximum_bytes: int) -> Dictionary:
+		if not files.has(path):
+			return {"error": ERR_FILE_NOT_FOUND, "bytes": PackedByteArray()}
+		var bytes := (files[path] as PackedByteArray).duplicate()
+		return {
+			"error": OK if bytes.size() <= maximum_bytes else ERR_FILE_CORRUPT,
+			"bytes": bytes,
+		}
+
+	func write_bytes_and_flush(path: String, bytes: PackedByteArray) -> Error:
+		files[path] = bytes.duplicate()
+		return OK
+
+	func remove_path(path: String) -> Error:
+		if not files.has(path):
+			return ERR_FILE_NOT_FOUND
+		files.erase(path)
+		return OK
+
+	func rename_path(from_path: String, to_path: String) -> Error:
+		if not files.has(from_path):
+			return ERR_FILE_NOT_FOUND
+		if files.has(to_path):
+			return ERR_ALREADY_EXISTS
+		files[to_path] = (files[from_path] as PackedByteArray).duplicate()
+		files.erase(from_path)
+		return OK
+
+
 var _assertions := 0
 var _failures: Array[String] = []
 
 
 func _initialize() -> void:
+	if "--whole-craft-lod-only" in OS.get_cmdline_user_args():
+		await _test_whole_craft_lod()
+		_finish()
+		return
 	var craft := Interceptor.new()
 	root.add_child(craft)
 	await process_frame
@@ -27,6 +72,11 @@ func _initialize() -> void:
 	await _test_shared_damage_presentation(craft)
 	craft.queue_free()
 	await process_frame
+	await _test_whole_craft_lod()
+	_finish()
+
+
+func _finish() -> void:
 	if _failures.is_empty():
 		print("PASS cinder_light_interceptor_test (%d assertions)" % _assertions)
 		quit(0)
@@ -681,3 +731,377 @@ func _impact_effect_added_since(before: Dictionary) -> Node3D:
 		if candidate is Node3D and candidate.get_node_or_null(^"ImpactLight") != null:
 			return candidate as Node3D
 	return null
+
+
+## Component distance/camera staging below is disclosed source coverage. It is
+## neither ordinary movement, a restart nor native hardware qualification.
+func _test_whole_craft_lod() -> void:
+	var probe: Node = Interceptor.new()
+	var has_api: bool = probe.has_method("get_whole_craft_lod_snapshot") and probe.has_method("update_whole_craft_lod")
+	probe.free()
+	_check(has_api, "whole-craft LOD API exists before the fixture makes its first call")
+	if not has_api:
+		return
+	var store: UserDataStore = UserDataStore.new("memory://light-lod.json", IsolatedFilesystem.new())
+	_check(bool(store.load().get("accepted", false)), "isolated Light LOD Main store opens")
+	var game: GameFlow = (load("res://scenes/main.tscn") as PackedScene).instantiate() as GameFlow
+	_check(game.configure_runtime_settings_persistence(store, "memory://light-lod.cfg"), "one production Main receives isolated persistence")
+	root.add_child(game)
+	for _frame in 3:
+		await process_frame
+	await physics_frame
+	var craft: CinderLightInterceptor
+	for candidate: HeroShip in game.get_flyable_ships():
+		if candidate is CinderLightInterceptor:
+			craft = candidate as CinderLightInterceptor
+	_check(craft != null, "production fleet owns the actual Light interceptor")
+	if craft == null:
+		game.queue_free()
+		await process_frame
+		return
+	craft.set_process(false)
+	craft.set_physics_process(false)
+	var berth: ShipBerth = game.world.get_berth_node(craft.get_home_berth_id()) as ShipBerth
+	_check(berth != null and berth.get_occupant() == craft and berth.get_reservation_owner() == craft \
+		and StringName(craft.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_OFFLINE \
+		and craft.get_component_damage().get_worst_integrity() == 1.0 \
+		and not (game.get("_regeneration_pending") as Dictionary).has(craft.get_instance_id()),
+		"quiet healthy OFFLINE production Light holds its settled home lease")
+	var camera: Camera3D = Camera3D.new()
+	camera.name = "ComponentDistanceCamera"
+	game.add_child(camera)
+	camera.global_position = craft.get_variant_visual_root().global_position + Vector3(10, 0, 0)
+	camera.make_current()
+	craft.call(&"update_whole_craft_lod", 0.0)
+	var visual: Node3D = craft.get_variant_visual_root()
+	var far: Node3D = visual.get_node("WholeCraftFar") as Node3D
+	var close_census: Dictionary = _lod_independent_close_census(craft)
+	var far_census: Dictionary = _lod_count_meshes(far.find_children("*", "GeometryInstance3D", true, false))
+	var snapshot: Dictionary = (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary)
+	_check(snapshot.close_static == close_census and snapshot.far_static == far_census \
+		and int(far_census.triangles) * 4 <= int(close_census.triangles) \
+		and int(far_census.submissions) <= int(close_census.submissions),
+		"actual complete exterior surface/instance budget close=%s far=%s cached=%s" % [close_census, far_census, snapshot])
+	_check(not far.find_children("*", "MeshInstance3D", true, false).is_empty() \
+		and far.find_children("*", "CollisionObject3D", true, false).is_empty() \
+		and far.find_children("*", "CollisionShape3D", true, false).is_empty(),
+		"far root contains actual static geometry and no collision/interaction authority")
+	for required: String in ["HighVisibilityHull", "ClosedCockpitFairing", "RapidResponseWing", "AftRecognitionFin",
+			"PortIntakeShoulder", "StarboardIntakeShoulder", "PortEngineBoom", "StarboardEngineBoom",
+			"PortOpenExhaustBell", "StarboardOpenExhaustBell", "PortOpenCannonBore", "StarboardOpenCannonBore",
+			"FarSpeedRails", "FarWingtipBlades"]:
+		_check(far.has_node(NodePath(required)), "complete far representation retains " + required)
+	for side: String in ["Port", "Starboard"]:
+		_check(_lod_open_axis(far.get_node(side + "OpenExhaustBell") as MeshInstance3D) \
+			and _lod_open_axis(far.get_node(side + "OpenCannonBore") as MeshInstance3D),
+			"far %s bell/cannon mouths retain unobstructed axial openings" % side)
+	for epoch in 2:
+		var authority: Dictionary = _lod_authority_snapshot(game, craft, berth)
+		for sample: Array in [[0.0, "close"], [100.0, "close"], [120.0, "close"], [120.001, "far"],
+				[120.0, "far"], [110.0, "far"], [100.0, "far"], [99.999, "close"]]:
+			craft.call(&"update_whole_craft_lod", float(sample[0]))
+			var state: Dictionary = (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary)
+			_check(state.selected == sample[1] and bool(state.renderer_complete) \
+				and _lod_selection_complete(craft, far, str(sample[1])),
+				"epoch%d atomic selected roots at %s: %s" % [epoch, sample[0], state])
+			var after_authority: Dictionary = _lod_authority_snapshot(game, craft, berth)
+			_check(after_authority == authority,
+				"epoch%d distance%s retains exact authority, paths, resources and child counts; changed=%s" % [epoch, sample[0], _lod_changed_fields(authority, after_authority)])
+		for invalid: float in [-1.0, INF, -INF, NAN]:
+			var before: Dictionary = (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary)
+			craft.call(&"update_whole_craft_lod", invalid)
+			_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary) == before, "invalid distance %s leaves the complete selection state unchanged" % invalid)
+		if epoch == 0:
+			var resources: Dictionary = _lod_resource_snapshot(craft)
+			root.remove_child(game)
+			await process_frame
+			root.add_child(game)
+			await process_frame
+			await physics_frame
+			camera.make_current()
+			_check(_lod_resource_snapshot(craft) == resources, "retained Main re-entry preserves every mesh/material/node resource and local path")
+			_check(game.get_flyable_ships().has(craft) and berth.get_occupant() == craft,
+				"retained Main re-entry restores the same real craft registry and settled berth")
+			print("CINDER_LIGHT_LOD_REENTRY_BASELINE source=%s stream=%s" % [game.combat_authority.get_source_id(craft), craft.get_local_input_source().get_stream_id()])
+	# Actual viewport camera positions, rather than supplied distances.
+	camera.global_position = visual.global_position + Vector3(121, 0, 0)
+	craft.call(&"update_whole_craft_lod")
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "far" \
+		and is_equal_approx(float((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).actual_distance), 121.0),
+		"actual viewport camera separation selects far")
+	camera.global_position = visual.global_position + Vector3(99, 0, 0)
+	craft.call(&"update_whole_craft_lod")
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "close", "actual viewport camera return selects close")
+	var cockpit: Camera3D = craft.get("_cockpit_camera") as Camera3D
+	cockpit.make_current()
+	craft.call(&"update_whole_craft_lod", 500.0)
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).override == "cockpit_camera" \
+		and (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "close", "actual own CockpitCamera forces close")
+	camera.name = "CockpitCamera"
+	camera.make_current()
+	craft.call(&"update_whole_craft_lod", 500.0)
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "far" \
+		and (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).override == "", "unrelated camera with cockpit name cannot force close")
+	_test_lod_passive_observer(game, craft)
+	await _test_lod_boarding_overrides(game, craft)
+	_test_lod_shared_and_parent_visibility(craft)
+	if _failures.is_empty():
+		print("CINDER_LIGHT_WHOLE_CRAFT_LOD_OK close=%s far=%s" % [close_census, far_census])
+	game.queue_free()
+	await process_frame
+
+
+func _lod_independent_close_census(craft: CinderLightInterceptor) -> Dictionary:
+	var nodes: Array[Node] = []
+	var roster: Array = craft.get("_whole_lod_renderers") as Array
+	var actual_ids: Dictionary = {}
+	for renderer: Node3D in roster:
+		_check(not actual_ids.has(renderer.get_instance_id()), "static selection membership has no duplicate renderer")
+		actual_ids[renderer.get_instance_id()] = true
+	var cockpit: Node3D = craft.get("_cockpit_root") as Node3D
+	var canopy: Node3D = craft.get("_canopy_pivot") as Node3D
+	for node: Node in craft.get_variant_visual_root().find_children("*", "GeometryInstance3D", true, false):
+		if cockpit.is_ancestor_of(node) or canopy.is_ancestor_of(node) \
+				or str(node.name).contains("CanopyHinge") or str(node.name).ends_with("MuzzleLens") \
+				or node.name in ["Canopy", "EngineDamageBeaconLens", "PortEnginePlume", "StarboardEnginePlume"] \
+				or craft.get_variant_visual_root().get_node("WholeCraftFar").is_ancestor_of(node):
+			continue
+		_check(actual_ids.has(node.get_instance_id()), "complete static close membership includes %s" % node.get_path())
+		nodes.append(node)
+	return _lod_count_meshes(nodes)
+
+
+func _lod_count_meshes(nodes: Array[Node]) -> Dictionary:
+	var triangles: int = 0
+	var submissions: int = 0
+	var instances: int = 0
+	for node: Node in nodes:
+		var mesh: Mesh
+		var copies: int = 1
+		if node is MeshInstance3D:
+			mesh = (node as MeshInstance3D).mesh
+		elif node is MultiMeshInstance3D:
+			var multi: MultiMesh = (node as MultiMeshInstance3D).multimesh
+			mesh = multi.mesh
+			copies = multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+		if mesh == null or copies == 0 or not (node as Node3D).visible \
+				or (node as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		instances += copies
+		submissions += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays: Array = mesh.surface_get_arrays(surface)
+			var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var count: int = (indices as PackedInt32Array).size() if indices != null and not (indices as PackedInt32Array).is_empty() else vertices.size()
+			triangles += floori(float(count) / 3.0) * copies
+	return {"triangles": triangles, "submissions": submissions, "instances": instances}
+
+
+func _lod_selection_complete(craft: CinderLightInterceptor, far: Node3D, selected: String) -> bool:
+	for node: Node in far.find_children("*", "GeometryInstance3D", true, false):
+		if not (node as Node3D).visible or (node as Node3D).is_visible_in_tree() != (selected == "far"):
+			return false
+	var originals: Dictionary = craft.get("_whole_lod_original_visibility") as Dictionary
+	for node: Node3D in craft.get("_whole_lod_renderers") as Array:
+		var wanted: bool = bool(originals[node.get_instance_id()]) and selected == "close"
+		if node.visible != wanted:
+			return false
+	return far.visible == (selected == "far")
+
+
+func _lod_open_axis(renderer: MeshInstance3D) -> bool:
+	for surface in renderer.mesh.get_surface_count():
+		var arrays: Array = renderer.mesh.surface_get_arrays(surface)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if indices.is_empty():
+			for index in points.size():
+				indices.append(index)
+		for index in range(0, indices.size(), 3):
+			var hit: Variant = Geometry3D.ray_intersects_triangle(Vector3(0, 0, 2), Vector3.FORWARD,
+				points[indices[index]], points[indices[index + 1]], points[indices[index + 2]])
+			if hit != null:
+				return false
+	return true
+
+
+func _lod_resource_snapshot(craft: CinderLightInterceptor) -> Dictionary:
+	var result: Dictionary = {}
+	for node: Node in craft.find_children("*", "", true, false):
+		var entry: Array = [node.get_instance_id(), node.get_child_count()]
+		if node is MeshInstance3D:
+			var renderer: MeshInstance3D = node as MeshInstance3D
+			entry.append(renderer.mesh.get_instance_id() if renderer.mesh != null else 0)
+			entry.append(renderer.material_override.get_instance_id() if renderer.material_override != null else 0)
+			entry.append(renderer.material_overlay.get_instance_id() if renderer.material_overlay != null else 0)
+			if renderer.mesh != null:
+				for surface in renderer.mesh.get_surface_count():
+					var finish: Material = renderer.mesh.surface_get_material(surface)
+					var override: Material = renderer.get_surface_override_material(surface)
+					entry.append([finish.get_instance_id() if finish != null else 0, override.get_instance_id() if override != null else 0])
+		elif node is MultiMeshInstance3D:
+			var renderer: MultiMeshInstance3D = node as MultiMeshInstance3D
+			entry.append([renderer.multimesh.get_instance_id(), renderer.multimesh.mesh.get_instance_id(), renderer.multimesh.instance_count])
+		result[str(craft.get_path_to(node))] = entry
+	return result
+
+
+func _lod_authority_snapshot(game: GameFlow, craft: CinderLightInterceptor, berth: ShipBerth) -> Dictionary:
+	var collisions: Dictionary = {}
+	for node: Node in craft.find_children("*", "", true, false):
+		if node is CollisionShape3D:
+			var shape: CollisionShape3D = node as CollisionShape3D
+			collisions[str(craft.get_path_to(shape))] = [shape.get_instance_id(), shape.shape.get_instance_id(), shape.disabled, shape.transform]
+		elif node is CollisionObject3D:
+			var body: CollisionObject3D = node as CollisionObject3D
+			collisions[str(craft.get_path_to(body))] = [body.get_instance_id(), body.get_rid().get_id(), body.collision_layer, body.collision_mask, body.transform]
+	var area: ShipBoardingArea = craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+	var source: ShipCommandSource = craft.get_local_input_source()
+	return {"main": game.get_instance_id(), "world": game.world.get_instance_id(), "player": game.player.get_instance_id(),
+		"craft": craft.get_instance_id(), "definition": craft.ship_definition.get_instance_id(),
+		"rid": craft.get_rid().get_id(), "layers": craft.collision_layer, "mask": craft.collision_mask,
+		"pose": craft.global_transform, "collisions": collisions, "children": craft.get_child_count(),
+		"seat": [craft.get_pilot_seat_anchor().get_instance_id(), craft.get_pilot_seat_anchor().global_transform],
+		"boarding": [craft.get_boarding_marker().get_instance_id(), craft.get_boarding_entry_transform()], "exit": craft.get_exit_transform(),
+		"claim": area.get("_reservation_token") if area != null else null,
+		"network_claim": (game.get("_network_client_boarding_claim") as Dictionary).duplicate(true),
+		"registry": game.world.get_berth_ids(), "berth": berth.get_instance_id(), "occupant": berth.get_occupant(),
+		"reservation": berth.get_reservation_owner(), "reserved_id": berth.get_reserved_ship_id(),
+		"ledger": craft.get_component_damage().get_ledger_snapshot(),
+		"weapon": (craft.get("_weapon_definition") as Resource).get_instance_id(), "source": game.combat_authority.get_source_id(craft),
+		"combat_sequence": game.combat_authority.get_last_submitted_sequence(craft),
+		"command_source": (craft.get("_command_source") as Node).get_instance_id(), "stream": source.get_stream_id(),
+		"resources": _lod_resource_snapshot(craft)}
+
+
+func _test_lod_passive_observer(game: GameFlow, craft: CinderLightInterceptor) -> void:
+	var observer: Node = (load("res://scripts/diagnostics/native_sortie_observer.gd") as Script).new() as Node
+	observer.set("_game", game)
+	observer.set("_player", game.player)
+	observer.set("_full_sandbox", true)
+	observer.set("_crash_surface", {"fixture": true})
+	var initial: Dictionary = {str(craft.get_ship_id()): {"pose": craft.global_transform, "tuning": observer.call("_craft_tuning", craft)}}
+	observer.set("_fleet_initial", initial)
+	var authority: Dictionary = _lod_authority_snapshot(game, craft, game.world.get_berth_node(craft.get_home_berth_id()))
+	craft.call(&"update_whole_craft_lod", 0.0)
+	var live: Dictionary = observer.call("_sandbox_observation") as Dictionary
+	_check(live.fleet[str(craft.get_ship_id())].whole_craft_lod.selected == "close", "native full observer reads current Light LOD")
+	craft.call(&"update_whole_craft_lod", 500.0)
+	var cached: Dictionary = observer.call("_sandbox_observation") as Dictionary
+	_check(not bool(cached.fleet[str(craft.get_ship_id())].details_current) \
+		and cached.fleet[str(craft.get_ship_id())].whole_craft_lod.selected == "far", "inactive native fleet cache refreshes current Light selection")
+	observer.set("_full_sandbox", false)
+	craft.call(&"update_whole_craft_lod", 0.0)
+	var compact: Dictionary = observer.call("_sandbox_observation") as Dictionary
+	_check(compact.fleet[str(craft.get_ship_id())].whole_craft_lod.selected == "close" \
+		and _lod_authority_snapshot(game, craft, game.world.get_berth_node(craft.get_home_berth_id())) == authority,
+		"compact native observer remains fresh and all reads preserve authority/resources")
+	observer.free()
+
+
+func _test_lod_boarding_overrides(game: GameFlow, craft: CinderLightInterceptor) -> void:
+	craft.set_physics_process(true)
+	game.boarding_motion_time = 0.10
+	game.disembarking_motion_time = 0.10
+	game.canopy_motion_time = 0.10
+	game.player.force_recovery_to_on_foot(craft.get_boarding_entry_transform())
+	game.player.set_camera_active(true)
+	game.call("_board_ship", craft)
+	var boarding_seen: bool = false
+	for _frame in 180:
+		if not bool(game.get("_transition_busy")):
+			break
+		craft.call(&"update_whole_craft_lod", 500.0)
+		var state: Dictionary = (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary)
+		boarding_seen = true
+		_check(state.selected == "close" and not str(state.override).is_empty(), "production boarding full canopy/motion handoff forces close: %s" % state)
+		await physics_frame
+	_check(boarding_seen and game.player.is_seated_at(craft.get_pilot_seat_anchor()) \
+		and game.get_active_ship() == craft, "real production boarding completes at this Light seat")
+	craft.set_cockpit_view(false)
+	craft.get_camera().make_current()
+	game.call("_disembark_ship_to_exterior", craft)
+	var chase_open_seen: bool = false
+	var after_exit_seen: bool = false
+	for _frame in 180:
+		if not bool(game.get("_transition_busy")):
+			break
+		craft.call(&"update_whole_craft_lod", 500.0)
+		var state: Dictionary = (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary)
+		chase_open_seen = chase_open_seen or get_root().get_camera_3d() == craft.get_camera()
+		after_exit_seen = after_exit_seen or int(game.player.get("_embodiment_state")) == PlayerController.EmbodimentState.ON_FOOT
+		_check(state.selected == "close" and state.override == "boarding_transition", "production disembark opening/arc/post-exit closing forces close: %s" % state)
+		await physics_frame
+	_check(chase_open_seen and after_exit_seen and not game.player.is_seated(), "real disembark covers own chase opening and physical exit before canopy close")
+	craft.set_physics_process(false)
+	game.player.get_camera().make_current()
+	craft.call(&"update_whole_craft_lod", 500.0)
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "far" \
+		and (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).override == "", "finished handoff returns to distance without stale boarding state")
+	# Light currently has no ordinary walking-cabin journey. Stage the exact
+	# current Main/craft/Player first-person identity to exercise this consumer.
+	game.phase = GameFlow.Phase.IN_FLIGHT_CABIN
+	game.set("_cabin_ship", craft)
+	game.player.global_position = craft.get_variant_visual_root().to_global(Vector3(0, 2.0, -0.5))
+	game.player.set_camera_view_mode(PlayerController.CameraViewMode.FIRST_PERSON)
+	craft.call(&"update_whole_craft_lod", 500.0)
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "close" \
+		and (craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).override == "aboard_first_person", "staged actual aboard Player first-person camera forces close")
+	game.player.global_position = craft.global_position + Vector3(50, 0, 0)
+	craft.call(&"update_whole_craft_lod", 500.0)
+	_check((craft.call(&"get_whole_craft_lod_snapshot") as Dictionary).selected == "far", "cached cabin identity cannot force close after Player leaves this craft")
+	game.set("_cabin_ship", null)
+	game.phase = GameFlow.Phase.APPROACH_SHIP
+
+
+func _lod_changed_fields(before: Dictionary, after: Dictionary) -> Array[String]:
+	var fields: Array[String] = []
+	for key: Variant in before:
+		if before[key] != after.get(key):
+			if key in ["resources", "collisions"]:
+				for path: Variant in before[key]:
+					if before[key][path] != (after[key] as Dictionary).get(path):
+						fields.append("%s/%s: %s -> %s" % [key, path, before[key][path], (after[key] as Dictionary).get(path)])
+			else:
+				fields.append("%s: %s -> %s" % [key, before[key], after.get(key)])
+	return fields
+
+
+func _test_lod_shared_and_parent_visibility(craft: CinderLightInterceptor) -> void:
+	var visual: Node3D = craft.get_variant_visual_root()
+	var far: Node3D = visual.get_node("WholeCraftFar") as Node3D
+	craft.set_canopy_open(true, 0.0)
+	var pivot: Node3D = craft.get("_canopy_pivot") as Node3D
+	var open_pose: Transform3D = pivot.transform
+	var engine_at: Vector3 = _component_local_position(craft, ShipComponentDamage.COMPONENT_ENGINE_BAY)
+	craft.apply_damage(craft.maximum_hull * 0.1, craft.to_global(engine_at), craft.global_basis.z)
+	craft.apply_damage(craft.maximum_hull * 0.1, craft.to_global(engine_at), craft.global_basis.z)
+	var beacon: MeshInstance3D = craft.get("_engine_damage_beacon_lens") as MeshInstance3D
+	var retained_shared: Array[Node3D] = [pivot, beacon]
+	for plume: Node3D in craft.get("_engine_glows") as Array:
+		retained_shared.append(plume)
+	var shared_state: Array = []
+	for node: Node3D in retained_shared:
+		shared_state.append([node.get_instance_id(), node.visible, node.transform])
+	for distance: float in [0.0, 121.0, 99.0]:
+		craft.call(&"update_whole_craft_lod", distance)
+		for index in retained_shared.size():
+			var node: Node3D = retained_shared[index]
+			_check([node.get_instance_id(), node.visible, node.transform] == shared_state[index],
+				"LOD retains shared dynamic node %s at distance%s" % [node.name, distance])
+	_check(beacon.visible and beacon.scale == craft.ENGINE_DAMAGE_BEACON_FAILED_SCALE and pivot.transform == open_pose,
+		"failed beacon and actually open shared canopy survive both representations")
+	craft.call(&"update_whole_craft_lod", 121.0)
+	_check((far.get_node("HighVisibilityHull") as Node3D).is_visible_in_tree(), "far hull is actually active before parent-bank/suppression checks")
+	var original_bank: Vector3 = visual.rotation
+	visual.rotation.z += 0.2
+	_check(far.global_basis.is_equal_approx(visual.global_basis) and far.global_position.is_equal_approx(visual.global_position),
+		"far presentation inherits the same visual-bank transform as the actual close craft")
+	visual.visible = false
+	_check(not (far.get_node("HighVisibilityHull") as Node3D).is_visible_in_tree() \
+		and not (visual.get_node("HighVisibilityHull") as Node3D).is_visible_in_tree() \
+		and not pivot.is_visible_in_tree() and not beacon.is_visible_in_tree(),
+		"existing destruction/reuse visual-root hiding covers both complete hulls and shared presentation")
+	visual.visible = true
+	visual.rotation = original_bank

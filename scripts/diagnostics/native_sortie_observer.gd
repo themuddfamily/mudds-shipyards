@@ -1388,6 +1388,11 @@ func _sandbox_observation() -> Dictionary:
 				_crash_surface = {"position": _v(hit.position), "normal": _v(hit.normal),
 					"collider": str((hit.collider as Node).get_path())}
 		var source := craft.get_local_input_source()
+		# Presentation selection follows the actual camera even while this hull's
+		# expensive fleet details are cached. Reading it never drives selection.
+		var light_lod: Dictionary = {}
+		if craft is CinderLightInterceptor and craft.has_method(&"get_whole_craft_lod_snapshot"):
+			light_lod = craft.call(&"get_whole_craft_lod_snapshot") as Dictionary
 		if not _full_sandbox:
 			fleet[key] = {
 				"ship_id": craft.get_instance_id(), "piloted": craft.is_piloted(),
@@ -1396,6 +1401,8 @@ func _sandbox_observation() -> Dictionary:
 				"default_sampler": source != null and craft.get("_command_source") == source and source.get_input_provider() == null,
 				"tuning_unchanged": _craft_tuning(craft) == initial.tuning,
 			}
+			if not light_lod.is_empty():
+				fleet[key]["whole_craft_lod"] = light_lod
 			continue
 		if _fleet_details.has(key) and _game.get_active_ship() != craft:
 			# Inactive, exactly parked hulls need no repeated expensive cockpit
@@ -1408,6 +1415,8 @@ func _sandbox_observation() -> Dictionary:
 				"candidate": _game.boarding_candidate == craft,
 				"default_sampler": source != null and craft.get("_command_source") == source and source.get_input_provider() == null,
 				"tuning_unchanged": _craft_tuning(craft) == initial.tuning}, true)
+			if not light_lod.is_empty():
+				fleet[key]["whole_craft_lod"] = light_lod
 			continue
 		var berth := _game.world.get_berth_node(craft.get_home_berth_id()) as ShipBerth
 		var capture: Dictionary = _game.world.get_landing_assist_report(craft, craft.get_home_berth_id())
@@ -1442,6 +1451,8 @@ func _sandbox_observation() -> Dictionary:
 			"default_sampler": source != null and craft.get("_command_source") == source and source.get_input_provider() == null,
 			"tuning_unchanged": _craft_tuning(craft) == initial.tuning, "tuning": initial.tuning,
 		}
+		if not light_lod.is_empty():
+			fleet[key]["whole_craft_lod"] = light_lod
 		_fleet_details[key] = fleet[key]
 	var doors: Array = []
 	var door := _game.world.get_node(^"HabitatSpine/MainAccess") as StationDoor

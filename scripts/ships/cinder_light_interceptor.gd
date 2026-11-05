@@ -143,6 +143,126 @@ var _engine_damage_beacon_material: StandardMaterial3D
 var _speed_rail_batch: MultiMeshInstance3D
 var _wingtip_blade_batch: MultiMeshInstance3D
 
+# Existing renderer paths stay stable. The two selection gates are retained
+# alongside the original meshes; only their explicitly captured static roster
+# changes visibility. Canopy, damage beacon and exhaust retain their own owners.
+var _whole_lod_close_gate: Node3D
+var _whole_lod_far_root: Node3D
+var _whole_lod_renderers: Array[Node3D] = []
+var _whole_lod_original_visibility: Dictionary = {}
+var _whole_lod_close_cost: Dictionary = {}
+var _whole_lod_far_cost: Dictionary = {}
+var _whole_lod_selected := "close"
+var _whole_lod_distance := -1.0
+var _whole_lod_camera_id := 0
+var _whole_lod_actual_distance := -1.0
+var _whole_lod_distance_source := "initial"
+var _whole_lod_override := ""
+var _whole_lod_building_far := false
+
+
+func _process(_delta: float) -> void:
+	if _whole_lod_far_root != null:
+		update_whole_craft_lod()
+
+
+## Optional distance is a disclosed component-test seam. Runtime always calls
+## without it and observes the actual viewport camera once per render callback.
+func update_whole_craft_lod(distance: Variant = null) -> void:
+	if _whole_lod_far_root == null or not is_inside_tree():
+		return
+	var observed: float = float(distance) if distance != null else -1.0
+	if distance != null and (not is_finite(observed) or observed < 0.0):
+		return
+	var camera := get_viewport().get_camera_3d()
+	_whole_lod_camera_id = camera.get_instance_id() if camera != null else 0
+	_whole_lod_override = _whole_craft_lod_close_override(camera)
+	_whole_lod_actual_distance = camera.global_position.distance_to(get_variant_visual_root().global_position) if camera != null else -1.0
+	_whole_lod_distance_source = "component_injection" if distance != null else "viewport_camera"
+	if distance == null:
+		if camera == null:
+			return
+		observed = _whole_lod_actual_distance
+	if not is_finite(observed) or observed < 0.0:
+		return
+	_whole_lod_distance = observed
+	var selected := _whole_lod_selected
+	if not _whole_lod_override.is_empty():
+		selected = "close"
+	elif observed > 120.0:
+		selected = "far"
+	elif observed < 100.0:
+		selected = "close"
+	if selected == _whole_lod_selected:
+		return
+	_whole_lod_selected = selected
+	var close_selected: bool = selected == "close"
+	# Synchronous visibility transaction; no awaits, new resources or authority.
+	for renderer: Node3D in _whole_lod_renderers:
+		renderer.visible = close_selected and bool(_whole_lod_original_visibility[renderer.get_instance_id()])
+	_whole_lod_close_gate.visible = close_selected
+	_whole_lod_far_root.visible = not close_selected
+
+
+func _whole_craft_lod_close_override(camera: Camera3D) -> String:
+	if camera == null:
+		return ""
+	if camera == _cockpit_camera and is_ancestor_of(camera):
+		return "cockpit_camera"
+	var owner_node: Node = get_parent()
+	while owner_node != null and not owner_node is GameFlow:
+		owner_node = owner_node.get_parent()
+	var game := owner_node as GameFlow
+	if game == null or not game.is_inside_tree() or not is_instance_valid(game.player) \
+			or game.player.get_parent() != game:
+		return ""
+	var player := game.player
+	var player_camera: bool = camera == player.get_camera() and player.is_ancestor_of(camera)
+	var own_chase_camera: bool = camera == _camera and is_ancestor_of(camera)
+	if not player_camera and not own_chase_camera:
+		return ""
+	var same_craft: bool = game.get_active_ship() == self
+	var area := get_node_or_null(^"ShipBoardingArea") as ShipBoardingArea
+	var live_claim: bool = area != null and game.get("_boarding_area") == area \
+		and bool(area.get("_has_reservation")) and area.get("_reservation_token") == player
+	var live_seat: bool = player.get("_seat_anchor") == get_pilot_seat_anchor()
+	var live_frame: bool = player.get("_transition_frame") == self
+	var transitioning: bool = bool(game.get("_transition_busy")) and same_craft \
+		and game.phase in [GameFlow.Phase.BOARDING, GameFlow.Phase.DISEMBARKING, GameFlow.Phase.IN_FLIGHT_CABIN]
+	# The real reservation outlives both physical arcs while the canopy opens
+	# and closes. It binds the full handoff interval to this exact Player/craft.
+	if transitioning and (live_claim or live_seat or live_frame):
+		return "boarding_transition"
+	var local_player := get_variant_visual_root().to_local(player.global_position)
+	var inside_cockpit: bool = AABB(Vector3(-1.4, 1.65, -2.3), Vector3(2.8, 2.0, 3.5)).has_point(local_player)
+	if player_camera and player.is_first_person_active() and same_craft \
+			and game.get("_cabin_ship") == self and inside_cockpit:
+		return "aboard_first_person"
+	return ""
+
+
+## Read-only and allocation-bounded: mesh surface readback happens only at build.
+func get_whole_craft_lod_snapshot() -> Dictionary:
+	var close_complete: bool = _whole_lod_close_gate != null and _whole_lod_close_gate.visible
+	var close_hidden := true
+	for renderer: Node3D in _whole_lod_renderers:
+		var original: bool = bool(_whole_lod_original_visibility[renderer.get_instance_id()])
+		close_complete = close_complete and renderer.visible == original
+		close_hidden = close_hidden and not renderer.visible
+	var far_complete: bool = _whole_lod_far_root != null and _whole_lod_far_root.visible
+	var exclusive: bool = (close_complete and not far_complete) or (far_complete and close_hidden)
+	return {
+		"selected": _whole_lod_selected, "distance": _whole_lod_distance,
+		"camera_id": _whole_lod_camera_id, "override": _whole_lod_override,
+		"actual_distance": _whole_lod_actual_distance, "distance_source": _whole_lod_distance_source,
+		"close_root_id": _whole_lod_close_gate.get_instance_id() if _whole_lod_close_gate != null else 0,
+		"far_root_id": _whole_lod_far_root.get_instance_id() if _whole_lod_far_root != null else 0,
+		"close_complete": close_complete, "far_complete": far_complete,
+		"renderer_complete": exclusive, "static_renderer_count": _whole_lod_renderers.size(),
+		"close_static": _whole_lod_close_cost.duplicate(), "far_static": _whole_lod_far_cost.duplicate(),
+		"frame": Engine.get_process_frames(),
+	}
+
 func _enter_tree() -> void:
 	super._enter_tree()
 	if _ship_perspective_audio_binding != null:
@@ -236,6 +356,7 @@ func _build_interceptor_variant(_controller: HeroShip) -> bool:
 	_build_engine_damage_beacon(visual)
 	_build_boarding_marker(visual)
 	_consolidate_interceptor_fitout()
+	_build_whole_craft_lod(visual)
 	return true
 
 
@@ -1090,8 +1211,10 @@ func _build_boarding_marker(visual: Node3D) -> void:
 ## immutable mesh; the mirrored rails and blades retain their two batches.
 func _formed_aero_mesh(size: Vector3, vertical: bool = false) -> ArrayMesh:
 	var stations := PackedFloat32Array([0.0, 0.06, 0.14, 0.22, 0.28, 0.36, 0.43, 0.5, 0.62, 0.74, 0.83, 0.91, 0.97, 1.0])
+	if _whole_lod_building_far:
+		stations = PackedFloat32Array([0.0, 0.14, 0.28, 0.43, 0.74, 0.83, 1.0])
 	var rings: Array[PackedVector3Array] = []
-	const SEGMENTS := 32
+	var SEGMENTS: int = 8 if _whole_lod_building_far else 32
 	for t in stations:
 		var extent := _aero_section_extent(size, t, vertical)
 		var ring := PackedVector3Array()
@@ -1149,7 +1272,7 @@ func _aero_section_extent(size: Vector3, t: float, vertical: bool) -> Vector2:
 func _formed_recognition_fin_mesh() -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const STEPS := 12
+	var STEPS: int = 2 if _whole_lod_building_far else 12
 	for side in [-1.0, 1.0]:
 		for row in STEPS:
 			for column in STEPS - row:
@@ -1298,7 +1421,7 @@ func _formed_pressure_mesh(size: Vector3, material: Material, nacelle: bool = fa
 	# panels. Elliptical shoulders meet those lands tangentially, so a close
 	# highlight describes a rolled shell instead of sixteen straight facets.
 	var right := PackedVector2Array([Vector2(0, 1), Vector2(0.56, 1)])
-	const ARC_STEPS := 12
+	var ARC_STEPS: int = 3 if _whole_lod_building_far else 12
 	for step in range(1, ARC_STEPS + 1):
 		var angle := float(step) / ARC_STEPS * PI * 0.5
 		right.append(Vector2(0.56 + 0.44 * sin(angle), 0.18 + 0.82 * cos(angle)))
@@ -1318,7 +1441,9 @@ func _formed_pressure_mesh(size: Vector3, material: Material, nacelle: bool = fa
 ## fixed renderer, shear, cannon and engine interfaces remain unchanged.
 func _formed_root_mesh(side: float, material: Material) -> ArrayMesh:
 	var stations := PackedFloat32Array([0.0, 0.02, 0.04, 0.07, 0.12, 0.18, 0.24, 0.30, 0.34, 0.40, 0.46, 0.52, 0.56, 0.62, 0.68, 0.74, 0.78, 0.83, 0.88, 0.92, 0.95, 0.975, 0.99, 1.0])
-	const SEGMENTS := 32
+	if _whole_lod_building_far:
+		stations = PackedFloat32Array([0.0, 0.12, 0.34, 0.56, 0.78, 1.0])
+	var SEGMENTS: int = 8 if _whole_lod_building_far else 32
 	var points: Array[PackedVector3Array] = []
 	var normals: Array[PackedVector3Array] = []
 	for t in stations:
@@ -1439,10 +1564,12 @@ func _section_loft_mesh(size: Vector3, material: Material, section: PackedVector
 	var stations := PackedFloat32Array([0.0, 0.28, 0.43, 0.83, 1.0])
 	if formed:
 		stations = PackedFloat32Array([0.0, 0.04, 0.08, 0.14, 0.20, 0.28, 0.36, 0.43, 0.52, 0.64, 0.74, 0.83, 0.90, 0.95, 1.0])
-	if primary_bow:
+	if _whole_lod_building_far and formed:
+		stations = PackedFloat32Array([0.0, 0.08, 0.28, 0.43, 0.74, 0.90, 1.0])
+	if primary_bow and not _whole_lod_building_far:
 		stations.append_array(PackedFloat32Array([0.015, 0.025, 0.06, 0.11, 0.17, 0.24, 0.32, 0.39]))
 		stations.sort()
-	if formed and nacelle:
+	if formed and nacelle and not _whole_lod_building_far:
 		for centre in [0.19, 0.92]:
 			for offset in [-0.012, -0.008, -0.004, 0.0, 0.004, 0.008, 0.012]:
 				stations.append(centre + offset)
@@ -1691,3 +1818,175 @@ func _frustum(
 	)
 	parent.add_child(mesh_instance)
 	return mesh_instance
+
+
+func _build_whole_craft_lod(visual: Node3D) -> void:
+	_whole_lod_close_gate = Node3D.new()
+	_whole_lod_close_gate.name = "WholeCraftCloseSelection"
+	visual.add_child(_whole_lod_close_gate)
+	# The cockpit root includes live instruments, seat markers and its camera;
+	# hide presentation through its existing visibility gate, never move nodes.
+	_whole_lod_renderers.append(_cockpit_root)
+	_whole_lod_original_visibility[_cockpit_root.get_instance_id()] = _cockpit_root.visible
+	_whole_lod_collect_close(visual)
+	_whole_lod_close_cost = _whole_lod_cost(_whole_lod_renderers)
+	_whole_lod_far_root = Node3D.new()
+	_whole_lod_far_root.name = "WholeCraftFar"
+	_whole_lod_far_root.visible = false
+	visual.add_child(_whole_lod_far_root)
+	_whole_lod_building_far = true
+	_lod_copy_mesh("HighVisibilityHull", _formed_pressure_mesh(Vector3(3.7, 2.1, HULL_SIZE.z), null, false, true))
+	_lod_copy_mesh("ClosedCockpitFairing")
+	_lod_copy_mesh("RapidResponseWing", _formed_aero_mesh(Vector3(12.0, 0.55, 5.8)))
+	_lod_copy_mesh("AftRecognitionFin", _formed_recognition_fin_mesh())
+	for side: float in [-1.0, 1.0]:
+		var tag := "Port" if side < 0.0 else "Starboard"
+		_lod_copy_mesh(tag + "IntakeShoulder", _formed_pressure_mesh(Vector3(1.26, 1.34, 5.8), null, true))
+		_lod_copy_mesh(tag + "EngineBoom", _formed_root_mesh(side, null))
+		_lod_copy_mesh(tag + "CannonMount")
+		_lod_copy_mesh(tag + "WingArmor")
+		_lod_copy_mesh(tag + "RecessedThroat")
+		var ceramic: Material = _renderer_material(visual.get_node(tag + "ExhaustBell") as MeshInstance3D)
+		var titanium: Material = _renderer_material(visual.get_node(tag + "NozzleLip") as MeshInstance3D)
+		var engine_at := Vector3(side * 2.1, 0.2, 4.80)
+		# Six longitudinal profile breaks, twelve radial sides. Outer flare and
+		# returning inner liner form a metal wall with both axial openings open.
+		var bell := _lod_revolved(PackedVector2Array([
+			Vector2(0.48, -0.325), Vector2(0.58, 0.0), Vector2(0.72, 0.325),
+			Vector2(0.69, 0.325), Vector2(0.55, 0.0), Vector2(0.45, -0.325), Vector2(0.48, -0.325)]))
+		_lod_add_mesh(tag + "OpenExhaustBell", bell, Transform3D(Basis.IDENTITY, engine_at), ceramic)
+		var case_mesh := CylinderMesh.new()
+		case_mesh.top_radius = 0.60
+		case_mesh.bottom_radius = 0.60
+		case_mesh.height = 1.5
+		case_mesh.radial_segments = 12
+		case_mesh.rings = 1
+		_lod_add_mesh(tag + "TurbineCase", case_mesh,
+			Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(side * 2.1, 0.2, 3.65)), titanium)
+		# Retained machinery recess: dark back, annular lip and centre plug.
+		var nozzle_at := Vector3(side * 2.1, 0.2, 4.98)
+		_lod_add_mesh(tag + "OpenNozzleLip", _lod_revolved(PackedVector2Array([
+			Vector2(0.52, 0.0), Vector2(0.66, 0.0), Vector2(0.66, 0.10),
+			Vector2(0.52, 0.10), Vector2(0.52, 0.0)])), Transform3D(Basis.IDENTITY, nozzle_at), titanium)
+		_lod_add_mesh(tag + "ThrustPlug", _lod_revolved(PackedVector2Array([
+			Vector2(0.0, -0.32), Vector2(0.20, -0.32), Vector2(0.20, -0.21), Vector2(0.0, -0.09)])),
+			Transform3D(Basis.IDENTITY, nozzle_at), titanium)
+		# The induction aperture remains recessed: four rim strips and a dark
+		# back face, rather than a box filling the opening at its front plane.
+		var mouth := Vector3(side * 2.1, 0.22, -2.93)
+		_lod_box(tag + "IntakeBack", mouth + Vector3(0, 0, 0.035), Vector3(0.69, 0.55, 0.025), ceramic)
+		for edge: float in [-1.0, 1.0]:
+			_lod_box(tag + "IntakeSide" + str(edge), mouth + Vector3(edge * 0.345, 0, 0), Vector3(0.06, 0.61, 0.10), titanium)
+			_lod_box(tag + "IntakeRail" + str(edge), mouth + Vector3(0, edge * 0.275, 0), Vector3(0.69, 0.06, 0.10), titanium)
+		var cannon := Vector3(side * 3.15, 0.05, -2.23)
+		_lod_add_mesh(tag + "OpenCannonBore", _lod_revolved(PackedVector2Array([
+			Vector2(0.19, -0.09), Vector2(0.14, 0.09), Vector2(0.10, 0.09),
+			Vector2(0.15, -0.09), Vector2(0.19, -0.09)])), Transform3D(Basis.IDENTITY, cannon), ceramic)
+		var sleeve_mesh := CylinderMesh.new()
+		sleeve_mesh.top_radius = 0.16
+		sleeve_mesh.bottom_radius = 0.16
+		sleeve_mesh.height = 0.58
+		sleeve_mesh.radial_segments = 8
+		sleeve_mesh.rings = 1
+		_lod_add_mesh(tag + "CannonSleeve", sleeve_mesh,
+			Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(side * 3.15, 0.05, -1.90)), titanium)
+	var rail_transforms: Array[Transform3D] = []
+	var blade_transforms: Array[Transform3D] = []
+	for index in 2:
+		rail_transforms.append(_speed_rail_batch.multimesh.get_instance_transform(index))
+		blade_transforms.append(_wingtip_blade_batch.multimesh.get_instance_transform(index))
+	_whole_lod_far_root.add_child(_build_visual_batch("FarSpeedRails", _formed_aero_mesh(SPEED_RAIL_SIZE),
+		_shared_speed_rail_material, rail_transforms, _speed_rail_batch.cast_shadow))
+	_whole_lod_far_root.add_child(_build_visual_batch("FarWingtipBlades", _formed_aero_mesh(WINGTIP_BLADE_SIZE, true),
+		_shared_wing_material, blade_transforms, _wingtip_blade_batch.cast_shadow))
+	_whole_lod_building_far = false
+	var far_renderers: Array[Node3D] = []
+	for node: Node in _whole_lod_far_root.find_children("*", "GeometryInstance3D", true, false):
+		far_renderers.append(node as Node3D)
+	_whole_lod_far_cost = _whole_lod_cost(far_renderers)
+
+
+func _whole_lod_collect_close(parent: Node) -> void:
+	for node: Node in parent.get_children():
+		if node == _cockpit_root or node == _canopy_pivot or node == _engine_damage_beacon_lens \
+				or node == _engine_damage_beacon_light or str(node.name).ends_with("MuzzleLens") or str(node.name).contains("CanopyHinge") \
+				or node.name in ["Canopy", "PortEnginePlume", "StarboardEnginePlume"]:
+			continue
+		if node is GeometryInstance3D or node is Decal:
+			var renderer := node as Node3D
+			_whole_lod_renderers.append(renderer)
+			_whole_lod_original_visibility[renderer.get_instance_id()] = renderer.visible
+		_whole_lod_collect_close(node)
+
+
+func _whole_lod_cost(renderers: Array[Node3D]) -> Dictionary:
+	var triangles := 0
+	var submissions := 0
+	var instances := 0
+	for renderer: Node3D in renderers:
+		var mesh: Mesh
+		var copies := 1
+		if renderer is MeshInstance3D:
+			mesh = (renderer as MeshInstance3D).mesh
+		elif renderer is MultiMeshInstance3D:
+			var multi := (renderer as MultiMeshInstance3D).multimesh
+			if multi == null:
+				continue
+			mesh = multi.mesh
+			copies = multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+		if mesh == null or copies == 0 or not renderer.visible \
+				or (renderer as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		instances += copies
+		submissions += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			triangles += floori(float(indices.size() if not indices.is_empty() else vertices.size()) / 3.0) * copies
+	return {"triangles": triangles, "submissions": submissions, "instances": instances}
+
+
+func _lod_copy_mesh(path: String, replacement: Mesh = null) -> void:
+	var source := get_variant_visual_root().get_node_or_null(NodePath(path)) as MeshInstance3D
+	if source == null:
+		return
+	var copy := _lod_add_mesh(path, replacement if replacement != null else source.mesh, source.transform, _renderer_material(source))
+	copy.layers = source.layers
+	copy.cast_shadow = source.cast_shadow
+	for surface in mini(source.mesh.get_surface_count(), copy.mesh.get_surface_count()):
+		copy.set_surface_override_material(surface, source.get_surface_override_material(surface))
+
+
+func _lod_add_mesh(node_name: String, mesh: Mesh, at: Transform3D, finish: Material) -> MeshInstance3D:
+	var renderer := MeshInstance3D.new()
+	renderer.name = node_name
+	renderer.mesh = mesh
+	renderer.transform = at
+	renderer.material_override = finish
+	_whole_lod_far_root.add_child(renderer)
+	return renderer
+
+
+func _lod_box(node_name: String, at: Vector3, size: Vector3, finish: Material) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_lod_add_mesh(node_name, mesh, Transform3D(Basis.IDENTITY, at), finish)
+
+
+func _lod_revolved(profile: PackedVector2Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in profile.size() - 1:
+		for edge in 12:
+			var a := float(edge) * TAU / 12.0
+			var b := float(edge + 1) * TAU / 12.0
+			var points := PackedVector3Array([
+				Vector3(cos(a) * profile[row].x, sin(a) * profile[row].x, profile[row].y),
+				Vector3(cos(b) * profile[row].x, sin(b) * profile[row].x, profile[row].y),
+				Vector3(cos(b) * profile[row + 1].x, sin(b) * profile[row + 1].x, profile[row + 1].y),
+				Vector3(cos(a) * profile[row + 1].x, sin(a) * profile[row + 1].x, profile[row + 1].y)])
+			for corner: int in [0, 2, 1, 0, 3, 2]:
+				surface.add_vertex(points[corner])
+	surface.generate_normals()
+	return surface.commit()
