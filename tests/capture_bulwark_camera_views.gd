@@ -6,7 +6,11 @@ extends SceneTree
 const BULWARK_SCENE := preload("res://scenes/ships/bulwark_heavy_gunship.tscn")
 const RESOLUTION := Vector2i(1920, 720)
 const PANEL_SIZE := Vector2i(640, 720)
-const OUTPUT_PATH := "/tmp/bulwark_camera_views.png"
+const PANEL_NAMES := ["bulwark_chase_near.png", "bulwark_chase_far.png", "bulwark_cockpit.png"]
+var _output_dir := "/tmp"
+var _lod_review := false
+var _panels: Array[SubViewport] = []
+var _ships: Array[BulwarkHeavyGunship] = []
 
 var _failures := PackedStringArray()
 
@@ -16,30 +20,78 @@ func _init() -> void:
 
 
 func _run() -> void:
+	print("BULWARK_CAPTURE_STAGE: configure window and render targets")
+	create_timer(270.0).timeout.connect(_watchdog_timeout)
+	var arguments := OS.get_cmdline_user_args()
+	_lod_review = arguments.has("--lod-review")
+	for index in arguments.size():
+		if arguments[index].begins_with("--output-dir="):
+			_output_dir = arguments[index].trim_prefix("--output-dir=")
+		elif arguments[index] == "--output-dir" and index + 1 < arguments.size():
+			_output_dir = arguments[index + 1]
+	_check(DirAccess.make_dir_recursive_absolute(_output_dir) == OK,
+		"the owned capture output directory is available")
+	# Project defaults describe a 1600x900 logical viewport and a 1280x720
+	# window. Disable that inherited scaling before configuring this recipe.
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	root.content_scale_size = Vector2i.ZERO
+	root.content_scale_factor = 1.0
+	root.min_size = Vector2i.ZERO
 	root.size = RESOLUTION
 	root.msaa_3d = Viewport.MSAA_4X
 	var row := HBoxContainer.new()
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.add_theme_constant_override("separation", 0)
 	root.add_child(row)
+	row.position = Vector2.ZERO
+	row.size = Vector2(RESOLUTION)
+	row.add_theme_constant_override("separation", 0)
 	await _add_panel(row, &"CHASE // 14 M", false, 14.0)
-	await _add_panel(row, &"CHASE // 32 M", false, 32.0)
+	await _add_panel(row, &"CHASE // 150 M // FAR" if _lod_review else &"CHASE // 32 M",
+		false, 150.0 if _lod_review else 32.0)
 	await _add_panel(row, &"COCKPIT // CLOSED", true, 14.0)
-	for _frame in 12:
+	print("BULWARK_CAPTURE_STAGE: settle production cameras")
+	for _frame in 24:
 		await process_frame
 	await RenderingServer.frame_post_draw
+	_check(root.size == RESOLUTION and root.get_visible_rect().size == Vector2(RESOLUTION)
+		and row.size == Vector2(RESOLUTION), "root window, viewport and panel layout are exactly 1920x720")
+	for index in _panels.size():
+		var viewport := _panels[index]
+		var container := viewport.get_parent() as SubViewportContainer
+		_check(viewport.size == PANEL_SIZE and container.size == Vector2(PANEL_SIZE)
+			and container.position == Vector2(index * PANEL_SIZE.x,0),
+			"panel %d has an actual 640x720 render target at the exact layout origin" % index)
+		var panel_image := viewport.get_texture().get_image()
+		_check(panel_image != null and not panel_image.is_empty() and panel_image.get_size() == PANEL_SIZE,
+			"panel %d image is exactly 640x720 before saving" % index)
+		if panel_image != null and not panel_image.is_empty() and panel_image.get_size() == PANEL_SIZE:
+			_check(panel_image.save_png(_output_dir.path_join(PANEL_NAMES[index])) == OK,
+				"standalone production panel %d saves" % index)
+		var report := _ships[index].get_whole_craft_lod_report()
+		var selected := 1 if _lod_review and index == 1 else 0
+		_check(report.valid and report.active_lod == selected and report.exactly_one_exterior,
+			"panel %d observes its actual complete selected exterior" % index)
+		if selected == 1:
+			_check(float(report.distance) > 120.0, "the actual second production camera exceeds 120m and selects far")
+		print("BULWARK_CAPTURE_LOD: panel=",index," distance=",report.distance," lod=",report.active_lod,
+			" close=",report.close," far=",report.far)
+	print("BULWARK_CAPTURE_STAGE: save exact production strip")
 	var image := root.get_texture().get_image()
-	_check(image != null and not image.is_empty(), "production-camera frame renders")
-	if image != null and not image.is_empty():
-		_check(image.save_png(OUTPUT_PATH) == OK, "production-camera frame saves")
-		print("BULWARK_CAMERA_VIEWS_CAPTURE: ", OUTPUT_PATH)
+	_check(image != null and not image.is_empty() and image.get_size() == RESOLUTION,
+		"production-camera strip is exactly 1920x720 before saving")
+	if image != null and not image.is_empty() and image.get_size() == RESOLUTION:
+		var output := _output_dir.path_join("bulwark_camera_views.png")
+		_check(image.save_png(output) == OK, "production-camera strip saves")
+		print("BULWARK_CAMERA_VIEWS_CAPTURE: ", output)
 	_finish()
 
 
 func _add_panel(row: HBoxContainer, label_text: StringName, cockpit: bool, distance: float) -> void:
+	print("BULWARK_CAPTURE_STAGE: build ",label_text)
 	var container := SubViewportContainer.new()
-	container.custom_minimum_size = PANEL_SIZE
-	container.stretch = true
+	container.custom_minimum_size = Vector2(PANEL_SIZE)
+	container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	container.size_flags_vertical = Control.SIZE_FILL
+	container.stretch = false
 	row.add_child(container)
 	var viewport := SubViewport.new()
 	viewport.size = PANEL_SIZE
@@ -47,27 +99,33 @@ func _add_panel(row: HBoxContainer, label_text: StringName, cockpit: bool, dista
 	viewport.own_world_3d = true
 	viewport.msaa_3d = Viewport.MSAA_4X
 	container.add_child(viewport)
+	_panels.append(viewport)
 	var stage := Node3D.new()
 	viewport.add_child(stage)
 	_install_environment(stage)
 	var ship := BULWARK_SCENE.instantiate() as BulwarkHeavyGunship
 	stage.add_child(ship)
+	_ships.append(ship)
 	await process_frame
 	await physics_frame
 	ship.set(&"_landed", false)
 	ship.set_piloted(true)
+	if _lod_review and distance > 120.0:
+		# Capture fixture only: retain the production default 14/32m range.
+		ship.maximum_chase_camera_distance = distance
 	ship.set_chase_camera_distance(distance)
 	ship.set_cockpit_view(cockpit)
-	for _frame in 12:
+	for _frame in 24:
 		await physics_frame
-	var camera := ship.get_camera()
-	_check(
-		camera != null and camera.current
-			and ((camera.name == &"CockpitCamera") == cockpit),
-		"%s uses the production %s camera" % [label_text, "cockpit" if cockpit else "chase"]
-	)
+	var camera := viewport.get_camera_3d()
+	_check(camera != null and camera == ship.get_camera() and camera.current
+		and ((camera.name == &"CockpitCamera") == cockpit),
+		"%s uses the production %s camera" % [label_text, "cockpit" if cockpit else "chase"])
+	ship.update_whole_craft_lod_from_current_camera()
 	if cockpit:
 		_check_cockpit_clearance(ship)
+	var overlay := CanvasLayer.new()
+	viewport.add_child(overlay)
 	var label := Label.new()
 	label.text = label_text
 	label.position = Vector2(18.0, 18.0)
@@ -76,7 +134,13 @@ func _add_panel(row: HBoxContainer, label_text: StringName, cockpit: bool, dista
 	label.add_theme_constant_override("shadow_offset_x", 2)
 	label.add_theme_constant_override("shadow_offset_y", 2)
 	label.add_theme_font_size_override("font_size", 20)
-	container.add_child(label)
+	overlay.add_child(label)
+
+
+func _watchdog_timeout() -> void:
+	_check(false,"capture exceeded the independent 270-second inner watchdog")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	quit(1)
 
 
 func _check_cockpit_clearance(ship: BulwarkHeavyGunship) -> void:
@@ -129,6 +193,7 @@ func _check(condition: bool, message: String) -> void:
 
 
 func _finish() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _failures.is_empty():
 		print("BULWARK_CAMERA_VIEWS_CAPTURE_OK")
 		quit(0)

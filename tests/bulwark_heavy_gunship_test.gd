@@ -31,6 +31,12 @@ func _run() -> void:
 	_test_fitted_canopy(ship)
 	_test_collision_and_authority_audit(ship)
 	_test_base_lifecycle(ship)
+	_test_whole_craft_lod_switches(ship as BulwarkHeavyGunship)
+	await _test_whole_craft_lod_cameras(ship as BulwarkHeavyGunship)
+	_test_shared_lod_presentation(ship as BulwarkHeavyGunship)
+	_root.remove_child(ship)
+	ship.free()
+	await _test_retained_main_lod()
 	_finish()
 
 
@@ -901,3 +907,254 @@ func _canopy_triangle_distance(point: Vector3, a: Vector3, b: Vector3, c: Vector
 				and (a - c).cross(projected - c).dot(normal) >= -0.00000001:
 			closest = minf(closest, point.distance_to(projected))
 	return closest
+
+
+func _test_whole_craft_lod_switches(ship: BulwarkHeavyGunship, game: GameFlow = null) -> void:
+	ship.update_whole_craft_lod(14.0)
+	var report := ship.get_whole_craft_lod_report()
+	_check(report.valid and report.active_lod == 0 and report.exactly_one_exterior,
+		"whole-craft LOD begins with one complete close exterior: " + str(report.errors))
+	_check(int(report.far.triangles) * 4 <= int(report.close.triangles)
+		and int(report.far.submissions) <= int(report.close.submissions),
+		"actual complete Mesh/MultiMesh census satisfies the far triangle/submission budget")
+	print("BULWARK_WHOLE_LOD_CENSUS: close=",report.close," far=",report.far)
+	var baseline := _lod_quiet_snapshot(ship, game)
+	# These are disclosed component distance injections; camera coverage below
+	# separately resolves the actual viewport's current production camera.
+	for example: Array in [[100.0,0],[120.0,0],[110.0,0],[-1.0,0],[NAN,0],[INF,0],
+			[120.001,1],[120.0,1],[110.0,1],[100.0,1],[-INF,1],[-0.01,1],[99.999,0]]:
+		ship.update_whole_craft_lod(float(example[0]))
+		report = ship.get_whole_craft_lod_report()
+		_check(report.valid and report.active_lod == int(example[1]) and report.exactly_one_exterior,
+			"strict LOD boundary/dead-band/invalid input retains the expected single exterior at " + str(example[0]))
+		_check(_lod_quiet_snapshot(ship, game) == baseline,
+			"LOD switch retains body/shapes/anchors/claims/berths/components/sources and all allocated resources")
+	var unknown := Label3D.new()
+	unknown.name = "UnclassifiedRendererProbe"
+	ship.add_child(unknown)
+	_check(not ship.get_whole_craft_lod_report().valid,
+		"an unknown renderer fails the complete census instead of silently leaving the budget")
+	ship.remove_child(unknown)
+	unknown.free()
+	_check(ship.get_whole_craft_lod_report().valid and _lod_quiet_snapshot(ship,game) == baseline,
+		"removing the explicit unknown-renderer probe restores the original census and allocations")
+	var far_root := report.far_root as Node3D
+	_check(far_root.find_children("*", "CollisionObject3D", true, false).is_empty()
+		and far_root.find_children("*", "CollisionShape3D", true, false).is_empty()
+		and far_root.find_children("*", "Marker3D", true, false).is_empty(),
+		"the far representation adds no collision, seat, weapon, interaction or registration authority")
+
+
+func _lod_quiet_snapshot(ship: BulwarkHeavyGunship, game: GameFlow = null) -> Dictionary:
+	var nodes: Array = []
+	for node: Node in ship.find_children("*", "", true, false):
+		var row: Array = [node.get_instance_id(),node.get_parent().get_instance_id(),node.get_child_count()]
+		if node is Node3D:
+			row.append((node as Node3D).transform)
+		if node is CollisionObject3D:
+			var body := node as CollisionObject3D
+			row.append_array([body.get_rid(),body.collision_layer,body.collision_mask])
+		if node is CollisionShape3D:
+			var shape := node as CollisionShape3D
+			row.append_array([shape.shape.get_instance_id() if shape.shape != null else 0,shape.disabled])
+		if node is GeometryInstance3D:
+			var geometry := node as GeometryInstance3D
+			row.append_array([geometry.material_override,geometry.material_overlay,geometry.layers,geometry.cast_shadow])
+			var mesh: Mesh
+			if geometry is MeshInstance3D:
+				mesh = (geometry as MeshInstance3D).mesh
+			elif geometry is MultiMeshInstance3D:
+				var multi := (geometry as MultiMeshInstance3D).multimesh
+				row.append_array([multi.get_instance_id(),multi.buffer,multi.visible_instance_count])
+				mesh = multi.mesh
+			if mesh != null:
+				row.append(mesh.get_instance_id())
+				for surface in mesh.get_surface_count():
+					row.append(mesh.surface_get_material(surface))
+			if ship.call("_whole_lod_geometry_class",node) == &"shared_stateful":
+				row.append(geometry.visible)
+		nodes.append(row)
+	var crew := ship.get_crew_role_authority()
+	var snapshot := {"ship": ship.get_instance_id(),"body": ship.get_rid(),
+		"definition": ship.get_ship_definition(),"nodes": nodes,
+		"collision_layer": ship.collision_layer,"collision_mask": ship.collision_mask,
+		"home": ship.get_home_berth_id(),"pilot": ship.get_pilot_seat_anchor(),
+		"gunner": ship.get_gunner_station_anchor(),"crew":crew,
+		"crew_claims":crew.get_snapshot() if crew != null else {},
+		"components":ship.get_component_damage().get_ledger_snapshot(),
+		"gunner_definition":ship.get_gunner_weapon_definition(),
+		"weapon_emitters":ship.get_weapon_component_emitter_snapshot(),
+		"damage_cue":ship.get_component_damage_cue_snapshot(),
+		"engine_state":ship.get_telemetry().engine_state,
+		"canopy_open":ship.is_canopy_open()}
+	if game != null:
+		var world := game.get_node("ShipyardWorld") as ShipyardWorld
+		var berth := world.get_berth_node(ship.get_home_berth_id())
+		var authority := game.get_combat_authority() as LiveCombatAuthority
+		snapshot["world"] = world.get_instance_id()
+		snapshot["player"] = game.get_node("Player").get_instance_id()
+		snapshot["registry"] = world.get_berth_ids()
+		snapshot["berth"] = [berth.get_instance_id(),berth.get_occupant(),berth.get_reservation_owner(),
+			berth.get_reserved_ship_id(),berth.get_reservation_token(ship)]
+		snapshot["sources"] = [authority.get_instance_id(),authority.get_source_id(ship),
+			authority.get_last_submitted_sequence(ship),game.get_live_combat_source_roster_audit()]
+	return snapshot
+
+
+func _test_whole_craft_lod_cameras(ship: BulwarkHeavyGunship) -> void:
+	var camera := Camera3D.new()
+	_root.add_child(camera)
+	camera.global_position = ship.global_position + Vector3(0,0,150)
+	camera.make_current()
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 1,
+		"the actual viewport-current camera selects far beyond 120 metres")
+	# A cached cockpit preference must not override the unrelated current view.
+	ship.set_cockpit_view(true)
+	camera.make_current()
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 1,
+		"cached cockpit preference cannot override a different current camera")
+	var cockpit := ship.get_camera()
+	var cockpit_pose := cockpit.transform
+	cockpit.global_position = ship.global_position + Vector3(0,0,150)
+	cockpit.make_current()
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 0
+		and ship.get_whole_craft_lod_report().force_reason == &"own_cockpit",
+		"this exact production CockpitCamera forces close even at a staged far distance")
+	cockpit.transform = cockpit_pose
+	var actor := preload("res://scenes/player/player.tscn").instantiate() as PlayerController
+	_root.add_child(actor)
+	await process_frame
+	actor.set_physics_process(false)
+	actor.teleport_to(ship.get_cabin_stand_transform())
+	actor.set_camera_view_mode(PlayerController.CameraViewMode.FIRST_PERSON)
+	var player_camera := actor.get_camera()
+	var player_camera_pose := player_camera.transform
+	player_camera.global_position = ship.global_position + Vector3(0,0,150)
+	actor.set_camera_active(true)
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 1,
+		"an unrelated first-person actor with no actual aboard registration cannot force close")
+	var frame := ship.get_moving_interior_component()
+	var registration := frame.register_occupant(actor)
+	_check(bool(registration.get("registered",false)), "the same real Player registers in this exact cabin frame")
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 0
+		and ship.get_whole_craft_lod_report().force_reason == &"own_interior_first_person",
+		"the actual aboard Player first-person camera forces close")
+	camera.make_current()
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 1,
+		"an aboard actor cannot override an unrelated current camera")
+	frame.unregister_occupant(actor, false)
+	player_camera.make_current()
+	_check(actor.begin_boarding(ship.get_boarding_entry_transform(),ship.get_pilot_seat_anchor(),10.0,ship),
+		"the real Player begins this craft's existing boarding transition")
+	player_camera.global_position = ship.global_position + Vector3(0,0,150)
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 0
+		and ship.get_whole_craft_lod_report().force_reason == &"own_transition",
+		"this exact Player/craft boarding transition forces close")
+	actor.force_recovery_to_on_foot(ship.get_cabin_stand_transform())
+	actor.begin_boarding(ship.get_boarding_entry_transform(),ship.get_pilot_seat_anchor(),0.0,ship)
+	_check(actor.begin_disembark(ship.get_exit_transform(),10.0,ship),
+		"the same Player begins this craft's existing disembark transition")
+	player_camera.global_position = ship.global_position + Vector3(0,0,150)
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 0
+		and ship.get_whole_craft_lod_report().force_reason == &"own_transition",
+		"the actual disembark transition keeps close")
+	actor.force_recovery_to_on_foot(ship.get_cabin_stand_transform())
+	var other_frame := Node3D.new()
+	_root.add_child(other_frame)
+	actor.begin_boarding(ship.get_boarding_entry_transform(),ship.get_pilot_seat_anchor(),10.0,other_frame)
+	player_camera.global_position = ship.global_position + Vector3(0,0,150)
+	ship.update_whole_craft_lod_from_current_camera()
+	_check(ship.get_whole_craft_lod_report().active_lod == 1,
+		"a transition tied to another frame cannot force this craft close")
+	player_camera.transform = player_camera_pose
+	actor.force_recovery_to_on_foot(ship.get_cabin_stand_transform())
+	actor.set_camera_active(false)
+	actor.queue_free()
+	other_frame.queue_free()
+	camera.queue_free()
+	ship.set_cockpit_view(false)
+	ship.update_whole_craft_lod(14.0)
+	await process_frame
+
+
+func _test_shared_lod_presentation(ship: BulwarkHeavyGunship) -> void:
+	ship.set_canopy_open(true,0.0)
+	ship.call("_wake_engine_for_automatic_demand",false)
+	var model := ship.get_component_damage()
+	model.record_projectile_damage(1000.0,Ship.DAMAGE_CUE_POSITION)
+	var damage := ship.get_component_damage_cue_snapshot()
+	_check(bool(damage.visible), "actual component-ledger damage activates the retained shoulder cue")
+	var before := _lod_quiet_snapshot(ship)
+	ship.update_whole_craft_lod(150.0)
+	_check(ship.get_whole_craft_lod_report().valid and _lod_quiet_snapshot(ship) == before,
+		"far preserves the open canopy, failed damage-vane pose, powered engines and actual weapon cue resources")
+	ship.update_whole_craft_lod(14.0)
+	_check(_lod_quiet_snapshot(ship) == before, "returning close retains the same shared dynamic state")
+	var visual := ship.get_variant_visual_root()
+	visual.visible = false
+	ship.update_whole_craft_lod(150.0)
+	var far := ship.get_whole_craft_lod_report().far_root as Node3D
+	_check(not far.is_visible_in_tree(), "far inherits the original visual root's hull hiding policy")
+	visual.visible = true
+	ship.update_whole_craft_lod(14.0)
+
+
+func _test_retained_main_lod() -> void:
+	var game := preload("res://scenes/main.tscn").instantiate() as GameFlow
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	var roster: Dictionary = {}
+	for _attempt in 120:
+		roster = game.get_live_combat_source_roster_audit()
+		if bool(roster.get("valid",false)) and int(roster.get("actual_source_count",0)) == 13:
+			break
+		await process_frame
+	var ship := game.get_node("BulwarkHeavyGunship") as BulwarkHeavyGunship
+	_check(bool(roster.get("valid",false)) and int(roster.get("actual_source_count",0)) == 13,
+		"LOD retention uses the settled production Main nine-craft/thirteen-source composition")
+	var prior_pause := paused
+	paused = true
+	_check(ship.get_telemetry().engine_state == HeroShip.ENGINE_OFFLINE and not ship.is_destroyed(),
+		"production LOD authority baseline is healthy and settled OFFLINE")
+	_test_whole_craft_lod_switches(ship,game)
+	var retained := _lod_retained_resources(ship)
+	root.remove_child(game)
+	await process_frame
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	await process_frame
+	_check(_lod_retained_resources(ship) == retained,
+		"retained Main re-entry preserves all close/far mesh/material resources and node identities")
+	# Detach/re-entry has its existing authority reset. Compare every subsequent
+	# switch against its own settled epoch, never against the retired claims.
+	_test_whole_craft_lod_switches(ship,game)
+	paused = prior_pause
+	game.queue_free()
+	await process_frame
+
+
+func _lod_retained_resources(ship: BulwarkHeavyGunship) -> Array:
+	var resources: Array = []
+	for node: Node in ship.get_variant_visual_root().find_children("*","",true,false):
+		resources.append(node.get_instance_id())
+		if node is MeshInstance3D:
+			var mesh := (node as MeshInstance3D).mesh
+			resources.append(mesh)
+			resources.append((node as MeshInstance3D).material_override)
+			if mesh != null:
+				for surface in mesh.get_surface_count():
+					resources.append(mesh.surface_get_material(surface))
+		elif node is MultiMeshInstance3D:
+			var multi := (node as MultiMeshInstance3D).multimesh
+			resources.append_array([multi,multi.mesh])
+	return resources

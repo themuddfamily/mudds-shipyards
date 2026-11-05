@@ -168,6 +168,19 @@ var _siege_lance_audio_sequence := 0
 var _siege_lance_audio_binding: RefCounted
 var _component_damage_cue: Node3D
 
+# The close nodes keep their original paths and allocations. Only their local
+# visibility switches; shared stateful assemblies remain under the original
+# HeroShip visual root, which still owns banking and destruction visibility.
+const WHOLE_LOD_FAR_DISTANCE := 120.0
+const WHOLE_LOD_CLOSE_DISTANCE := 100.0
+var _whole_lod_far: Node3D
+var _whole_lod_close: Array[GeometryInstance3D] = []
+var _whole_lod_close_visibility: Array[bool] = []
+var _whole_lod_index := 0
+var _whole_lod_last_distance := 0.0
+var _whole_lod_force_reason: StringName = &""
+
+
 signal gunner_target_selected(target_id: StringName, target_generation: int, receipt: Dictionary)
 signal gunner_target_cleared(target_id: StringName, target_generation: int, reason: StringName)
 signal gunner_charge_changed(actor_key: StringName, target_generation: int, progress: float, reason: StringName)
@@ -256,6 +269,7 @@ func _ready() -> void:
 	_sync_component_damage_cue()
 	_apply_bulwark_metadata()
 	_bind_siege_lance_audio()
+	_build_whole_craft_lod()
 
 func _exit_tree() -> void:
 	_interrupt_engineer_repair(&"ship_detached")
@@ -273,6 +287,7 @@ func _physics_process(delta: float) -> void:
 	_cleanup_detached_gunner_state()
 	_cleanup_detached_engineer_state()
 	_update_gunner_station_feedback()
+	update_whole_craft_lod_from_current_camera()
 
 
 func _commit_variant_reset_for_reuse(context: Dictionary) -> void:
@@ -3941,3 +3956,329 @@ func _frustum(
 	)
 	parent.add_child(mesh_instance)
 	return mesh_instance
+
+
+## Source-distance entry point for focused checks. Production calls the actual
+## viewport observer below; supplied invalid values never mutate the selection.
+func update_whole_craft_lod(distance: float, force_close: bool = false) -> void:
+	if not is_finite(distance) or distance < 0.0 or not is_instance_valid(_whole_lod_far):
+		return
+	_whole_lod_last_distance = distance
+	var selected := _whole_lod_index
+	if force_close or distance < WHOLE_LOD_CLOSE_DISTANCE:
+		selected = 0
+	elif distance > WHOLE_LOD_FAR_DISTANCE:
+		selected = 1
+	if selected == _whole_lod_index:
+		return
+	# All visibility writes happen synchronously, before the next rendered frame.
+	for index in _whole_lod_close.size():
+		_whole_lod_close[index].visible = _whole_lod_close_visibility[index] and selected == 0
+	_whole_lod_far.visible = selected == 1
+	_whole_lod_index = selected
+
+
+func update_whole_craft_lod_from_current_camera() -> void:
+	if not is_inside_tree() or not is_instance_valid(_bulwark_visual):
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	_whole_lod_force_reason = _whole_lod_camera_force_reason(camera)
+	update_whole_craft_lod(camera.global_position.distance_to(_bulwark_visual.global_position),
+		not _whole_lod_force_reason.is_empty())
+
+
+func _whole_lod_camera_force_reason(camera: Camera3D) -> StringName:
+	if camera == _cockpit_camera:
+		return &"own_cockpit"
+	var ancestor: Node = camera.get_parent()
+	while ancestor != null:
+		if ancestor is PlayerController:
+			var actor := ancestor as PlayerController
+			# The current camera must be the actor's real gameplay camera, not
+			# a camera merely parented somewhere beneath the same character.
+			if actor.get_camera() != camera:
+				return &""
+			var state := int(actor.get("_embodiment_state"))
+			var seat := actor.get("_seat_anchor") as Node3D
+			if state in [PlayerController.EmbodimentState.BOARDING,
+					PlayerController.EmbodimentState.DISEMBARKING] \
+					and actor.get("_transition_frame") == self \
+					and ((is_instance_valid(seat) and is_ancestor_of(seat)) \
+						or (seat == null and state == PlayerController.EmbodimentState.DISEMBARKING)):
+				return &"own_transition"
+			if actor.is_first_person_active() and is_instance_valid(_cabin_frame) \
+					and _cabin_frame.is_occupant_registered(actor) \
+					and _cabin_frame.get_moving_frame() == self \
+					and _cabin_frame.contains_world_position(actor.global_position):
+				return &"own_interior_first_person"
+			return &""
+		ancestor = ancestor.get_parent()
+	return &""
+
+
+## Every renderer is classified, including late-created weapon/damage effects.
+## Unknown geometry is a failed audit, never an implicitly excluded static cost.
+func _whole_lod_geometry_class(node: Node) -> StringName:
+	if is_instance_valid(_whole_lod_far) and _whole_lod_far.is_ancestor_of(node):
+		return &"far_static"
+	for assembly in [get_node_or_null("HeroDamagePresentation"),
+			_network_damage_presentation, _component_damage_cue,
+			_cockpit_root, _canopy_pivot, _gunner_station]:
+		if is_instance_valid(assembly) and (node == assembly or assembly.is_ancestor_of(node)):
+			return &"shared_stateful"
+	if node is Decal and String(node.name) in ["PortHullRegistration", "StarboardHullRegistration", "AftExhaustWarning"]:
+		return &"shared_marking"
+	if ShipSurfaceDetail.is_surface_marking_patch(node):
+		return &"shared_marking"
+	for marker in [_muzzle_left, _muzzle_right]:
+		if is_instance_valid(marker) and marker.is_ancestor_of(node) \
+				and String(node.name) == "WeaponChargeEmitter":
+			return &"shared_stateful"
+	if _engine_glows.has(node as MeshInstance3D) or _engine_core_glows.has(node as MeshInstance3D):
+		return &"shared_stateful"
+	if is_instance_valid(_bulwark_visual) and _bulwark_visual.is_ancestor_of(node) \
+			and (node is MeshInstance3D or node is MultiMeshInstance3D):
+		return &"close_static"
+	return &"unknown"
+
+
+func _build_whole_craft_lod() -> void:
+	if is_instance_valid(_whole_lod_far):
+		return
+	_whole_lod_far = Node3D.new()
+	_whole_lod_far.name = "WholeCraftFar"
+	_whole_lod_far.visible = false
+	_bulwark_visual.add_child(_whole_lod_far)
+	for raw in find_children("*", "GeometryInstance3D", true, false):
+		var source := raw as GeometryInstance3D
+		if _whole_lod_geometry_class(source) != &"close_static":
+			continue
+		var far := _whole_lod_make_far_renderer(source)
+		if far == null:
+			continue # Reported as an unregistered static renderer by the census.
+		_whole_lod_close.append(source)
+		_whole_lod_close_visibility.append(source.visible)
+		far.name = "Far_" + String(source.name)
+		far.transform = _bulwark_visual.global_transform.affine_inverse() * source.global_transform
+		far.visible = source.visible
+		far.layers = source.layers
+		far.cast_shadow = source.cast_shadow
+		far.gi_mode = source.gi_mode
+		_whole_lod_far.add_child(far)
+
+
+func _whole_lod_make_far_renderer(source: GeometryInstance3D) -> MeshInstance3D:
+	var tools: Dictionary = {}
+	if source is MeshInstance3D:
+		var mesh_node := source as MeshInstance3D
+		if mesh_node.mesh == null:
+			return null
+		var pieces := ShipFitoutBatch.authored_piece_index(source)
+		if pieces.is_empty():
+			_whole_lod_append_proxy(tools, mesh_node.mesh, String(source.name), Transform3D.IDENTITY,
+				mesh_node.get_active_material(0))
+		else:
+			# Never replace a consolidated collection by its union AABB: that
+			# would fill empty space between independent authored fittings.
+			for packed: Dictionary in pieces:
+				var box := BoxMesh.new()
+				var bounds: AABB = packed.aabb
+				box.size = bounds.size
+				var pose: Transform3D = packed.transform
+				pose.origin += pose.basis * bounds.get_center()
+				var materials: Array = packed.materials
+				var finish := packed.get("material_override") as Material
+				if finish == null and not materials.is_empty():
+					finish = materials[0] as Material
+				_whole_lod_append_surface(tools, box, pose, finish)
+	elif source is MultiMeshInstance3D:
+		var multi := (source as MultiMeshInstance3D).multimesh
+		if multi == null or multi.mesh == null:
+			return null
+		var copies := multi.instance_count if multi.visible_instance_count < 0 else mini(multi.instance_count, multi.visible_instance_count)
+		var finish := source.material_override
+		if finish == null:
+			finish = multi.mesh.surface_get_material(0)
+		for index in copies:
+			_whole_lod_append_proxy(tools, multi.mesh, String(source.name), multi.get_instance_transform(index), finish)
+	else:
+		return null
+	var mesh := ArrayMesh.new()
+	for tool: SurfaceTool in tools.values():
+		tool.generate_tangents()
+		tool.commit(mesh)
+	if mesh.get_surface_count() == 0:
+		return null
+	var result := MeshInstance3D.new()
+	result.mesh = mesh
+	return result
+
+
+func _whole_lod_append_surface(tools: Dictionary, mesh: Mesh, pose: Transform3D, finish: Material) -> void:
+	var key := finish.get_instance_id() if finish != null else 0
+	if not tools.has(key):
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tool.set_material(finish)
+		tools[key] = tool
+	for surface in mesh.get_surface_count():
+		(tools[key] as SurfaceTool).append_from(mesh, surface, pose)
+
+
+func _whole_lod_append_proxy(tools: Dictionary, mesh: Mesh, label: String, pose: Transform3D, finish: Material) -> void:
+	var proxy: Mesh
+	var offset := Transform3D.IDENTITY
+	var bounds := mesh.get_aabb()
+	# The main silhouette uses the same authored station extrema with eight
+	# flat sides rather than the close rounded casting and service microdetail.
+	if label == "ArmoredCentralSlab":
+		proxy = _whole_lod_profile([Vector4(-4.25, 2.22, 0.40, -0.10), Vector4(-2.25, 2.75, 0.76, 0), Vector4(1.45, 2.75, 0.76, 0), Vector4(2.8, 2.16, 0.61, -0.10), Vector4(4.25, 1.50, 0.33, -0.25)])
+	elif label == "ArmoredNose":
+		proxy = _whole_lod_profile([Vector4(-6.25, 1.05, 0.19, 0.48), Vector4(-5.4, 1.95, 0.33, 0.62), Vector4(-3.25, 2.82, 0.62, 0.88), Vector4(-2.65, 2.82, 0.65, 0.9)])
+	elif label == "ArmoredShoulderBatch":
+		proxy = _whole_lod_profile([Vector4(-2.65,0.38,0.24,-0.04), Vector4(-1.22,1.70,0.625,0), Vector4(1.35,1.70,0.625,0), Vector4(2.15,1.25,0.47,-0.12), Vector4(2.65,0.72,0.29,-0.23)])
+	elif label == "EngineHousingBatch":
+		var parts := SurfaceTool.new()
+		parts.begin(Mesh.PRIMITIVE_TRIANGLES)
+		parts.append_from(_whole_lod_profile([Vector4(-1.75,0.48,0.48,-0.03), Vector4(-1,0.85,0.8,0), Vector4(-0.1,0.85,0.8,0), Vector4(0.1,0.76,0.72,0)]),0,Transform3D.IDENTITY)
+		parts.append_from(_whole_lod_profile([Vector4(0.12,0.76,0.19,0.53), Vector4(0.3,0.73,0.19,0.55), Vector4(0.94,0.64,0.16,0.58), Vector4(1.28,0.49,0.11,0.58)]),0,Transform3D.IDENTITY)
+		proxy = parts.commit()
+	elif label == "GunPodHousingBatch":
+		proxy = _whole_lod_profile([Vector4(-0.76,0.38,0.31,0.04), Vector4(-0.37,0.56,0.43,0.02), Vector4(0.73,0.63,0.46,0), Vector4(1.24,0.57,0.38,-0.04), Vector4(1.55,0.43,0.26,-0.08)])
+		offset.basis = Basis(Vector3.RIGHT,-PI*0.5)
+	elif mesh is TorusMesh:
+		var torus := TorusMesh.new()
+		torus.inner_radius = (mesh as TorusMesh).inner_radius
+		torus.outer_radius = (mesh as TorusMesh).outer_radius
+		torus.rings = 8
+		torus.ring_segments = 3
+		proxy = torus
+	elif label.contains("Cannon") and (label.contains("Barrel") or label.contains("Muzzle") or label.contains("Socket")):
+		# Open muzzle/bore stays open; no distant solid cap replaces it.
+		proxy = _whole_lod_annulus(bounds)
+	elif label.contains("ThrustCartridge") or label.ends_with("ExhaustBell") \
+			or label.ends_with("RecessedThroat") or label.ends_with("ChamberBack") or label.ends_with("ThrustPlug"):
+		var cylinder := CylinderMesh.new()
+		cylinder.radial_segments = 8
+		cylinder.rings = 1
+		cylinder.top_radius = minf(bounds.size.x,bounds.size.z)*0.5
+		cylinder.bottom_radius = cylinder.top_radius
+		cylinder.height = bounds.size.y
+		proxy = cylinder
+		offset.origin = bounds.get_center()
+	elif mesh.get_faces().size() <= 36:
+		proxy = mesh
+	else:
+		var box := BoxMesh.new()
+		box.size = bounds.size
+		proxy = box
+		offset.origin = bounds.get_center()
+	_whole_lod_append_surface(tools, proxy, pose * offset, finish)
+
+
+func _whole_lod_profile(stations: Array) -> ArrayMesh:
+	var section := [Vector2(-0.72, 1), Vector2(0.72, 1), Vector2(1, 0.5), Vector2(1, -0.5), Vector2(0.72, -1), Vector2(-0.72, -1), Vector2(-1, -0.5), Vector2(-1, 0.5)]
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index in range(stations.size() - 1):
+		var a: Vector4 = stations[index]
+		var b: Vector4 = stations[index + 1]
+		for corner in 8:
+			var p: Vector2 = section[corner]
+			var q: Vector2 = section[(corner + 1) % 8]
+			_profile_quad(tool, Vector3(p.x*a.y, p.y*a.z+a.w, a.x), Vector3(q.x*a.y, q.y*a.z+a.w, a.x), Vector3(q.x*b.y, q.y*b.z+b.w, b.x), Vector3(p.x*b.y, p.y*b.z+b.w, b.x))
+	for end in [0, stations.size()-1]:
+		var station: Vector4 = stations[end]
+		for corner in 8:
+			var p: Vector2 = section[corner]
+			var q: Vector2 = section[(corner+1)%8]
+			var a := Vector3(p.x*station.y, p.y*station.z+station.w, station.x)
+			var b := Vector3(q.x*station.y, q.y*station.z+station.w, station.x)
+			var center := Vector3(0,station.w,station.x)
+			var normal := Vector3.FORWARD if end == 0 else Vector3.BACK
+			for point: Vector3 in [center,b if end == 0 else a,a if end == 0 else b]:
+				tool.set_normal(normal)
+				tool.set_uv(Vector2(point.x,point.y))
+				tool.add_vertex(point)
+	return tool.commit()
+
+
+func _whole_lod_annulus(bounds: AABB) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center := bounds.get_center()
+	var radius := minf(bounds.size.x, bounds.size.y) * 0.5
+	for index in 8:
+		var a := float(index) * TAU / 8.0
+		var b := float(index + 1) * TAU / 8.0
+		var ring: Array[Vector3] = []
+		for z in [bounds.position.z, bounds.end.z]:
+			for scale_factor in [1.0, 0.62]:
+				for angle in [a,b]:
+					ring.append(Vector3(center.x+cos(angle)*radius*scale_factor, center.y+sin(angle)*radius*scale_factor,z))
+		_profile_quad(tool,ring[0],ring[1],ring[5],ring[4])
+		_profile_quad(tool,ring[3],ring[2],ring[6],ring[7])
+		_profile_quad(tool,ring[1],ring[0],ring[2],ring[3])
+		_profile_quad(tool,ring[4],ring[5],ring[7],ring[6])
+	return tool.commit()
+
+
+func _whole_lod_mesh_cost(node: GeometryInstance3D) -> Dictionary:
+	var mesh: Mesh
+	var copies := 1
+	if node is MeshInstance3D:
+		mesh = (node as MeshInstance3D).mesh
+	elif node is MultiMeshInstance3D:
+		var multi := (node as MultiMeshInstance3D).multimesh
+		if multi != null:
+			mesh = multi.mesh
+			copies = multi.instance_count if multi.visible_instance_count < 0 else mini(multi.instance_count,multi.visible_instance_count)
+	return {"triangles": int(mesh.get_faces().size()/3)*copies if mesh != null else 0,
+		"submissions": mesh.get_surface_count() if mesh != null and copies > 0 else 0,
+		"copies": copies if mesh != null else 0}
+
+
+func get_whole_craft_lod_report() -> Dictionary:
+	var close := {"triangles": 0, "submissions": 0, "copies": 0}
+	var far := {"triangles": 0, "submissions": 0, "copies": 0}
+	var errors := PackedStringArray()
+	var classes: Dictionary = {}
+	for node in find_children("*", "VisualInstance3D", true, false):
+		if not node is GeometryInstance3D and not node is Decal:
+			continue
+		var category := _whole_lod_geometry_class(node)
+		classes[str(get_path_to(node))] = category
+		if category == &"unknown":
+			errors.append("unclassified renderer: " + str(get_path_to(node)))
+		elif category == &"close_static" or category == &"far_static":
+			if category == &"close_static" and not _whole_lod_close.has(node as GeometryInstance3D):
+				errors.append("unregistered static renderer: " + str(get_path_to(node)))
+			var enabled := (node as Node3D).visible
+			if category == &"close_static":
+				var source_index := _whole_lod_close.find(node as GeometryInstance3D)
+				enabled = source_index >= 0 and _whole_lod_close_visibility[source_index]
+			var ancestor := node.get_parent()
+			while ancestor != null and ancestor != _bulwark_visual and ancestor != _whole_lod_far:
+				if ancestor is Node3D:
+					enabled = enabled and (ancestor as Node3D).visible
+				ancestor = ancestor.get_parent()
+			var cost := _whole_lod_mesh_cost(node as GeometryInstance3D) if enabled else {"triangles": 0, "submissions": 0, "copies": 0}
+			var target: Dictionary = close if category == &"close_static" else far
+			for key in cost:
+				target[key] += cost[key]
+	if close.triangles <= 0 or far.triangles <= 0 or far.triangles * 4 > close.triangles:
+		errors.append("far static triangles exceed one quarter of close")
+	if far.submissions > close.submissions:
+		errors.append("far static submissions exceed close")
+	var visibility_valid := is_instance_valid(_whole_lod_far) and _whole_lod_far.visible == (_whole_lod_index == 1)
+	for index in _whole_lod_close.size():
+		visibility_valid = visibility_valid and _whole_lod_close[index].visible == (_whole_lod_close_visibility[index] and _whole_lod_index == 0)
+	if not visibility_valid:
+		errors.append("exterior visibility is not atomic")
+	return {"valid": errors.is_empty(), "errors": errors, "active_lod": _whole_lod_index,
+		"distance": _whole_lod_last_distance, "force_reason": _whole_lod_force_reason,
+		"close_root": _bulwark_visual, "far_root": _whole_lod_far,
+		"close": close, "far": far, "classification": classes,
+		"exactly_one_exterior": visibility_valid}
