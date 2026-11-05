@@ -14481,6 +14481,12 @@ func _network_client_boarding_is_live() -> bool:
 ## a berth: take the seat at the cockpit (an atomic ledger swap), and leave
 ## through the hatch anywhere else in the cabin.
 func _network_cabin_interaction_prompt() -> String:
+	if _cabin_ship is JovianLightFreighter and _network_client_boarding_is_live() \
+			and _network_client_boarding_claim.is_empty():
+		var area := _cabin_ship.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+		if _can_request_network_jovian_cabin_berth(_cabin_ship, area):
+			return "[ E ] JOIN CABIN // %s" % _cabin_ship.get_display_name().to_upper()
+		return ""
 	if _network_client_boarding_is_live() and _network_client_boarding_holds(_cabin_ship) \
 			and StringName(_network_client_boarding_claim.get("role", &"")) \
 				!= NetworkBoardingIntentType.ROLE_PILOT \
@@ -14563,6 +14569,15 @@ func _request_network_client_boarding(
 		return _begin_network_client_boarding_request(
 			craft, area, NetworkBoardingIntentType.ACTION_DISEMBARK, held_role, held_seats
 		)
+	# A retained Jovian cabin has lost its network grant. Its hatch offers a
+	# fresh standing berth, while the later physical chair press owns the role.
+	# Fail closed here: an unavailable berth must never become a pilot request.
+	if craft is JovianLightFreighter and phase == Phase.IN_FLIGHT_CABIN:
+		if not _can_request_network_jovian_cabin_berth(craft, area):
+			return {"accepted": false, "status": &"cabin_readmission_unavailable"}
+		var berths: Array[StringName] = [network_cabin_berth_seat_id(ship_id, 1)]
+		return _begin_network_client_boarding_request(craft, area,
+			NetworkBoardingIntentType.ACTION_BOARD_ANY, NETWORK_CABIN_BERTH_ROLE, berths)
 	var seats: Array[StringName] = []
 	var role := NETWORK_CABIN_BERTH_ROLE
 	var action := NetworkBoardingIntentType.ACTION_BOARD
@@ -14576,6 +14591,61 @@ func _request_network_client_boarding(
 		action = NetworkBoardingIntentType.ACTION_BOARD_ANY
 		seats.append(network_cabin_berth_seat_id(ship_id, 1))
 	return _begin_network_client_boarding_request(craft, area, action, role, seats)
+
+
+## Only the ordinary boarding area can readmit this supported retained cabin.
+## Accepted host operation/landing facts govern this replica, not local flags.
+func _can_request_network_jovian_cabin_berth(craft: HeroShip, area: ShipBoardingArea) -> bool:
+	if not _network_client_boarding_is_live() or not network_session.is_session_active() \
+			or not is_instance_valid(craft) or not craft is JovianLightFreighter or craft != _cabin_ship or not ships.has(craft) \
+			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft.is_destroyed() \
+			or phase != Phase.IN_FLIGHT_CABIN or _piloting or _driving or _station_seated or _transition_busy \
+			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+			or not player.is_control_enabled() or player.is_seated() or player.is_station_seated() or not player.is_on_floor() \
+			or not _network_client_boarding_claim.is_empty() or not _network_client_boarding_request.is_empty() \
+			or (_network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound()) \
+			or is_instance_valid(_network_engineer_pending_seat) or is_instance_valid(_network_engineer_client_seat):
+		return false
+	var offer: Dictionary = network_session.get_server_offer()
+	var admission: Dictionary = offer.get("admission", {}) as Dictionary
+	var peer: Dictionary = admission.get("peer", {}) as Dictionary
+	var transport: Dictionary = offer.get("transport", {}) as Dictionary
+	var epoch: Dictionary = (offer.get("migration", {}) as Dictionary).get("epoch", {}) as Dictionary
+	var current: Dictionary = network_session.get_migration_snapshot()
+	var identity: int = _network_client_peer_id()
+	if admission.get("accepted") != true or int(peer.get("peer_id", 0)) != identity \
+			or int(peer.get("peer_generation", 0)) <= 0 or int(transport.get("peer_id", 0)) != identity \
+			or int(transport.get("peer_generation", 0)) != int(peer.get("peer_generation", 0)) \
+			or str(transport.get("auth_token", "")).is_empty():
+		return false
+	for key: String in ["package_generation", "session_generation", "migration_generation"]:
+		if int(epoch.get(key, 0)) <= 0 or int(epoch.get(key, 0)) != int(current.get(key, -1)):
+			return false
+	var cabin: Dictionary = craft.get_in_flight_cabin_report()
+	var frame := cabin.get("frame") as MovingInteriorFrame
+	var containment: Dictionary = player.get_cabin_containment_report()
+	if not bool(cabin.get("supported", false)) or not is_instance_valid(frame) \
+			or not frame.is_inside_tree() or frame.is_queued_for_deletion() or frame.get_moving_frame() != craft \
+			or not frame.is_occupant_registered(player) or not bool(containment.get("active", false)) \
+			or containment.get("frame") != craft \
+			or not (cabin.get("local_bounds", AABB()) as AABB).has_point(craft.to_local(player.global_position)) \
+			or not is_instance_valid(area) or area != craft.get_node_or_null("ShipBoardingArea") \
+			or not area.is_inside_tree() or area.is_queued_for_deletion() or area.get_ship() != craft \
+			or not area.is_available_for(player) \
+			or player.get_interaction_origin().distance_to(craft.get_boarding_position()) > BOARDING_FALLBACK_REACH:
+		return false
+	var sample: Dictionary = _network_craft_pose_stream.latest_sample(craft.get_ship_id())
+	var operation: Dictionary = sample.get("operation_presentation", {}) as Dictionary
+	if sample.get("ship_id") != craft.get_ship_id() or bool(sample.get("destroyed", true)) \
+			or not bool(operation.get("landed", false)) or not bool(operation.get("docked", false)) \
+			or bool(operation.get("landing", true)) or operation.get("engine") != HeroShip.ENGINE_OFFLINE:
+		return false
+	var sections: Dictionary = network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	for landing: Dictionary in sections.get("landing", []):
+		if landing.get("entity_id") == craft.get_ship_id():
+			return landing.get("state") == &"landed" and int(landing.get("entity_generation", 0)) > 0 \
+				and int(landing.get("landing_revision", 0)) > 0
+	return false
 
 
 func _begin_network_client_boarding_request(

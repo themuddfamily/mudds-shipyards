@@ -6,6 +6,20 @@ extends "res://tests/network/jovian_network_two_client_flight_test.gd"
 const RETURN_NEUTRAL_ACTIONS := [&"move_forward", &"move_back", &"move_left", &"move_right",
 	&"pitch_up", &"pitch_down", &"roll_left", &"roll_right", &"sprint_boost", &"brake",
 	&"hover", &"fire", &"barrel_roll", &"interact"]
+var _readmission_selected := false
+var _readmission_active := false
+var _readmission_complete := false
+var _readmission_peer := 0
+var _readmission_generation := 0
+var _readmission_start: Dictionary = {}
+var _readmission_standing: Dictionary = {}
+var _readmission_old_body: WeakRef
+var _readmission_session: NetworkEnetSessionAdapter
+var _readmission_releases := 0
+var _readmission_old_source: NetworkRemoteBodyIntentSource
+var _readmission_old_source_entity: StringName
+var _readmission_old_stream := -1
+var _readmission_requests := -1
 var _return_stage := "departure"
 var _return_start: Dictionary = {}
 var _return_generation := 0
@@ -60,6 +74,7 @@ var _redepart_stopped_since := -1
 
 
 func _run() -> void:
+	_readmission_selected = "--postdock-cabin-readmission" in OS.get_cmdline_user_args()
 	_redepart_selected = "--postdock-redepart" in OS.get_cmdline_user_args()
 	_pilot_reclaim_selected = _redepart_selected or "--postdock-pilot-reclaim" in OS.get_cmdline_user_args()
 	_pilot_exit_selected = _pilot_reclaim_selected or "--postdock-pilot-exit" in OS.get_cmdline_user_args()
@@ -70,6 +85,8 @@ func _run() -> void:
 
 func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringArray:
 	var args := super._peer_arguments(role, display)
+	if _readmission_selected:
+		args.append("--postdock-cabin-readmission")
 	if _postdock_selected:
 		args.append("--postdock-passenger-exit")
 	if _reboard_selected:
@@ -91,7 +108,9 @@ func _peer_profile() -> Dictionary:
 
 func _print_peer_success() -> void:
 	# Inherited coordinator alone prints this after all actual peer OS exits0.
-	if _redepart_selected:
+	if _readmission_selected:
+		print("JOVIAN_NETWORK_CABIN_READMISSION_OK checks=%d" % _checks)
+	elif _redepart_selected:
 		print("JOVIAN_NETWORK_TWO_CLIENT_REDEPART_OK checks=%d" % _checks)
 	elif _pilot_reclaim_selected:
 		print("JOVIAN_NETWORK_TWO_CLIENT_PILOT_RECLAIM_OK checks=%d" % _checks)
@@ -150,6 +169,8 @@ func _host_scenario() -> bool:
 		"physical dock and original authoritative seated identities remain intact through both client arrivals"):
 		return false
 	_write("host.return_complete", _host_return_receipt())
+	if _readmission_selected:
+		return await _host_cabin_readmission()
 	if _postdock_selected:
 		return await _host_postdock_exit()
 	_return_stage = "retained"
@@ -165,6 +186,9 @@ func _client_scenario() -> bool:
 		_action(&"landing_assist", false)
 		Input.action_release(&"landing_assist")
 	_return_landing_held = false
+	if result and _readmission_selected:
+		result = await _client_cabin_readmission()
+		_release_walk()
 	if result and _postdock_selected:
 		result = await _client_postdock_exit()
 		if result and _reboard_selected:
@@ -381,6 +405,8 @@ func _failure_snapshot(description: String) -> Dictionary:
 			arrival["controls_neutral"] = _return_controls_neutral()
 			arrival["local_identity_current"] = _local_flight_current()
 	snapshot["return"] = arrival
+	if _readmission_active:
+		snapshot["readmission"] = _readmission_receipt()
 	if _postdock_active:
 		snapshot["postdock"] = _postdock_receipt()
 		snapshot["postdock_start"] = _postdock_start
@@ -722,6 +748,10 @@ func _local_postdock_ground_current() -> bool:
 ## Only the selected final inherited handshake changes its passenger predicate.
 ## All original board, departure and complete-return calls still use super.
 func _passenger_is_current(peer: int) -> bool:
+	if _readmission_active and _readmission_complete:
+		# The inherited final handshake names the original passenger. Its
+		# accepted replacement now owns the explicitly claimed engineer chair.
+		return peer == int(_flight_start.passenger_peer) and _readmission_host_body(true)
 	if _postdock_selected and _postdock_exited and _role == "host":
 		if _reboard_complete:
 			return peer == int(_flight_start.passenger_peer) and _postdock_invariants() and _host_reboard_seated_current()
@@ -2285,3 +2315,567 @@ func _postdock_interaction_receipt() -> Dictionary:
 		"area_available_for_player": area != null and area.is_available_for(_player),
 		"area_reservation_is_player": area != null and area.get_reservation_token() == _player,
 		"nearby": nearby}
+
+
+## One bounded continuation of the real departure/strict-return prefix. Every
+## positive action is normal UI or input; no avatar pose or host grant is staged.
+func _host_cabin_readmission() -> bool:
+	_readmission_active = true
+	_readmission_session = _game.network_session
+	_return_stage = "host.readmission_offline"
+	if not await _readmission_wait(func(): return _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_OFFLINE,
+		8.0, "actual returned hull automatically idles OFFLINE with A retaining the helm"):
+		return false
+	var old_peer: int = int(_flight_start.passenger_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(old_peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	if not _require(body != null, "retained passenger begins with its real original body"):
+		return false
+	_readmission_old_body = weakref(body)
+	_readmission_releases = int(simulation.get_audit().get("released", 0))
+	_readmission_start = {"old_peer": old_peer, "old_body_id": str(body.get_instance_id()),
+		"old_record": _primitive_fields(simulation.get_body_record(avatar), ["entity_id", "entity_generation", "owner_peer_id"]),
+		"role_event_sequence": int((_craft as JovianLightFreighter).get_crew_role_authority().get_snapshot().get("event_sequence", 0)),
+		"stock": int((_craft as JovianLightFreighter).get_engineer_repair_state().get("resource_units", -1)),
+		"pilot": _host_flight_manifest().client, "ownership": _host_flight_manifest().ownership,
+		"source_id": str(_flight_source.get_instance_id()), "stream": _flight_source.get_stream_id(),
+		"delivery": _flight_source.get_delivery_generation()}
+	_write("host.readmission_go", _readmission_start)
+	_return_stage = "host.readmission_retirement"
+	if not await _readmission_wait(func(): return (_flight_file_exists("client_b.readmission_disconnected")
+		and _readmission_retired()), 10.0, "normal UI disconnect retires old peer/body/claim/role exactly once"):
+		return false
+	if not _readmission_require({"one_role_retirement": int((_craft as JovianLightFreighter).get_crew_role_authority().get_snapshot().get("event_sequence", 0))
+		== int(_readmission_start.role_event_sequence) + 1}, "disconnect removes the old physical role in exactly one authority event"):
+		return false
+	_write("host.readmission_retired", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("client_b.readmission_solo_walk"),
+		15.0, "same recovered Player walks supported solo cabin over point six metres"):
+		return false
+	_write("host.readmission_join_go", {})
+	_return_stage = "host.readmission_join"
+	if not await _readmission_wait(func(): return _flight_file_exists("client_b.readmission_join_started"),
+		8.0, "B begins normal retained-process Manual Join"):
+		return false
+	if not await _readmission_wait(func(): return _flight_file_exists("client_b.readmission_joined"),
+		20.0, "ordinary Manual Join reauthenticates retained B within twenty seconds"):
+		return false
+	var joined: Dictionary = _read("client_b.readmission_joined")
+	_readmission_peer = int(joined.get("peer_id", 0))
+	_readmission_generation = int(joined.get("peer_generation", 0))
+	if not await _readmission_wait(func(): return _flight_file_exists("client_b.readmission_resumed"),
+		8.0, "Back and Resume leave fresh admission unclaimed within eight seconds"):
+		return false
+	var admitted: Array = _game.network_session.get_admitted_peer_ids()
+	if not _readmission_require({"new_peer": _readmission_peer > 1 and _readmission_peer != old_peer,
+		"distinct_from_A": _readmission_peer != int(_flight_start.pilot_peer),
+		"current_generation": _readmission_generation > 0 and _peer_generation(_readmission_peer) == _readmission_generation,
+		"two_peers": admitted.size() == 2 and admitted.has(int(_flight_start.pilot_peer)) and admitted.has(_readmission_peer),
+		"no_automatic_claim": _readmission_claims(_readmission_peer).is_empty(),
+		"no_automatic_body": simulation.get_body(GameFlow.network_client_boarding_avatar_id(_readmission_peer)) == null,
+		"old_retired": _readmission_retired()}, "fresh authenticated identity grants no automatic berth, body or role"):
+		return false
+	_write("host.readmission_unclaimed", _readmission_receipt())
+	_return_stage = "host.readmission_standing"
+	if not await _readmission_wait(func(): return (_flight_file_exists("client_b.readmission_standing")
+		and _readmission_host_body(false)), 8.0, "explicit hatch E grants a fresh standing berth and current body within eight seconds"):
+		return false
+	_readmission_standing = _readmission_receipt()
+	_write("host.readmission_standing", _readmission_standing)
+	_return_stage = "host.readmission_engineer"
+	if not await _readmission_wait(func():
+		var current := simulation.get_body(GameFlow.network_client_boarding_avatar_id(_readmission_peer)) as PlayerController
+		return _flight_file_exists("client_b.readmission_chair_approached") and _readmission_host_body(false) \
+			and current != null and _craft.to_local(current.global_position).distance_to(_vector_from(_readmission_standing.body_local)) > 0.6,
+		15.0, "same fresh standing host body walks over point six metres to the real engineer chair before any role claim"):
+		return false
+	_write("host.readmission_chair_checked", _readmission_receipt())
+	if not await _readmission_wait(func(): return (_flight_file_exists("client_b.readmission_engineer")
+		and _readmission_host_body(true)), 8.0, "later physical chair E grants passenger_port_01 engineer role with six kits"):
+		return false
+	_readmission_complete = true
+	_write("host.readmission_complete", _readmission_receipt())
+	return await _readmission_wait(func(): return _flight_files_ready(".readmission_consumed"),
+		8.0, "both original processes consume renewed B engineer role while A retains original helm/home")
+
+
+func _client_cabin_readmission() -> bool:
+	_readmission_active = true
+	_readmission_session = _game.network_session
+	_return_stage = _role + ".readmission_start"
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_go"),
+		8.0, "host confirms strict original return and actual OFFLINE before disconnect"):
+		return false
+	_readmission_start = _read("host.readmission_go")
+	if _role == "client":
+		if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_complete"),
+			100.0, "original A retains seated helm and landed home through B's bounded UI rejoin and physical admission"):
+			return false
+		_write("client.readmission_consumed", _readmission_receipt())
+		return true
+	_readmission_old_source = _game.get_network_remote_body_intent_source()
+	if not _require(_readmission_old_source != null and _readmission_old_source.is_bound(),
+		"original B owns the exact source that normal UI disconnect will retire"):
+		return false
+	_readmission_old_source_entity = _readmission_old_source.get_entity_id()
+	_readmission_old_stream = int(_readmission_old_source.get_audit().get("stream_id", -1))
+	await _press(&"pause")
+	if not await _boundary(func(): return paused, 8.0, "ordinary pause opens actual menu") \
+		or not await _button("ServerBrowserButton") or not await _button("ServerBrowserDisconnectButton"):
+		return false
+	_return_stage = "client_b.readmission_disconnected"
+	if not await _readmission_wait(func(): return (not _game.network_session.is_session_active()
+		and not _readmission_old_source.is_bound()), 8.0, "real UI disconnect stops session and retires exact old source"):
+		return false
+	if not await _button("ServerBrowserBackButton") or not await _button("ResumeButton") \
+		or not await _readmission_wait(_readmission_local_unclaimed, 8.0, "normal Resume retains awake supported same cabin Player"):
+		return false
+	_write("client_b.readmission_disconnected", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_retired"),
+		10.0, "host consumes exact old peer/body/role retirement"):
+		return false
+	var start_position: Vector3 = _craft.to_local(_player.global_position)
+	_return_stage = "client_b.readmission_solo_walk"
+	var goals: Array[Vector3] = [(_craft as JovianLightFreighter).get_cabin_stand_transform().origin,
+		_craft.to_global(Vector3(-1.10, 0.52, -6.70)), _postdock_hatch_approach()]
+	if not await _readmission_walk(goals, false):
+		return false
+	if not _readmission_require({"same_supported_player": _readmission_local_unclaimed(),
+		"actual_walk": _craft.to_local(_player.global_position).distance_to(start_position) > 0.6,
+		"old_source_retired": not _readmission_old_source.is_bound()}, "retained original Player measurably walks solo cabin without any network grant"):
+		return false
+	_write("client_b.readmission_solo_walk", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_join_go"),
+		8.0, "host retains A before fresh Manual Join"):
+		return false
+	await _press(&"pause")
+	if not await _boundary(func(): return paused, 8.0, "recovered B reopens pause normally") \
+		or not await _button("ServerBrowserButton"):
+		return false
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	_write("client_b.readmission_join_started", {})
+	if not await _button("ServerBrowserManualJoinButton") \
+		or not await _readmission_wait(_authenticated, 20.0, "normal Manual Join authenticates same Main and Player"):
+		return false
+	# Update only harness expectations. Prefix receipts and old identities stay
+	# intact; production admission remains the sole source of the fresh peer.
+	_initial_peer_id = _game.network_session.multiplayer.get_unique_id()
+	var peer: Dictionary = ((_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary)
+	_initial_peer_generation = int(peer.get("peer_generation", 0))
+	_readmission_peer = _initial_peer_id
+	_readmission_generation = _initial_peer_generation
+	_write("client_b.readmission_joined", {"peer_id": _readmission_peer,
+		"peer_generation": _readmission_generation, "player_id": str(_player.get_instance_id()), "pid": OS.get_process_id()})
+	if not await _button("ServerBrowserBackButton") or not await _button("ResumeButton") \
+		or not await _readmission_wait(func(): return not paused and _same_identity() and _readmission_local_unclaimed(),
+		8.0, "ordinary Back/Resume retains supported unclaimed fresh B"):
+		return false
+	_write("client_b.readmission_resumed", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_unclaimed"),
+		8.0, "host confirms admission creates no body or chair"):
+		return false
+	await _look(_craft.get_boarding_position() + _craft.global_basis.y.normalized() * 1.2)
+	var area := _craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+	if not await _readmission_wait(func(): return (bool(_game.call(&"_can_request_network_jovian_cabin_berth", _craft, area))
+		and _game.boarding_candidate == _craft and not is_instance_valid(_game.station_interaction_candidate)
+		and str(_game.call(&"_network_cabin_interaction_prompt")).contains("JOIN CABIN")
+		and str(_game.hud.get("_interaction_source_text")).contains("JOIN CABIN")),
+		8.0, "ordinary hatch discovery offers truthful JOIN CABIN using current host dock and authentication"):
+		return false
+	if not _readmission_guard_probes(area):
+		return false
+	_return_stage = "client_b.readmission_standing"
+	_readmission_requests = int(_game.get_network_client_boarding_audit().get("requests", -1))
+	await _press(&"interact")
+	if not await _readmission_wait(_readmission_local_standing, 8.0,
+		"ordinary hatch E consumes host BOARD_ANY confirmation and fresh walking source"):
+		return false
+	var source := _game.get_network_remote_body_intent_source()
+	_walking_identity = {"peer_id": _initial_peer_id, "entity_id": str(source.get_entity_id()),
+		"entity_generation": source.get_entity_generation(), "player_id": str(_initial_player_id)}
+	_write("client_b.readmission_standing", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_standing"),
+		8.0, "host independently confirms fresh standing body before any chair request"):
+		return false
+	_return_stage = "client_b.readmission_engineer_approach"
+	var contract: Dictionary = (_craft as JovianLightFreighter).get_engineer_station_role_contract()
+	if not await _readmission_walk([(contract.entry_transform as Transform3D).origin], true):
+		return false
+	await _look((_craft as JovianLightFreighter).get_engineer_seat_anchor().global_position + _craft.global_basis.y.normalized() * 1.2)
+	if not await _readmission_wait(func(): return (_game.station_interaction_candidate is ShipCrewSeat
+		and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID),
+		8.0, "supported normal walk and aim discover actual passenger_port_01 engineer chair"):
+		return false
+	_write("client_b.readmission_chair_approached", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_chair_checked"),
+		8.0, "host observes the same fresh body physically walking before engineer chair E"):
+		return false
+	await _press(&"interact")
+	if not await _readmission_wait(_readmission_local_engineer, 8.0,
+		"later distinct physical chair E seats same fresh B as engineer without spending a kit"):
+		return false
+	_write("client_b.readmission_engineer", _readmission_receipt())
+	if not await _readmission_wait(func(): return _flight_file_exists("host.readmission_complete"),
+		8.0, "host confirms exact renewed engineer role and unchanged original pilot/home"):
+		return false
+	_readmission_complete = true
+	_write("client_b.readmission_consumed", _readmission_receipt())
+	return true
+
+
+func _readmission_claims(peer: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == peer or held.get("avatar_id") == avatar:
+			result.append(_primitive_fields(held, ["peer_id", "avatar_id", "ship_id", "role", "seat_id",
+				"ship_generation", "frame_generation", "seat_generation", "claim_sequence"]))
+	return result
+
+
+func _readmission_retired() -> bool:
+	if _readmission_start.is_empty() or _readmission_old_body == null:
+		return false
+	var old_peer: int = int(_readmission_start.old_peer)
+	var old_avatar := GameFlow.network_client_boarding_avatar_id(old_peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	return not _game.network_session.get_admitted_peer_ids().has(old_peer) \
+		and _readmission_old_body.get_ref() == null and simulation.get_body(old_avatar) == null \
+		and _readmission_claims(old_peer).is_empty() \
+		and (_craft as JovianLightFreighter).get_crew_role_authority().get_assignment(old_peer, old_avatar).is_empty() \
+		and int(simulation.get_audit().get("released", 0)) == _readmission_releases + 1
+
+
+func _readmission_local_unclaimed() -> bool:
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	var source := _game.get_network_remote_body_intent_source()
+	var containment: Dictionary = _player.get_cabin_containment_report()
+	return _player.get_instance_id() == _initial_player_id and _game.network_session == _readmission_session \
+		and _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN and _game.get("_cabin_ship") == _craft \
+		and _player.is_control_enabled() and _player.is_on_floor() and not _player.is_seated() \
+		and not _player.is_station_seated() and not bool(_game.get("_transition_busy")) \
+		and not bool(_game.get("_piloting")) and frame.is_occupant_registered(_player) \
+		and bool(containment.get("active", false)) and containment.get("frame") == _craft \
+		and bool(containment.get("contained", false)) and (source == null or not source.is_bound()) \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and (_game.get("_network_client_boarding_request") as Dictionary).is_empty() \
+		and not is_instance_valid(_game.get("_network_engineer_client_seat")) \
+		and not is_instance_valid(_game.get("_network_engineer_pending_seat"))
+
+
+func _readmission_local_standing() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	var claim: Dictionary = _game.get("_network_client_boarding_claim") as Dictionary
+	var answer: Dictionary = _game.network_session.get_boarding_intent_result_replica()
+	return _same_identity() and _supported_cabin() and not _player.is_seated() \
+		and _player.get_instance_id() == _initial_player_id and not bool(_game.get("_piloting")) \
+		and source != null and source == _readmission_old_source and source.is_bound() \
+		and source.get_instance_id() != 0 and source.get_entity_id() != _readmission_old_source_entity \
+		and int(source.get_audit().get("stream_id", -1)) > _readmission_old_stream \
+		and source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_readmission_peer) \
+		and source.get_entity_generation() > 0 and int(source.get_audit().get("stream_id", -1)) >= 0 \
+		and int(_game.get_network_client_boarding_audit().get("requests", -1)) == _readmission_requests + 1 \
+		and claim.get("ship_id") == _craft.ship_id and claim.get("role") == GameFlow.NETWORK_CABIN_BERTH_ROLE \
+		and bool(answer.get("accepted", false)) and answer.get("action") == &"board_any" \
+		and answer.get("status") == &"boarded" and answer.get("avatar_id") == source.get_entity_id() \
+		and answer.get("seat_id") == claim.get("seat_id") \
+		and _player.get_cabin_containment_report().get("frame") == _craft \
+		and not is_instance_valid(_game.get("_network_engineer_client_seat"))
+
+
+func _readmission_local_engineer() -> bool:
+	var view: Dictionary = _game.network_session.get_engineer_replica_snapshot()
+	var assignment: Dictionary = view.get("assignment", {}) as Dictionary
+	var repair: Dictionary = (view.get("gameplay", {}) as Dictionary).get("repair", {}) as Dictionary
+	var source := _game.get_network_remote_body_intent_source()
+	return _same_identity() and _walking_identity_is_preserved() \
+		and _player.is_seated_at((_craft as JovianLightFreighter).get_engineer_seat_anchor()) and _player.is_station_seated() \
+		and _player.is_control_enabled() and not bool(_game.get("_piloting")) \
+		and source != null and source.is_bound() and source == _readmission_old_source \
+		and source.get_entity_id() != _readmission_old_source_entity \
+		and int(source.get_audit().get("stream_id", -1)) > _readmission_old_stream \
+		and int(view.get("entity_generation", 0)) == source.get_entity_generation() \
+		and bool(view.get("seated", false)) and view.get("ship_id") == _craft.ship_id \
+		and assignment.get("role") == &"engineer" and assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID \
+		and assignment.get("avatar_id") == source.get_entity_id() \
+		and int(assignment.get("occupant_peer_id", assignment.get("peer_id", 0))) == _readmission_peer \
+		and int(assignment.get("seat_generation", 0)) > 0 and int(assignment.get("claim_sequence", 0)) > 0 \
+		and int(repair.get("resource_units", -1)) == 6 and not bool(repair.get("active", true))
+
+
+func _readmission_host_body(seated: bool) -> bool:
+	return _readmission_all(_readmission_host_body_facts(seated))
+
+
+func _readmission_host_body_facts(seated: bool) -> Dictionary:
+	var avatar := GameFlow.network_client_boarding_avatar_id(_readmission_peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var record: Dictionary = simulation.get_body_record(avatar)
+	var publication: Dictionary = _publication(avatar)
+	var wire: Dictionary = publication.get("wire", {}) as Dictionary
+	var movement: Dictionary = _game.network_session.get_movement_avatar_snapshot(avatar)
+	var identity: Dictionary = _read("client_b.readmission_standing")
+	var source: Dictionary = identity.get("body_source", {}) as Dictionary
+	var held: Array[Dictionary] = _readmission_claims(_readmission_peer)
+	var claim: Dictionary = held[0] if held.size() == 1 else {}
+	var assignment: Dictionary = (_craft as JovianLightFreighter).get_crew_role_authority().get_assignment(_readmission_peer, avatar)
+	var physical := simulation.get_body_crew_seat(avatar)
+	var berth_seat := false
+	for index in GameFlow.NETWORK_CABIN_BERTH_COUNT:
+		berth_seat = berth_seat or str(claim.get("seat_id", "")) == str(GameFlow.network_cabin_berth_seat_id(_craft.ship_id, index + 1))
+	var facts := {"body_exists": body != null, "old_retired": _readmission_retired(),
+		"peer_current": _readmission_peer > 1 and _readmission_generation > 0 and _peer_generation(_readmission_peer) == _readmission_generation,
+		"exact_one_berth": held.size() == 1 and berth_seat and claim.get("role") == str(GameFlow.NETWORK_CABIN_BERTH_ROLE),
+		"claim_identity": int(claim.get("peer_id", 0)) == _readmission_peer and claim.get("avatar_id") == str(avatar)
+			and claim.get("ship_id") == str(_craft.ship_id) and int(claim.get("seat_generation", 0)) > 0 and int(claim.get("claim_sequence", 0)) > 0,
+		"body_identity": record.get("entity_id") == avatar and int(record.get("owner_peer_id", 0)) == _readmission_peer
+			and int(record.get("entity_generation", 0)) > 0 and int(record.get("entity_generation", 0)) == int(source.get("entity_generation", -1)),
+		"publication": body != null and publication.get("occupant") == body and int(publication.get("owner_peer_id", 0)) == _readmission_peer
+			and wire.get("entity_id") == avatar and int(wire.get("entity_generation", 0)) == int(record.get("entity_generation", -1))
+			and wire.get("parent_frame_id") == StringName("frame_%s" % _craft.ship_id)
+			and int(wire.get("parent_frame_generation", 0)) == int(claim.get("frame_generation", -1))
+			and int(wire.get("occupancy_state", -1)) == (NetworkMovingInteriorRelationship.STATE_SEATED if seated else NetworkMovingInteriorRelationship.STATE_WALKING),
+		"movement": int(movement.get("owner_peer_id", 0)) == _readmission_peer and int(movement.get("entity_generation", 0)) == int(record.get("entity_generation", -1))
+			and int(movement.get("stream_id", -1)) >= 0 and int(movement.get("stream_id", -1)) == int(source.get("stream_id", -2)),
+		"stock_unchanged": int((_craft as JovianLightFreighter).get_engineer_repair_state().get("resource_units", -1)) == 6
+			and int(_readmission_start.get("stock", -1)) == 6 and not bool((_craft as JovianLightFreighter).get_engineer_repair_state().get("active", true)),
+		"posture": false, "fresh_body": false, "physical_role": false}
+	if body != null:
+		facts["fresh_body"] = str(body.get_instance_id()) != str(_readmission_start.get("old_body_id", "")) and body.get_instance_id() != 0
+		facts["posture"] = body.get_cabin_containment_report().get("frame") == _craft \
+			and (body.is_seated_at((_craft as JovianLightFreighter).get_engineer_seat_anchor()) if seated else body.is_on_floor() and not body.is_seated())
+	facts["physical_role"] = (physical != null and physical.get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID
+		and physical.get_ship() == _craft and assignment.get("avatar_id") == avatar and assignment.get("role") == &"engineer"
+		and assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID
+		and int(assignment.get("occupant_peer_id", 0)) == _readmission_peer
+		and int(assignment.get("seat_generation", 0)) > 0 and int(assignment.get("claim_sequence", 0)) > 0
+		and int((_craft as JovianLightFreighter).get_crew_role_authority().get_snapshot().get("event_sequence", 0)) == int(_readmission_start.get("role_event_sequence", 0)) + 2
+		if seated else physical == null and assignment.is_empty()
+		and int((_craft as JovianLightFreighter).get_crew_role_authority().get_snapshot().get("event_sequence", 0)) == int(_readmission_start.get("role_event_sequence", 0)) + 1)
+	if seated and not _readmission_standing.is_empty():
+		facts["same_fresh_body_after_walk"] = body != null and str(body.get_instance_id()) == str((_readmission_standing.get("body", {}) as Dictionary).get("instance_id", ""))
+	return facts
+
+
+func _readmission_all(facts: Dictionary) -> bool:
+	for value: Variant in facts.values():
+		if value != true:
+			return false
+	return not facts.is_empty()
+
+
+func _readmission_require(facts: Dictionary, description: String) -> bool:
+	if not _readmission_all(facts):
+		_write(_role + ".readmission_failed_operands", {"description": description, "facts": facts,
+			"actual": _readmission_receipt()})
+	return _require(_readmission_all(facts), description)
+
+
+func _readmission_invariant_facts() -> Dictionary:
+	var facts := {"same_session": _game.network_session == _readmission_session,
+		"same_player": _player.get_instance_id() == _initial_player_id}
+	if _role == "host":
+		var remote: Dictionary = (_game.get("_network_remote_pilots") as Dictionary).get(_craft.ship_id, {}) as Dictionary
+		var source := remote.get("source") as NetworkRemotePilotCommandSource
+		var current: Dictionary = _host_flight_manifest()
+		facts["strict_home"] = _host_return_docked()
+		facts["original_A_current"] = _pilot_is_current(int(_flight_start.pilot_peer))
+		facts["original_A_body_and_owner"] = current.client == _flight_manifest.client and current.ownership == _flight_manifest.ownership
+		facts["same_helm"] = source != null and source == _flight_source and source.is_enabled_owner() and _craft.get("_command_source") == source
+		facts["nonplaying_host"] = _game.phase == GameFlow.Phase.INTRO and not _player.is_seated() and not _player.is_control_enabled()
+		if not _readmission_start.is_empty():
+			facts["same_helm_stream"] = source != null and str(source.get_instance_id()) == str(_readmission_start.source_id) \
+				and source.get_stream_id() == int(_readmission_start.stream) and source.get_delivery_generation() == int(_readmission_start.delivery)
+			facts["stock_six"] = int((_craft as JovianLightFreighter).get_engineer_repair_state().get("resource_units", -1)) == 6
+	elif _role == "client":
+		facts["original_A_flight_identity"] = _local_flight_current() and _return_controls_neutral()
+		facts["original_A_arrival"] = _postdock_arrival_current()
+	else:
+		facts["no_local_helm"] = not bool(_game.get("_piloting"))
+		facts["same_cabin"] = _game.get("_cabin_ship") == _craft
+		facts["old_binding_stays_retired"] = _readmission_old_source == null or not _flight_file_exists("client_b.readmission_disconnected") \
+			or not _readmission_old_source.is_bound() or (_readmission_peer > 1 \
+				and _readmission_old_source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_readmission_peer) \
+				and _readmission_old_source.get_entity_id() != _readmission_old_source_entity \
+				and int(_readmission_old_source.get_audit().get("stream_id", -1)) > _readmission_old_stream \
+				and not (_game.get("_network_client_boarding_claim") as Dictionary).is_empty())
+	return facts
+
+
+func _readmission_wait(predicate: Callable, seconds: float, description: String) -> bool:
+	var deadline: int = Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < deadline and not _aborted():
+		if not _readmission_require(_readmission_invariant_facts(), "original A/session/home invariants during " + _return_stage):
+			return false
+		if bool(predicate.call()):
+			return _require(true, description)
+		await _ticks(1)
+	_write(_role + ".readmission_failed_operands", {"description": description,
+		"deadline": deadline, "now": Time.get_ticks_msec(), "aborted": _aborted(),
+		"predicate": bool(predicate.call()), "actual": _readmission_receipt()})
+	return _require(false, description)
+
+
+func _readmission_walk(goals: Array[Vector3], authoritative: bool) -> bool:
+	# One existing fifteen-second cap covers the whole bounded cabin route.
+	var deadline: int = Time.get_ticks_msec() + 15000
+	for target: Vector3 in goals:
+		await _look(target + _craft.global_basis.y.normalized() * 1.4)
+		var settled := 0
+		while Time.get_ticks_msec() < deadline and not _aborted():
+			if not _readmission_require(_readmission_invariant_facts(), "same actor/helm throughout supported cabin walk"):
+				_release_walk()
+				return false
+			var delta: Vector3 = (target - _player.global_position).slide(Vector3.UP)
+			var host_delta: Vector3 = delta
+			var supported: bool = _readmission_local_standing() if authoritative else _readmission_local_unclaimed()
+			if authoritative:
+				var source := _game.get_network_remote_body_intent_source()
+				if source != null:
+					var latest: Dictionary = _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id())
+					var pose: Transform3D = latest.get("frame_local_transform", Transform3D.IDENTITY) as Transform3D
+					host_delta = (target - _craft.to_global(pose.origin)).slide(Vector3.UP)
+			if delta.length() <= 0.30 and host_delta.length() <= 0.30 and supported:
+				_release_walk()
+				await _ticks(1)
+				settled = settled + 1 if _player.is_on_floor() and _player.velocity.slide(Vector3.UP).length() < 0.1 else 0
+				if settled >= 15:
+					break
+				continue
+			settled = 0
+			if authoritative and supported:
+				delta = (delta + host_delta) * 0.5
+			var forward: Vector3 = (-_player.get_camera().global_basis.z).slide(Vector3.UP).normalized()
+			var right: Vector3 = forward.cross(Vector3.UP).normalized()
+			var axis: Vector2 = Vector2(delta.normalized().dot(right), -delta.normalized().dot(forward))
+			axis *= clampf(delta.length() / 1.5, 0.35, 1.0)
+			_release_walk()
+			_action(&"move_left" if axis.x < 0.0 else &"move_right", true, absf(axis.x))
+			_action(&"move_forward" if axis.y < 0.0 else &"move_back", true, absf(axis.y))
+			await _ticks(1)
+		_release_walk()
+		if settled < 15:
+			_write(_role + ".readmission_failed_operands", {"target": _vector_values(_craft.to_local(target)),
+				"deadline": deadline, "now": Time.get_ticks_msec(), "settled": settled, "actual": _readmission_receipt()})
+			return _require(false, "ordinary supported cabin route reaches each actual goal within fifteen seconds")
+	return _require(true, "same real Player continuously walks the complete supported cabin route within fifteen seconds")
+
+
+## Synchronous negative API probes never stand in for the ordinary positive E.
+## Restore every altered guard fact before yielding; no pose is assigned.
+func _readmission_guard_probes(area: ShipBoardingArea) -> bool:
+	var session := _game.network_session
+	var saved: Dictionary = (session.get("_server_offer") as Dictionary).duplicate(true)
+	var before: Dictionary = _game.get_network_client_boarding_audit()
+	var facts: Dictionary = {}
+	var results: Dictionary = {}
+	var altered: Dictionary = saved.duplicate(true)
+	(altered.admission as Dictionary)["accepted"] = false
+	session.set("_server_offer", altered)
+	var refused: Dictionary = _game.call(&"_request_network_client_boarding", _craft, area)
+	session.set("_server_offer", saved)
+	results["no_admission"] = refused.duplicate(true)
+	facts["no_admission_refused"] = not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	altered = saved.duplicate(true)
+	var epoch: Dictionary = (altered.migration as Dictionary).epoch as Dictionary
+	epoch["session_generation"] = int(epoch.get("session_generation", 0)) + 1
+	session.set("_server_offer", altered)
+	refused = _game.call(&"_request_network_client_boarding", _craft, area)
+	session.set("_server_offer", saved)
+	results["stale_epoch"] = refused.duplicate(true)
+	facts["stale_epoch_refused"] = not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	var foreign: ShipBoardingArea
+	for candidate: HeroShip in _game.ships:
+		if candidate != _craft:
+			foreign = candidate.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+			if foreign != null:
+				break
+	refused = _game.call(&"_request_network_client_boarding", _craft, foreign)
+	results["foreign_area"] = refused.duplicate(true)
+	facts["foreign_area_refused"] = foreign != null and not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	var saved_frame: Node3D = _player.get("_cabin_frame") as Node3D
+	_player.set("_cabin_frame", null)
+	refused = _game.call(&"_request_network_client_boarding", _craft, area)
+	_player.set("_cabin_frame", saved_frame)
+	results["unsupported"] = refused.duplicate(true)
+	facts["unsupported_refused"] = not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	var saved_transition: bool = bool(_game.get("_transition_busy"))
+	_game.set("_transition_busy", true)
+	refused = _game.call(&"_request_network_client_boarding", _craft, area)
+	_game.set("_transition_busy", saved_transition)
+	results["transition"] = refused.duplicate(true)
+	facts["transition_refused"] = not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	_game.set("_piloting", true)
+	refused = _game.call(&"_request_network_client_boarding", _craft, area)
+	_game.set("_piloting", false)
+	results["pilot_owned"] = refused.duplicate(true)
+	facts["pilot_owned_refused"] = not bool(refused.get("accepted", true)) and refused.get("status") == &"cabin_readmission_unavailable"
+	facts["zero_requests"] = int(_game.get_network_client_boarding_audit().get("requests", -1)) == int(before.get("requests", -2))
+	facts["unclaimed_supported_unchanged"] = _readmission_local_unclaimed()
+	_write("client_b.readmission_guard_probes", {"facts": facts, "results": results,
+		"requests_before": before.get("requests", -1), "requests_after": _game.get_network_client_boarding_audit().get("requests", -1)})
+	return _readmission_require(facts, "no-admission/stale/foreign/unsupported/transition/pilot-owned contexts refuse without a request or grant")
+
+
+func _readmission_receipt() -> Dictionary:
+	var receipt: Dictionary = {"selected": _readmission_selected, "stage": _return_stage, "role": _role,
+		"peer_id": _readmission_peer, "peer_generation": _readmission_generation,
+		"player": _node_identity(_player), "same_session": _game.network_session == _readmission_session,
+		"start": _readmission_start, "complete": _readmission_complete,
+		"actual_player_local": _vector_values(_craft.to_local(_player.global_position)),
+		"player_supported": _player.is_on_floor(), "player_control": _player.is_control_enabled(),
+		"player_seated": _player.is_seated(), "phase": int(_game.phase),
+		"transition": bool(_game.get("_transition_busy")), "piloting": bool(_game.get("_piloting")),
+		"stock": (_craft as JovianLightFreighter).get_engineer_repair_state(), "hull_sample": _flight_pose_sample(),
+		"invariant_facts": _readmission_invariant_facts()}
+	if _role == "host":
+		var avatar := GameFlow.network_client_boarding_avatar_id(_readmission_peer)
+		var simulation := _game.get_network_remote_body_simulation()
+		var body := simulation.get_body(avatar) as PlayerController
+		receipt["body"] = _node_identity(body)
+		receipt["body_local"] = _vector_values(_craft.to_local(body.global_position)) if body != null else []
+		receipt["body_record"] = _primitive_fields(simulation.get_body_record(avatar),
+			["entity_id", "entity_generation", "owner_peer_id", "seat_state", "avatar_mode", "last_intent_tick"])
+		receipt["claims"] = _readmission_claims(_readmission_peer)
+		receipt["assignment"] = (_craft as JovianLightFreighter).get_crew_role_authority().get_assignment(_readmission_peer, avatar)
+		receipt["role_event_sequence"] = (_craft as JovianLightFreighter).get_crew_role_authority().get_snapshot().get("event_sequence", 0)
+		receipt["simulation_audit"] = simulation.get_audit()
+		receipt["old_retired"] = _readmission_retired()
+		receipt["standing_facts"] = _readmission_host_body_facts(false)
+		receipt["engineer_facts"] = _readmission_host_body_facts(true)
+		receipt["home"] = _host_return_receipt()
+		receipt["admitted"] = _game.network_session.get_admitted_peer_ids()
+		receipt["movement"] = _game.network_session.get_movement_avatar_snapshot(avatar)
+		receipt["wire"] = _primitive_fields(_publication(avatar).get("wire", {}) as Dictionary,
+			["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state", "server_tick", "sequence"])
+	else:
+		var source := _game.get_network_remote_body_intent_source()
+		receipt["body_source"] = source.get_audit() if source != null else {}
+		receipt["source_id"] = str(source.get_instance_id()) if source != null else ""
+		receipt["old_source_id"] = str(_readmission_old_source.get_instance_id()) if _readmission_old_source != null else ""
+		receipt["old_source_entity"] = str(_readmission_old_source_entity)
+		receipt["old_stream"] = _readmission_old_stream
+		receipt["source_bound"] = _readmission_old_source.is_bound() if _readmission_old_source != null else false
+		receipt["claim"] = (_game.get("_network_client_boarding_claim") as Dictionary).duplicate(true)
+		receipt["request_pending"] = not (_game.get("_network_client_boarding_request") as Dictionary).is_empty()
+		receipt["boarding"] = _game.get_network_client_boarding_audit()
+		receipt["answer"] = _game.network_session.get_boarding_intent_result_replica()
+		receipt["engineer_view"] = _game.network_session.get_engineer_replica_snapshot()
+		receipt["landing"] = _client_landing_record()
+		receipt["ownership"] = _client_ownership_record()
+		receipt["interaction"] = _postdock_interaction_receipt()
+		var offer: Dictionary = _game.network_session.get_server_offer()
+		var transport: Dictionary = offer.get("transport", {}) as Dictionary
+		receipt["admission"] = offer.get("admission", {})
+		receipt["transport"] = {"peer_id": transport.get("peer_id", 0), "peer_generation": transport.get("peer_generation", 0),
+			"token_present": not str(transport.get("auth_token", "")).is_empty()}
+		receipt["offered_epoch"] = (offer.get("migration", {}) as Dictionary).get("epoch", {})
+		receipt["current_epoch"] = _primitive_fields(_game.network_session.get_migration_snapshot(),
+			["package_generation", "session_generation", "migration_generation"])
+		var containment: Dictionary = _player.get_cabin_containment_report()
+		receipt["containment"] = {"active": containment.get("active", false), "same_frame": containment.get("frame") == _craft,
+			"contained": containment.get("contained", false)}
+	return receipt
