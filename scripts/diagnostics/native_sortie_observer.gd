@@ -2193,6 +2193,10 @@ func _arrow_observation(torrent: bool = false, zenith: bool = false,
 		"pid": OS.get_process_id(), "frame": Engine.get_physics_frames(), "actors_current": current}
 	if not current:
 		return result
+	if craft is ArrowReconShip:
+		# Passive actual viewport-camera/root facts only. Existing journey inputs
+		# and distance thresholds are unchanged; no ordinary LOD pass is inferred.
+		result["whole_craft_lod"] = (craft as ArrowReconShip).get_whole_craft_lod_observation()
 	var berth := (_game.world.get_berth_node(craft.get_home_berth_id()) if torrent or zenith else _game.world.get_node_or_null(^"ArrowReconBerth")) as ShipBerth
 	var capsule := _player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
 	var shape := capsule.shape as CapsuleShape3D if is_instance_valid(capsule) else null

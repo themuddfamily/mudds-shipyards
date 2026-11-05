@@ -326,6 +326,19 @@ var _pod_separation_collar_mesh: TorusMesh
 var _pod_separation_collars: Array[MeshInstance3D] = []
 var _escape_pod_status_light_mesh: SphereMesh
 
+# Complete static exterior membership is frozen after the final fitout pass.
+# Keep the existing named close tree intact: shared animated/stateful children
+# continue to use their original owner and visibility policy.
+const WHOLE_CRAFT_LOD_FAR_DISTANCE := 120.0
+const WHOLE_CRAFT_LOD_CLOSE_DISTANCE := 100.0
+var _whole_craft_lod_far := false
+var _whole_craft_lod_far_root: Node3D
+var _whole_craft_lod_static: Array[GeometryInstance3D] = []
+var _whole_craft_lod_close_visibility: Array[bool] = []
+var _whole_craft_lod_recipes: Dictionary = {}
+var _whole_craft_lod_final_geometry: Dictionary = {}
+var _whole_craft_lod_source_paths := PackedStringArray()
+
 
 func _uses_torrent_reconstruction_presentation() -> bool:
 	return false
@@ -345,6 +358,10 @@ func _ready() -> void:
 	_sync_engine_damage_collar()
 	_sync_core_systems_damage_silhouette()
 	_sync_arrow_engine_presentation_immediately()
+	_freeze_whole_craft_lod_membership()
+	if not _arrow_visual.visibility_changed.is_connected(_apply_whole_craft_lod):
+		_arrow_visual.visibility_changed.connect(_apply_whole_craft_lod)
+	_update_whole_craft_lod_from_camera()
 
 
 func _physics_process(delta: float) -> void:
@@ -353,6 +370,10 @@ func _physics_process(delta: float) -> void:
 		return
 	_elapsed_arrow += delta
 	_update_arrow_presentation(delta)
+
+
+func _process(_delta: float) -> void:
+	_update_whole_craft_lod_from_camera()
 
 
 func get_escape_pod_count() -> int:
@@ -753,6 +774,7 @@ func _build_arrow_variant(_controller: HeroShip) -> bool:
 	_replace_collision_and_markers()
 	if not replace_variant_visual_root(_arrow_visual):
 		return false
+	_build_whole_craft_far_exterior()
 	_consolidate_arrow_fitout()
 	return true
 
@@ -1113,6 +1135,7 @@ func _recess_cockpit_fairing(sill: MeshInstance3D) -> void:
 ## Terminate that hidden end at the cabin rear bulkhead with a sealed cap; all
 ## aft surface triangles stay on their original contour and shading normals.
 func _close_dorsal_cabin_overlap(spine: MeshInstance3D) -> void:
+	_whole_craft_lod_final_geometry[spine.get_instance_id()] = true
 	var plane := Plane(Vector3.BACK, 0.84 - spine.position.z)
 	var arrays := spine.mesh.surface_get_arrays(0)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -1875,6 +1898,7 @@ func _append_landing_mesh(tool: SurfaceTool, mesh: Mesh, placement: Transform3D)
 
 
 func _open_engine_tail(shell: MeshInstance3D) -> void:
+	_whole_craft_lod_final_geometry[shell.get_instance_id()] = true
 	var arrays := shell.mesh.surface_get_arrays(0)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
@@ -3560,6 +3584,7 @@ func _loft_hull(parent: Node3D, node_name: String, origin: Vector3, authored_sec
 	instance.name = node_name
 	instance.position = origin
 	instance.mesh = tool.commit()
+	_whole_craft_lod_recipes[instance.get_instance_id()] = {"kind": &"loft", "sections": authored_sections, "formed": formed_airframe}
 	instance.set_meta("closed_loft_hull", true)
 	instance.set_meta("loft_section_count", sections.size())
 	parent.add_child(instance)
@@ -3570,6 +3595,7 @@ func _loft_hull(parent: Node3D, node_name: String, origin: Vector3, authored_sec
 ## The graphite well takes the existing OpticalRecess renderer; no backing box
 ## projects beyond the radome. Both caps get planar UVs for valid tangents.
 func _fit_wingtip_optical_recess(shell: MeshInstance3D) -> void:
+	_whole_craft_lod_final_geometry[shell.get_instance_id()] = true
 	var arrays := shell.mesh.surface_get_arrays(0)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
@@ -3678,6 +3704,7 @@ func _build_planform_surface(node_name: String, outline: PackedVector3Array, dep
 		"outline": outline,
 		"depth": depth,
 	}
+	_whole_craft_lod_recipes[mesh.get_instance_id()] = {"kind": &"planform", "outline": outline, "depth": depth}
 	return mesh
 
 
@@ -3787,6 +3814,7 @@ func _box(parent: Node3D, node_name: String, position: Vector3, size: Vector3, m
 	)
 	mesh.surface_set_material(0, material)
 	instance.mesh = mesh
+	_whole_craft_lod_recipes[instance.get_instance_id()] = {"kind": &"box", "size": size}
 	parent.add_child(instance)
 	return instance
 
@@ -3814,6 +3842,7 @@ func _cylinder(parent: Node3D, node_name: String, position: Vector3, radius: flo
 		_chamfered_cylinder_cache,
 		ShipSurfaceDetail.CYLINDER_WALL_RINGS, true, true, material
 	)
+	_whole_craft_lod_recipes[instance.get_instance_id()] = {"kind": &"cylinder", "radius": radius, "height": height}
 	parent.add_child(instance)
 	return instance
 
@@ -4418,6 +4447,7 @@ func _nose_surface_patch(tool: SurfaceTool, grid: Dictionary, span: Vector2, rin
 ## Cut a bounded grid patch out of a loft and recess its replacement surface.
 ## The exposed edge is a real sidewall; access panels follow hull curvature.
 func _cut_pressure_panel(shell: MeshInstance3D, panel_name: String, first_section: int, last_section: int, first_ring: int, last_ring: int, material: Material) -> void:
+	_whole_craft_lod_final_geometry[shell.get_instance_id()] = true
 	var arrays := shell.mesh.surface_get_arrays(0)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
@@ -4639,3 +4669,332 @@ func _arrow_canopy_frame_stock(tool: SurfaceTool, a: Vector3, b: Vector3, width:
 		var center := (a + b) * 0.5
 		_arrow_panel_triangle(tool, corners[face[0]], corners[face[1]], corners[face[2]], center)
 		_arrow_panel_triangle(tool, corners[face[0]], corners[face[2]], corners[face[3]], center)
+
+
+## Presentation-only selector. Supplying distances is component/source coverage;
+## normal gameplay always calls this with the actual current viewport camera.
+func update_whole_craft_lod(distance: float) -> void:
+	if not is_finite(distance) or distance < 0.0:
+		return
+	if _whole_craft_lod_force_close():
+		_whole_craft_lod_far = false
+	elif not _whole_craft_lod_far and distance > WHOLE_CRAFT_LOD_FAR_DISTANCE:
+		_whole_craft_lod_far = true
+	elif _whole_craft_lod_far and distance < WHOLE_CRAFT_LOD_CLOSE_DISTANCE:
+		_whole_craft_lod_far = false
+	_apply_whole_craft_lod()
+
+
+func _update_whole_craft_lod_from_camera() -> void:
+	if not is_instance_valid(_whole_craft_lod_far_root):
+		return
+	var camera := get_viewport().get_camera_3d()
+	if is_instance_valid(camera):
+		update_whole_craft_lod(camera.global_position.distance_to(_arrow_visual.global_position))
+	else:
+		_apply_whole_craft_lod()
+
+
+func _whole_craft_lod_force_close() -> bool:
+	if not is_inside_tree():
+		return false
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or not camera.is_inside_tree():
+		return false
+	if camera == _cockpit_camera and _arrow_visual.is_ancestor_of(camera):
+		return true
+	# Resolve the live owning Main each time: no cached player/boarding flag can
+	# survive a detach, player replacement or a handoff to a different craft.
+	var game := get_parent() as GameFlow
+	if game == null or not game.is_inside_tree() or game.is_queued_for_deletion():
+		return false
+	var player := game.player as PlayerController
+	if not is_instance_valid(player) or not player.is_inside_tree() \
+			or player.is_queued_for_deletion() or player.get_parent() != game:
+		return false
+	if camera != player.get_camera() and camera != _camera and camera != _cockpit_camera:
+		return false
+	if game.get_active_ship() == self and bool(game.get("_transition_busy")) \
+			and game.phase in [GameFlow.Phase.BOARDING, GameFlow.Phase.DISEMBARKING]:
+		return true
+	# Arrow currently has no walkable cabin. Keep the identity-complete observer
+	# valid if an existing carried-player interior is supplied in the future.
+	var containment := player.get_cabin_containment_report()
+	return camera == player.get_camera() and player.is_ancestor_of(camera) \
+		and player.is_first_person_active() and bool(containment.get("active", false)) \
+		and containment.get("frame") == self
+
+
+func _apply_whole_craft_lod() -> void:
+	if not is_instance_valid(_whole_craft_lod_far_root) or _arrow_visual == null:
+		return
+	# These synchronous writes never yield. The original close paths remain
+	# valid, while its shared canopy/interior/dynamic branches are untouched.
+	for index in _whole_craft_lod_static.size():
+		_whole_craft_lod_static[index].visible = \
+			_whole_craft_lod_close_visibility[index] and not _whole_craft_lod_far
+	_whole_craft_lod_far_root.transform = _arrow_visual.transform
+	_whole_craft_lod_far_root.visible = _whole_craft_lod_far \
+		and _arrow_visual.visible and not is_destroyed()
+
+
+func _whole_craft_lod_is_shared(node: Node) -> bool:
+	var branch := node
+	while branch != null and branch != _arrow_visual:
+		if branch == _sensor_sweep or branch == _access_upper_hinge \
+				or branch == _access_lower_hinge \
+				or _engine_collars.has(branch) or _engine_plumes.has(branch) \
+				or branch.name in [&"CockpitInterior", &"CanopyHinge", &"CanopyHingeBar",
+				&"PortCanopyHingeMount", &"StarboardCanopyHingeMount", ENTRY_HEAT_TARGET_NODE_NAME]:
+			return true
+		branch = branch.get_parent()
+	return false
+
+
+func _freeze_whole_craft_lod_membership() -> void:
+	if not _whole_craft_lod_static.is_empty():
+		return
+	for node in _arrow_visual.find_children("*", "GeometryInstance3D", true, false):
+		if (node is MeshInstance3D or node is MultiMeshInstance3D) \
+				and not _whole_craft_lod_is_shared(node):
+			_whole_craft_lod_static.append(node as GeometryInstance3D)
+			_whole_craft_lod_close_visibility.append((node as GeometryInstance3D).visible)
+
+
+func _build_whole_craft_far_exterior() -> void:
+	_whole_craft_lod_far_root = Node3D.new()
+	_whole_craft_lod_far_root.name = "ArrowFarExterior"
+	_whole_craft_lod_far_root.visible = false
+	add_child(_whole_craft_lod_far_root)
+	var surfaces: Dictionary = {}
+	# Capture BEFORE consolidation so every original fitting has its own recipe.
+	# The close membership itself is frozen afterwards, against actual renderers.
+	for node in _arrow_visual.find_children("*", "GeometryInstance3D", true, false):
+		var geometry := node as GeometryInstance3D
+		if _whole_craft_lod_is_shared(node) or not geometry.visible \
+				or geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		var source: Mesh
+		var placements: Array[Transform3D] = []
+		var placement := _arrow_visual.global_transform.affine_inverse() * geometry.global_transform
+		if node is MeshInstance3D:
+			source = (node as MeshInstance3D).mesh
+			placements.append(placement)
+		elif node is MultiMeshInstance3D:
+			var multi := (node as MultiMeshInstance3D).multimesh
+			if multi == null:
+				continue
+			source = multi.mesh
+			var count := multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+			for index in count:
+				placements.append(placement * multi.get_instance_transform(index))
+		else:
+			continue
+		if source == null:
+			continue
+		_whole_craft_lod_source_paths.append(String(_arrow_visual.get_path_to(node)))
+		var mesh := _whole_craft_lod_reduced_mesh(node, source)
+		for surface in mesh.get_surface_count():
+			var material := geometry.material_override
+			if material == null and node is MeshInstance3D:
+				material = (node as MeshInstance3D).get_surface_override_material(surface)
+			if material == null:
+				material = source.surface_get_material(mini(surface, source.get_surface_count() - 1))
+			var key := material.get_instance_id() if material != null else 0
+			if not surfaces.has(key):
+				var tool := SurfaceTool.new()
+				tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+				tool.set_material(material)
+				surfaces[key] = tool
+			for pose in placements:
+				_whole_craft_lod_append_surface(surfaces[key] as SurfaceTool, mesh, surface, pose)
+	var far_mesh := ArrayMesh.new()
+	for tool: SurfaceTool in surfaces.values():
+		tool.commit(far_mesh)
+	var far := MeshInstance3D.new()
+	far.name = "CompleteStaticExterior"
+	far.mesh = far_mesh
+	_whole_craft_lod_far_root.add_child(far)
+
+
+func _whole_craft_lod_reduced_mesh(node: Node, source: Mesh) -> Mesh:
+	var recipe: Dictionary = _whole_craft_lod_recipes.get(node.get_instance_id(), {})
+	# Final cut pressure skins seal the real cabin and service openings. Preserve
+	# their evaluated surfaces instead of filling cuts with an uncut recipe.
+	if _whole_craft_lod_final_geometry.has(node.get_instance_id()) \
+			or node.name in [&"ReconFuselage", &"CockpitSillFairing", &"DorsalSurveySpine"]:
+		return source
+	match recipe.get("kind", &""):
+		&"loft":
+			return _whole_craft_lod_coarse_loft(recipe)
+		&"planform":
+			return _planform_surface_mesh(recipe.outline, recipe.depth, null, 2, 2)
+		&"box":
+			var box := BoxMesh.new()
+			box.size = recipe.size
+			return box
+		&"cylinder":
+			var cylinder := CylinderMesh.new()
+			cylinder.top_radius = recipe.radius
+			cylinder.bottom_radius = recipe.radius
+			cylinder.height = recipe.height
+			cylinder.radial_segments = 8
+			cylinder.rings = 1
+			return cylinder
+	if source is SphereMesh:
+		var sphere := SphereMesh.new()
+		sphere.radius = (source as SphereMesh).radius
+		sphere.height = (source as SphereMesh).height
+		sphere.radial_segments = 8
+		sphere.rings = 4
+		return sphere
+	if source is TorusMesh:
+		var torus := TorusMesh.new()
+		torus.inner_radius = (source as TorusMesh).inner_radius
+		torus.outer_radius = (source as TorusMesh).outer_radius
+		torus.rings = 12
+		torus.ring_segments = 6
+		return torus
+	# Already sparse custom formed parts, markings and fitted panel cuts retain
+	# their exact surfaces. They are included, never dropped from the far audit.
+	return source
+
+
+func _whole_craft_lod_coarse_loft(recipe: Dictionary) -> ArrayMesh:
+	var sections: PackedVector3Array = recipe.sections
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const RINGS := 12
+	var points := PackedVector3Array()
+	for section in sections:
+		for ring in RINGS:
+			var angle := TAU * float(ring) / RINGS
+			var exponent := 0.55 if bool(recipe.formed) else 0.72
+			points.append(Vector3(section.x * signf(cos(angle)) * pow(absf(cos(angle)), exponent),
+				section.y * signf(sin(angle)) * pow(absf(sin(angle)), exponent), section.z))
+	for station in sections.size() - 1:
+		for ring in RINGS:
+			var a := station * RINGS + ring
+			var b := station * RINGS + (ring + 1) % RINGS
+			for index in [a, a + RINGS, b + RINGS, a, b + RINGS, b]:
+				tool.set_uv(Vector2(float(index % RINGS) / RINGS, float(index / RINGS) / (sections.size() - 1)))
+				tool.add_vertex(points[index])
+	for ring in RINGS:
+		for point in [Vector3(0, 0, sections[0].z), points[ring], points[(ring + 1) % RINGS],
+			Vector3(0, 0, sections[-1].z), points[(sections.size() - 1) * RINGS + (ring + 1) % RINGS],
+			points[(sections.size() - 1) * RINGS + ring]]:
+			tool.set_uv(Vector2.ZERO)
+			tool.add_vertex(point)
+	tool.generate_normals()
+	tool.index()
+	return tool.commit()
+
+
+## Passive, detached facts from actual retained renderers and the actual camera.
+## Close-root visibility alone is deliberately not a selection predicate: its
+## shared dynamic branches remain visible in both bands.
+func get_whole_craft_lod_snapshot() -> Dictionary:
+	var close_triangles := 0
+	var close_submissions := 0
+	var close_visible := 0
+	var close_expected := 0
+	var members := PackedStringArray()
+	for index in _whole_craft_lod_static.size():
+		var geometry := _whole_craft_lod_static[index]
+		members.append(String(_arrow_visual.get_path_to(geometry)))
+		if _whole_craft_lod_close_visibility[index]:
+			close_expected += 1
+			if geometry.is_visible_in_tree():
+				close_visible += 1
+		if geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		var mesh: Mesh
+		var copies := 1
+		if geometry is MeshInstance3D:
+			mesh = (geometry as MeshInstance3D).mesh
+		elif geometry is MultiMeshInstance3D:
+			var multi := (geometry as MultiMeshInstance3D).multimesh
+			if multi != null:
+				mesh = multi.mesh
+				copies = multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+		if mesh != null:
+			close_triangles += _whole_craft_lod_mesh_triangles(mesh) * copies
+			close_submissions += mesh.get_surface_count()
+	var far := _whole_craft_lod_far_root.get_node("CompleteStaticExterior") as MeshInstance3D
+	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
+	return {"selected": &"far" if _whole_craft_lod_far else &"close",
+		"close_root_id": _arrow_visual.get_instance_id(), "far_root_id": _whole_craft_lod_far_root.get_instance_id(),
+		"close_triangles": close_triangles, "far_triangles": _whole_craft_lod_mesh_triangles(far.mesh),
+		"close_submissions": close_submissions, "far_submissions": far.mesh.get_surface_count(),
+		"close_visible": close_visible, "close_expected": close_expected,
+		"far_visible": far.is_visible_in_tree() and far.mesh.get_surface_count() > 0,
+		"complete_active_count": int(close_visible == close_expected and close_expected > 0) + int(far.is_visible_in_tree() and far.mesh.get_surface_count() > 0),
+		"close_members": members, "far_source_members": _whole_craft_lod_source_paths.duplicate(),
+		"camera_id": camera.get_instance_id() if camera != null else 0,
+		"camera_distance": camera.global_position.distance_to(_arrow_visual.global_position) if camera != null else -1.0,
+		"force_close": _whole_craft_lod_force_close(), "frame": Engine.get_physics_frames()}
+
+
+static func _whole_craft_lod_mesh_triangles(mesh: Mesh) -> int:
+	var triangles := 0
+	for surface in mesh.get_surface_count():
+		# PrimitiveMesh also exposes surface_get_arrays; ArrayMesh-only primitive
+		# type methods must never be called on BoxMesh/SphereMesh/etc.
+		var arrays := mesh.surface_get_arrays(surface)
+		var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		triangles += (indices.size() if indices is PackedInt32Array and not indices.is_empty() else vertices.size()) / 3
+	return triangles
+
+
+## Lightweight facts for the existing native observer; no mesh readback, census
+## allocation, gameplay inputs or changes to any actor are performed here.
+func get_whole_craft_lod_observation() -> Dictionary:
+	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var close_visible := 0
+	var close_expected := 0
+	for index in _whole_craft_lod_static.size():
+		if _whole_craft_lod_close_visibility[index]:
+			close_expected += 1
+			if _whole_craft_lod_static[index].is_visible_in_tree():
+				close_visible += 1
+	var far := _whole_craft_lod_far_root.get_node("CompleteStaticExterior") as MeshInstance3D
+	return {"selected": &"far" if _whole_craft_lod_far else &"close",
+		"camera_id": camera.get_instance_id() if camera != null else 0,
+		"distance": camera.global_position.distance_to(_arrow_visual.global_position) if camera != null else -1.0,
+		"close_root_id": _arrow_visual.get_instance_id(), "far_root_id": _whole_craft_lod_far_root.get_instance_id(),
+		"close_visible": close_visible, "close_expected": close_expected,
+		"far_visible": far.is_visible_in_tree(), "frame": Engine.get_physics_frames(),
+		"force_close": _whole_craft_lod_force_close()}
+
+
+## Normalize the vertex format when merging primitives and authored ArrayMeshes.
+## SurfaceTool.append_from requires matching formats; cut skins and PrimitiveMesh
+## stock legitimately differ in tangent/index allocation.
+static func _whole_craft_lod_append_surface(tool: SurfaceTool, mesh: Mesh, surface: int, pose: Transform3D) -> void:
+	var arrays := mesh.surface_get_arrays(surface)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: Variant = arrays[Mesh.ARRAY_NORMAL]
+	var uvs: Variant = arrays[Mesh.ARRAY_TEX_UV]
+	var tangents: Variant = arrays[Mesh.ARRAY_TANGENT]
+	var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+	var indexed: bool = indices is PackedInt32Array and not indices.is_empty()
+	var count: int = indices.size() if indexed else vertices.size()
+	var normal_basis := pose.basis.inverse().transposed()
+	var mirrored := pose.basis.determinant() < 0.0
+	for triangle in range(0, count, 3):
+		for corner in [0, 2, 1] if mirrored else [0, 1, 2]:
+			var index: int = indices[triangle + corner] if indexed else triangle + corner
+			var normal: Vector3 = normals[index] if normals is PackedVector3Array and normals.size() > index else Vector3.UP
+			normal = (normal_basis * normal).normalized()
+			var tangent := normal.cross(Vector3.UP).normalized()
+			if tangent.length_squared() < 0.001:
+				tangent = normal.cross(Vector3.RIGHT).normalized()
+			var handedness := 1.0
+			if tangents is PackedFloat32Array and tangents.size() >= (index + 1) * 4:
+				tangent = (pose.basis * Vector3(tangents[index * 4], tangents[index * 4 + 1], tangents[index * 4 + 2])).normalized()
+				handedness = tangents[index * 4 + 3]
+			tool.set_normal(normal)
+			tool.set_tangent(Plane(tangent, -handedness if mirrored else handedness))
+			tool.set_uv(uvs[index] if uvs is PackedVector2Array and uvs.size() > index else Vector2.ZERO)
+			tool.add_vertex(pose * vertices[index])
