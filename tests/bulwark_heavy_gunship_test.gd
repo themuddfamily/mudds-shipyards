@@ -918,6 +918,11 @@ func _test_whole_craft_lod_switches(ship: BulwarkHeavyGunship, game: GameFlow = 
 		and int(report.far.submissions) <= int(report.close.submissions),
 		"actual complete Mesh/MultiMesh census satisfies the far triangle/submission budget")
 	print("BULWARK_WHOLE_LOD_CENSUS: close=",report.close," far=",report.far)
+	var portal_stock := ship.get_node("BulwarkHeavyGunshipVisual/StarboardCanopyHingeMount") as MeshInstance3D
+	var portal_mesh := portal_stock.mesh
+	_check(portal_mesh != null and portal_mesh.get_surface_count() == 0 and portal_mesh.get_faces().is_empty()
+		and report.classification.get("BulwarkHeavyGunshipVisual/StarboardCanopyHingeMount") == &"retained_empty_portal_stock",
+		"the exact retained portal-clipped hinge mount is explicitly classified as zero visible geometry")
 	var baseline := _lod_quiet_snapshot(ship, game)
 	# These are disclosed component distance injections; camera coverage below
 	# separately resolves the actual viewport's current production camera.
@@ -926,9 +931,11 @@ func _test_whole_craft_lod_switches(ship: BulwarkHeavyGunship, game: GameFlow = 
 		ship.update_whole_craft_lod(float(example[0]))
 		report = ship.get_whole_craft_lod_report()
 		_check(report.valid and report.active_lod == int(example[1]) and report.exactly_one_exterior,
-			"strict LOD boundary/dead-band/invalid input retains the expected single exterior at " + str(example[0]))
-		_check(_lod_quiet_snapshot(ship, game) == baseline,
+			"strict LOD boundary/dead-band/invalid input at %s expected=%s actual=%s atomic=%s errors=%s" % [example[0],example[1],report.active_lod,report.exactly_one_exterior,report.errors])
+		_check(_lod_snapshots_match(baseline, _lod_quiet_snapshot(ship, game), "distance=" + str(example[0])),
 			"LOD switch retains body/shapes/anchors/claims/berths/components/sources and all allocated resources")
+	_check(portal_stock.mesh == portal_mesh and ship.get_node("BulwarkHeavyGunshipVisual/StarboardCanopyHingeMount") == portal_stock,
+		"every switch retains the exact empty portal-stock renderer and original mesh identity")
 	var unknown := Label3D.new()
 	unknown.name = "UnclassifiedRendererProbe"
 	ship.add_child(unknown)
@@ -936,7 +943,7 @@ func _test_whole_craft_lod_switches(ship: BulwarkHeavyGunship, game: GameFlow = 
 		"an unknown renderer fails the complete census instead of silently leaving the budget")
 	ship.remove_child(unknown)
 	unknown.free()
-	_check(ship.get_whole_craft_lod_report().valid and _lod_quiet_snapshot(ship,game) == baseline,
+	_check(ship.get_whole_craft_lod_report().valid and _lod_snapshots_match(baseline, _lod_quiet_snapshot(ship,game), "unknown probe removed"),
 		"removing the explicit unknown-renderer probe restores the original census and allocations")
 	var far_root := report.far_root as Node3D
 	_check(far_root.find_children("*", "CollisionObject3D", true, false).is_empty()
@@ -946,9 +953,13 @@ func _test_whole_craft_lod_switches(ship: BulwarkHeavyGunship, game: GameFlow = 
 
 
 func _lod_quiet_snapshot(ship: BulwarkHeavyGunship, game: GameFlow = null) -> Dictionary:
+	# This normal getter can discover/allocate retained fallback emitters. Take
+	# its detached values before enumerating the exact resulting allocations.
+	var emitters := ship.get_weapon_component_emitter_snapshot()
+	var owned_gunner_definition := ship.get("_gunner_weapon_definition") as WeaponDefinition
 	var nodes: Array = []
 	for node: Node in ship.find_children("*", "", true, false):
-		var row: Array = [node.get_instance_id(),node.get_parent().get_instance_id(),node.get_child_count()]
+		var row: Array = [str(ship.get_path_to(node)),node.get_instance_id(),node.get_parent().get_instance_id(),node.get_child_count()]
 		if node is Node3D:
 			row.append((node as Node3D).transform)
 		if node is CollisionObject3D:
@@ -982,8 +993,11 @@ func _lod_quiet_snapshot(ship: BulwarkHeavyGunship, game: GameFlow = null) -> Di
 		"gunner": ship.get_gunner_station_anchor(),"crew":crew,
 		"crew_claims":crew.get_snapshot() if crew != null else {},
 		"components":ship.get_component_damage().get_ledger_snapshot(),
-		"gunner_definition":ship.get_gunner_weapon_definition(),
-		"weapon_emitters":ship.get_weapon_component_emitter_snapshot(),
+		# The public getter intentionally returns a fresh defensive copy. Observe
+		# the actual owner resource and every stored property instead.
+		"gunner_definition":{"instance_id":owned_gunner_definition.get_instance_id(),
+			"properties":_lod_resource_properties(owned_gunner_definition)},
+		"weapon_emitters":emitters,
 		"damage_cue":ship.get_component_damage_cue_snapshot(),
 		"engine_state":ship.get_telemetry().engine_state,
 		"canopy_open":ship.is_canopy_open()}
@@ -1094,10 +1108,10 @@ func _test_shared_lod_presentation(ship: BulwarkHeavyGunship) -> void:
 	_check(bool(damage.visible), "actual component-ledger damage activates the retained shoulder cue")
 	var before := _lod_quiet_snapshot(ship)
 	ship.update_whole_craft_lod(150.0)
-	_check(ship.get_whole_craft_lod_report().valid and _lod_quiet_snapshot(ship) == before,
+	_check(ship.get_whole_craft_lod_report().valid and _lod_snapshots_match(before, _lod_quiet_snapshot(ship), "shared far"),
 		"far preserves the open canopy, failed damage-vane pose, powered engines and actual weapon cue resources")
 	ship.update_whole_craft_lod(14.0)
-	_check(_lod_quiet_snapshot(ship) == before, "returning close retains the same shared dynamic state")
+	_check(_lod_snapshots_match(before, _lod_quiet_snapshot(ship), "shared close"), "returning close retains the same shared dynamic state")
 	var visual := ship.get_variant_visual_root()
 	visual.visible = false
 	ship.update_whole_craft_lod(150.0)
@@ -1133,7 +1147,7 @@ func _test_retained_main_lod() -> void:
 	await process_frame
 	await physics_frame
 	await process_frame
-	_check(_lod_retained_resources(ship) == retained,
+	_check(_lod_snapshots_match(retained, _lod_retained_resources(ship), "retained Main resources"),
 		"retained Main re-entry preserves all close/far mesh/material resources and node identities")
 	# Detach/re-entry has its existing authority reset. Compare every subsequent
 	# switch against its own settled epoch, never against the retired claims.
@@ -1158,3 +1172,59 @@ func _lod_retained_resources(ship: BulwarkHeavyGunship) -> Array:
 			var multi := (node as MultiMeshInstance3D).multimesh
 			resources.append_array([multi,multi.mesh])
 	return resources
+
+
+func _lod_resource_properties(resource: Resource) -> Dictionary:
+	var properties: Dictionary = {}
+	for property: Dictionary in resource.get_property_list():
+		if (int(property.usage) & PROPERTY_USAGE_STORAGE) != 0:
+			properties[String(property.name)] = resource.get(StringName(property.name))
+	return properties.duplicate(true)
+
+
+func _lod_snapshots_match(before: Variant, after: Variant, context: String) -> bool:
+	if before == after:
+		return true
+	_lod_log_snapshot_differences(before, after, context)
+	return false
+
+
+## Print literal changed operands without dropping any retained-state fields.
+## Node rows start with their original path, so even an allocation/index change
+## can be traced back to the actual owner in the failed result.
+func _lod_log_snapshot_differences(before: Variant, after: Variant, path: String) -> void:
+	if before == after:
+		return
+	if typeof(before) != typeof(after):
+		print("BULWARK_LOD_DIFF: ",path," before=",before," after=",after)
+		return
+	if before is Dictionary:
+		var keys: Array = (before as Dictionary).keys()
+		for key: Variant in (after as Dictionary).keys():
+			if not keys.has(key):
+				keys.append(key)
+		for key: Variant in keys:
+			if not (before as Dictionary).has(key) or not (after as Dictionary).has(key):
+				print("BULWARK_LOD_DIFF: ",path,".",key," before=",(before as Dictionary).get(key,"<MISSING>"),
+					" after=",(after as Dictionary).get(key,"<MISSING>"))
+			else:
+				_lod_log_snapshot_differences(before[key],after[key],path + "." + str(key))
+	elif before is Array:
+		var old_values := before as Array
+		var new_values := after as Array
+		if old_values.size() != new_values.size():
+			print("BULWARK_LOD_DIFF: ",path,".size before=",old_values.size()," after=",new_values.size())
+		for index in maxi(old_values.size(),new_values.size()):
+			var item_path := path + "[%d]" % index
+			if index >= old_values.size() or index >= new_values.size():
+				print("BULWARK_LOD_DIFF: ",item_path," before=",old_values[index] if index < old_values.size() else "<MISSING>",
+					" after=",new_values[index] if index < new_values.size() else "<MISSING>")
+				continue
+			if old_values[index] is Array and not (old_values[index] as Array).is_empty() \
+					and (old_values[index] as Array)[0] is String:
+				item_path += "(" + str((old_values[index] as Array)[0]) + ")"
+			_lod_log_snapshot_differences(old_values[index],new_values[index],item_path)
+	elif before is PackedFloat32Array or before is PackedStringArray or before is PackedInt64Array:
+		_lod_log_snapshot_differences(Array(before),Array(after),path)
+	else:
+		print("BULWARK_LOD_DIFF: ",path," before=",before," after=",after)

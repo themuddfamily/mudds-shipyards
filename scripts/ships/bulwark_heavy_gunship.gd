@@ -4040,6 +4040,15 @@ func _whole_lod_geometry_class(node: Node) -> StringName:
 		return &"shared_stateful"
 	if is_instance_valid(_bulwark_visual) and _bulwark_visual.is_ancestor_of(node) \
 			and (node is MeshInstance3D or node is MultiMeshInstance3D):
+		# The authored cabin portal clips this exact retained hinge stock away.
+		# It remains an allocated named renderer with an empty ArrayMesh, not
+		# a missing or unclassified visible part. Nonempty stock still takes
+		# the normal complete static exterior path and budget.
+		if node == _bulwark_visual.get_node_or_null("StarboardCanopyHingeMount") \
+				and node is MeshInstance3D:
+			var stock := (node as MeshInstance3D).mesh
+			if stock != null and stock.get_surface_count() == 0 and stock.get_faces().is_empty():
+				return &"retained_empty_portal_stock"
 		return &"close_static"
 	return &"unknown"
 
@@ -4117,6 +4126,10 @@ func _whole_lod_make_far_renderer(source: GeometryInstance3D) -> MeshInstance3D:
 
 
 func _whole_lod_append_surface(tools: Dictionary, mesh: Mesh, pose: Transform3D, finish: Material) -> void:
+	# Never allocate an empty SurfaceTool: it has no UVs or render surface.
+	# Any unexpected empty static source still fails registration in the census.
+	if mesh.get_surface_count() == 0:
+		return
 	var key := finish.get_instance_id() if finish != null else 0
 	if not tools.has(key):
 		var tool := SurfaceTool.new()
