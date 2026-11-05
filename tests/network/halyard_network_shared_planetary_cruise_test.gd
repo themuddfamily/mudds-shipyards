@@ -18,15 +18,17 @@ class PassiveSurveyPresentation extends GameFlow:
 
 
 var _ember_passive_progress := false
+var _ember_landed_crew_admission := false
 
 
 func _run() -> void:
+	_ember_landed_crew_admission = "--ember-landed-crew-admission" in OS.get_cmdline_user_args()
 	_ember_passive_progress = "--ember-passive-progress" in OS.get_cmdline_user_args()
 	_rime_arrival = "--rime-shared-arrival" in OS.get_cmdline_user_args()
 	_home_return = not _rime_arrival and "--aurora-shared-home-return" in OS.get_cmdline_user_args()
 	_surface_arrival = _rime_arrival or _home_return or "--aurora-shared-arrival" in OS.get_cmdline_user_args()
 	_arrival_world_id = &"rime_glacial_world" if _rime_arrival else &"aurora_temperate_world"
-	_shared_cruise = not _surface_arrival and not _ember_passive_progress
+	_shared_cruise = not _surface_arrival and not _ember_passive_progress and not _ember_landed_crew_admission
 	await super._run()
 
 
@@ -55,7 +57,9 @@ func _orchestrate() -> void:
 		_shared_cruise = false
 	await super._orchestrate()
 	if _failures.is_empty():
-		if _ember_passive_progress:
+		if _ember_landed_crew_admission:
+			print("HALYARD_NETWORK_EMBER_LANDED_CREW_ADMISSION_OK")
+		elif _ember_passive_progress:
 			print("HALYARD_NETWORK_EMBER_PASSIVE_PROGRESS_OK")
 		elif _home_return:
 			print("HALYARD_NETWORK_SHARED_AURORA_HOME_RETURN_OK")
@@ -141,6 +145,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 	if _package_under_test.is_empty():
 		var script_index := args.find("--script")
 		args[script_index + 1] = "res://tests/network/halyard_network_shared_planetary_cruise_test.gd"
+	if _ember_landed_crew_admission:
+		args.append("--ember-landed-crew-admission")
 	if _ember_passive_progress:
 		args.append("--ember-passive-progress")
 	if _surface_arrival:
@@ -705,24 +711,27 @@ class SharedHomeSampler extends Node:
 # current-state probe, not an outbound journey or late cabin-admission claim.
 # Both peers retain the inherited 300-second whole and 120/60-second stage caps.
 func _peer_profile() -> Dictionary:
-	if _ember_passive_progress:
+	if _ember_passive_progress or _ember_landed_crew_admission:
 		return {"client_roles": ["client"], "private_environment": true,
 			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
 	return super._peer_profile()
 
 
 func _host() -> void:
-	if not _ember_passive_progress:
+	if not _ember_passive_progress and not _ember_landed_crew_admission:
 		await super._host()
 		return
 	await _passive_ember_host()
 
 
 func _client() -> void:
-	if not _ember_passive_progress:
+	if not _ember_passive_progress and not _ember_landed_crew_admission:
 		await super._client()
 		return
-	await _passive_ember_client()
+	if _ember_landed_crew_admission:
+		await _landed_ember_client()
+	else:
+		await _passive_ember_client()
 
 
 func _passive_operands() -> Dictionary:
@@ -737,7 +746,16 @@ func _passive_operands() -> Dictionary:
 
 func _passive_require(condition: bool, description: String, operands: Dictionary = {}) -> bool:
 	if not condition:
-		print("EMBER_PASSIVE_PROGRESS_OPERANDS: ", description, " actual=", operands if not operands.is_empty() else _passive_operands())
+		var actual: Dictionary = operands.duplicate(true) if not operands.is_empty() else _passive_operands()
+		if _ember_landed_crew_admission:
+			actual["streaming_report"] = _game.get_ember_streaming_report()
+			actual["streaming_snapshot"] = _game.ember_streaming_binding.get_snapshot()
+			actual["local_context"] = _game._network_landed_crew_local_context(_craft)
+			actual["craft_pose"] = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+			actual["pending_request"] = _game._network_client_boarding_request.duplicate(true)
+			actual["boarding_audit"] = _game.get_network_client_boarding_audit()
+			actual["boarding_answer"] = _game.network_session.get_boarding_intent_result_replica()
+		print("EMBER_LANDED_CREW_OPERANDS: " if _ember_landed_crew_admission else "EMBER_PASSIVE_PROGRESS_OPERANDS: ", description, " actual=", actual)
 	_check(condition, description)
 	return condition
 
@@ -806,6 +824,9 @@ func _passive_ember_host() -> void:
 	# Compare logical progress/payment operands independently of presentation time.
 	var retained := _passive_operands()
 	_write("host.progress", {"survey": progress})
+	if _ember_landed_crew_admission:
+		await _landed_ember_host(retained)
+		return
 	if not await _wait_file("client.progress", 60.0):
 		return
 	var received := _read("client.progress")
@@ -983,3 +1004,322 @@ func _passive_verify_hud() -> bool:
 	fixture.recipient = null
 	fixture.free()
 	return passed
+
+
+# Distinct opt-in leaf proof. Setup stages the host's initial approach and
+# mandatory survey positions exactly as the passive fixture discloses. The
+# fresh client has no placement, grant, callback emit or authority shortcut.
+func _landed_ember_host(retained: Dictionary) -> void:
+	var deadline := Time.get_ticks_msec() + 60000
+	var first_berth := _game.network_cabin_berth_seat_id(_craft.get_ship_id(), 1)
+	if not _passive_require(_game._network_landed_crew_berth_is_safe(_craft, first_berth),
+		"live host first berth is physically safe before actual vacancy blocker"):
+		return
+	var blocker := StaticBody3D.new()
+	blocker.name = "LandedCrewPhysicalVacancyBlocker"
+	blocker.collision_layer = PhysicsLayers.PLAYER
+	blocker.collision_mask = PhysicsLayers.NONE
+	var shape := CollisionShape3D.new()
+	var actual_collision := _player.get_node("PlayerCollision") as CollisionShape3D
+	shape.shape = actual_collision.shape.duplicate()
+	blocker.add_child(shape)
+	_game.add_child(blocker)
+	blocker.global_transform = _game._network_cabin_berth_transform(_craft, first_berth, _player) * actual_collision.transform
+	# Register the real solid shape before the fresh peer's ordinary action.
+	await physics_frame
+	var fresh_probes_done := false
+	var consumed_probe_done := false
+	var chosen_berth: StringName = &""
+	var body: PlayerController = null
+	var body_id := 0
+	var avatar: StringName = &""
+	var initial := Vector3.ZERO
+	var cabin_distance := 0.0
+	var surface_distance := 0.0
+	var surface_start := Vector3.ZERO
+	var supported_ticks := 0
+	while Time.get_ticks_msec() < deadline and not FileAccess.file_exists(_directory.path_join("client.landed_complete")):
+		var simulation := _game.get_network_remote_body_simulation()
+		if not fresh_probes_done and not _game.network_session.get_admitted_peer_ids().is_empty():
+			if not _landed_fresh_host_guard_probes(int(_game.network_session.get_admitted_peer_ids()[0])):
+				blocker.queue_free()
+				return
+			fresh_probes_done = true
+		if FileAccess.file_exists(_directory.path_join("client.landed_requested")) and avatar.is_empty():
+			var peer := int(_read("client.landed_requested").peer_id)
+			avatar = _game.network_client_boarding_avatar_id(peer)
+		if not avatar.is_empty() and is_instance_valid(simulation):
+			var actual := simulation.get_body(avatar) as PlayerController
+			if is_instance_valid(actual):
+				if body_id == 0:
+					body = actual
+					body_id = body.get_instance_id()
+					initial = body.global_position
+					chosen_berth = _game._network_cabin_berth_for_avatar(_craft,
+						int(simulation.get_body_record(avatar).get("owner_peer_id", 0)), avatar)
+					if not _passive_require(fresh_probes_done and chosen_berth != first_berth,
+						"production host selects another genuinely free berth around actual solid capsule blocker",
+						{"first_berth": first_berth, "chosen": chosen_berth, "blocker_position": blocker.global_position,
+						"first_safe": _game._network_landed_crew_berth_is_safe(_craft, first_berth)}):
+						blocker.queue_free()
+						return
+					blocker.collision_layer = PhysicsLayers.NONE
+					blocker.queue_free()
+					consumed_probe_done = _landed_consumed_host_guard_probe(
+						int(simulation.get_body_record(avatar).get("owner_peer_id", 0)), body)
+					if not consumed_probe_done:
+						return
+				if not _passive_require(actual == body and actual.get_instance_id() == body_id,
+					"host keeps exact newly admitted body", {"expected_id": body_id, "actual_id": actual.get_instance_id()}):
+					return
+				if simulation.is_surface_walking(avatar):
+					if surface_start == Vector3.ZERO:
+						surface_start = body.global_position
+					surface_distance = maxf(surface_distance, body.global_position.distance_to(surface_start))
+					var supported := body.is_on_floor() and _game._network_ember_passenger_surface_is_current(avatar) \
+						and _landed_has_streamed_ground_support(body)
+					supported_ticks = supported_ticks + 1 if supported and body.velocity.length() < 0.1 else 0
+				else:
+					cabin_distance = maxf(cabin_distance, body.global_position.distance_to(initial))
+		await physics_frame
+	var after := _passive_operands()
+	if not _passive_require(FileAccess.file_exists(_directory.path_join("client.landed_complete")) and body_id != 0
+		and fresh_probes_done and consumed_probe_done and chosen_berth != first_berth
+		and cabin_distance > 0.6 and surface_distance > 0.6 and supported_ticks >= 15
+		and after.director == retained.director and after.surface.adapter.activity_reward == retained.surface.adapter.activity_reward
+		and after.save_generation == retained.save_generation and after.survey == retained.survey,
+		"actual fresh host body walks cabin, exits physical hatch and settles on streamed caldera without progress/payment mutation",
+		{"complete": FileAccess.file_exists(_directory.path_join("client.landed_complete")), "body_id": body_id,
+		"cabin_distance": cabin_distance, "surface_distance": surface_distance, "supported_ticks": supported_ticks,
+		"before": retained, "after": after}):
+		return
+	_write("host.landed_verified", {"body_id": body_id, "cabin_distance": cabin_distance,
+		"surface_distance": surface_distance, "supported_ticks": supported_ticks})
+
+
+func _landed_ember_client() -> void:
+	if not await _wait_file("host.progress", 120.0):
+		return
+	var original_player := _player
+	await _ordinary_press(&"pause")
+	if not await _ordinary_button("ServerBrowserButton"):
+		return
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	if not await _ordinary_button("ServerBrowserManualJoinButton"):
+		return
+	if not _passive_require(await _until(_admitted_session_ready, 20.0),
+		"fresh landed crew authenticates through ordinary Manual Join after genuine host checkpoint one"):
+		return
+	if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("ResumeButton"):
+		return
+	var world_deadline := Time.get_ticks_msec() + 60000
+	if not _passive_require(await _until(func(): return not _game.get_network_planetary_journey_snapshot().is_empty(), 8.0),
+		"fresh recipient receives current authenticated landed view within eight seconds"):
+		return
+	if not _passive_require(await _until(func(): return _game._network_landed_crew_admission_is_ready(),
+		maxf(0.0, float(world_deadline - Time.get_ticks_msec()) / 1000.0)),
+		"fresh observer streams actual current landed world and frame before admission action",
+		{}):
+		return
+	if not _passive_require(_game.get_network_remote_body_intent_source() == null and _game._network_client_boarding_claim.is_empty()
+		and _player == original_player and not _player.is_seated(), "passive fresh peer has no automatic grant or pilot claim"):
+		return
+	var button := _game.hud.get_node("JoinCurrentLandedCrewButton") as Button
+	if not _passive_require(is_instance_valid(button) and button.visible and not button.disabled,
+		"ordinary JOIN CURRENT LANDED CREW button is available after world readiness", {"button": button}):
+		return
+	_write("client.landed_requested", {"peer_id": _game._network_client_peer_id()})
+	root.grab_focus()
+	button.grab_focus()
+	await process_frame
+	var event := InputEventAction.new()
+	event.action = &"ui_accept"
+	event.pressed = true
+	Input.parse_input_event(event)
+	await process_frame
+	event = InputEventAction.new()
+	event.action = &"ui_accept"
+	event.pressed = false
+	Input.parse_input_event(event)
+	if not _passive_require(await _until(func(): return _game._network_client_boarding_holds(_craft), 4.0),
+		"actual UI request gets ordinary host-selected standing berth answer within four seconds"):
+		return
+	if not _passive_require(await _until(func(): return (_game.get_network_remote_body_intent_source() != null
+		and _game.get_network_remote_body_intent_source().is_bound() and _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and _player.is_on_floor()), 8.0), "confirmed fresh body and current cabin stream are consumed within eight seconds"):
+		return
+	var source := _game.get_network_remote_body_intent_source()
+	var source_id := source.get_instance_id()
+	var stream := int(source.get_audit().get("stream_id", -1))
+	var cabin_start := _player.global_position
+	var walk_deadline := Time.get_ticks_msec() + 15000
+	await _walk(Vector3(-1.35, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	if not _passive_require(Time.get_ticks_msec() < walk_deadline and _player.global_position.distance_to(cabin_start) > 0.6
+		and _player == original_player and _game._network_client_boarding_claim.get("role") == _game.NETWORK_CABIN_BERTH_ROLE
+		and not _game._piloting and not _player.is_seated(), "same fresh client Player walks more than 0.6m in current cabin within fifteen seconds",
+		{"distance": _player.global_position.distance_to(cabin_start), "claim": _game._network_client_boarding_claim,
+		"player_same": _player == original_player, "piloting": _game._piloting, "source": source.get_audit()}):
+		return
+	var hatch := _craft.get_node("WalkableInterior/CabinHatchInteraction") as ShipCabinHatch
+	await _look(hatch.global_position)
+	await _press(&"interact")
+	if not _passive_require(await _until(func(): return _game._network_client_ember_passenger_surface_is_current(), 10.0),
+		"ordinary E at physical hatch confirms departure of fresh body"):
+		return
+	var exterior_start := _player.global_position
+	walk_deadline = Time.get_ticks_msec() + 15000
+	await _walk(Vector3(-8.0, 0.0, HalyardCrewTransport.AIRSTAIR_Z))
+	var supported_ticks := 0
+	while Time.get_ticks_msec() < walk_deadline and supported_ticks < 15:
+		var supported := _player.is_on_floor() and _game._network_client_ember_passenger_surface_is_current() \
+			and _landed_has_streamed_ground_support(_player) and _player.velocity.length() < 0.1
+		supported_ticks = supported_ticks + 1 if supported else 0
+		await physics_frame
+	if not _passive_require(supported_ticks >= 15 and _player.global_position.distance_to(exterior_start) > 0.6
+		and _player == original_player and _game.get_network_remote_body_intent_source() == source
+		and source.get_instance_id() == source_id and int(source.get_audit().get("stream_id", -2)) == stream,
+		"same Player and stream walk actual supported caldera more than 0.6m and settle fifteen ticks within original walk cap",
+		{"supported_ticks": supported_ticks, "distance": _player.global_position.distance_to(exterior_start),
+		"player_same": _player == original_player, "source": source.get_audit(), "surface": _game._network_client_ember_passenger_surface}):
+		return
+	_write("client.landed_complete", {})
+	await _wait_file("host.landed_verified", 60.0)
+
+
+func _landed_has_streamed_ground_support(body: PlayerController) -> bool:
+	var scene := _game.ember_streaming_bootstrap.get_loaded_instance()
+	var bounds := _craft.get_in_flight_cabin_report().get("local_bounds", AABB()) as AABB
+	if not is_instance_valid(scene) or bounds.has_point(_craft.to_local(body.global_position)):
+		return false
+	var up := _craft.global_basis.y.normalized()
+	var ray := PhysicsRayQueryParameters3D.create(body.global_position + up * 0.3,
+		body.global_position - up * 1.0, PhysicsLayers.WORLD | PhysicsLayers.SHIP)
+	ray.exclude = [body.get_rid()]
+	var hit := body.get_world_3d().direct_space_state.intersect_ray(ray)
+	var collider := hit.get("collider") as Node
+	return is_instance_valid(collider) and scene.is_ancestor_of(collider) \
+		and (hit.get("normal", Vector3.ZERO) as Vector3).dot(up) >= cos(body.floor_max_angle)
+
+
+func _landed_host_request(_peer: int, sequence: int = 900) -> Dictionary:
+	var journey := _game.get_network_planetary_journey_snapshot()
+	return {"kind": &"join_landed_crew", "journey_epoch": int(journey.get("journey_epoch", 0)),
+		"world_id": journey.get("world_id"), "ship_id": journey.get("ship_id"),
+		"origin_revision": int(journey.get("origin_revision", -1)),
+		"sequence": sequence, "client_tick": _game.network_session.get_boarding_server_tick()}
+
+
+# These are synchronous probes on the actual live host/peer/context. No frame
+# advances while a lifecycle operand is withdrawn; every operand is restored
+# before the real UI request. None of these probes grants a body or a seat.
+func _landed_fresh_host_guard_probes(peer: int) -> bool:
+	var bridge := _game._network_planetary_journey
+	var simulation := _game.get_network_remote_body_simulation()
+	var avatar := _game.network_client_boarding_avatar_id(peer)
+	var before := _game.network_session.get_boarding_snapshot()
+	var production := _passive_operands()
+	var context: Dictionary = bridge._live_landed_context(peer)
+	var first := _game.network_cabin_berth_seat_id(_craft.get_ship_id(), 1)
+	var second := _game.network_cabin_berth_seat_id(_craft.get_ship_id(), 2)
+	if not _passive_require(not context.is_empty() and not simulation.has_body(avatar)
+		and not _game._network_landed_crew_berth_is_safe(_craft, first)
+		and _game._network_landed_crew_berth_is_safe(_craft, second),
+		"fresh probes start from genuine eligible host and physically blocked first/free second berth",
+		{"context": context, "body_exists": simulation.has_body(avatar), "first_safe": _game._network_landed_crew_berth_is_safe(_craft, first),
+		"second_safe": _game._network_landed_crew_berth_is_safe(_craft, second)}):
+		return false
+	var ordinary: NetworkBoardingIntent = NetworkBoardingIntent.create(peer, avatar, _craft.get_ship_id(), 1,
+		StringName("frame_%s" % _craft.get_ship_id()), 1, second, 1,
+		_game.NETWORK_CABIN_BERTH_ROLE, 900, _game.network_session.get_boarding_server_tick(),
+		NetworkBoardingIntent.ACTION_BOARD)
+	var request: Dictionary = ordinary.to_dictionary()
+	var no_ticket := _game._network_boarding_departure_status(peer, request)
+	if not _passive_require(no_ticket == &"surface_return_requires_retained_body",
+		"generic fresh BOARD cannot borrow explicit landed crew admission", {"request": request, "actual": no_ticket}):
+		return false
+	bridge.set("_live_crew_ticket", {"peer_id": peer, "context": context.duplicate(true), "request": request.duplicate(true)})
+	var current := bridge.live_landed_cabin_admission_is_current(peer, request)
+	bridge.set("_live_crew_ticket", {})
+	if not _passive_require(current, "actual current scoped candidate reaches live admission gate before negative substitutions",
+		{"context": context, "request": request, "current": current}):
+		return false
+	for field in ["session_id", "session_epoch", "peer_generation", "journey_epoch", "world_id", "ship_id", "craft_id",
+		"scene_id", "frame_id", "location_generation", "origin_revision", "landing_generation", "attachment_generation", "surface_token", "berth_id", "migration"]:
+		var bad := context.duplicate(true)
+		if field in ["world_id", "ship_id", "surface_token"]:
+			bad[field] = &"foreign_landed_identity"
+		elif field == "migration":
+			(bad.migration as Dictionary)["migration_generation"] = int((bad.migration as Dictionary).get("migration_generation", 0)) + 1
+		else:
+			bad[field] = int(bad.get(field, 0)) + 1
+		bridge.set("_live_crew_ticket", {"peer_id": peer, "context": bad, "request": request.duplicate(true)})
+		var admitted := bridge.live_landed_cabin_admission_is_current(peer, request)
+		bridge.set("_live_crew_ticket", {})
+		if not _passive_require(not admitted, "live scoped admission rejects substituted " + field,
+			{"actual_context": context, "candidate": bad, "request": request, "admitted": admitted}):
+			return false
+	for field in ["peer_id", "avatar_id", "ship_id", "ship_generation", "frame_id", "frame_generation", "seat_id", "seat_generation", "role", "action"]:
+		var bad_request := request.duplicate(true)
+		bad_request[field] = int(request[field]) + 1 if field in ["peer_id", "ship_generation", "frame_generation", "seat_generation"] else &"foreign_request_identity"
+		bridge.set("_live_crew_ticket", {"peer_id": peer, "context": context.duplicate(true), "request": request.duplicate(true)})
+		var admitted := bridge.live_landed_cabin_admission_is_current(peer, bad_request)
+		bridge.set("_live_crew_ticket", {})
+		if not _passive_require(not admitted, "live scoped admission rejects substituted request " + field,
+			{"actual_context": context, "expected_request": request, "candidate": bad_request, "admitted": admitted}):
+			return false
+	for field in ["journey_epoch", "world_id", "ship_id", "origin_revision"]:
+		var payload := _landed_host_request(peer)
+		payload[field] = &"foreign_world_or_ship" if field in ["world_id", "ship_id"] else int(payload[field]) + 1
+		if not _landed_assert_explicit_refusal(peer, payload, &"landed_crew_context_retired", "explicit operation rejects " + field):
+			return false
+	for change: Dictionary in [{"field": &"_landing_active", "value": true}, {"field": &"_engine_state", "value": HeroShip.ENGINE_ONLINE},
+		{"field": &"_landed", "value": false}, {"field": &"_destroyed", "value": true}]:
+		var old: Variant = _craft.get(change.field)
+		_craft.set(change.field, change.value)
+		var payload := _landed_host_request(peer)
+		var answers: Array[Dictionary] = []
+		var capture := func(answer: Dictionary): answers.append(answer.duplicate(true))
+		_game.network_session.boarding_intent_result.connect(capture)
+		bridge.consume_ready(peer, payload)
+		_game.network_session.boarding_intent_result.disconnect(capture)
+		_craft.set(change.field, old)
+		if not _passive_require(answers.size() == 1 and not bool(answers[0].get("accepted", true))
+			and answers[0].get("status") == &"landed_crew_unavailable" and not simulation.has_body(avatar),
+			"explicit admission refuses actual host operand " + str(change.field),
+			{"changed": change, "restored": _craft.get(change.field), "answers": answers, "payload": payload}):
+			return false
+	var after := _passive_operands()
+	return _passive_require(_game.network_session.get_boarding_snapshot() == before and not simulation.has_body(avatar)
+		and after.director == production.director and after.surface == production.surface
+		and after.save_generation == production.save_generation and after.survey == production.survey,
+		"focused live negatives preserve actual ledger, body absence, activity, visit and payment",
+		{"ledger_before": before, "ledger_after": _game.network_session.get_boarding_snapshot(),
+		"before": production, "after": after, "body_exists": simulation.has_body(avatar)})
+
+
+func _landed_assert_explicit_refusal(peer: int, payload: Dictionary, expected: StringName, description: String) -> bool:
+	var answers: Array[Dictionary] = []
+	var capture := func(answer: Dictionary): answers.append(answer.duplicate(true))
+	_game.network_session.boarding_intent_result.connect(capture)
+	_game._network_planetary_journey.consume_ready(peer, payload)
+	_game.network_session.boarding_intent_result.disconnect(capture)
+	return _passive_require(answers.size() == 1 and not bool(answers[0].get("accepted", true))
+		and answers[0].get("status") == expected, description,
+		{"payload": payload, "expected": expected, "answers": answers})
+
+
+func _landed_consumed_host_guard_probe(peer: int, body: PlayerController) -> bool:
+	var ledger := _game.network_session.get_boarding_snapshot()
+	var transform := body.global_transform
+	var id := body.get_instance_id()
+	if not _landed_assert_explicit_refusal(peer, _landed_host_request(peer, 901),
+		&"landed_crew_already_admitted", "consumed explicit admission refuses duplicate authenticated peer generation"):
+		return false
+	var actual := _game.get_network_remote_body_simulation().get_body(_game.network_client_boarding_avatar_id(peer))
+	return _passive_require(actual == body and actual.get_instance_id() == id and actual.global_transform == transform
+		and _game.network_session.get_boarding_snapshot() == ledger,
+		"consumed duplicate cannot replace or move actual admitted body or alter ledger",
+		{"body_id": id, "actual_id": actual.get_instance_id(), "before_transform": transform,
+		"actual_transform": actual.global_transform, "ledger_before": ledger,
+		"ledger_after": _game.network_session.get_boarding_snapshot()})

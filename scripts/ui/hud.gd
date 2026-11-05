@@ -38,6 +38,20 @@ const LoadmasterTelemetryPresenterType := preload("res://scripts/ui/loadmaster_t
 ## HUD, large enough that building one panel does not rescan the whole registry.
 const PALETTE_TARGET_PRUNE_STRIDE := 128
 
+var _landed_crew_button: Button
+
+
+func update_landed_crew_admission(available: bool) -> void:
+	if not is_instance_valid(_landed_crew_button):
+		_landed_crew_button = _menu_button("JOIN CURRENT LANDED CREW", NOMINAL)
+		_landed_crew_button.name = "JoinCurrentLandedCrewButton"
+		_landed_crew_button.position = Vector2(24.0, 170.0)
+		_landed_crew_button.pressed.connect(func(): presentation_intent_requested.emit(&"landed_crew", {}))
+		add_child(_landed_crew_button)
+	_landed_crew_button.visible = available
+	_landed_crew_button.disabled = not available
+
+
 signal start_requested
 signal restart_requested
 signal activity_selection_requested(activity_kind: StringName)
