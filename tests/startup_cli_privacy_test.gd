@@ -1,6 +1,5 @@
 extends SceneTree
 
-const NativeSortieObserverType := preload("res://scripts/diagnostics/native_sortie_observer.gd")
 const StartupLoaderType := preload("res://scripts/game/startup_loader.gd")
 
 class TitleHUD extends Control:
