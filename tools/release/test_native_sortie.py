@@ -374,6 +374,28 @@ class NativeSortieSafetyTests(unittest.TestCase):
             record=dict(elapsed=(i+1)/60, position=[0, 0, -(i+1)*2.5])) for i in range(2)]
         return pilot, state
 
+    def test_hauler_weapon_target_radius_requires_exact_authored_float32(self):
+        pilot = native.HaulerWeaponPilot()
+        # Actual production SphereShape3D scalar from ordinary-56d4, serialized
+        # by Godot JSON; neighbouring floats must not widen the collider gate.
+        s = dict(default_controls=True, weapon_controls_default=True,
+                 ship_id=4, frame=1, native_fire=False, tuning={'cooldown': .7},
+                 paid_slot={}, reward_record={'total_receipts': 0}, selected_activity='',
+                 weapon=dict(source_id=1109, profile=dict(range=180, damage=26),
+                             pool_id=0, active=[], events=[]),
+                 target=dict(name='TargetDrone01', target_id='DRONE-01',
+                             base_position=[-13, 7, -95], maximum_health=100,
+                             collider_radius=2.3499999046325684, collider_shape_count=1,
+                             id=5, adapter_id=6, health=100))
+        with patch.object(native.CinderHaulerSupplyPilot, 'validate_observation'):
+            pilot.validate_observation(s)
+            for radius in (2.35, 2.3499996662139893, 2.3500001430511475):
+                bad = copy.deepcopy(s); bad['target']['collider_radius'] = radius
+                with self.subTest(radius=radius), self.assertRaises(AssertionError):
+                    pilot.validate_observation(bad)
+            bad = copy.deepcopy(s); bad['target']['collider_shape_count'] = 2
+            with self.assertRaises(AssertionError): pilot.validate_observation(bad)
+
     def test_hauler_weapon_terminal_requires_actual_request_and_two_airborne_samples(self):
         pilot, state = self.hauler_weapon_hit_pilot()
         event = self.hauler_weapon_event('terminal')

@@ -56,6 +56,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import struct
 import tempfile
 import time
 
@@ -10416,6 +10417,7 @@ class HaulerWeaponPilot(CinderHaulerSupplyPilot):
     MARKER = 'NATIVE_HAULER_WEAPON_OK'
     WEAPON_ID = 'cinder_cargo_mass_driver'
     WEAPON_CAP = 45
+    TARGET_RADIUS = struct.unpack('<f', struct.pack('<f', 2.35))[0]
 
     def __init__(self):
         super().__init__()
@@ -10439,7 +10441,7 @@ class HaulerWeaponPilot(CinderHaulerSupplyPilot):
         require(s['default_controls'] and s['weapon_controls_default'], 'unchanged ordinary walking and weapon input bindings')
         require(target['name'] == 'TargetDrone01' and target['target_id'] == 'DRONE-01'
                 and target['base_position'] == [-13, 7, -95] and target['maximum_health'] == 100
-                and target['collider_radius'] == 2.35,
+                and target['collider_radius'] == self.TARGET_RADIUS and target['collider_shape_count'] == 1,
                 'actual authored moving DRONE-01 health and geometry identity')
         ids = target['id'], target['adapter_id']
         if self.target_identity is None: self.target_identity = ids
