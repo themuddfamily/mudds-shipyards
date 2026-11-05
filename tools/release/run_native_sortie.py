@@ -16,6 +16,7 @@ Use --route patrol-relay-home for real pause-board relay selection, five continu
 Use --route race-home for genuine Guided prerequisite, same-Torrent timed race, durable payment and home/UI exit.
 Use --route zenith-return-reuse for LIFE-ARM admission, real repeater hit, two strict Zenith flights and UI exit.
 Use --route arrow-return-reuse for one Arrow precision hit, two home exits and normal UI quit.
+Use --route rime-outbound for the canonical ordinary Arrow/Rime outward landing, surface walk and UI quit.
 Use --route torrent-return-reuse for the full Guided prefix, same-Torrent reuse and normal UI quit.
 Use --route torrent-damaged-return for one real incoming hit, passive home repair and same-Torrent reuse.
 Use --route torrent-arrow-handoff to add physical Arrow boarding/exit and original Torrent reclaim.
@@ -36,7 +37,7 @@ Use --route habitat-loop for fresh hub/door/bunk sleep-wake/common-room/hub walk
 Use --route habitat-restart for real bunk sleep, normal UI quit, and cold awake controls.
 Use --route crew-recovery for ordinary Jovian engineer admission, owned kill and cold helm continuation.
 The default is Guided through normal HUD Exit and actual process exit zero.
-No source/pack overrides. 300 seconds is the fixed whole-process sortie cap.
+No source/pack overrides. Ordinary sorties keep300seconds; rime-outbound uses2700/2760seconds.
 This establishes Linux/Xvfb OS-input behavior, not native GPU or human acceptance.
 """
 import argparse
@@ -60,6 +61,21 @@ import time
 
 PREFIX = b"NATIVE_SORTIE_OBSERVATION: "
 CAP = 300
+
+
+def route_limits(route):
+    """The selected world prefix has its own ceiling; ordinary sorties retain300s."""
+    return (2700, 2760) if route == "rime-outbound" else (CAP, CAP)
+
+
+def route_timed_out(route, elapsed):
+    return elapsed >= route_limits(route)[0]
+
+
+def arm_route_supervisor(route):
+    signal.setitimer(signal.ITIMER_REAL, route_limits(route)[1])
+
+
 ANSI_ESCAPE = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 DIAGNOSTIC = re.compile(
     rb'^\s*(?:SCRIPT\s+ERROR|ERROR:|WARNING:|FAIL:|NATIVE_SORTIE_REJECTED:)'
@@ -5466,6 +5482,437 @@ class ArrowReturnReusePilot(Pilot):
         return self.result
 
 
+class RimeOutboundPilot(ArrowReturnReusePilot):
+    """Ordinary SOLO-RIME access/outbound prefix; no surface survey or return claim."""
+    MARKER = 'NATIVE_RIME_OUTBOUND_OK'
+    IDS = ('main_id', 'world_id', 'player_id', 'capsule_id', 'shape_id',
+           'ship_id', 'berth_id', 'source_id', 'seat_id', 'pid')
+    FLIGHT = ('launch', 'launch_settle', 'hulk', 'hulk_settle', 'align', 'align_settle',
+              'destination_pause', 'destination_open', 'destination_choose',
+              'destination_back', 'destination_resume', 'transit', 'offline')
+
+    def __init__(self):
+        super().__init__()
+        self.goal_since = self.stage_since = None
+        self.stage_frame = 0
+        self.previous = None
+        self.distance = 0.0
+        self.rebases = self.flight_samples = 0
+        self.max_ship_step = self.max_player_step = 0.0
+        self.outward_frame = self.landing_frame = None
+        self.neutral_frame = self.walk_frame = None
+        self.walk_start = None
+        self.walk_ticks = 0
+        self.origin_count = None
+        self.approach_seen = self.cruise_seen = self.handoff_seen = False
+        self.surface_walk_distance = 0.0
+        self.pending_ui = None
+        self.ui_release = 0
+        self.request_serial = None
+        self.outward_direction = None
+        self.physical_edges = []
+        self.expected_pid = None
+
+    def enter(self, stage, s):
+        super().enter(stage, s)
+        self.stage_frame = s['frame']
+        self.stage_since = None
+        self.goal_since = None
+
+    def receipt(self, s):
+        return {k: s[k] for k in self.IDS + ('frame', 'sequence', 'phase', 'player',
+            'position', 'engine', 'landed', 'seated', 'seated_at_pilot', 'boarding_reserved',
+            'command', 'rime', 'cruise', 'attachment', 'approach_id', 'surface_id',
+            'surface_current', 'surface_berth', 'landing_contract', 'landing_phase',
+            'request_serial', 'selected_activity', 'navigation', 'origin')}
+
+    def validate_observation(self, s):
+        require(s.get('mode') == 'rime-outbound' and s.get('actors_current'),
+                'current passive SOLO-RIME Arrow actors')
+        self.last_state = s
+        self.frame = s['frame']
+        require(self.expected_pid is None or s['pid'] == self.expected_pid, 'observer belongs to exact launched Rime process')
+        if self.initial is None:
+            require(s['phase'] == 'INTRO' and not s['paused'] and not s['guided_complete']
+                    and norm(sub(s['player'], [-8.5, .18, 11])) < .75,
+                    'normal fresh title at authored hub spawn')
+            self.require_home(s, False)
+            self.initial = s
+            self.origin_count = s['origin']['transaction_count']
+        require(all(s[k] == self.initial[k] and s[k] for k in self.IDS)
+                and s['capsule_geometry'] == self.initial['capsule_geometry'],
+                'same Main world Player capsule Arrow source home and pilot seat')
+        require(s['definition_id'] == 'arrow_provisional' and s['home_id'] == 'arrow_recon_berth'
+                and s['default_sampler'] and s['default_controls'] and s['tuning_unchanged']
+                and s['physics_ticks'] == 60 and s['time_scale'] == 1
+                and s['walk_tuning'] == LifeTowPilot.DEFAULT_WALK
+                and not s['destroyed'] and s['hull'] == self.initial['hull']
+                and not s['remote_piloted'] and not s['guided_complete'],
+                'unchanged authored Arrow/default local command source/60Hz and live hull')
+        require(s['rime']['staging_events'] == 0, 'zero expedition actor staging')
+        record = s['reward_record']
+        require(record.get('total_receipts') == 0 and record.get('reward_counts') == {}
+                and record.get('last_receipt') == {}, 'unpaid ordinary outbound preserves empty reward ledger')
+        if s['phase'] == 'BOARDING': self.boarding_seen = True
+        if s['native_interact'] and not (self.previous and self.previous['native_interact']):
+            self.physical_edges.append({'stage': self.stage, 'frame': s['frame'], 'sequence': s['sequence']})
+        if self.previous is not None:
+            p = self.previous
+            require(s['sequence'] == p['sequence'] + 1, 'retain every sequential observer receipt')
+            # Paused UI sampling advances the engine epoch without advancing actors.
+            # Only consecutive unpaused physical samples measure actual movement.
+            if not s['paused'] and not p['paused']:
+                require(s['frame'] == p['frame'] + 1, 'no skipped unpaused physics sample')
+                if self.stage in self.FLIGHT and self.outward_frame is not None:
+                    delta = s['rebase_translation']
+                    ship_step = norm(sub(s['position'], [p['position'][i] + delta[i] for i in range(3)]))
+                    player_step = norm(sub(s['player'], [p['player'][i] + delta[i] for i in range(3)]))
+                    require(ship_step < 335 and player_step < 335, 'physical ship/Player step below335m after actual committed rebase')
+                    self.max_ship_step = max(self.max_ship_step, ship_step)
+                    self.max_player_step = max(self.max_player_step, player_step)
+                    self.distance += ship_step
+                    self.flight_samples += 1
+                    commits = s['origin']['transaction_count'] - self.origin_count
+                    require(commits >= 0 and commits == len(s['rebase_receipts']), 'every actual origin commit has retained receipt')
+                    self.rebases += commits
+                    if s['rime']['state'] == 'landing':
+                        require(ship_step <= s['ship_tuning']['maximum_speed']/60 + .01
+                                and player_step <= s['ship_tuning']['maximum_speed']/60 + .01,
+                                'landing motion retains ordinary craft speed bound')
+        self.origin_count = s['origin']['transaction_count']
+        if self.stage in ('surface_walk', 'surface_settle'):
+            self.foot(s)
+            self.require_surface_landing(s)
+            if self.stage == 'surface_walk' and s['native_thrust']:
+                self.walk_ticks += 1
+        if self.stage in ('launch', 'hulk', 'align'):
+            require(s['frame']-self.stage_frame <= 240, 'original240-tick '+self.stage+' bound on every sample')
+        if self.stage in self.FLIGHT:
+            require(s['piloted'] and s['seated_at_pilot'] and s['boarding_reserved']
+                    and s['active_ship'], 'same actually reserved pilot throughout outward flight')
+        visit = s['rime']
+        require(visit['orbit_ticks'] <= 48000 and visit['corridor_ticks'] <= 12000
+                and visit['cruise_resume_attempts'] <= 600,
+                'original outward/corridor/resume tick ceilings')
+        if visit['state'] == 'landing':
+            if self.landing_frame is None: self.landing_frame = s['frame']
+            require(s['frame'] - self.landing_frame <= 3600, 'original60simulation-second landing cap')
+        if s['cruise']['engagement_requested']:
+            require(s['cruise']['world_id'] == 'rime_glacial_world'
+                    and s['cruise']['engaged_ship_instance_id'] == s['ship_id'],
+                    'Rime cruise uses this actual ship/frame binding')
+            self.cruise_seen = True
+        approach = visit['approach_source']
+        if approach.get('ready', False):
+            require(s['approach_id'] > 0 and approach.get('location_generation', 0) > 0,
+                    'separate live readiness provider has current location generation')
+            self.approach_seen = True
+            self.receipts['approach'] = self.receipt(s)
+        if visit['journey'].get('final_approach_handoff_ready', False):
+            self.require_handoff(s)
+            self.handoff_seen = True
+            self.receipts.setdefault('handoff', self.receipt(s))
+        if self.request_serial is not None and self.stage in ('transit', 'offline', 'exit', 'surface_walk', 'surface_settle', 'pause', 'quit_wait'):
+            require(s['request_serial'] == self.request_serial + 1, 'exactly one fresh real Destination Board request')
+        if not self.phases or self.phases[-1] != s['phase']: self.phases.append(s['phase'])
+        self.observations += 1
+        self.previous = s
+
+    @staticmethod
+    def require_handoff(s):
+        receipt = s['rime']['journey']['final_approach_completion_receipt']
+        completion = receipt['controller_completion']
+        target, measurement = completion['target'], completion['measurement']
+        require(receipt.get('accepted') and receipt.get('reason') == 'final_approach_handoff_ready'
+                and receipt.get('ship_instance_id') == s['ship_id']
+                and receipt.get('host_instance_id') == s['approach_id']
+                and receipt.get('location_generation') == s['bootstrap']['location_generation']
+                and receipt.get('controller_release', {}).get('accepted')
+                and completion.get('accepted') and measurement.get('accepted')
+                and measurement.get('root_inside_entry_volume')
+                and measurement.get('full_hull_inside_authored_corridor')
+                and measurement.get('speed_mps', math.inf) <= 12
+                and measurement.get('attitude_degrees', math.inf) <= 12
+                and target.get('corridor_id') == 'rime_approach'
+                and target.get('target_pad_id') == 'rime_pad'
+                and target.get('corridor_half_extents_m') == [45, 60, 300]
+                and target.get('entry_position_half_extents_m') == [42, 25, 75]
+                and target.get('maximum_speed_mps') == 12
+                and target.get('maximum_attitude_degrees') == 12
+                and target.get('hull_margin_m') == .05,
+                'actual source-bound canonical full-hull approach and released handoff')
+
+    @staticmethod
+    def require_surface_landing(s):
+        berth, contract, region = s['surface_berth'], s['landing_contract'], s['region']
+        require(s['surface_current'] and s['surface_id'] > 0
+                and region == {'world_id': 'rime_glacial_world', 'body_id': 'rime_glacial_body',
+                               'region_id': 'rime_icefall_landing', 'body_local_center_m': [0, 120000, 0]}
+                and berth['id'] == 'rime_icefall_pad' and berth['occupied'] and berth['owner']
+                and berth['parked_exact'] and berth['token'] and berth['token'] == berth['ship_token']
+                and s['landing_berth_id'] == berth['id']
+                and s['landing_berth_instance_id'] == berth['instance_id']
+                and contract.get('contract_accepted') and contract.get('strict_dock_acceptance')
+                and contract.get('reservation_token_bound') and contract.get('berth_id') == berth['id']
+                and contract.get('berth_instance_id') == berth['instance_id']
+                and s['landed'] and s['landing_phase'] == 'docked',
+                'current strict occupied exact Rime surface berth and canonical region')
+
+    def ui_press(self, s, now, target):
+        if self.pending_ui is not None:
+            key, until = self.pending_ui
+            if now < until: return {key}, False
+            self.pending_ui = None
+            self.ui_release = now + .10
+            return set(), False
+        if now < self.ui_release or any(s['native_keys'].values()): return set(), False
+        if target == 'Escape':
+            key, activated = 'Escape', True
+        else:
+            control = s['ui_controls'][target]
+            require(control['present'] and control['visible'] and control['enabled'],
+                    'actual visible enabled UI action '+target)
+            key, activated = ('Return', True) if control['focused'] else ('Tab', False)
+        self.pending_ui = (key, now + .08)
+        self.native_edges.append({'stage': self.stage, 'frame': s['frame'], 'target': target,
+                                  'key': key, 'activated': activated})
+        return {key}, activated
+
+    def steer(self, s, direction):
+        direction = unit(direction)
+        local = [dot(direction, s[a]) for a in ('right', 'up', 'back')]
+        yaw = math.atan2(local[0], -local[2])
+        pitch = math.atan2(local[1], math.hypot(local[0], local[2]))
+        sensitivity = s['ship_tuning']['mouse']
+        clamp = lambda v: round(max(-35, min(35, .4*v/sensitivity)))
+        return clamp(yaw), clamp(-pitch)
+
+    def foot(self, s):
+        require(not s['seated'] and not s['piloted'] and not s['transition_busy']
+                and s['control_enabled'] and s['capsule_enabled'] and s['grounded']
+                and s['supported'] and s['surface_support'] and s['support_collider'] and s['player_camera'],
+                'supported controllable full capsule on actual current Rime surface')
+
+    def update(self, s, now):
+        require(self.last_state is s, 'validate every batch before issuing fresh OS input')
+        if self.stage_since is None: self.stage_since = now
+        keys, dx, dy = set(), 0, 0
+        ticks = s['frame'] - self.stage_frame
+        ui_stages = ('activity_pause', 'activity_open', 'activity_choose', 'activity_back', 'activity_resume',
+                     'destination_pause', 'destination_open', 'destination_choose', 'destination_back', 'destination_resume', 'pause')
+        if self.stage in ui_stages:
+            require(now - self.stage_since <= 10, 'original10-second UI-action bound: '+self.stage)
+        if self.stage == 'boot':
+            if s['menu_ready']:
+                keys.add('e')
+                self.enter('begin_shift', s)
+                self.pending_ui = ('e', now+.15)
+        elif self.stage == 'begin_shift':
+            if s['phase'] == 'APPROACH_SHIP' and s['grounded'] and s['supported']:
+                require(any(e['stage'] == 'begin_shift' for e in self.physical_edges), 'actual native Begin Shift E')
+                self.enter('activity_pause', s)
+        elif self.stage.endswith('_pause') and self.stage != 'pause':
+            if s['paused']: self.enter(self.stage.replace('_pause', '_open'), s)
+            else: keys, _ = self.ui_press(s, now, 'Escape')
+        elif self.stage in ('activity_open', 'destination_open'):
+            target = 'ActivityBoardButton' if self.stage == 'activity_open' else 'PlanetaryDestinationOpenButton'
+            following = 'activity_choose' if self.stage == 'activity_open' else 'destination_choose'
+            desired = 'ConvoyEscortActivityButton' if self.stage == 'activity_open' else 'PlanetaryDestinationAction_rime_glacial_world'
+            if s['ui_controls'][desired]['visible']: self.enter(following, s)
+            else: keys, _ = self.ui_press(s, now, target)
+        elif self.stage == 'activity_choose':
+            if s['selected_activity'] == 'convoy_escort':
+                require(s['activity'].get('state_id') == 'idle' and not s['activity'].get('running', False),
+                        'normal board selects idle convoy family without starting activity')
+                self.receipts['convoy_selection'] = self.receipt(s)
+                self.enter('activity_back', s)
+            else: keys, _ = self.ui_press(s, now, 'ConvoyEscortActivityButton')
+        elif self.stage in ('activity_back', 'destination_back'):
+            if s['ui']['main_visible']: self.enter(self.stage.replace('_back', '_resume'), s)
+            else: keys, _ = self.ui_press(s, now, 'ActivitySelectionBackButton' if self.stage == 'activity_back' else 'PlanetaryDestinationBackButton')
+        elif self.stage in ('activity_resume', 'destination_resume'):
+            if not s['paused']:
+                self.enter('walk' if self.stage == 'activity_resume' else 'transit', s)
+            else: keys, _ = self.ui_press(s, now, 'ResumeButton')
+        elif self.stage == 'walk':
+            require(now-self.stage_since <= 15, 'original15-second station walking goal')
+            name, target = self.OUTBOUND[self.walk_index]
+            dx, reached = self.walk_to(s, target, keys)
+            if reached:
+                self.visited.append({'name': name, **self.receipt(s)})
+                self.walk_index += 1
+                self.stage_since = now
+                if self.walk_index == len(self.OUTBOUND):
+                    self.walk_index = 0
+                    self.enter('approach', s)
+        elif self.stage == 'approach':
+            require(ticks <= 240 and now-self.stage_since <= 15, 'original240-tick Arrow boarding-walk bound')
+            if s['candidate'] and not s['station_candidate'] and s['boarding_distance'] <= 7 and norm(s['velocity']) <= .35:
+                self.receipts['board_request'] = self.receipt(s)
+                self.enter('board', s)
+                self.pending_ui = ('e', now+.15)
+                keys.add('e')
+            else:
+                goals = [[s['boarding'][0], 0, 22], s['boarding']]
+                dx, reached = self.walk_to(s, goals[self.walk_index], keys)
+                if reached and self.walk_index == 0: self.walk_index = 1
+        elif self.stage == 'board':
+            require(now-self.stage_since <= 12, 'original12-second complete boarding bound')
+            if s['phase'] == 'BOARDING': self.boarding_seen = True
+            if s['seated_at_pilot'] and not s['transition_busy'] and s['phase'] == 'START_ENGINES':
+                require(self.boarding_seen and s['boarding_reserved']
+                        and any(e['stage'] == 'board' for e in self.physical_edges),
+                        'full actual boarding animation/reservation and physical E edge')
+                self.receipts['seated'] = self.receipt(s)
+                self.enter('neutral', s)
+        elif self.stage == 'neutral':
+            require(s['seated_at_pilot'] and not s['flight_demand'], 'neutral actual pilot admission')
+            if ticks >= 90:
+                self.receipts['neutral90'] = self.receipt(s)
+                self.outward_frame = s['frame']
+                self.enter('launch', s)
+        elif self.stage == 'launch':
+            require(ticks <= 240, 'original240-tick physical departure limit')
+            offset = sub(s['position'], s['parked'])
+            keys.add('w')
+            if s['landed']: keys.add('h')
+            else:
+                flat = unit([-s['back'][0], 0, -s['back'][2]])
+                direction = [flat[0]*math.cos(math.radians(25)), math.sin(math.radians(25)), flat[2]*math.cos(math.radians(25))]
+                dx, dy = self.steer(s, direction)
+            if (s['phase'] == 'FREE_FLIGHT' and not s['landed'] and s['engine'] == 'ONLINE'
+                    and offset[1] >= 5 and math.hypot(offset[0], offset[2]) >= 20
+                    and norm(s['ship_velocity']) > .25 and s['yard_departed'] and s['lease_free']):
+                self.receipts['departure'] = self.receipt(s)
+                self.enter('launch_settle', s)
+                keys, dx, dy = set(), 0, 0
+        elif self.stage == 'launch_settle':
+            if ticks >= 4:
+                self.outward_direction = unit([-s['back'][0], 0, -s['back'][2]])
+                self.enter('hulk', s)
+        elif self.stage == 'hulk':
+            require(ticks <= 240 and s['collision_valid'], 'original240-tick real hull/hulk clearance bound')
+            direction = [self.outward_direction[0]*.5, math.sin(math.radians(60)), self.outward_direction[2]*.5]
+            dx, dy = self.steer(s, direction)
+            keys.add('w')
+            if s['position'][1] >= s['hulk_clearance_y']:
+                self.receipts['hulk_clear'] = self.receipt(s)
+                self.enter('hulk_settle', s)
+                keys, dx, dy = set(), 0, 0
+        elif self.stage == 'hulk_settle':
+            if ticks >= 4: self.enter('align', s)
+        elif self.stage == 'align':
+            require(ticks <= 240, 'original240-tick Rime alignment bound')
+            direction = unit(sub(s['navigation_world'], s['position']))
+            dx, dy = self.steer(s, direction)
+            keys.add('Prior')
+            nose = dot([-v for v in s['back']], direction)
+            motion = dot(unit(s['ship_velocity']), direction) if norm(s['ship_velocity']) > 0 else nose
+            if nose >= .995 and motion >= .995:
+                self.enter('align_settle', s)
+                keys, dx, dy = set(), 0, 0
+        elif self.stage == 'align_settle':
+            if ticks >= 4:
+                direction = unit(sub(s['navigation_world'], s['position']))
+                require(dot([-v for v in s['back']], direction) >= .995
+                        and (norm(s['ship_velocity']) == 0 or dot(unit(s['ship_velocity']), direction) >= .995),
+                        'Rime physical alignment remains accepted after four neutral ticks')
+                self.receipts['aligned'] = self.receipt(s)
+                self.request_serial = s['request_serial']
+                self.enter('destination_pause', s)
+        elif self.stage == 'destination_choose':
+            if s['request_serial'] == self.request_serial+1:
+                require(s['rime']['state'] in ('outbound', 'corridor'), 'actual request admits Rime expedition')
+                self.receipts['destination'] = self.receipt(s)
+                self.enter('destination_back', s)
+            else: keys, _ = self.ui_press(s, now, 'PlanetaryDestinationAction_rime_glacial_world')
+        elif self.stage == 'transit':
+            require(s['frame']-self.outward_frame <= 48000, 'original48000-tick full outward ceiling')
+            require(s['rime']['state'] in ('outbound', 'corridor', 'landing', 'landed'), 'active normal Rime outward state')
+            if s['rime']['state'] == 'landed':
+                self.require_surface_landing(s)
+                berth = s['surface_berth']
+                require(self.distance > 9800000 and self.rebases > 900 and self.cruise_seen
+                        and self.approach_seen and self.handoff_seen and s['surface_current']
+                        and s['navigation']['world_id'] == 'rime_glacial_world'
+                        and s['navigation']['body_id'] == 'rime_glacial_body'
+                        and berth['id'] == 'rime_icefall_pad' and berth['occupied'] and berth['owner']
+                        and berth['token'] and berth['token'] == berth['ship_token']
+                        and s['landed'] and s['landing_phase'] == 'docked'
+                        and s['landing_contract'].get('contract_accepted', False)
+                        and s['landing_contract'].get('strict_dock_acceptance', False)
+                        and s['landing_contract'].get('berth_id') == 'rime_icefall_pad'
+                        and s['rime']['journey']['final_approach_handoff_ready'],
+                        'complete10Mm Rime strict real-pad landing and actual approach handoff')
+                self.receipts['landed'] = self.receipt(s)
+                self.enter('offline', s)
+        elif self.stage == 'offline':
+            require(not s['flight_demand'], 'automatic surface engine shutdown receives neutral commands')
+            if ticks >= 90 and s['engine'] == 'OFFLINE':
+                self.receipts['offline'] = self.receipt(s)
+                self.enter('exit', s)
+                self.pending_ui = ('e', now+.15)
+                keys.add('e')
+        elif self.stage == 'exit':
+            require(ticks <= 400, 'original400-tick surface physical exit bound')
+            if s['rime']['state'] == 'surface' and not s['transition_busy']:
+                self.foot(s)
+                require(any(e['stage'] == 'exit' for e in self.physical_edges), 'actual surface exterior E edge')
+                self.receipts['exterior'] = self.receipt(s)
+                self.walk_start = s['player'][:]
+                self.enter('surface_walk', s)
+        elif self.stage == 'surface_walk':
+            self.foot(s)
+            keys.add('w')
+            if self.walk_frame is None: self.walk_frame = s['frame']
+            if self.walk_ticks >= 20:
+                keys.clear()
+                self.surface_walk_distance = norm(sub(s['player'], self.walk_start))
+                require(.25 < self.surface_walk_distance < 5, 'twenty supported walking ticks move strictly.25–5m')
+                self.receipts['surface_walk'] = self.receipt(s)
+                self.enter('surface_settle', s)
+        elif self.stage == 'surface_settle':
+            self.foot(s)
+            if ticks >= 20 and norm(s['velocity']) < .35: self.enter('pause', s)
+        elif self.stage in ('pause', 'quit_wait'):
+            if self.stage == 'pause' and not s['paused']: keys, _ = self.ui_press(s, now, 'Escape')
+            elif s['paused'] and not self.quit_requested:
+                keys, activated = self.ui_press(s, now, 'ExitButton')
+                if activated:
+                    self.quit_requested = True
+                    self.receipts['exit_ui'] = {'frame': s['frame'], 'ui': s['ui']}
+                    self.enter('quit_wait', s)
+        # Every pending ordinary press gets an actual release interval.
+        if self.pending_ui is not None:
+            key, until = self.pending_ui
+            if now < until: keys.add(key)
+            else:
+                self.pending_ui = None
+                self.ui_release = now+.10
+        return keys, dx, dy, False
+
+    def check_weapon_deadline(self, now):
+        pass  # This member has no weapon episode; enclosing route/member clocks govern.
+
+    def finish(self, exit_code):
+        required = {'convoy_selection', 'board_request', 'seated', 'neutral90', 'departure',
+                    'hulk_clear', 'aligned', 'destination', 'approach', 'handoff', 'landed',
+                    'offline', 'exterior', 'surface_walk', 'exit_ui'}
+        require(exit_code == 0 and self.quit_requested and self.stage == 'quit_wait'
+                and required <= self.receipts.keys() and self.distance > 9800000 and self.rebases > 900
+                and self.cruise_seen and self.approach_seen and self.handoff_seen
+                and self.walk_ticks >= 20 and .25 < self.surface_walk_distance < 5,
+                'success only after every full outward/physical-walk predicate and actual normal HUD OS0')
+        self.result = {'completion_marker': self.MARKER, 'qualification': 'SOLO-RIME_ACCESS_OUTBOUND_ONLY',
+            'full_solo_rime': 'NOT_RUN', 'receipts': self.receipts, 'visited': self.visited,
+            'native_edges': self.native_edges, 'physical_edges': self.physical_edges, 'distance_m': self.distance, 'rebases': self.rebases,
+            'physics_observations': self.observations, 'flight_samples': self.flight_samples,
+            'max_ship_step_m': self.max_ship_step, 'max_player_step_m': self.max_player_step,
+            'surface_walk_ticks': self.walk_ticks, 'surface_walk_distance_m': self.surface_walk_distance,
+            'normal_ui_exit': True, 'reward': 'NOT_EARNED'}
+        return self.result
+
+
 class ZenithReturnReusePilot(ArrowReturnReusePilot):
     """Selected ordinary Zenith pilot/weapon/home/reuse member; other craft gates stay open."""
     MARKER = 'NATIVE_ZENITH_RETURN_REUSE_OK'
@@ -10539,6 +10986,22 @@ class CrewRecoveryPilot(LifeTowPilot):
                     last_state=self.last_state, awake=self.awake, cut_ready=self.cut_ready)
 
 
+
+def require_rime_preserved(before, after):
+    """Compare actual native prefix files; no synthetic save or reward mutation."""
+    mutable = HabitatRestartFiles.MUTABLE | {'tutorial_prompts_seen', 'rime_expedition_active_visit'}
+    old, new = before['payload'], after['payload']
+    require({k: v for k, v in old.items() if k not in mutable}
+            == {k: v for k, v in new.items() if k not in mutable},
+            'unrelated actual payload/settings/reward fields survive ordinary outward Quit')
+    reward = new.get('game_flow_reward_store', {})
+    require(reward.get('total_receipts', 0) == 0 and not reward.get('reward_counts', {})
+            and not reward.get('last_receipt', {}), 'actual disk prefix earns no survey reward')
+    require(new.get('crash_recovery', {}).get('state') == 'clean'
+            and new.get('safe_start_recovery', {}).get('state') == 'clean_shutdown',
+            'independent actual primary contains both clean normal shutdown markers')
+
+
 def capture_guided_shutdown(profile, output):
     """Retain the real post-exit file before private-profile cleanup; no writes to it."""
     candidates = list((profile/'data').rglob('mudds_user_data.json'))
@@ -10584,7 +11047,7 @@ def game_leg_umask(route, future_format):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
+    require(route in ("rime-outbound", "zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
@@ -10597,6 +11060,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
     require(future_format not in ('settings','legacy') or future_artifact == 'primary', 'nested settings and legacy qualify primary placement only')
     unsupported_class = (UnsupportedLegacyFiles if future_format == 'legacy' else
                          UnsupportedSettingsFiles if future_format == 'settings' else UnsupportedSaveFiles)
+    cap_seconds, supervisor_seconds = route_limits(route)
     output.mkdir(parents=True, exist_ok=False)
     game = xvfb = desktop = pilot = None
     temporary_profile = None
@@ -10609,12 +11073,14 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
     route_warnings = unsupported_class.WARNINGS if route == 'unsupported-save' else ()
     zenith_files = None
     outbound_timing = None
-    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': CAP, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
+    rime_files = None
+    rime_before = None
+    result = {'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'success': False, 'cap_seconds': cap_seconds, 'supervisor_seconds': supervisor_seconds, 'binary': str(binary), 'native_gpu': 'NOT_RUN',
               'human_review': 'NOT_RUN', 'route': route, 'input_route': 'OS XTest → X11 → Godot Input → default sampler'}
     start = time.monotonic()
     def abort(_signal, _frame): raise TimeoutError('independent abort/deadline')
     old_signals = {sig: signal.signal(sig, abort) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
-    signal.setitimer(signal.ITIMER_REAL, CAP)
+    arm_route_supervisor(route)
     try:
         temporary_profile = tempfile.TemporaryDirectory(prefix='mudds-native-sortie-')
         if temporary_profile:
@@ -10679,6 +11145,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                               binary_sha256=hashlib.file_digest(binary.open('rb'),'sha256').hexdigest())
                 breach_files = HeavyBreachFiles(profile, output) if route == 'heavy-breach' else None
                 zenith_files = ZenithReturnReuseFiles(profile, output) if route == 'zenith-return-reuse' else None
+                rime_files = HabitatRestartFiles(profile, output) if route == 'rime-outbound' else None
                 settlement_files = (PatrolRelayHomeFiles(profile, output) if route == 'patrol-relay-home' else
                                     RaceHomeFiles(profile, output) if route == 'race-home' else
                                     CinderSupplyFiles(profile, output) if route in ('cinder-supply', 'hauler-supply') else
@@ -10736,9 +11203,10 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "rime-outbound": RimeOutboundPilot, "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
+                    if isinstance(pilot, RimeOutboundPilot): pilot.expected_pid = game.pid
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, (BomberRearmPilot, GuidedExitPilot, ZenithTorrentHandbackPilot)): pilot.expected_pid = game.pid
@@ -10769,14 +11237,19 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                         if corrupt_files: corrupt_files.finish_leg(leg, pilot)
                                         if unsupported_files: unsupported_files.finish_leg(leg, pilot)
                                         leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
-                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot)):
+                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot, RimeOutboundPilot)):
                                             leg_result['exit_ui'] = pilot.receipts['exit_ui']
                                             result['post_exit_user_data'] = capture_guided_shutdown(profile, output)
-                                            if isinstance(pilot, ZenithTorrentHandbackPilot):
+                                            if isinstance(pilot, (ZenithTorrentHandbackPilot, RimeOutboundPilot)):
                                                 closed = result['post_exit_user_data']
                                                 require(closed.get('captured') and closed.get('crash_recovery_state') == 'clean'
                                                         and closed.get('safe_start_recovery_state') == 'clean_shutdown',
                                                         'independently read actual post-OS0 primary requires both durable clean markers')
+                                        if rime_files:
+                                            require(rime_before is not None, 'actual pre-departure protected file captured')
+                                            closed_document = rime_files.capture('rime-orderly-close')
+                                            require_rime_preserved(rime_before, closed_document)
+                                            result['actual_file_snapshots'] = rime_files.snapshots
                                         break
                                     if not restart_files: raise RuntimeError(f'game exited during {pilot.stage}: {game.returncode}')
                                     require(pilot.quit_requested and pilot.stage == 'restart_exit_wait',
@@ -10785,7 +11258,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                     leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
                                     break
                                 if xvfb.poll() is not None: raise RuntimeError('owned Xvfb exited during sortie')
-                                if time.monotonic()-start >= CAP: raise TimeoutError('300-second sortie cap')
+                                if route_timed_out(route, time.monotonic()-start): raise TimeoutError(f'{cap_seconds}-second whole route cap')
                                 if outbound_timing: outbound_timing.check_deadline(time.monotonic())
                                 if isinstance(pilot, ArrowReturnReusePilot):
                                     pilot.check_weapon_deadline(time.monotonic())
@@ -10818,6 +11291,11 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                                 restart_files.require_preserved(closed, cold_title)
                                         if isinstance(restart_files, CrewRecoveryFiles): restart_files.observe(state, pilot)
                                         keys,dx,dy,fire=pilot.update(state,time.monotonic())
+                                        if rime_files and pilot.stage == 'neutral' and rime_before is None:
+                                            paths = list((profile/'data').rglob('mudds_user_data.json'))
+                                            require(len(paths) == 1, 'one real private-profile primary before outward')
+                                            rime_before = rime_files.capture('rime-before-departure',
+                                                {'path': str(paths[0].resolve()), 'source': 'primary', 'generation': 0})
                                         if settlement_files: settlement_files.observe(state, pilot)
                                         if zenith_files: zenith_files.observe(state, pilot)
                                         if restart_files and not isinstance(restart_files, CrewRecoveryFiles):
@@ -11036,6 +11514,14 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     try: process.stdout.close()
                     except Exception as error: cleanup_errors.append('game output close: '+str(error))
             result[name+'_reaped'] = process is None or process.poll() is not None
+        if temporary_profile and route == 'rime-outbound':
+            try:
+                archive = Path(shutil.make_archive(str(output/'rime-private-profile'), 'gztar',
+                                                  root_dir=temporary_profile.name))
+                result['retained_profile'] = {'artifact': archive.name, 'bytes': archive.stat().st_size,
+                    'sha256': hashlib.file_digest(archive.open('rb'), 'sha256').hexdigest()}
+            except Exception as error:
+                cleanup_errors.append('retain original Rime profile: '+str(error))
         if temporary_profile:
             try: temporary_profile.cleanup()
             except Exception as error: cleanup_errors.append('profile: '+str(error))
@@ -11058,6 +11544,13 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
             result['success'] = False
             result.setdefault('error', 'native game diagnostic: ' + diagnostics[0].decode('utf-8', errors='replace'))
         result['elapsed_seconds'] = round(time.monotonic()-start,3)
+        if route == 'rime-outbound':
+            if rime_files: result['actual_file_snapshots'] = rime_files.snapshots
+            if route_timed_out(route, result['elapsed_seconds']):
+                result['success'] = False
+                result.setdefault('error', 'whole Rime route exceeded2700s including closure')
+            if not result['success'] and 'sortie' in result:
+                result['sortie'].pop('completion_marker', None)
         for sig,handler in old_signals.items(): signal.signal(sig,handler)
         (output/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     return result
@@ -11075,7 +11568,7 @@ def main():
                         help='unsupported-save format, default outer; settings/legacy require primary and their dedicated fixture')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
+    parser.add_argument('--route', choices=('rime-outbound', 'zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-escorted-withdrawal wounds the runner once, waits for both actual escorts, kills the defender and verifies withdrawal through strict home/physical exit; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':

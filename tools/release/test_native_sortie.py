@@ -7959,5 +7959,177 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+class RimeOutboundTests(unittest.TestCase):
+    def observation(self):
+        s = ArrowReturnReuseTests().observation()
+        s.update(mode='rime-outbound', command={'stream_id': 3, 'sequence': 1},
+                 rime={'state': 'idle', 'staging_events': 0, 'orbit_ticks': 0,
+                       'corridor_ticks': 0, 'cruise_resume_attempts': 0,
+                       'approach_source': {}, 'journey': {}},
+                 origin={'transaction_count': 0}, rebase_translation=[0, 0, 0], rebase_receipts=[],
+                 reward_record={'total_receipts': 0, 'reward_counts': {}, 'last_receipt': {}},
+                 cruise={'engagement_requested': False}, attachment={}, approach_id=20,
+                 surface_id=21, surface_current=True, surface_support=True,
+                 bootstrap={'location_generation': 1},
+                 surface_berth={'id': 'rime_icefall_pad', 'instance_id': 22, 'occupied': True,
+                                'owner': True, 'token': 'pad-token', 'ship_token': 'pad-token', 'parked_exact': True},
+                 landing_contract={'contract_accepted': True, 'strict_dock_acceptance': True,
+                                   'reservation_token_bound': True, 'berth_id': 'rime_icefall_pad', 'berth_instance_id': 22},
+                 landing_phase='docked', landing_berth_id='rime_icefall_pad', landing_berth_instance_id=22,
+                 region={'world_id': 'rime_glacial_world', 'body_id': 'rime_glacial_body',
+                         'region_id': 'rime_icefall_landing', 'body_local_center_m': [0, 120000, 0]},
+                 request_serial=0, selected_activity='timed_race', activity={'state_id': 'idle'},
+                 navigation={'world_id': 'rime_glacial_world', 'body_id': 'rime_glacial_body'},
+                 navigation_world=[-10000000, 130000, 0], ui_controls={})
+        s['ship_tuning']['maximum_speed'] = 275
+        return s
+
+    def flight(self):
+        p, s = native.RimeOutboundPilot(), self.observation()
+        p.validate_observation(copy.deepcopy(s))
+        p.stage = 'transit'; p.outward_frame = s['frame']
+        s.update(phase='FREE_FLIGHT', seated=True, seated_at_pilot=True,
+                 boarding_reserved=True, piloted=True, active_ship=True)
+        return p, s
+
+    def next(self, p, s, **changes):
+        s.update(changes); s['frame'] += 1; s['sequence'] += 1
+        return p.validate_observation(copy.deepcopy(s))
+
+    def test_world_deadline_does_not_change_default_sorties(self):
+        self.assertEqual(native.CAP, 300)
+        self.assertEqual(native.route_limits('guided'), (300, 300))
+        self.assertEqual(native.route_limits('arrow-return-reuse'), (300, 300))
+        self.assertEqual(native.route_limits('rime-outbound'), (2700, 2760))
+        self.assertFalse(native.route_timed_out('rime-outbound', 301))
+        self.assertFalse(native.route_timed_out('rime-outbound', 2699.99))
+        self.assertTrue(native.route_timed_out('rime-outbound', 2700))
+        self.assertTrue(native.route_timed_out('guided', 300))
+        with patch.object(native.signal, 'setitimer') as alarm:
+            native.arm_route_supervisor('rime-outbound')
+            alarm.assert_called_once_with(signal.ITIMER_REAL, 2760)
+        with patch.object(native.signal, 'setitimer') as alarm:
+            native.arm_route_supervisor('guided')
+            alarm.assert_called_once_with(signal.ITIMER_REAL, 300)
+
+    def test_default_owner_and_staging_fences(self):
+        for mutation in ({'default_sampler': False}, {'source_id': 999}, {'time_scale': 2},
+                         {'capsule_geometry': [.1, .1]}, {'pid': 777}):
+            with self.subTest(mutation=mutation):
+                p, s = self.flight()
+                with self.assertRaises(AssertionError): self.next(p, s, **mutation)
+        p, s = self.flight(); s['rime']['staging_events'] = 1
+        with self.assertRaises(AssertionError): self.next(p, s)
+
+    def test_contiguous_rebase_accounting_preserves_physical_distance(self):
+        p, s = self.flight()
+        delta = [-10000, 0, 0]
+        s['origin']['transaction_count'] = 1
+        s['rebase_translation'] = delta
+        s['rebase_receipts'] = [{'world_translation_delta': delta}]
+        s['position'][0] -= 9900; s['player'][0] -= 9900
+        self.next(p, s)
+        self.assertEqual(p.rebases, 1)
+        self.assertAlmostEqual(p.distance, 100)
+        self.assertAlmostEqual(p.max_player_step, 100)
+
+    def test_missing_frame_or_commit_receipt_is_rejected(self):
+        p, s = self.flight(); s['frame'] += 1
+        with self.assertRaises(AssertionError): self.next(p, s)
+        p, s = self.flight(); s['origin']['transaction_count'] = 1
+        with self.assertRaises(AssertionError): self.next(p, s)
+
+    def test_335m_motion_bound_is_strict(self):
+        p, s = self.flight(); s['position'][0] += 335
+        with self.assertRaises(AssertionError): self.next(p, s)
+
+    def test_pause_epoch_does_not_invent_motion_or_relax_resumed_contiguity(self):
+        p, s = self.flight()
+        self.next(p, s, paused=True)
+        s['frame'] += 20
+        self.next(p, s, paused=True)
+        self.next(p, s, paused=False)
+        self.next(p, s)
+        s['frame'] += 1
+        with self.assertRaises(AssertionError): self.next(p, s)
+
+    def test_every_surface_walk_receipt_requires_real_current_support(self):
+        p, s = self.flight(); p.stage = 'surface_walk'
+        s.update(seated=False, piloted=False, seated_at_pilot=False,
+                 native_thrust=True, phase='APPROACH_SHIP', engine='OFFLINE')
+        self.next(p, s)
+        self.assertEqual(p.walk_ticks, 1)
+        with self.assertRaises(AssertionError): self.next(p, s, surface_support=False)
+
+    def test_strict_surface_lease_rejects_token_or_contract_substitutions(self):
+        for path, value in ((('surface_berth', 'ship_token'), 'foreign'),
+                            (('surface_berth', 'parked_exact'), False),
+                            (('landing_contract', 'strict_dock_acceptance'), False),
+                            (('landing_contract', 'reservation_token_bound'), False),
+                            (('landing_contract', 'berth_instance_id'), 999)):
+            with self.subTest(path=path):
+                s = self.observation()
+                native.RimeOutboundPilot.require_surface_landing(s)
+                s[path[0]][path[1]] = value
+                with self.assertRaises(AssertionError): native.RimeOutboundPilot.require_surface_landing(s)
+
+    def handoff(self):
+        s = self.observation()
+        s['rime']['journey']['final_approach_completion_receipt'] = {
+            'accepted': True, 'reason': 'final_approach_handoff_ready', 'ship_instance_id': s['ship_id'],
+            'host_instance_id': s['approach_id'], 'location_generation': 1, 'controller_release': {'accepted': True},
+            'controller_completion': {'accepted': True,
+                'target': {'corridor_id': 'rime_approach', 'target_pad_id': 'rime_pad',
+                    'corridor_half_extents_m': [45, 60, 300], 'entry_position_half_extents_m': [42, 25, 75],
+                    'maximum_speed_mps': 12, 'maximum_attitude_degrees': 12, 'hull_margin_m': .05},
+                'measurement': {'accepted': True, 'root_inside_entry_volume': True,
+                    'full_hull_inside_authored_corridor': True, 'speed_mps': 10, 'attitude_degrees': 2}}}
+        return s
+
+    def test_handoff_requires_real_canonical_envelope_and_physical_limits(self):
+        for key, value in (('speed_mps', 12.01), ('attitude_degrees', 12.01),
+                           ('full_hull_inside_authored_corridor', False)):
+            s = self.handoff()
+            native.RimeOutboundPilot.require_handoff(s)
+            s['rime']['journey']['final_approach_completion_receipt']['controller_completion']['measurement'][key] = value
+            with self.assertRaises(AssertionError): native.RimeOutboundPilot.require_handoff(s)
+
+    def test_success_cannot_be_returned_before_surface_walk_and_normal_os0(self):
+        p = native.RimeOutboundPilot()
+        for code in (0, 1):
+            with self.assertRaises(AssertionError): p.finish(code)
+        p.stage = 'quit_wait'; p.quit_requested = True
+        p.receipts.update(surface_walk={}, exit_ui={})
+        with self.assertRaises(AssertionError): p.finish(0)
+        p.receipts.update({key: {} for key in ('convoy_selection', 'board_request', 'seated', 'neutral90',
+            'departure', 'hulk_clear', 'aligned', 'destination', 'approach', 'handoff', 'landed', 'offline', 'exterior')})
+        p.distance = 9900000; p.rebases = 901
+        p.cruise_seen = p.approach_seen = p.handoff_seen = True
+        p.walk_ticks = 20; p.surface_walk_distance = 1
+        with self.assertRaises(AssertionError): p.finish(1)
+        self.assertEqual(p.finish(0)['completion_marker'], 'NATIVE_RIME_OUTBOUND_OK')
+        self.assertEqual(p.result['full_solo_rime'], 'NOT_RUN')
+
+    def test_real_file_comparison_protects_settings_and_empty_reward(self):
+        before = {'payload': {'runtime_settings': {'x': 3}, 'game_flow_reward_store': {'total_receipts': 0}}}
+        after = copy.deepcopy(before)
+        after['payload'].update(crash_recovery={'state': 'clean'}, safe_start_recovery={'state': 'clean_shutdown'})
+        native.require_rime_preserved(before, after)
+        after['payload']['runtime_settings']['x'] = 4
+        with self.assertRaises(AssertionError): native.require_rime_preserved(before, after)
+
+    def test_focus_navigation_never_directly_invokes_game_actions(self):
+        p, s = native.RimeOutboundPilot(), self.observation()
+        s['ui_controls']['PlanetaryDestinationAction_rime_glacial_world'] = {
+            'present': True, 'visible': True, 'enabled': True, 'focused': False}
+        keys, activated = p.ui_press(s, 10, 'PlanetaryDestinationAction_rime_glacial_world')
+        self.assertEqual(keys, {'Tab'}); self.assertFalse(activated)
+        keys, activated = p.ui_press(s, 10.2, 'PlanetaryDestinationAction_rime_glacial_world')
+        self.assertEqual(keys, set()); self.assertFalse(activated)
+        s['ui_controls']['PlanetaryDestinationAction_rime_glacial_world']['focused'] = True
+        keys, activated = p.ui_press(s, 10.4, 'PlanetaryDestinationAction_rime_glacial_world')
+        self.assertEqual(keys, {'Return'}); self.assertTrue(activated)
+
+
 if __name__ == '__main__':
     unittest.main()

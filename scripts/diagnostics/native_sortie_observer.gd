@@ -2,6 +2,9 @@ extends Node
 
 ## Read-only exported-game telemetry. No input, actor writes, gameplay actions,
 ## timing overrides, or process shutdown: the external OS-input driver owns those.
+var _rime := false
+var _rime_translation := Vector3.ZERO
+var _rime_rebases: Array = []
 var _game: GameFlow
 var _guided := false
 var _guided_sequence := 0
@@ -168,6 +171,15 @@ func on_startup_completed(main: Node) -> void:
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_rime = "--native-sortie-observer=rime-outbound" in OS.get_cmdline_args()
+	if _rime:
+		_ship = _game.get_node(^"ArrowReconShip") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		process_physics_priority = 1000
+		_game.common_world_origin_rebase_owner.rebase_committed.connect(_rime_rebase_committed)
 		return
 	_arrow = "--native-sortie-observer=arrow-return-reuse" in OS.get_cmdline_args()
 	if _arrow:
@@ -832,6 +844,9 @@ func _craft_tuning(craft: HeroShip) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if _rime and _game != null:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_rime_observation(), "", true, true))
+		return
 	if _crew_recovery and _game != null:
 		_crew_sequence += 1
 		var crew_sample: Dictionary = _habitat_restart_pause_observation() if get_tree().paused else _crew_recovery_observation()
@@ -2621,3 +2636,123 @@ func _crew_recovery_observation() -> Dictionary:
 		"command_throttle": command.throttle if command != null else 0.0,
 		"flight_demand": craft.has_manual_flight_intent(), "native_forward": Input.is_action_pressed("move_forward")}, true)
 	return result
+
+## Rime's ordinary prefix is observed independently of Ember's opt-in setup.
+## All mutations below concern observer-owned receipts, never production owners.
+func _rime_rebase_committed(receipt: Dictionary) -> void:
+	_rime_translation += receipt.get("world_translation_delta", Vector3.ZERO) as Vector3
+	_rime_rebases.append(_rime_detach(receipt))
+
+
+static func _rime_detach(value: Variant) -> Variant:
+	if value is Vector3:
+		return [value.x, value.y, value.z]
+	if value is Transform3D:
+		return {"origin": _rime_detach(value.origin), "x": _rime_detach(value.basis.x),
+			"y": _rime_detach(value.basis.y), "z": _rime_detach(value.basis.z)}
+	if value is AABB:
+		return {"position": _rime_detach(value.position), "size": _rime_detach(value.size)}
+	if value is Dictionary:
+		var detached: Dictionary = {}
+		for key: Variant in value:
+			detached[str(key)] = _rime_detach(value[key])
+		return detached
+	if value is Array:
+		var detached_array: Array = []
+		for entry: Variant in value:
+			detached_array.append(_rime_detach(entry))
+		return detached_array
+	if value is Object:
+		return {"instance_id": value.get_instance_id()} if is_instance_valid(value) else null
+	return value
+
+
+func _rime_observation() -> Dictionary:
+	var sample: Dictionary = _arrow_observation(false, false, null, false)
+	sample["mode"] = "rime-outbound"
+	if not bool(sample.get("actors_current", false)):
+		return sample
+	var visit: RefCounted = _game.get("_rime_expedition") as RefCounted
+	var bootstrap := _game.rime_streaming_bootstrap
+	var frame := bootstrap.get_coordinate_frame_for_session()
+	var navigation: Dictionary = bootstrap.get_navigation_destination()
+	var encoded: Dictionary = frame.body_local_to_orbital_position(
+		navigation.get("body_local_position_meters"), frame.get_generation())
+	var decoded: Dictionary = frame.orbital_to_world_streaming_position(
+		encoded.get("coordinate", {}), frame.get_generation())
+	var snapshot: Dictionary = visit.call(&"get_visit_snapshot") as Dictionary
+	var profile: RefCounted = visit.get("profile") as RefCounted
+	var region_definition: Resource = profile.get("landing_region") as Resource
+	var surface := visit.get("_surface") as Node3D
+	var berth := visit.get("_berth") as ShipBerth
+	var approach := visit.get("_approach_source") as Node
+	var coordinator := bootstrap.get("_coordinator") as WorldStreamingCoordinator
+	var loaded_record: Dictionary = (coordinator.get("_loaded") as Dictionary).get(&"rime_glacial_world", {})
+	var loaded_generation: int = int((coordinator.get("_generation_by_id") as Dictionary).get(&"rime_glacial_world", -1))
+	var loaded_instance: Node3D = loaded_record.get("instance") as Node3D
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var command := _ship.get_last_ship_command()
+	var owner := _game.common_world_origin_rebase_owner
+	var cruise := _game.planetary_cruise_binding
+	var origin: Dictionary = owner.get_snapshot()
+	var collision: Dictionary = _ship.get_landing_collision_report()
+	var bounds: AABB = collision.get("local_bounds", AABB()) as AABB
+	var corner := Vector3(maxf(absf(bounds.position.x), absf(bounds.end.x)),
+		maxf(absf(bounds.position.y), absf(bounds.end.y)), maxf(absf(bounds.position.z), absf(bounds.end.z)))
+	var reward: RefCounted = _game.get("_game_flow_reward_authority") as RefCounted
+	var focus: Control = get_viewport().gui_get_focus_owner()
+	var controls: Dictionary = {}
+	for control_name: String in ["ActivityBoardButton", "ConvoyEscortActivityButton", "ActivitySelectionBackButton", "ResumeButton", "PlanetaryDestinationOpenButton", "PlanetaryDestinationAction_rime_glacial_world", "PlanetaryDestinationBackButton", "ExitButton"]:
+		var control := _game.hud.find_child(control_name, true, false) as Button
+		controls[control_name] = {"present": is_instance_valid(control),
+			"visible": is_instance_valid(control) and control.is_visible_in_tree(),
+			"enabled": is_instance_valid(control) and not control.disabled,
+			"focused": is_instance_valid(control) and control == focus,
+			"text": control.text if is_instance_valid(control) else ""}
+	sample.merge({"rime": snapshot, "navigation": navigation, "navigation_world": decoded.get("position", Vector3.INF),
+		"bootstrap": {"world_id": str(bootstrap.get_world_id()), "body_id": str(bootstrap.get_body_id()),
+			"location_generation": loaded_generation, "loaded_instance_id": loaded_instance.get_instance_id() if is_instance_valid(loaded_instance) else 0,
+			"coordinate_frame": frame.get_snapshot()}, "frame_id": frame.get_instance_id(), "frame_generation": frame.get_generation(),
+		"origin": {"transaction_count": origin.get("transaction_count", -1), "last_world_id": origin.get("last_world_id", &"")},
+		"rebase_translation": _rime_translation, "rebase_receipts": _rime_rebases.duplicate(true),
+		"cruise": cruise.get_snapshot(), "attachment": _ship.get_planetary_cruise_attachment_report(),
+		"approach_id": approach.get_instance_id() if is_instance_valid(approach) else 0,
+		"surface_id": surface.get_instance_id() if is_instance_valid(surface) else 0,
+		"surface_current": _ember_node_current(surface) and surface == loaded_instance and loaded_instance.get_parent() == coordinator \
+			and int(loaded_record.get("generation", -1)) == loaded_generation,
+		"surface_berth": {"id": str(berth.get_berth_id()) if is_instance_valid(berth) else "",
+			"instance_id": berth.get_instance_id() if is_instance_valid(berth) else 0,
+			"occupied": is_instance_valid(berth) and berth.get_occupant() == _ship,
+			"owner": is_instance_valid(berth) and berth.get_reservation_owner() == _ship,
+			"token": str(berth.get("_reservation_token")) if is_instance_valid(berth) else "",
+			"ship_token": str(_ship.get("_landing_reservation_token")),
+			"parked_exact": is_instance_valid(berth) and _ship.global_transform.is_equal_approx(berth.get_dock_transform())},
+		"landing_contract": (_ship.get("_landing_contract") as Dictionary).duplicate(true),
+		"landing_phase": str(_ship.get("_landing_phase")),
+		"landing_berth_id": str(_ship.get("_landing_berth_id")), "landing_berth_instance_id": int(_ship.get("_landing_berth_instance_id")),
+		"region": {"world_id": str(region_definition.get("world_id")), "body_id": str(region_definition.get("body_id")),
+			"region_id": str(region_definition.get("region_id")), "body_local_center_m": region_definition.get("body_local_center_m")},
+		"source_enabled": source.is_enabled_owner(), "application_focused": source.get("_application_focused"),
+		"command": command.to_dictionary() if command != null else {},
+		"selected_activity": str(_game.get("_selected_activity_kind")),
+		"activity": _game.call(&"_get_selected_activity_snapshot"),
+		"request_serial": int(_game.get("_last_hud_planetary_cruise_toggle_serial")),
+		"ui_controls": controls, "hulk_clearance_y": AbandonedStationHulk.HULK_ANCHOR.y + AbandonedStationHulk.HULL_BOUNDING_RADIUS + corner.length() + 5.0,
+		"collision_valid": bool(collision.get("valid", false)), "landing_collision_bounds": bounds,
+		"yard_departed": bool(_game.get("_sortie_departed_berth")),
+		"reward_record": (reward.call(&"get_snapshot").get("record", {}) as Dictionary).duplicate(true) if reward != null else {}}, true)
+	if not _player.is_seated() and not bool(_game.get("_transition_busy")):
+		var support_query := PhysicsRayQueryParameters3D.create(
+			_player.global_position + _player.up_direction * 0.2,
+			_player.global_position - _player.up_direction * 0.4,
+			PhysicsLayers.WORLD, [_player.get_rid(), _ship.get_rid()])
+		var support: Dictionary = _player.get_world_3d().direct_space_state.intersect_ray(support_query)
+		var collider := support.get("collider") as Node
+		var supported: bool = _ember_node_current(collider) and (surface == collider or (is_instance_valid(surface) and surface.is_ancestor_of(collider)) or _game.world.is_ancestor_of(collider))
+		sample["supported"] = supported
+		sample["support_collider"] = str(collider.get_path()) if supported else ""
+		sample["surface_support"] = supported and is_instance_valid(surface) and (surface == collider or surface.is_ancestor_of(collider))
+		sample["support_normal"] = support.get("normal", Vector3.ZERO)
+	_rime_translation = Vector3.ZERO
+	_rime_rebases.clear()
+	return _rime_detach(sample) as Dictionary
