@@ -4608,6 +4608,35 @@ class EmberOutboundTests(unittest.TestCase):
             self.tick(p,s)
         self.assertIn('command_handoff',p.receipts)
 
+    def test_signed_refcounted_object_ids_retain_exact_identity(self):
+        frame_id = -9223371730234373200
+        session_id = -9223371730234373199
+        p,s=self.start(); self.host_takeover(s)
+        for key in ('frame_id','host_frame_id','session_frame_id'):
+            s['command_ownership'][key]=frame_id
+        s['command_ownership']['session_id']=session_id
+        self.tick(p,s)
+        self.assertEqual(p.command_handoff[3:5],(session_id,frame_id))
+        for key,value in [('frame_id',0),('host_frame_id',0),('session_frame_id',0),
+                          ('frame_id',frame_id-1),('host_frame_id',frame_id-1),
+                          ('session_frame_id',frame_id-1)]:
+            with self.subTest(key=key,value=value):
+                q,t=self.start(); self.host_takeover(t)
+                for field in ('frame_id','host_frame_id','session_frame_id'):
+                    t['command_ownership'][field]=frame_id
+                t['command_ownership'][key]=value
+                with self.assertRaises(AssertionError): self.tick(q,t)
+        # Even a consistently changed negative frame/session is stale after takeover.
+        for fields in (('frame_id','host_frame_id','session_frame_id'),('session_id',)):
+            t=copy.deepcopy(s)
+            for field in fields:t['command_ownership'][field]-=1
+            with self.assertRaisesRegex(AssertionError,'same retained Host'):
+                self.tick(p,t)
+        q,t=self.start();self.host_takeover(t)
+        for field in ('frame_id','host_frame_id','session_frame_id'):
+            t['command_ownership'][field]=0
+        with self.assertRaises(AssertionError):self.tick(q,t)
+
     def test_wrong_unrelated_stale_host_source_and_fences_are_rejected(self):
         changes = [('actual_id',999), ('actual_parent_id',999), ('actual_is_ember',False),
                    ('host_source_id',999), ('host_source_current',False), ('host_source_parent_id',999),

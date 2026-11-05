@@ -5641,7 +5641,7 @@ class EmberOutboundPilot(ArrowReturnReusePilot):
                     and host['generation'] == session.get('generation', -1) > 0
                     and host['attachment_generation'] == session.get('attachment_generation', -1) > 0
                     and session.get('attached') and not session.get('terminal')
-                    and o['frame_id'] == o['host_frame_id'] == o['session_frame_id'] > 0
+                    and o['frame_id'] == o['host_frame_id'] == o['session_frame_id'] != 0
                     and o['frame_generation'] == o['host_frame_generation'] == o['session_frame_generation']
                     == s['ember']['coordinate_frame_generation']
                     and o['host_location_generation'] == s['ember']['location_generation'] > 0
