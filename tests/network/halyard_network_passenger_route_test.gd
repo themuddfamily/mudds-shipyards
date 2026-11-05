@@ -2249,7 +2249,6 @@ func _ember_surface_client() -> void:
 	await _walk(Vector3(-1.35, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
 	await _walk(Vector3(-8.0, 0.0, HalyardCrewTransport.AIRSTAIR_Z))
 	var stale := Callable(_game, "_network_local_ember_passenger_prediction_is_current").bind(_game._network_client_ember_passenger_surface)
-	var surface_position := _player.global_position
 	if _ember_surface_loss:
 		var retirements: Array[Dictionary] = []
 		var recovery_messages: Array[String] = []
@@ -2308,8 +2307,9 @@ func _ember_surface_client() -> void:
 	_game.shutdown_network_session(&"terrain_passenger_disconnect")
 	_check(not source.is_bound() and _game._network_client_ember_passenger_surface.is_empty()
 		and not bool(stale.call()) and _player.is_control_enabled()
-		and _player.global_position.distance_to(surface_position) < 0.01,
-		"actual disconnect retires predictor and stale admission without a Mudds teleport")
+		and _player.get_instance_id() == body_id
+		and _player.global_position.distance_to((_game.world.call(&"get_player_spawn") as Transform3D).origin) < 2.0,
+		"actual exterior disconnect retires predictor and stale admission and recalls same usable actor to Mudds")
 	_write("client.disconnected", {})
 
 func _ember_walk_world(target: Vector3, seconds: float, via: Array[Vector3] = [], completed: Callable = Callable()) -> bool:

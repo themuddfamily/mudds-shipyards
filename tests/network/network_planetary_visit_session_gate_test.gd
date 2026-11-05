@@ -17,6 +17,7 @@ extends SceneTree
 
 const MAIN_SCENE := preload("res://scenes/main.tscn")
 const Store := preload("res://scripts/persistence/user_data_store.gd")
+const SessionAdapter := preload("res://scripts/network/network_enet_session_adapter.gd")
 const STORE_PATH := "memory://network-planetary-visit-gate-settings.json"
 
 var _assertions := 0
@@ -119,8 +120,107 @@ func _run() -> void:
 	_check(game._network_session_mode == &"" and not game._network_session_is_live(),
 		"a browser manual join is refused while the Ember cruise is engaged")
 	game.disengage_planetary_cruise(false)
+	_check_stopped_session_callback_ownership(game)
 	await _cleanup(game)
 	_finish()
+
+
+func _stop_callback(game: GameFlow, adapter: Node) -> Callable:
+	for binding: Array in game._network_session_signal_bindings(adapter):
+		if binding[0] == &"session_stopped":
+			return binding[1] as Callable
+	return Callable()
+
+
+func _stop_guard_operands(game: GameFlow) -> Dictionary:
+	return {"adapter_id": game.network_session.get_instance_id(),
+		"active": game.network_session.is_session_active(), "mode": game._network_session_mode,
+		"epoch": game._network_hud_session_epoch, "retired": game._network_hud_session_retired,
+		"hud_sequence": game._network_hud_snapshot_generation,
+		"journey": game.get_network_planetary_journey_snapshot(),
+		"boarding": game.network_session.get_boarding_snapshot(),
+		"registered_craft": game._network_boarding_entities.duplicate(true),
+		"ownership": game.network_session.get_owned_ship(game.get_active_ship().get_ship_id()),
+		"player_id": game.player.get_instance_id(), "pose": game.player.global_transform,
+		"phase": game.phase, "up": game.player.up_direction,
+		"gravity": game.player.gravity_multiplier, "toast": game.hud.get("_toast_serial")}
+
+
+func _check_stop_guard(game: GameFlow, retained: Dictionary, message: String,
+		extra_ok: bool = true, extra: Dictionary = {}) -> void:
+	var actual := _stop_guard_operands(game)
+	var passed := actual == retained and extra_ok
+	if not passed:
+		print("STOP_CALLBACK_OWNERSHIP_OPERANDS: ", message, " expected=", retained,
+			" actual=", actual, " extra=", extra)
+	_check(passed, message)
+
+
+func _check_stopped_session_callback_ownership(game: GameFlow) -> void:
+	# These negative callback checks are separate from the real exterior-loss
+	# harness. They neither manufacture an exterior admission nor prove recovery.
+	var started := game.host_network_session(_reserve_loopback_port(), 2)
+	if not bool(started.get("accepted", false)):
+		print("STOP_CALLBACK_START_OPERANDS: ", started)
+	_check(bool(started.get("accepted", false)), "callback ownership fixture starts an actual session")
+	if not bool(started.get("accepted", false)):
+		return
+	var adapter := game.network_session
+	var old_stop := _stop_callback(game, adapter)
+	var connected := old_stop.is_valid() and adapter.session_stopped.is_connected(old_stop)
+	if not connected:
+		print("STOP_CALLBACK_BINDING_OPERANDS: valid=", old_stop.is_valid(), " connected=", connected,
+			" adapter_id=", adapter.get_instance_id())
+	_check(connected,
+		"actual stopped signal carries its adapter identity")
+	if not old_stop.is_valid():
+		return
+	var foreign := SessionAdapter.new()
+	var foreign_stop := _stop_callback(game, foreign)
+	var retained := _stop_guard_operands(game)
+	foreign_stop.call(&"foreign_callback")
+	_check_stop_guard(game, retained,
+		"foreign adapter stop callback cannot alter the current session, bridge, registrations or actor")
+	game.shutdown_network_session(&"callback_fixture_first_stop")
+	retained = _stop_guard_operands(game)
+	old_stop.call(&"duplicate_callback")
+	_check_stop_guard(game, retained,
+		"duplicate retired stop callback cannot repeat teardown or HUD publication")
+	var retired_epoch := game._network_hud_session_epoch
+	started = game.host_network_session(_reserve_loopback_port(), 2)
+	var restarted := bool(started.get("accepted", false)) and game.network_session == adapter \
+		and game._network_hud_session_epoch > retired_epoch
+	if not restarted:
+		print("STOP_CALLBACK_RESTART_OPERANDS: started=", started,
+			" expected_adapter_id=", adapter.get_instance_id(), " actual_adapter_id=", game.network_session.get_instance_id(),
+			" retired_epoch=", retired_epoch, " actual_epoch=", game._network_hud_session_epoch)
+	_check(restarted,
+		"a fresh actual session reuses the same adapter with a fresh epoch")
+	if not bool(started.get("accepted", false)):
+		foreign.free()
+		return
+	retained = _stop_guard_operands(game)
+	old_stop.call(&"prior_lifetime_callback")
+	foreign_stop.call(&"foreign_prior_lifetime_callback")
+	_check_stop_guard(game, retained,
+		"old same-adapter and foreign callbacks fail closed before fresh-session teardown",
+		game.network_session.is_server(), {"is_server": game.network_session.is_server()})
+	game.shutdown_network_session(&"callback_fixture_final_stop")
+	# Identity-only candidates exercise rejection, never a successful recovery
+	# token or a fabricated body/seat grant. Change one owner at a time.
+	var candidate := {"session_id": adapter.get_instance_id(),
+		"session_epoch": game._network_hud_session_epoch, "body_id": game.player.get_instance_id(),
+		"ship_id": game.get_active_ship().get_ship_id(),
+		"craft_id": game.get_active_ship().get_instance_id(), "cabin_gravity": 1.0}
+	retained = _stop_guard_operands(game)
+	for field: String in ["session_id", "session_epoch", "body_id", "craft_id"]:
+		var rejected := candidate.duplicate()
+		rejected[field] = int(rejected[field]) + 1
+		game._recover_stopped_network_exterior(rejected)
+		_check_stop_guard(game, retained,
+			"stopped exterior recovery rejects mismatched %s without moving or consuming another owner" % field,
+			not rejected.is_empty(), {"field": field, "candidate": rejected})
+	foreign.free()
 
 
 func _reserve_loopback_port() -> int:

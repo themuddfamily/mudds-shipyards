@@ -18,15 +18,18 @@ class PassiveSurveyPresentation extends GameFlow:
 
 
 var _ember_passive_progress := false
+var _ember_exterior_session_loss := false
+var _exterior_loss_events: Dictionary = {}
 
 
 func _run() -> void:
+	_ember_exterior_session_loss = "--ember-exterior-session-loss" in OS.get_cmdline_user_args()
 	_ember_passive_progress = "--ember-passive-progress" in OS.get_cmdline_user_args()
 	_rime_arrival = "--rime-shared-arrival" in OS.get_cmdline_user_args()
 	_home_return = not _rime_arrival and "--aurora-shared-home-return" in OS.get_cmdline_user_args()
 	_surface_arrival = _rime_arrival or _home_return or "--aurora-shared-arrival" in OS.get_cmdline_user_args()
 	_arrival_world_id = &"rime_glacial_world" if _rime_arrival else &"aurora_temperate_world"
-	_shared_cruise = not _surface_arrival and not _ember_passive_progress
+	_shared_cruise = not _surface_arrival and not _ember_passive_progress and not _ember_exterior_session_loss
 	await super._run()
 
 
@@ -55,7 +58,11 @@ func _orchestrate() -> void:
 		_shared_cruise = false
 	await super._orchestrate()
 	if _failures.is_empty():
-		if _ember_passive_progress:
+		if _ember_exterior_session_loss:
+			_check(not _read("client.loss_recovered").is_empty() and not _read("host.loss_checked").is_empty(), "selected exterior stop reaches both explicit terminal proofs")
+			if _failures.is_empty():
+				print("HALYARD_NETWORK_EMBER_EXTERIOR_SESSION_LOSS_OK")
+		elif _ember_passive_progress:
 			print("HALYARD_NETWORK_EMBER_PASSIVE_PROGRESS_OK")
 		elif _home_return:
 			print("HALYARD_NETWORK_SHARED_AURORA_HOME_RETURN_OK")
@@ -141,6 +148,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 	if _package_under_test.is_empty():
 		var script_index := args.find("--script")
 		args[script_index + 1] = "res://tests/network/halyard_network_shared_planetary_cruise_test.gd"
+	if _ember_exterior_session_loss:
+		args.append("--ember-exterior-session-loss")
 	if _ember_passive_progress:
 		args.append("--ember-passive-progress")
 	if _surface_arrival:
@@ -705,13 +714,16 @@ class SharedHomeSampler extends Node:
 # current-state probe, not an outbound journey or late cabin-admission claim.
 # Both peers retain the inherited 300-second whole and 120/60-second stage caps.
 func _peer_profile() -> Dictionary:
-	if _ember_passive_progress:
+	if _ember_passive_progress or _ember_exterior_session_loss:
 		return {"client_roles": ["client"], "private_environment": true,
 			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
 	return super._peer_profile()
 
 
 func _host() -> void:
+	if _ember_exterior_session_loss:
+		await _exterior_loss_host()
+		return
 	if not _ember_passive_progress:
 		await super._host()
 		return
@@ -719,6 +731,9 @@ func _host() -> void:
 
 
 func _client() -> void:
+	if _ember_exterior_session_loss:
+		await _exterior_loss_client()
+		return
 	if not _ember_passive_progress:
 		await super._client()
 		return
@@ -755,6 +770,45 @@ func _passive_stage_surface(point: Vector3) -> bool:
 	return true
 
 
+# Reused staged current-state setup. Only the initial craft envelope and
+# supported host survey positions are placed; landing/lifecycle stay production.
+func _passive_begin_ember_surface() -> bool:
+	var frame := _game.ember_streaming_bootstrap.get_coordinate_frame_for_session()
+	var canonical := _game.planetary_cruise_binding.get_snapshot().canonical_destination_orbital as Dictionary
+	var decoded := frame.orbital_to_world_streaming_position(canonical, frame.get_generation())
+	var destination: Vector3 = decoded.position
+	# Established shared-surface fixture: stage only the initial flight
+	# envelope; typed approach, supported touchdown and disembark remain real.
+	_craft.global_position = destination + Vector3.BACK * 500.0
+	_craft.global_basis = Basis.looking_at((destination - _craft.global_position).normalized(), Vector3.UP)
+	_craft.velocity = Vector3.ZERO
+	var admitted := _game.engage_planetary_cruise()
+	if not _passive_require(bool(admitted.get("accepted", false)), "shared admission owns the real Ember approach", {"admission": admitted, "state": _passive_operands()}):
+		return false
+	if not _passive_require(await _until(func(): return _game._planetary_journey.shared_ember_surface_is_current(), 120.0), "physical typed landing composes actual shared production surface"):
+		return false
+	var host := _game.ember_surface_loop_host
+	if not _passive_require(await _until(func(): return host.get_phase() == EmberSurfaceLoopHost.Phase.SURFACE_OUTBOUND, 20.0), "production Host disembarks to the actual authored surface"):
+		return false
+	var anchors := host.get_return_status_snapshot().surface_route as Dictionary
+	if not await _passive_stage_surface(anchors.egress_anchor) or not await _passive_stage_surface(anchors.staging_anchor):
+		return false
+	if not _passive_require(await _until(func(): return _game.ember_surface_loop_production_binding.get_planetary_surface_snapshot().adapter.activity_reward.state == &"active", 4.0), "supported staged outbound anchors start actual mandatory survey"):
+		return false
+	var landing := _game.ember_streaming_bootstrap.get_loaded_instance().get_node("LandingRegion") as Node3D
+	if not await _passive_stage_surface(landing.to_global(Vector3(160.0, 0.0, -30.0))):
+		return false
+	if not _passive_require(await _until(func(): return int(_game.activity_director.get_activity_snapshot(&"ember_beacon_survey").get("next_checkpoint_index", -1)) == 1, 4.0), "actual production position observation advances genuine Director to checkpoint one"):
+		return false
+	_game._network_planetary_journey._publish(true)
+	var progress := _passive_survey_fields(_game.get_network_ember_survey_snapshot())
+	if not _passive_require(progress.get("state") == &"active" and int(progress.get("next_checkpoint_index", -1)) == 1
+		and int(progress.get("checkpoint_count", -1)) == 2 and not bool(progress.get("reward_committed", true))
+		and progress.get("next_objective_id") == &"ember_return_beacon", "published host readback matches genuine ACTIVE/index1/count2/unpaid", {"progress": progress, "production": _passive_operands()}):
+		return false
+	return true
+
+
 func _passive_ember_host() -> void:
 	if not _passive_require(bool(_game.host_network_session(_port).get("accepted", false)), "passive progress host starts actual authenticated ENet"):
 		return
@@ -769,39 +823,9 @@ func _passive_ember_host() -> void:
 	var claimed := _game._claim_network_host_pilot_seat(_craft)
 	if not _passive_require(bool(claimed.get("accepted", false)), "ordinary boarding ledger confirms host pilot", {"claim": claimed}):
 		return
-	var frame := _game.ember_streaming_bootstrap.get_coordinate_frame_for_session()
-	var canonical := _game.planetary_cruise_binding.get_snapshot().canonical_destination_orbital as Dictionary
-	var decoded := frame.orbital_to_world_streaming_position(canonical, frame.get_generation())
-	var destination: Vector3 = decoded.position
-	# Established shared-surface fixture: stage only the initial flight
-	# envelope; typed approach, supported touchdown and disembark remain real.
-	_craft.global_position = destination + Vector3.BACK * 500.0
-	_craft.global_basis = Basis.looking_at((destination - _craft.global_position).normalized(), Vector3.UP)
-	_craft.velocity = Vector3.ZERO
-	var admitted := _game.engage_planetary_cruise()
-	if not _passive_require(bool(admitted.get("accepted", false)), "shared admission owns the real Ember approach", {"admission": admitted, "state": _passive_operands()}):
+	if not await _passive_begin_ember_surface():
 		return
-	if not _passive_require(await _until(func(): return _game._planetary_journey.shared_ember_surface_is_current(), 120.0), "physical typed landing composes actual shared production surface"):
-		return
-	var host := _game.ember_surface_loop_host
-	if not _passive_require(await _until(func(): return host.get_phase() == EmberSurfaceLoopHost.Phase.SURFACE_OUTBOUND, 20.0), "production Host disembarks to the actual authored surface"):
-		return
-	var anchors := host.get_return_status_snapshot().surface_route as Dictionary
-	if not await _passive_stage_surface(anchors.egress_anchor) or not await _passive_stage_surface(anchors.staging_anchor):
-		return
-	if not _passive_require(await _until(func(): return _game.ember_surface_loop_production_binding.get_planetary_surface_snapshot().adapter.activity_reward.state == &"active", 4.0), "supported staged outbound anchors start actual mandatory survey"):
-		return
-	var landing := _game.ember_streaming_bootstrap.get_loaded_instance().get_node("LandingRegion") as Node3D
-	if not await _passive_stage_surface(landing.to_global(Vector3(160.0, 0.0, -30.0))):
-		return
-	if not _passive_require(await _until(func(): return int(_game.activity_director.get_activity_snapshot(&"ember_beacon_survey").get("next_checkpoint_index", -1)) == 1, 4.0), "actual production position observation advances genuine Director to checkpoint one"):
-		return
-	_game._network_planetary_journey._publish(true)
 	var progress := _passive_survey_fields(_game.get_network_ember_survey_snapshot())
-	if not _passive_require(progress.get("state") == &"active" and int(progress.get("next_checkpoint_index", -1)) == 1
-		and int(progress.get("checkpoint_count", -1)) == 2 and not bool(progress.get("reward_committed", true))
-		and progress.get("next_objective_id") == &"ember_return_beacon", "published host readback matches genuine ACTIVE/index1/count2/unpaid", {"progress": progress, "production": _passive_operands()}):
-		return
 	# Keep the ordinary host clock running at this stationary real checkpoint.
 	# Compare logical progress/payment operands independently of presentation time.
 	var retained := _passive_operands()
@@ -983,3 +1007,199 @@ func _passive_verify_hud() -> bool:
 	fixture.recipient = null
 	fixture.free()
 	return passed
+
+
+# Opt-in component continuation: staged initial near-Ember envelope and supported
+# host tower placement, authenticated boarding BEFORE approach, real typed
+# landing and ordinary hatch departure. This does not claim a canonical trip,
+# reconnect, or physical Aurora/Rime loss coverage. All owned-peer caps remain.
+func _exterior_loss_host() -> void:
+	if not _passive_require(bool(_game.host_network_session(_port).get("accepted", false)), "exterior loss host starts real ENet"):
+		return
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.to_global(Vector3(-3.10, 0.0, HalyardCrewTransport.AIRSTAIR_Z))))
+	await _ticks(15)
+	var hatch := _craft.get_node("WalkableInterior/CabinHatchInteraction") as ShipCabinHatch
+	await _look(hatch.global_position)
+	await _press(&"interact")
+	if not _passive_require(await _until(func(): return _craft.is_canopy_open(), 5.0), "ordinary host hatch opens actual cabin"):
+		return
+	await _walk(Vector3(-1.35, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	await _walk(Vector3(0.0, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	# Host cockpit preparation precedes peer cold startup/completion clocks.
+	var pilot := _craft.get_pilot_seat_anchor()
+	await _walk(Vector3(0.0, 0.52, -9.2))
+	await _walk(_craft.to_local(pilot.global_position) + Vector3(-0.6, 0.0, 0.6))
+	await _look(pilot.global_position)
+	await _press(&"interact")
+	if not _passive_require(await _until(func(): return (_game._piloting and _player.is_seated_at(pilot) and not _game._transition_busy), 12.0), "ordinary host cockpit owns actual pilot seat"):
+		return
+	_write("host.ready", {})
+	if not await _wait_file("client.loss_cabin", 60.0):
+		return
+	var peer := int(_read("client.loss_cabin").peer_id)
+	var adapter := _game.network_session
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	if not _passive_require(is_instance_valid(body) and body.is_on_floor() and body.is_cabin_containment_active(), "authenticated original passenger physically boards before approach", {"record": simulation.get_body_record(avatar), "audit": simulation.get_audit()}):
+		return
+	var body_id := body.get_instance_id()
+	var body_ref: WeakRef = weakref(body)
+	var admissions := int(simulation.get_audit().get("admitted", 0))
+	var released := int(simulation.get_audit().get("released", 0))
+	_game._sortie_departed_berth = true
+	_game.phase = GameFlow.Phase.FREE_FLIGHT
+	_write("host.loss_approach", {"body_id": str(body_id), "admissions": admissions})
+	if not await _passive_begin_ember_surface():
+		return
+	_write("host.loss_landed", {"survey": _passive_survey_fields(_game.get_network_ember_survey_snapshot())})
+	if not await _wait_file("client.loss_cut_ready", 60.0):
+		return
+	if not _passive_require(await _until(func(): return (simulation.get_body(avatar) == body and body.is_on_floor() and simulation.is_surface_walking(avatar) and _game._network_ember_passenger_surface_is_current(avatar)), 8.0), "same authoritative passenger is currently supported on real Ember exterior before native cut", {"record": simulation.get_body_record(avatar), "surface": _game._network_ember_passenger_surfaces, "body_id": str(body_id)}):
+		return
+	var retained := _passive_operands()
+	var journey := _game.get_network_planetary_journey_snapshot()
+	var source := _craft.get_command_source()
+	var host := _game.ember_surface_loop_host
+	var lease: StringName = host.get("_berth_token")
+	var berth := _game.ember_surface_berth
+	var host_seat := _game._network_host_boarding_seat.duplicate(true)
+	_exterior_loss_events = {"native_peer_disconnected": 0, "adapter_peer_disconnected": 0, "session_stopped": 0}
+	adapter.multiplayer.peer_disconnected.connect(func(disconnected: int):
+		if disconnected == peer:
+			_exterior_loss_events.native_peer_disconnected += 1)
+	adapter.peer_disconnected.connect(func(disconnected: int, _receipt: Dictionary):
+		if disconnected == peer:
+			_exterior_loss_events.adapter_peer_disconnected += 1)
+	adapter.session_stopped.connect(func(_reason: StringName): _exterior_loss_events.session_stopped += 1)
+	var transport := adapter.multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if not _passive_require(transport != null and adapter.is_server() and adapter.is_session_active() and not lease.is_empty() and berth.get_occupant() == _craft, "actual host transport and occupied production lease own cut", {"events": _exterior_loss_events, "lease": lease, "journey": journey}):
+		return
+	# Default ENet reliable disconnect, without force/private callback/shutdown.
+	transport.disconnect_peer(peer)
+	body = null
+	if not _passive_require(await _until(func(): return (int(_exterior_loss_events.native_peer_disconnected) == 1 and int(_exterior_loss_events.adapter_peer_disconnected) == 1 and body_ref.get_ref() == null and simulation.get_body(avatar) == null), 8.0), "native peer loss releases exact old authoritative body once", {"events": _exterior_loss_events, "audit": simulation.get_audit(), "record": simulation.get_body_record(avatar)}):
+		return
+	if not await _wait_file("client.loss_recovered", 45.0):
+		return
+	var after := _passive_operands()
+	if not _passive_require(_game.network_session == adapter and adapter.is_session_active() and adapter.is_server()
+		and int(_exterior_loss_events.session_stopped) == 0 and int(_exterior_loss_events.native_peer_disconnected) == 1 and int(_exterior_loss_events.adapter_peer_disconnected) == 1
+		and int(simulation.get_audit().get("released", -1)) == released + 1 and int(simulation.get_audit().get("admitted", -1)) == admissions
+		and body_ref.get_ref() == null and simulation.get_body_record(avatar).is_empty() and _ordinary_publication(avatar).is_empty()
+		and _game._network_ember_passenger_surfaces.is_empty() and _game._network_host_boarding_seat == host_seat
+		and host.get("_berth_token") == lease and berth.get_occupant() == _craft and _craft.get_command_source() == source
+		and _game.get_network_planetary_journey_snapshot().journey_epoch == journey.journey_epoch
+		and _game.get_network_planetary_journey_snapshot().phase == &"landed"
+		and after.director == retained.director and after.surface.adapter.activity_reward == retained.surface.adapter.activity_reward
+		and after.surface.relay_survey.mandatory_route == retained.surface.relay_survey.mandatory_route
+		and after.save_generation == retained.save_generation and after.survey == retained.survey,
+		"exterior client loss preserves other host session, source, journey, lease, survey and payment", {"events": _exterior_loss_events, "before": retained, "after": after, "audit": simulation.get_audit(), "boarding": adapter.get_boarding_snapshot()}):
+		return
+	_write("host.loss_checked", {"events": _exterior_loss_events, "released": simulation.get_audit().get("released"), "survey": _passive_survey_fields(after.survey)})
+
+
+func _exterior_loss_supported(main_id: int, player_id: int, adapter: Node) -> bool:
+	var spawn: Transform3D = _game.world.call(&"get_player_spawn")
+	return (_game.get_instance_id() == main_id and _player.get_instance_id() == player_id and _game.network_session == adapter
+		and not bool(adapter.call(&"is_session_active")) and not _player.is_seated() and not _player.is_station_seated()
+		and _player.is_control_enabled() and _player.is_on_floor() and not _game._transition_busy
+		and _game._cabin_ship == null and not _player.is_cabin_containment_active()
+		and not _player.has_meta(&"_moving_interior_frame_owner") and _player.up_direction.distance_to(Vector3.UP) < 0.01
+		and is_equal_approx(_player.gravity_multiplier, 1.0) and _player._get_effective_gravity().y < -9.7
+		and _player.global_position.distance_to(spawn.origin) < 8.0)
+
+
+func _exterior_loss_client() -> void:
+	if not _passive_require(bool(_game.join_network_session("127.0.0.1", _port).get("accepted", false)), "original exterior client joins real host"):
+		return
+	if not _passive_require(await _until(_admitted_session_ready, 60.0), "original client receives authenticated session admission"):
+		return
+	# Only initial yard hatch approach is staged, as in the canonical fixture.
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.get_boarding_position() + Vector3.UP * 0.05))
+	await _ticks(10)
+	await _press(&"interact")
+	if not _passive_require(await _until(func(): return (_game.phase == GameFlow.Phase.IN_FLIGHT_CABIN and _game.get_network_remote_body_intent_source() != null and not _game._transition_busy), 12.0), "ordinary authenticated hatch boards original walking client"):
+		return
+	var adapter := _game.network_session
+	var source := _game.get_network_remote_body_intent_source()
+	var main_id := _game.get_instance_id()
+	var player_id := _player.get_instance_id()
+	var boarding := adapter.get_boarding_intent_result_replica()
+	await _walk(Vector3(-1.3, 0.52, -5.8))
+	_write("client.loss_cabin", {"peer_id": adapter.multiplayer.get_unique_id(), "player_id": str(player_id)})
+	if not await _wait_file("host.loss_approach", 20.0) or not await _wait_file("host.loss_landed", 120.0):
+		return
+	var epoch := int(_game.get_network_planetary_journey_snapshot().get("journey_epoch", 0))
+	if not _passive_require(await _until(func(): return _game._network_client_ember_surface_scene_is_current(_craft, epoch), 12.0), "real typed landing and authenticated state load actual client surface"):
+		return
+	var hatch := _craft.get_node("WalkableInterior/CabinHatchInteraction") as ShipCabinHatch
+	await _walk(Vector3(-1.35, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	await _look(hatch.global_position)
+	await _press(&"interact")
+	if not _passive_require(await _until(func(): return _game._network_client_ember_passenger_surface_is_current(), 12.0), "ordinary hatch E receives actual host exterior departure", {"boarding": _game.get_network_client_boarding_audit(), "answer": adapter.get_boarding_intent_result_replica(), "journey": _game.get_network_planetary_journey_snapshot()}):
+		return
+	var departure := adapter.get_boarding_intent_result_replica()
+	var context := _game._network_client_ember_passenger_surface.duplicate()
+	var old_scene: WeakRef = weakref(_game.ember_streaming_bootstrap.get_loaded_instance())
+	var stale := Callable(_game, "_network_local_ember_passenger_prediction_is_current").bind(_game._network_client_ember_passenger_surface)
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	var visit := _game.get_network_planetary_journey_snapshot()
+	await _walk(Vector3(-1.35, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	await _walk(Vector3(-8.0, 0.0, HalyardCrewTransport.AIRSTAIR_Z))
+	if not _passive_require(_player.is_on_floor() and _game._network_client_ember_passenger_surface_is_current()
+		and _player.get_instance_id() == player_id and source.is_bound() and bool(stale.call())
+		and _craft.to_local(_player.global_position).x < -5.0, "same current supported client walks ordinary airstair to exterior before cut", {"context": context, "pose": _player.global_position, "source": source.get_audit()}):
+		return
+	_exterior_loss_events = {"server_disconnected": 0, "session_stopped": 0, "reason": "", "recovery_message": ""}
+	adapter.multiplayer.server_disconnected.connect(func(): _exterior_loss_events.server_disconnected += 1)
+	adapter.session_stopped.connect(func(reason: StringName):
+		_exterior_loss_events.session_stopped += 1
+		_exterior_loss_events.reason = str(reason)
+		_exterior_loss_events.recovery_message = str((_game.hud.get("_toast_title") as Label).text))
+	var started := Time.get_ticks_msec()
+	_write("client.loss_cut_ready", {"context": {"body_id": str(context.body_id), "session_id": str(context.session_id), "journey_epoch": epoch}})
+	# One eight-second budget includes native notification AND usable support.
+	if not _passive_require(await _until(func(): return (int(_exterior_loss_events.server_disconnected) == 1
+		and int(_exterior_loss_events.session_stopped) == 1 and _exterior_loss_events.reason == "server_disconnected"
+		and _exterior_loss_supported(main_id, player_id, adapter)), 8.0), "actual native stopped owner restores same Main/Player/adapter on supported Mudds within eight seconds", {"events": _exterior_loss_events, "elapsed_ms": Time.get_ticks_msec() - started, "context": context, "source": source.get_audit(), "pose": _player.global_position, "up": _player.up_direction, "gravity": _player._get_effective_gravity(), "boarding": _game.get_network_client_boarding_audit()}):
+		return
+	var recovered_ms := Time.get_ticks_msec() - started
+	var position := _player.global_position
+	await _ordinary_look(position + Vector3.FORWARD * 4.0 + Vector3.UP * 1.4)
+	_ordinary_action(&"move_forward", true, 0.45)
+	var walked: bool = await _until(func(): return (_player.global_position.distance_to(position) > 0.6 and _exterior_loss_supported(main_id, player_id, adapter)), 15.0)
+	_ordinary_action(&"move_forward", false)
+	if not _passive_require(walked, "same supported recovered actor walks over point six metres by ordinary input within fifteen seconds", {"start": position, "end": _player.global_position, "events": _exterior_loss_events}):
+		return
+	await _ordinary_press(&"pause")
+	if not _passive_require(await _until(func(): return paused, 8.0), "ordinary Pause opens actual recovered solo UI"):
+		return
+	if not await _ordinary_button("ResumeButton") or not _passive_require(await _until(func(): return not paused, 8.0), "ordinary focused Resume resumes same recovered solo actor"):
+		return
+	# Real old answers and current/foreign visit tombstones must fail closed;
+	# the test never moves the recovered actor or invokes a recovery owner.
+	var recovered := _player.global_transform
+	var toast_serial: int = _game.hud.get("_toast_serial")
+	for answer: Dictionary in [departure, boarding]:
+		adapter.boarding_intent_result.emit(answer.duplicate(true))
+	for foreign: bool in [false, true]:
+		var retired := visit.duplicate(true)
+		retired["phase"] = &"retired"
+		retired["revision"] = int(retired.get("revision", 0)) + 100
+		if foreign:
+			retired["journey_epoch"] = epoch + 1
+			retired["ship_id"] = &"foreign_ship"
+		adapter.planetary_journey_state_received.emit(retired)
+	if not _passive_require(_player.global_transform == recovered and _exterior_loss_supported(main_id, player_id, adapter)
+		and not source.is_bound() and not bool(stale.call()) and not frame._local_prediction_is_current(_player)
+		and old_scene.get_ref() == null and _game.ember_streaming_bootstrap.get_loaded_instance() == null
+		and _game._network_client_ember_passenger_surface.is_empty() and _game._network_client_ember_passenger_retired.is_empty()
+		and _game._network_client_boarding_claim.is_empty() and adapter.get_passenger_replica_snapshot().is_empty()
+		and adapter.get_moving_interior_latest_relationship(StringName(context.entity_id)).is_empty()
+		and int(_exterior_loss_events.server_disconnected) == 1 and int(_exterior_loss_events.session_stopped) == 1
+		and _exterior_loss_events.recovery_message == "CREW SAFE RECOVERY" and int(_game.hud.get("_toast_serial")) == toast_serial,
+		"old duplicate and foreign callbacks cannot repeat recall or revive old world/frame/claim/prediction", {"events": _exterior_loss_events, "old_scene_retired": old_scene.get_ref() == null, "streaming": _game.get_ember_streaming_report(), "context": _game._network_client_ember_passenger_surface, "boarding": _game.get_network_client_boarding_audit(), "source": source.get_audit()}):
+		return
+	_write("client.loss_recovered", {"events": _exterior_loss_events, "supported_recovery_ms": recovered_ms, "old_scene_retired": old_scene.get_ref() == null, "walk_metres": _player.global_position.distance_to(position), "player_id": str(player_id)})
+	await _wait_file("host.loss_checked", 8.0)

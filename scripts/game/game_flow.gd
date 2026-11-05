@@ -1793,12 +1793,14 @@ func _ensure_network_session() -> NetworkSessionAdapterType:
 ## One table, made and unmade by one pair of functions, so a retired adapter
 ## cannot still be calling back into GameFlow between its shutdown and its
 ## deletion, and a new one cannot come up missing a binding the old one had.
-func _network_session_signal_bindings() -> Array:
+func _network_session_signal_bindings(adapter: Node = null) -> Array:
+	if adapter == null:
+		adapter = network_session
 	return [
 		[&"session_started", Callable(self, "_on_network_session_started")],
 		[&"planetary_journey_state_received", Callable(self, "_on_network_planetary_journey_state")],
 		[&"planetary_journey_ready_received", Callable(self, "_on_network_planetary_journey_ready")],
-		[&"session_stopped", Callable(self, "_on_network_session_stopped")],
+		[&"session_stopped", Callable(self, "_on_network_session_stopped").bind(adapter)],
 		[&"peer_admitted", Callable(self, "_on_network_peer_admitted")],
 		[&"peer_disconnected", Callable(self, "_on_network_peer_disconnected")],
 		[&"transport_rejected", Callable(self, "_on_network_transport_rejected")],
@@ -1844,7 +1846,7 @@ func _retire_network_session(reason: StringName) -> void:
 			continue
 		if adapter.has_method(&"shutdown"):
 			adapter.call(&"shutdown", reason)
-		for binding: Array in _network_session_signal_bindings():
+		for binding: Array in _network_session_signal_bindings(adapter):
 			var signal_name := StringName(binding[0])
 			var callback := binding[1] as Callable
 			if adapter.has_signal(signal_name) and adapter.is_connected(signal_name, callback):
@@ -7629,7 +7631,16 @@ func _on_network_session_started(mode: StringName) -> void:
 	)
 
 
-func _on_network_session_stopped(reason: StringName) -> void:
+func _on_network_session_stopped(reason: StringName, stopped_adapter: Node = null) -> void:
+	# A queued signal from a replaced adapter cannot tear down its successor.
+	if stopped_adapter != null and (not is_instance_valid(stopped_adapter) or stopped_adapter != network_session \
+			or bool(stopped_adapter.call(&"is_session_active")) or _network_hud_session_retired):
+		return
+	var exterior_recovery := _capture_stopped_network_exterior(stopped_adapter)
+	if not exterior_recovery.is_empty():
+		# Detach withdraws the world and its receipt synchronously. Retire the
+		# exact former floor/prediction while those owners still exist.
+		_retire_network_client_ember_passenger_surface(false, false)
 	_clear_network_halyard_repair_panel()
 	_retire_network_client_bunk_rest()
 	_disconnect_client_navigator_audio()
@@ -7716,9 +7727,70 @@ func _on_network_session_stopped(reason: StringName) -> void:
 		_network_session_retry_mode = _network_session_mode
 	_network_session_mode = &""
 	_resume_cinder_convoy_solo_threat()
+	_recover_stopped_network_exterior(exterior_recovery)
 	_publish_network_session_snapshot(
 		&"disconnected", _network_session_retry_mode, "Session closed: %s" % reason, true
 	)
+
+
+## A transport stop has already revoked the adapter's grants. Capture only
+## the still-owned physical exterior, never resurrect a grant to prove it live.
+func _capture_stopped_network_exterior(stopped_adapter: Node) -> Dictionary:
+	var context := _network_client_ember_passenger_surface
+	if not is_instance_valid(stopped_adapter) or stopped_adapter != network_session \
+			or _network_session_mode != &"client" or _network_hud_session_retired \
+			or bool(stopped_adapter.call(&"is_session_active")) or context.is_empty() \
+			or stopped_adapter.get_instance_id() != int(context.get("session_id", 0)) \
+			or int(context.get("session_epoch", -1)) != _network_hud_session_epoch \
+			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+			or player.get_instance_id() != int(context.get("body_id", 0)) \
+			or not is_instance_valid(_cabin_ship) or not _cabin_ship.is_inside_tree() \
+			or _cabin_ship.is_queued_for_deletion() or _cabin_ship.get_instance_id() != int(context.get("craft_id", 0)) \
+			or _cabin_ship.get_ship_id() != context.get("ship_id"):
+		return {}
+	var journey := get_network_planetary_journey_snapshot()
+	if int(journey.get("journey_epoch", 0)) != int(context.get("journey_epoch", -1)) \
+			or journey.get("ship_id") != context.get("ship_id") or journey.get("world_id") != context.get("world_id") \
+			or journey.get("phase") != &"landed" \
+			or _network_remote_body_intent_source == null or not _network_remote_body_intent_source.is_bound() \
+			or _network_remote_body_intent_source.get_entity_id() != context.get("entity_id") \
+			or _network_remote_body_intent_source.get_entity_generation() != int(context.get("entity_generation", -1)):
+		return {}
+	var bootstrap := _network_passenger_surface_bootstrap()
+	var scene := bootstrap.get_loaded_instance() if is_instance_valid(bootstrap) else null
+	if not is_instance_valid(scene) or not scene.is_inside_tree() or scene.is_queued_for_deletion() \
+			or scene.get_instance_id() != int(context.get("scene_id", 0)):
+		return {}
+	return context.duplicate()
+
+
+func _recover_stopped_network_exterior(context: Dictionary) -> void:
+	if context.is_empty() or not is_instance_valid(network_session) or network_session.is_session_active() \
+			or network_session.get_instance_id() != int(context.session_id) \
+			or _network_hud_session_epoch != int(context.session_epoch) or not _network_session_mode.is_empty() \
+			or not is_inside_tree() or is_queued_for_deletion() \
+			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+			or player.get_instance_id() != int(context.body_id) \
+			or not is_instance_valid(world) or not world.is_inside_tree() or world.is_queued_for_deletion() \
+			or not world.has_method(&"get_player_spawn") \
+			or not _network_client_ember_passenger_surface.is_empty() or not _network_client_ember_passenger_retired.is_empty() \
+			or _cabin_ship != null or _network_planetary_journey.is_active() \
+			or (_network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound()):
+		return
+	var craft := _find_flyable_ship_by_id(StringName(context.ship_id))
+	if not is_instance_valid(craft) or craft.get_instance_id() != int(context.craft_id):
+		return
+	# The saved cabin multiplier and station up replace the retired world policy.
+	player.gravity_multiplier = float(context.get("cabin_gravity", 1.0))
+	player.up_direction = Vector3.UP
+	# Consume before the embodiment owner's synchronous signals can re-enter.
+	context.clear()
+	_invalidate_transition_generation()
+	_transition_busy = false
+	_recall_pilot_to_deck()
+	phase = Phase.APPROACH_SHIP
+	if is_instance_valid(hud):
+		hud.toast("Crew safe recovery", "Session ended — recalled to Mudds", 5.0, true)
 
 
 func _resume_cinder_convoy_solo_threat() -> void:
@@ -15047,6 +15119,7 @@ func _present_network_client_ember_passenger_departure(craft: HeroShip, area: Sh
 		return
 	_network_client_ember_passenger_surface = {
 		"session_id": network_session.get_instance_id(), "journey_epoch": epoch,
+		"session_epoch": _network_hud_session_epoch,
 		"ship_id": craft.get_ship_id(), "world_id": get_network_planetary_journey_snapshot().world_id,
 		"body_id": player.get_instance_id(), "craft_id": craft.get_instance_id(),
 		"entity_id": _network_remote_body_intent_source.get_entity_id(),
