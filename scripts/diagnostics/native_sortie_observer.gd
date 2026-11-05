@@ -2834,7 +2834,21 @@ func _hauler_hull_leg(target: Vector3) -> Dictionary:
 
 
 func _hauler_weapon_observation() -> Dictionary:
-	var target := _game.world.get_node(^"ExteriorTargetRange/TargetDrone01") as Node3D
+	var target := _game.world.get_node(^"ExteriorTargetRange/TargetDrone01") as StaticBody3D
+	# Production creates this CollisionShape3D without an authored child name.
+	# Inspect the live body's registered shape owners instead of guessing a path.
+	var target_collision_radius := -1.0
+	var target_collision_count := 0
+	for owner_id: int in target.get_shape_owners():
+		if target.is_shape_owner_disabled(owner_id):
+			continue
+		for shape_index: int in target.shape_owner_get_shape_count(owner_id):
+			target_collision_count += 1
+			var sphere := target.shape_owner_get_shape(owner_id, shape_index) as SphereShape3D
+			if sphere != null:
+				target_collision_radius = sphere.radius
+	if target_collision_count != 1:
+		target_collision_radius = -1.0
 	var adapter := target.get_node(^"AuthoritativeDamageable") as RangeTargetDamageableAdapter
 	var camera := _ship.get_camera()
 	var muzzle := _ship.get("_muzzle_left") as Marker3D if bool(_ship.get("_fire_from_left")) else _ship.get("_muzzle_right") as Marker3D
@@ -2917,7 +2931,7 @@ func _hauler_weapon_observation() -> Dictionary:
 		"target": {"id": target.get_instance_id(), "adapter_id": adapter.get_instance_id(),
 			"name": str(target.name), "target_id": str(target.get_meta("target_id")),
 			"base_position": _v(target.get_meta("base_position")), "position": _v(target.global_position),
-			"collider_radius": ((target.get_node(^"CollisionShape3D") as CollisionShape3D).shape as SphereShape3D).radius,
+			"collider_radius": target_collision_radius, "collider_shape_count": target_collision_count,
 			"velocity": _v(target_velocity), "health": adapter.get_health(), "maximum_health": adapter.get_maximum_health(),
 			"source_id": int(context.get("source_id", 0)), "source_entity_id": hit_source.get_instance_id() if is_instance_valid(hit_source) else 0,
 			"weapon_id": str(context.get("weapon_id", &"")), "sequence": int(context.get("sequence", -1))},
