@@ -2232,7 +2232,7 @@ func _assert_cinder_pilot_reboard_and_exit(body: PlayerController, generation: i
 	await _drive(2)
 	Input.action_release("interact")
 	var boarded := await _wait_until(func() -> bool:
-		return _cinder_client.player.is_seated_at(_cinder_client_hauler.get_pilot_seat_anchor())
+		return _cinder_client.player.is_seated_at(_cinder_client_hauler.get_pilot_seat_anchor()) \
 			and not _cinder_client._transition_busy and _cinder_hauler.is_remote_piloted(), 8.0)
 	var pilot_claims: Array = []
 	for claim: Dictionary in _server.get_boarding_snapshot().get("occupancies", []):
@@ -2265,8 +2265,8 @@ func _assert_cinder_pilot_reboard_and_exit(body: PlayerController, generation: i
 	var exited := await _wait_until(func() -> bool:
 		var replacement := simulation.get_body(_cinder_avatar) as PlayerController
 		var source = _cinder_client.get_network_remote_body_intent_source()
-		return is_instance_valid(replacement) and replacement.is_on_floor()
-			and bool(simulation.get_body_record(_cinder_avatar).get("departure_completed", false))
+		return is_instance_valid(replacement) and replacement.is_on_floor() \
+			and bool(simulation.get_body_record(_cinder_avatar).get("departure_completed", false)) \
 			and source != null and source.is_bound() and source.get_entity_generation() > generation, 10.0)
 	_check(exited, "same A exits again into a fresh supported body and usable exterior binding for the original retirement cut")
 	_boarding_sequence = _cinder_client._network_client_boarding_sequence
