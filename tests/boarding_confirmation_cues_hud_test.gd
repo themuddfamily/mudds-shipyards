@@ -23,7 +23,7 @@ func _init() -> void:
 
 
 func _run() -> void:
-	if "--capture-choice" in OS.get_cmdline_user_args():
+	if "--capture-light-choice" in OS.get_cmdline_user_args():
 		await _run_choice_capture()
 		return
 	if "--capture" in OS.get_cmdline_user_args():
@@ -184,6 +184,12 @@ func _check_fleet_choice_readability(hud: Object) -> void:
 				_check(detail.size.y <= scroll.size.y + 1.0, "complete choice and state fit without scrolling for %s at %s / %.2f (body %.0f, viewport %.0f)" % [definition_name, viewport, scale_value, detail.size.y, scroll.size.y])
 				_check(Rect2(Vector2.ZERO, Vector2(viewport)).encloses(panel.get_global_rect()), "choice card stays inside viewport for %s at %s / %.2f" % [definition_name, viewport, scale_value])
 
+				if "--capture-choice" in OS.get_cmdline_user_args() and scale_value == 1.0 \
+						and viewport == Vector2i(1280, 720) and definition_name in ["torrent_provisional", "zenith_b7_observed"]:
+					_check(DisplayServer.get_name() == "X11", "choice capture uses an isolated X11 renderer")
+					await RenderingServer.frame_post_draw
+					DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CAPTURE_DIR))
+					_check(root.get_texture().get_image().save_png(CAPTURE_DIR.path_join("choice_%s.png" % definition_name)) == OK, "choice capture saves %s" % definition_name)
 	composition.apply_snapshot({"state": &"available", "craft_name": "CRAFT"})
 	var fallback := (composition.get_snapshot().adapter as Dictionary).view as Dictionary
 	_check(not str(fallback.message).contains("MAX HULL") and str(fallback.message).contains("PRESS INTERACT"), "missing definition keeps the ordinary boarding prompt")
@@ -264,6 +270,12 @@ func _check_choice_negatives() -> void:
 		var view := presenter.present({"state": state, "craft_name": definition.get_display_name(), "definition_facts": facts})
 		_check(str(view.message).contains("FAST RESPONSE // HIGH DRAG WHEN COASTING"), "Light %s receives exact registry trade-off" % state)
 	_check(facts == original, "presenter never mutates its detached input facts")
+	var named_role := facts.duplicate(true)
+	named_role.role = &"Light interceptor"
+	for state in [&"approach", &"available"]:
+		var string_view := presenter.present({"state": state, "craft_name": definition.get_display_name(), "definition_facts": facts})
+		var named_view := presenter.present({"state": state, "craft_name": definition.get_display_name(), "definition_facts": named_role})
+		_check(named_view == string_view, "StringName role preserves the complete existing String reading for %s" % state)
 	for malformed in [null, [], "LIGHT", 42, {"role": []}, {"role": "Light interceptor", "maximum_speed": "102", "maximum_hull": 110}, {"role": "Light interceptor", "maximum_speed": INF, "maximum_hull": 110}, {"role": "Light interceptor", "maximum_speed": 102, "maximum_hull": NAN}]:
 		var view := presenter.present({"state": &"available", "craft_name": "Cinder Light Interceptor", "definition_facts": malformed})
 		_check(str(view.message) == "CINDER LIGHT INTERCEPTOR // PRESS INTERACT TO BOARD", "malformed definition facts safely retain the ordinary prompt")

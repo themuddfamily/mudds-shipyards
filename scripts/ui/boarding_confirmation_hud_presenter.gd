@@ -37,7 +37,7 @@ func present(snapshot: Dictionary) -> Dictionary:
 		var raw_facts: Variant = snapshot.get("definition_facts", {})
 		var facts: Dictionary = raw_facts if raw_facts is Dictionary else {}
 		var raw_role: Variant = facts.get("role", "")
-		var role := str(raw_role).strip_edges().to_upper() if raw_role is String else ""
+		var role := str(raw_role).strip_edges().to_upper() if raw_role is String or raw_role is StringName else ""
 		var speed := _positive_number(facts.get("maximum_speed"))
 		var hull := _positive_number(facts.get("maximum_hull"))
 		if not role.is_empty() and is_finite(speed) and speed > 0.0 \
