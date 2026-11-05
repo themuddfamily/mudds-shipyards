@@ -1837,7 +1837,7 @@ func _test_whole_lod_main(game: GameFlow, ship: HalyardCrewTransport, world: Shi
 		var baseline: Dictionary = _whole_lod_authority_snapshot(game, ship, world)
 		var retained: Dictionary = ship.get_halyard_whole_lod_report()
 		_check(int(retained.other_nodes) == 0 and int(retained.close_nodes) > 0 and int(retained.far_nodes) > 0,
-			"whole LOD exhaustively classifies every actual ship renderer")
+			"whole LOD exhaustively classifies every actual ship renderer (other=%d paths=%s)" % [retained.other_nodes, retained.unclassified_paths])
 		_check(not bool(retained.shared_hidden_by_close), "no selected static geometry owns a shared cue descendant")
 		var far_root: Node3D = ship.get("_whole_lod_far_root") as Node3D
 		_check(far_root.find_children("*", "CollisionObject3D", true, false).is_empty()
@@ -1847,8 +1847,10 @@ func _test_whole_lod_main(game: GameFlow, ship: HalyardCrewTransport, world: Shi
 		var rogue: MeshInstance3D = MeshInstance3D.new()
 		rogue.mesh = SphereMesh.new()
 		ship.add_child(rogue)
-		_check(int(ship.get_halyard_whole_lod_report().other_nodes) == 1,
-			"RED: an unclassified renderer anywhere in the actual ship fails whole-craft coverage")
+		var rogue_report: Dictionary = ship.get_halyard_whole_lod_report()
+		_check(int(rogue_report.other_nodes) == 1,
+			"RED: an unclassified renderer anywhere in the actual ship fails whole-craft coverage (other=%d paths=%s)" % [
+			rogue_report.other_nodes, rogue_report.unclassified_paths])
 		rogue.free()
 		_check(int(retained.far_triangles) * 4 <= int(retained.close_triangles)
 			and int(retained.far_triangles) > 0
@@ -2009,7 +2011,8 @@ func _whole_lod_authority_snapshot(game: GameFlow, ship: HalyardCrewTransport, w
 	for raw: Node in ship.find_children("*", "Node3D", true, false):
 		var node: Node3D = raw as Node3D
 		if node is OmniLight3D or (node is GeometryInstance3D and shared_geometry.has(node as GeometryInstance3D)) \
-				or interior.is_ancestor_of(node):
+				or interior.is_ancestor_of(node) or node == ship.get("_loadmaster_wayfinding_panel") \
+				or node == ship.get("_loadmaster_wayfinding_role_key") or node == ship.get("_loadmaster_station_sign"):
 			shared.append({"id": node.get_instance_id(), "transform": node.transform, "visible": node.visible, "effective_visible": node.is_visible_in_tree(),
 				"energy": (node as OmniLight3D).light_energy if node is OmniLight3D else 0.0})
 	var authority: LiveCombatAuthority = game.get_node("CombatAuthority") as LiveCombatAuthority

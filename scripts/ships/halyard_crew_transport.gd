@@ -2987,6 +2987,7 @@ func get_halyard_whole_lod_report() -> Dictionary:
 	var rows: Array[Dictionary] = []
 	var resources: Dictionary = {}
 	var visible_close: int = 0
+	var unclassified_paths: PackedStringArray = PackedStringArray()
 	for raw: Node in find_children("*", "GeometryInstance3D", true, false):
 		var geometry: GeometryInstance3D = raw as GeometryInstance3D
 		var kind: String = "other"
@@ -2996,9 +2997,15 @@ func get_halyard_whole_lod_report() -> Dictionary:
 			kind = "far"
 		elif _whole_lod_shared_geometry.has(geometry) or (is_instance_valid(_damage_presentation) and _damage_presentation.is_ancestor_of(geometry)):
 			kind = "shared"
-		elif _walkable_interior != null and _walkable_interior.is_ancestor_of(geometry):
+		elif (_walkable_interior != null and _walkable_interior.is_ancestor_of(geometry)) \
+				or geometry == _loadmaster_wayfinding_panel or geometry == _loadmaster_wayfinding_role_key \
+				or geometry == _loadmaster_station_sign:
+			# These three retained cabin cues are constructed after the exterior,
+			# directly under the ship so their live station-anchor pose stays rigid.
 			kind = "interior"
 		groups[kind].append(geometry)
+		if kind == "other":
+			unclassified_paths.append(String(get_path_to(geometry)))
 		if kind == "close" and geometry.is_visible_in_tree():
 			visible_close += 1
 		var mesh: Mesh = null
@@ -3058,6 +3065,7 @@ func get_halyard_whole_lod_report() -> Dictionary:
 		"far_visible": _whole_lod_far_root.is_visible_in_tree() if _whole_lod_far_root != null else false,
 		"visible_close_nodes": visible_close, "close_nodes": groups.close.size(),
 		"far_nodes": groups.far.size(), "other_nodes": groups.other.size(),
+		"unclassified_paths": unclassified_paths,
 		"close_triangles": close_triangles, "far_triangles": far_triangles,
 		"close_submissions": close_submissions, "far_submissions": far_submissions,
 		"geometry": rows, "resource_ids": resource_ids,
