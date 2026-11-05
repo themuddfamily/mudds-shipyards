@@ -8131,6 +8131,47 @@ class GuidedFlightObservationTests(unittest.TestCase):
             self.assertFalse(native.GuidedFlightPilot.valid_actor_id(value))
         self.assertFalse(native.GuidedExitPilot.valid_actor_id(-42))
 
+    def test_optin_flies_to_same_centre_before_range_without_weakening_clearance(self):
+        # Actual first-stop cause: closest point of authored LaunchArmDeck is
+        # inside the unchanged12m sphere although the old5m arrival gate passes.
+        position=[0.,7.559269,-73.055710]
+        deck_distance=math.hypot(position[1],position[2]+68.)
+        self.assertLess(deck_distance,12.)
+        # Distance-to-solid is 1-Lipschitz: every point in the selected0.5m
+        # arrival ball clears the same deck by at least12.306m.
+        self.assertGreater(math.hypot(8.,10.)-native.GuidedFlightPilot.RANGE_ARRIVAL_RADIUS,12.)
+        self.assertLess(native.norm(native.sub(position,[0,8,-78])),5.)
+        for pilot_type, expected_stage, expected_key in (
+                (native.Pilot,'range','Prior'),
+                (native.GuidedFlightPilot,'launch','w')):
+            p=pilot_type(); s=self.sample()
+            s.update(position=position,velocity=[0.,0.,-.7133],camera=[0.,8.,-73.],
+                     right=[1.,0.,0.],up=[0.,1.,0.],back=[0.,0.,1.],
+                     tuning=dict(mouse=.0022,brake=48.,maximum_hull=100.))
+            s['flight']['post_step']['obstacles']=['LaunchArmDeck']
+            p.stage='launch'; p.identities=(s['player_id'],s['ship_id'])
+            keys,_,_,fire=native.Pilot.update(p,s,1.)
+            self.assertEqual(p.stage,expected_stage)
+            self.assertIn(expected_key,keys)
+            self.assertFalse(fire)
+            if isinstance(p,native.GuidedFlightPilot):
+                self.assertEqual(p.flight_stage,'arrival')
+                self.assertFalse(p.flight_inputs)
+                self.assertFalse(p.flight_receipts)
+                # Clearance is still a hard predicate if selection is attempted.
+                with self.assertRaisesRegex(AssertionError,'safe ordinary observation window'):
+                    p.window_safe(s)
+                # Subsequent ordinary flight reaches the SAME centre; the
+                # original five-metre safety bound remains satisfied.
+                s.update(position=[0.,8.,-77.6],velocity=[0.,0.,-.1],frame=s['frame']+1)
+                keys,_,_,fire=native.Pilot.update(p,s,1.1)
+                self.assertEqual(p.stage,'range')
+                self.assertIn('Prior',keys)
+                self.assertFalse(fire)
+        self.assertEqual(native.Pilot.RANGE_ARRIVAL_RADIUS,5.)
+        self.assertEqual(native.GuidedExitPilot.RANGE_ARRIVAL_RADIUS,5.)
+        self.assertEqual(native.GuidedFlightPilot.RANGE_ARRIVAL_RADIUS,.5)
+
     def test_wrong_route_cli_rejected_before_binary_or_output(self):
         with tempfile.TemporaryDirectory() as root:
             output=Path(root)/'must-not-exist'

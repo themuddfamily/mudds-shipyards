@@ -369,6 +369,8 @@ class BeaconOutboundTiming:
 
 
 class Pilot:
+    RANGE_ARRIVAL_RADIUS = 5.
+
     def __init__(self):
         self.stage = 'boot'
         self.stages = []
@@ -466,11 +468,11 @@ class Pilot:
             dx, dy, align = self.aim(s, [s['camera'][i]+off[i] for i in range(3)])
             dist = norm(off)
             stopping = speed*speed/(2*s['tuning']['brake']) + speed*.18
-            if dist < stopping+5.75: self.launch_braking = True
-            if speed <= .45 and dist > 5: self.launch_braking = False
-            if dist <= 5 or self.launch_braking: keys.add('Prior')
+            if dist < stopping+(self.RANGE_ARRIVAL_RADIUS+.75): self.launch_braking = True
+            if speed <= .45 and dist > self.RANGE_ARRIVAL_RADIUS: self.launch_braking = False
+            if dist <= self.RANGE_ARRIVAL_RADIUS or self.launch_braking: keys.add('Prior')
             elif align > .72: keys.add('w')
-            if dist <= 5 and phase == 'TARGET_PRACTICE':
+            if dist <= self.RANGE_ARRIVAL_RADIUS and phase == 'TARGET_PRACTICE':
                 require(self.departed and s['position'][2] < -66, "self.departed and s['position'][2] < -66")
                 self.enter('range', s)
         elif self.stage == 'range':
@@ -6060,6 +6062,11 @@ class GuidedExitPilot(Pilot):
 
 class GuidedFlightPilot(GuidedExitPilot):
     """One passive flight window inside the complete ordinary Guided journey."""
+    # The default five-metre arrival edge still overlaps LaunchArmDeck within
+    # the observation's unchanged 12m clearance query. Fly to the SAME authored
+    # centre before stopping; ordinary Guided retains its original 5m arrival.
+    RANGE_ARRIVAL_RADIUS = .5
+
     def __init__(self):
         super().__init__()
         self.flight_stage = 'arrival'
