@@ -30,6 +30,10 @@ var _role := ""
 var _game: GameFlow
 var _craft: HeroShip
 var _cinder := false
+var _cinder_cabin_readmission: bool = false
+var _cinder_cabin_readmission_complete: bool = false
+var _cinder_readmission_stage := ""
+var _cinder_host_commands := 0
 var _navigator := false
 var _navigator_rejection := false
 var _halyard_seat_rejection := false
@@ -120,6 +124,9 @@ var _ordinary_pilot_loss_retained: Dictionary = {}
 ## Optional ordinary-controls callers share this harness and its owned exits.
 ## Empty defaults retain every existing Halyard/Cinder profile and deadline.
 func _peer_profile() -> Dictionary:
+	if _cinder_cabin_readmission:
+		return {"client_roles": ["client"], "private_environment": true,
+			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
 	if _halyard_seat_rejection:
 		return {"client_roles": ["client"], "private_environment": true,
 			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
@@ -136,6 +143,8 @@ func _init() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	_cinder_cabin_readmission = "--cinder-cabin-readmission" in args
+	args.erase("--cinder-cabin-readmission")
 	_halyard_seat_rejection = "--halyard-seat-rejection" in args
 	args.erase("--halyard-seat-rejection")
 	_network_passenger_destruction_only = "--network-passenger-destruction-only" in args
@@ -189,7 +198,7 @@ func _run() -> void:
 	args.erase("--halyard-gunner")
 	_navigator_rejection = "--navigator-rejection" in args
 	args.erase("--navigator-rejection")
-	_navigator = "--cinder-navigator" in args
+	_navigator = "--cinder-navigator" in args or _cinder_cabin_readmission
 	args.erase("--cinder-navigator")
 	_host_loadmaster_flight = "--host-loadmaster-flight" in args
 	args.erase("--host-loadmaster-flight")
@@ -212,7 +221,9 @@ func _run() -> void:
 	_role = args[0]
 	_directory = args[1]
 	_port = int(args[2])
-	if _network_bunk_refusal_only or _network_passenger_destruction_only:
+	if _cinder_cabin_readmission:
+		_profile_deadline = Time.get_ticks_msec() + 300000
+	elif _network_bunk_refusal_only or _network_passenger_destruction_only:
 		_profile_deadline = Time.get_ticks_msec() + 180000
 	elif _halyard_seat_rejection:
 		_profile_deadline = Time.get_ticks_msec() + 300000
@@ -228,7 +239,12 @@ func _run() -> void:
 	await _ticks(4)
 	_craft = _game._find_flyable_ship_by_id(GameFlow.CINDER_CARGO_SHIP_ID) if _cinder else _game.get_node("HalyardCrewTransport") as HeroShip
 	_player = _game.get_node("Player") as PlayerController
-	_game.start_shift()
+	if _cinder_cabin_readmission:
+		_ordinary_player_id = _player.get_instance_id()
+		await _ordinary_button("IntroBeginShiftButton")
+		_check(bool(_game.hud.get("_started")), "real Begin Shift authorizes the normal pause browser")
+	else:
+		_game.start_shift()
 	await _ticks(3)
 	if _navigator or _gunner:
 		await _remap_navigator_fire()
@@ -239,7 +255,13 @@ func _run() -> void:
 	if _gunner:
 		_craft.projectile_fired.connect(func(_origin: Vector3, _direction: Vector3): _gunner_shots += 1)
 	_write(_role + ".main_ready", {})
-	if _network_passenger_destruction_only:
+	if _cinder_cabin_readmission:
+		if _role == "host":
+			_cinder_cabin_readmission_complete = await _cinder_readmission_host()
+		else:
+			_cinder_cabin_readmission_complete = await _cinder_readmission_client()
+		_check(_cinder_cabin_readmission_complete, "selected Cinder cabin readmission reaches its terminal handshake")
+	elif _network_passenger_destruction_only:
 		if _role == "host":
 			await _network_passenger_destruction_host()
 		else:
@@ -267,15 +289,19 @@ func _run() -> void:
 		await _client()
 	if _halyard_seat_rejection:
 		_check(_halyard_seat_rejection_complete, "selected occupied-chair refusal completes the entire original passenger route")
-	for action in [&"interact", &"move_forward", &"move_back", &"move_left", &"move_right", &"fire", &"camera_distance_out"]:
+	for action in [&"interact", &"move_forward", &"move_back", &"move_left", &"move_right", &"fire", &"camera_distance_out", &"pause", &"ui_accept"]:
 		Input.action_release(action)
+	if _cinder_cabin_readmission:
+		paused = false
 	_game.shutdown_network_session(&"passenger_test_done")
 	_game.release_mouse_capture()
 	_game.queue_free()
 	await _ticks(3)
 	DirAccess.remove_absolute(_store_path)
 	var done := {"checks": _checks, "failures": _failures}
-	if _halyard_seat_rejection:
+	if _cinder_cabin_readmission:
+		done["complete"] = _cinder_cabin_readmission_complete
+	elif _halyard_seat_rejection:
 		done["complete"] = _halyard_seat_rejection_complete
 	elif _network_passenger_destruction_only:
 		done["complete"] = _network_passenger_destruction_complete
@@ -372,7 +398,7 @@ func _orchestrate() -> void:
 	for role in peers:
 		var result := _read(role + ".done")
 		_check(not result.is_empty() and (result.get("failures", []) as Array).is_empty(), "%s ordinary production route passes" % role)
-		if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only or _halyard_seat_rejection:
+		if _cinder_cabin_readmission or _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only or _halyard_seat_rejection:
 			_check(bool(result.get("complete", false)), "%s selected ordinary scenario completed" % role)
 		if not result.is_empty():
 			_checks += int(result.get("checks", 0))
@@ -406,7 +432,9 @@ func _check_peer_execution_receipts(_peers: Dictionary) -> void:
 	pass
 
 func _print_peer_success() -> void:
-	if _halyard_seat_rejection:
+	if _cinder_cabin_readmission:
+		print("CINDER_CABIN_READMISSION_OK checks=%d" % _checks)
+	elif _halyard_seat_rejection:
 		print("HALYARD_NETWORK_SEAT_REJECTION_OK checks=%d" % _checks)
 	elif _network_passenger_destruction_only:
 		print("NETWORK_PASSENGER_DESTRUCTION_ONLY_OK checks=%d" % _checks)
@@ -477,6 +505,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 	if not _package_under_test.is_empty():
 		args.append_array(["--main-pack", _package_under_test])
 	args.append_array(["--script", script, "--", role, _directory, str(_port)])
+	if _cinder_cabin_readmission:
+		args.append("--cinder-cabin-readmission")
 	if _halyard_seat_rejection:
 		args.append("--halyard-seat-rejection")
 	if _network_passenger_destruction_only:
@@ -567,6 +597,415 @@ func _spawn_peer(role: String, args: PackedStringArray) -> int:
 		_write(role + ".launch_arguments", {"wrapper_pid": wrapper_pid,
 			"executable": executable, "wrapper_arguments": wrapper, "engine_arguments": args})
 	return wrapper_pid
+
+# Bounded capability 1 only. The exterior approach/reset are disclosed setup;
+# all retained-cabin movement, UI loss/rejoin, standing admission and chairs use
+# the original Player and production Input/boarding/role owners.
+func _cinder_readmission_operands(boundary: String) -> Dictionary:
+	var result: Dictionary = {"boundary": boundary, "stage": _cinder_readmission_stage,
+		"role": _role, "pid": OS.get_process_id(), "failures": _failures.duplicate()}
+	if not is_instance_valid(_game) or not is_instance_valid(_craft):
+		return result
+	var frame: MovingInteriorFrame = _craft.get_moving_interior_component() as MovingInteriorFrame
+	var source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	var berth: ShipBerth = _game.world.get_berth_node(_craft.get_home_berth_id())
+	if not is_instance_valid(_game.network_session):
+		result.merge({"telemetry": _craft.get_telemetry(), "player_id": str(_player.get_instance_id()),
+			"berth_present": berth != null, "stock": _cargo_state()})
+		return result
+	var sample: Dictionary = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+	result.merge({"phase": _game.phase, "player_id": str(_player.get_instance_id()),
+		"local_position": str(_craft.to_local(_player.global_position)), "floor": _player.is_on_floor(),
+		"controls": _player.is_control_enabled(), "seated": _player.is_seated(),
+		"piloting": _game.get("_piloting"), "transition": _game.get("_transition_busy"),
+		"registered": frame != null and frame.is_occupant_registered(_player),
+		"prediction": frame != null and frame._local_prediction_is_current(_player),
+		"containment": str(_player.get_cabin_containment_report()),
+		"peer": _game.network_session.multiplayer.get_unique_id(),
+		"admission": {"accepted": (_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("accepted", false),
+			"peer": _ordinary_fields((_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary, ["peer_id", "peer_generation"])},
+		"claim": _game.get("_network_client_boarding_claim"),
+		"request": str(_game.get("_network_client_boarding_request")),
+		"boarding": _game.get_network_client_boarding_audit(),
+		"host_telemetry": _craft.get_telemetry(),
+		"host_operation": _ordinary_fields(_craft.get_network_operation_presentation_snapshot(), ["landed", "docked", "landing", "engine"]),
+		"host_pilot_claim": _game.get_network_host_boarding_seat(),
+		"host_source_enabled": _craft.get_command_source().is_enabled_owner(), "consumed_pose": str(sample),
+		"landing": (_game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("landing", []),
+		"occupancies": _game.network_session.get_boarding_snapshot().get("occupancies", []),
+		"berth": {"id": _craft.get_home_berth_id(), "present": berth != null,
+			"occupant_is_craft": berth != null and berth.get_occupant() == _craft,
+			"reservation_is_craft": berth != null and berth.get_reservation_owner() == _craft},
+		"body_source": source.get_audit() if source != null else {},
+		"view": _game.network_session.get_passenger_replica_snapshot(),
+		"navigator": _craft.get_navigator_ping_snapshot(), "stock": _cargo_state(),
+		"host_commands": _cinder_host_commands,
+		"candidate": str(_game.station_interaction_candidate),
+		"prompt": str(_game.hud.get("_interaction_source_text"))})
+	if _role == "host":
+		var simulation: NetworkRemoteBodySimulation = _game.get_network_remote_body_simulation()
+		result["simulation"] = simulation.get_audit() if simulation != null else {}
+		var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+		result["roles"] = owner.get_snapshot() if owner != null else {}
+	return result
+
+
+func _cinder_readmission_log(boundary: String) -> void:
+	var operands: Dictionary = _cinder_readmission_operands(boundary)
+	_write(_role + ".readmission_" + boundary, operands)
+	print("CINDER_READMISSION_OPERANDS: ", JSON.stringify(operands))
+
+
+func _cinder_readmission_unclaimed() -> bool:
+	var source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	var frame: MovingInteriorFrame = _craft.get_moving_interior_component() as MovingInteriorFrame
+	return (_player.get_instance_id() == _ordinary_player_id and _player.is_on_floor()
+		and _player.is_control_enabled() and not _player.is_seated() and not _game.get("_piloting")
+		and not _game.get("_transition_busy") and _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and _game.get("_cabin_ship") == _craft and frame != null and frame.is_occupant_registered(_player)
+		and not frame._local_prediction_is_current(_player) and (source == null or not source.is_bound())
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty()
+		and (_game.get("_network_client_boarding_request") as Dictionary).is_empty()
+		and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_pending_seat") == null)
+
+
+func _cinder_readmission_standing() -> bool:
+	var source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	var frame: MovingInteriorFrame = _craft.get_moving_interior_component() as MovingInteriorFrame
+	var claim: Dictionary = _game.get("_network_client_boarding_claim") as Dictionary
+	return (_admitted_session_ready() and _player.get_instance_id() == _ordinary_player_id
+		and not _player.is_seated() and _player.is_on_floor() and _player.is_control_enabled()
+		and not _game.get("_piloting") and not _game.get("_transition_busy")
+		and claim.get("ship_id") == _craft.get_ship_id() and claim.get("role") == GameFlow.NETWORK_CABIN_BERTH_ROLE
+		and GameFlow.is_network_cabin_berth_seat(_craft.get_ship_id(), StringName(claim.get("seat_id", &"")))
+		and frame != null and frame._local_prediction_is_current(_player)
+		and source != null and source.is_bound()
+		and source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_game._network_client_peer_id())
+		and source.get_entity_generation() > 0 and _game.get("_network_engineer_client_seat") == null
+		and _game.get("_network_engineer_pending_seat") == null)
+
+
+func _cinder_readmission_host() -> bool:
+	_cinder_readmission_stage = "initial_home_setup"
+	var berth: ShipBerth = _game.world.get_berth_node(_craft.get_home_berth_id())
+	if not _ordinary_require(berth != null and berth.get_occupant() == _craft,
+		"initial setup uses the actual occupied Cinder home berth"):
+		return false
+	var reset: Dictionary = _craft.reset_for_reuse(berth.get_dock_transform())
+	_cinder_readmission_log("initial_reset")
+	if not _ordinary_require(bool(reset.get("accepted", false)), "initial production reset establishes committed landed home state"):
+		return false
+	if not _ordinary_require(bool(_game.host_network_session(_port).get("accepted", false)), "A starts the production network authority"):
+		return false
+	# Reuse the existing caller's single exterior approach staging allowance.
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.get_boarding_position() + Vector3.UP * 0.05 + _craft.global_basis.x * -0.8))
+	await _ticks(10)
+	await _press(&"interact")
+	if not await _ordinary_boundary(func(): return (_game.get("_piloting") and _player.is_seated_at(_craft.get_pilot_seat_anchor())
+		and not _game.get("_transition_busy")), 12.0, "A ordinary exterior E obtains the real Cinder pilot seat"):
+		return false
+	var source: ShipCommandSource = _craft.get_command_source()
+	var pilot_claim: Dictionary = _game.get_network_host_boarding_seat()
+	var ownership: Dictionary = _game.network_session.get_owned_ship(_craft.get_ship_id()).duplicate(true)
+	var command_capture: Callable = func(_command: ShipCommand, _peer: int): _cinder_host_commands += 1
+	source.command_produced.connect(command_capture)
+	_cargo_before = _cargo_state().duplicate(true)
+	_cinder_readmission_log("host_ready")
+	if not _ordinary_require(not pilot_claim.is_empty() and source.is_enabled_owner()
+		and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_OFFLINE
+		and bool(_craft.get_telemetry().get("landed", false))
+		and bool(_craft.get_network_operation_presentation_snapshot().get("docked", false)),
+		"A keeps an actual occupied host pilot grant at landed docked OFFLINE home before B starts"):
+		return false
+	_write("host.ready", {})
+	if not await _wait_file("client.readmission_initial_role", 60.0):
+		return false
+	var initial: Dictionary = _read("client.readmission_initial_role")
+	var peer: int = int(initial.peer_id)
+	var avatar: StringName = GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation: NetworkRemoteBodySimulation = _game.get_network_remote_body_simulation()
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var body: PlayerController = simulation.get_body(avatar) as PlayerController
+	var old_assignment: Dictionary = owner.get_assignment(peer, avatar).duplicate(true)
+	_cinder_readmission_log("initial_role")
+	if not _ordinary_require(body != null and body.is_seated_at(_station_anchor())
+		and old_assignment.get("seat_id") == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID
+		and _role_effect_ready(_craft.get_navigator_ping_snapshot()), "B initial physical chair/FIRE owns the actual host Navigator receipt"):
+		return false
+	_write("host.readmission_disconnect_go", {})
+	if not await _wait_file("client.readmission_standing_for_disconnect", 8.0):
+		return false
+	if not _ordinary_require(not body.is_seated() and body.is_on_floor()
+		and owner.get_assignment(peer, avatar).is_empty()
+		and (_craft.get_navigator_ping_snapshot().get("receipt", {}) as Dictionary).is_empty()
+		and _navigator_cues.count(&"cinder_navigator_ping_cleared") == 1,
+		"ordinary chair stand clears one Navigator result and retains the supported current cabin body before UI loss"):
+		return false
+	var old_body: WeakRef = weakref(body)
+	var releases_before: int = int(simulation.get_audit().get("released", 0))
+	var retired_events: Dictionary = {"frame": 0, "body": 0}
+	var old_body_id: int = body.get_instance_id()
+	var original_frame: MovingInteriorFrame = _craft.get_moving_interior_component() as MovingInteriorFrame
+	original_frame.occupant_unregistered.connect(func(occupant: Node3D, _velocity: Vector3, _reason: StringName):
+		if occupant.get_instance_id() == old_body_id:
+			retired_events.frame += 1)
+	body.tree_exited.connect(func(): retired_events.body += 1)
+	body = null
+	_write("host.readmission_standing_disconnect_checked", {})
+	if not await _wait_file("client.readmission_disconnected", 8.0):
+		return false
+	_cinder_readmission_stage = "retired_session"
+	if not await _ordinary_boundary(func(): return (not _game.network_session.get_admitted_peer_ids().has(peer)
+		and simulation.get_body(avatar) == null and old_body.get_ref() == null
+		and owner.get_assignment(peer, avatar).is_empty() and _ordinary_publication(avatar).is_empty()
+		and _game.network_session.get_crew_assignment(peer, avatar).is_empty()
+		and _game.network_session.get_crew_moving_interior_relationship(peer, avatar).is_empty()
+		and int(_game.network_session.get_crew_command_snapshot().get("tracked_stream_count", -1)) == 0
+		and int(simulation.get_audit().get("released", -1)) == releases_before + 1
+		and int(retired_events.frame) == 1 and int(retired_events.body) == 1
+		and _navigator_cues.count(&"cinder_navigator_ping_cleared") == 1
+		and (_craft.get_navigator_ping_snapshot().get("receipt", {}) as Dictionary).is_empty()),
+		8.0, "normal B disconnect retires its actual host body/chair and Navigator receipt"):
+		return false
+	var commands_before: int = _cinder_host_commands
+	var consumed_sequence_before: int = _craft.get_last_ship_command().sequence
+	_write("host.readmission_retired", {"events": retired_events.duplicate(true), "released": simulation.get_audit().get("released", 0)})
+	if not await _wait_file("client.readmission_joined", 30.0):
+		return false
+	var joined: Dictionary = _read("client.readmission_joined")
+	var fresh_peer: int = int(joined.peer_id)
+	var fresh_avatar: StringName = GameFlow.network_client_boarding_avatar_id(fresh_peer)
+	if not _ordinary_require(simulation.get_body(fresh_avatar) == null and owner.get_assignment(fresh_peer, fresh_avatar).is_empty(),
+		"fresh authentication restores no body or old chair grant automatically"):
+		return false
+	_write("host.readmission_join_checked", {})
+	if not await _wait_file("client.readmission_standing", 20.0):
+		return false
+	_cinder_readmission_stage = "fresh_standing"
+	var fresh_body: PlayerController = simulation.get_body(fresh_avatar) as PlayerController
+	var frame: MovingInteriorFrame = _craft.get_moving_interior_component() as MovingInteriorFrame
+	var standing_claim: Dictionary = {}
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == fresh_peer:
+			standing_claim = held
+	_cinder_readmission_log("fresh_standing")
+	if not _ordinary_require(fresh_body != null and not fresh_body.is_seated() and frame.is_occupant_registered(fresh_body)
+		and fresh_body.get_cabin_containment_report().get("frame") == _craft
+		and owner.get_assignment(fresh_peer, fresh_avatar).is_empty()
+		and standing_claim.get("role") == GameFlow.NETWORK_CABIN_BERTH_ROLE
+		and GameFlow.is_network_cabin_berth_seat(_craft.get_ship_id(), StringName(standing_claim.get("seat_id", &"")))
+		and int(simulation.get_body_record(fresh_avatar).get("entity_generation", 0)) > 0,
+		"first rejoined E creates only the fresh host-chosen standing berth and real supported body"):
+		return false
+	var standing_position: Vector3 = _craft.to_local(fresh_body.global_position)
+	_write("host.readmission_standing_checked", {})
+	if not await _wait_file("client.readmission_walked", 15.0):
+		return false
+	if not _ordinary_require(not fresh_body.is_seated() and fresh_body.is_on_floor()
+		and _craft.to_local(fresh_body.global_position).distance_to(standing_position) > 0.6,
+		"fresh authority body walks over point six metres on real cabin support before chair E"):
+		return false
+	_write("host.readmission_walk_checked", {})
+	if not await _wait_file("client.readmission_fresh_role", 20.0):
+		return false
+	var fresh_assignment: Dictionary = owner.get_assignment(fresh_peer, fresh_avatar)
+	var receipt: Dictionary = _craft.get_navigator_ping_snapshot().get("receipt", {}) as Dictionary
+	_cinder_readmission_log("fresh_role")
+	if not _ordinary_require(fresh_body.is_seated_at(_station_anchor())
+		and fresh_assignment.get("seat_id") == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID
+		and int(fresh_assignment.get("claim_sequence", 0)) > int(old_assignment.get("claim_sequence", 0))
+		and _role_effect_ready(_craft.get_navigator_ping_snapshot())
+		and int(receipt.get("occupant_peer_id", 0)) == fresh_peer and receipt.get("avatar_id") == fresh_avatar
+		and int(receipt.get("seat_generation", 0)) == int(fresh_assignment.get("seat_generation", -1))
+		and int(receipt.get("request_sequence", 0)) == int(owner.get_last_intent(fresh_peer, fresh_avatar).get("request_sequence", -1)),
+		"later chair E/FIRE owns a new actual Navigator claim and authenticated host consumer receipt"):
+		return false
+	if not _ordinary_require(_craft.get_command_source() == source and _player.is_seated_at(_craft.get_pilot_seat_anchor())
+		and _game.get("_piloting") and _game.network_session.get_owned_ship(_craft.get_ship_id()) == ownership
+		and _game.get_network_host_boarding_seat() == pilot_claim
+		and _cinder_host_commands > commands_before and _craft.get_last_ship_command().sequence > consumed_sequence_before
+		and _cargo_state() == _cargo_before,
+		"B's two sessions preserve A's original helm, pilot claim, command production, ownership and all cargo stock"):
+		return false
+	var host_receipt: Dictionary = {
+		"assignment": _ordinary_fields(fresh_assignment, ["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id", "seat_generation", "claim_sequence"]),
+		"body": _ordinary_fields(simulation.get_body_record(fresh_avatar), ["owner_peer_id", "entity_id", "entity_generation", "frame_id", "seat_state", "avatar_mode"]),
+		"movement": _ordinary_fields(_game.network_session.get_movement_avatar_snapshot(fresh_avatar), ["owner_peer_id", "entity_id", "entity_generation", "stream_id"]),
+		"relationship": _ordinary_fields(_ordinary_publication(fresh_avatar).get("wire", {}) as Dictionary, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"]),
+		"receipt": _ordinary_fields(receipt, ["channel", "marker_id", "occupant_peer_id", "avatar_id", "seat_generation", "request_sequence", "ping_generation"]),
+		"binding_generation": int(_game._network_engineer_binding.loadmaster.get("_generation")),
+		"migration_generation": int(_game.network_session.get_migration_snapshot().get("migration_generation", 0))}
+	_write("host.readmission_complete", host_receipt)
+	if not await _wait_file("client.readmission_complete", 8.0):
+		return false
+	source.command_produced.disconnect(command_capture)
+	return true
+
+
+func _cinder_readmission_client() -> bool:
+	_cinder_readmission_stage = "initial_join"
+	if not _ordinary_require(bool(_game.join_network_session("127.0.0.1", _port).get("accepted", false)), "B joins actual A authority"):
+		return false
+	_game.network_session.crew_snapshot_applied.connect(_capture_navigator_applied)
+	var events: Dictionary = {"stopped": 0, "disconnected": 0, "reason": &""}
+	_game.network_session.session_stopped.connect(func(reason: StringName):
+		events.stopped += 1
+		events.reason = reason)
+	_game.network_session.multiplayer.server_disconnected.connect(func(): events.disconnected += 1)
+	if not await _ordinary_boundary(_admitted_session_ready, 60.0, "B receives authenticated current initial admission"):
+		return false
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.get_boarding_position() + Vector3.UP * 0.05 + _craft.global_basis.x * -0.8))
+	await _ticks(10)
+	await _press(&"interact")
+	if not await _ordinary_boundary(_cinder_readmission_standing, 12.0, "initial outside hatch E admits a real supported cabin berth/body"):
+		return false
+	await _walk(_craft.to_local(_station_contract().entry_transform.origin))
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	await _press(&"interact")
+	if not await _ordinary_boundary(func(): return (_player.is_seated_at(_station_anchor())
+		and not _game.get("_transition_busy")), 8.0, "B initial physical chair E confirms Navigator"):
+		return false
+	await _press(&"fire")
+	if not await _ordinary_boundary(func(): return (_role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator", {}) as Dictionary)
+		and _navigator_request_count(&"cinder_navigator_ping_accepted") == 1), 5.0, "initial remapped FIRE reaches host and requester feedback"):
+		return false
+	var old_peer: int = _game._network_client_peer_id()
+	var old_source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	var old_avatar: StringName = old_source.get_entity_id()
+	var old_stream: int = int(old_source.get_audit().get("stream_id", 0))
+	_write("client.readmission_initial_role", {"peer_id": old_peer})
+	if not await _wait_file("host.readmission_disconnect_go", 8.0):
+		return false
+	await _press(&"interact")
+	if not await _ordinary_boundary(func(): return (_cinder_readmission_standing()
+		and (_game.network_session.get_passenger_replica_snapshot().get("assignment", {}) as Dictionary).is_empty()
+		and _navigator_request_count(&"cinder_navigator_ping_cleared") == 1), 8.0,
+		"ordinary chair stand clears exactly one current Navigator result before standing disconnect"):
+		return false
+	_write("client.readmission_standing_for_disconnect", {})
+	if not await _wait_file("host.readmission_standing_disconnect_checked", 8.0):
+		return false
+	_cinder_readmission_stage = "normal_ui_disconnect"
+	var retiring_callback: Callable = _game._client_navigator_audio_callback
+	var retiring_adapter: NetworkEnetSessionAdapter = _game.network_session
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 8.0, "B normal Pause opens the started HUD") \
+		or not await _ordinary_button("ServerBrowserButton") or not await _ordinary_button("ServerBrowserDisconnectButton"):
+		return false
+	if not await _ordinary_boundary(func(): return (not _game.network_session.is_session_active()
+		and int(events.stopped) == 1 and events.reason == &"ui_disconnect" and int(events.disconnected) == 0
+		and _cinder_readmission_unclaimed() and _navigator_request_count(&"cinder_navigator_ping_cleared") == 1), 8.0, "normal UI disconnect yields one ui_disconnect and same unclaimed supported Player"):
+		return false
+	if not _ordinary_require(not retiring_adapter.crew_snapshot_applied.is_connected(retiring_callback)
+		and not bool(_game.optional_semantic_audio_composition.get_snapshot().client_navigator.attached),
+		"normal UI loss retires the exact old Navigator callback and presentation binding"):
+		return false
+	_write("client.readmission_disconnected", events.duplicate(true))
+	if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("ResumeButton"):
+		return false
+	var solo_start: Vector3 = _craft.to_local(_player.global_position)
+	await _walk(Vector3(-1.85, -0.86, -1.7))
+	if not _ordinary_require(_cinder_readmission_unclaimed() and _craft.to_local(_player.global_position).distance_to(solo_start) > 0.6,
+		"same solo Player walks over point six metres on actual cabin support after loss"):
+		return false
+	if not await _wait_file("host.readmission_retired", 8.0):
+		return false
+	_cinder_readmission_stage = "normal_manual_rejoin"
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 8.0, "same solo Player opens normal Pause for rejoin") \
+		or not await _ordinary_button("ServerBrowserButton"):
+		return false
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	if not await _ordinary_button("ServerBrowserManualJoinButton") \
+		or not await _ordinary_boundary(_admitted_session_ready, 20.0, "normal Manual Join authenticates B's fresh session"):
+		return false
+	if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("ResumeButton") \
+		or not await _ordinary_boundary(func(): return (not paused and _cinder_readmission_unclaimed()), 8.0,
+		"normal Back/Resume preserves original supported Player with no automatic grant"):
+		return false
+	var fresh_peer: int = _game._network_client_peer_id()
+	_write("client.readmission_joined", {"peer_id": fresh_peer, "player_id": str(_player.get_instance_id()), "pid": OS.get_process_id()})
+	if not await _wait_file("host.readmission_join_checked", 8.0):
+		return false
+	await _walk(_craft.to_local(_station_contract().entry_transform.origin))
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	_cinder_readmission_stage = "first_rejoined_e"
+	_cinder_readmission_log("before_first_e")
+	var requests: int = int(_game.get_network_client_boarding_audit().get("requests", 0))
+	await _press(&"interact")
+	# No new API is needed here: the unchanged runtime fails this behavioral
+	# assertion after a valid normal UI rejoin, rather than a missing method.
+	if not await _ordinary_boundary(_cinder_readmission_standing, 8.0,
+		"first actual rejoined E earns only a fresh standing berth/body without occupied-pilot or chair takeover"):
+		return false
+	var source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	if not _ordinary_require(int(_game.get_network_client_boarding_audit().get("requests", 0)) == requests + 1
+		and source.get_entity_generation() > 0 and (source.get_entity_id() != old_avatar
+		or int(source.get_audit().get("stream_id", 0)) > old_stream), "one first E binds a fresh actual admitted identity and movement stream"):
+		return false
+	_cinder_readmission_log("standing")
+	_write("client.readmission_standing", {})
+	if not await _wait_file("host.readmission_standing_checked", 8.0):
+		return false
+	var start: Vector3 = _craft.to_local(_player.global_position)
+	await _walk(Vector3(-1.85, -0.86, -1.7))
+	if not _ordinary_require(_cinder_readmission_standing() and _craft.to_local(_player.global_position).distance_to(start) > 0.6,
+		"fresh admitted B walks over point six metres before any chair claim"):
+		return false
+	_write("client.readmission_walked", {})
+	if not await _wait_file("host.readmission_walk_checked", 8.0):
+		return false
+	await _walk(_craft.to_local(_station_contract().entry_transform.origin))
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	await _press(&"interact")
+	if not await _ordinary_boundary(func(): return (_player.is_seated_at(_station_anchor())
+		and not _game.get("_transition_busy")), 8.0, "later distinct physical chair E claims the current Navigator role"):
+		return false
+	await _press(&"fire")
+	if not await _ordinary_boundary(func(): return (_role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator", {}) as Dictionary)
+		and _navigator_request_count(&"cinder_navigator_ping_accepted") == 2), 5.0,
+		"fresh remapped FIRE receives current authenticated Navigator result and requester feedback"):
+		return false
+	var view: Dictionary = _game.network_session.get_passenger_replica_snapshot()
+	var assignment: Dictionary = view.get("assignment", {}) as Dictionary
+	if not _ordinary_require(int(assignment.get("occupant_peer_id", 0)) == fresh_peer
+		and assignment.get("avatar_id") == source.get_entity_id() and int(view.get("entity_generation", 0)) == source.get_entity_generation()
+		and _game._network_local_role_presentation().local_role == &"passenger"
+		and int(events.stopped) == 1 and int(events.disconnected) == 0,
+		"fresh consumed role/receipt belongs to this actual new peer, entity and original process"):
+		return false
+	_cinder_readmission_log("fresh_role")
+	_write("client.readmission_fresh_role", {})
+	if not await _wait_file("host.readmission_complete", 8.0):
+		return false
+	var host_receipt: Dictionary = _read("host.readmission_complete")
+	if not await _ordinary_boundary(func(): return _cinder_readmission_correlates(host_receipt), 8.0,
+		"guest consumes the exact host fresh assignment, body/frame, stream and authenticated Navigator receipt"):
+		return false
+	_write("client.readmission_complete", {"host_receipt": host_receipt, "source": source.get_audit()})
+	return true
+
+
+func _cinder_readmission_correlates(host_receipt: Dictionary) -> bool:
+	var view: Dictionary = _game.network_session.get_passenger_replica_snapshot()
+	var source: NetworkRemoteBodyIntentSource = _game.get_network_remote_body_intent_source()
+	var receipt: Dictionary = (view.get("navigator", {}) as Dictionary).get("receipt", {}) as Dictionary
+	var assignment: Dictionary = view.get("assignment", {}) as Dictionary
+	var body: Dictionary = host_receipt.get("body", {}) as Dictionary
+	var movement: Dictionary = host_receipt.get("movement", {}) as Dictionary
+	var relationship: Dictionary = _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id())
+	return (_ordinary_fields(assignment, ["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id", "seat_generation", "claim_sequence"]) == host_receipt.get("assignment", {})
+		and _ordinary_fields(receipt, ["channel", "marker_id", "occupant_peer_id", "avatar_id", "seat_generation", "request_sequence", "ping_generation"]) == host_receipt.get("receipt", {})
+		and _ordinary_fields(relationship, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"]) == host_receipt.get("relationship", {})
+		and source.get_entity_id() == body.get("entity_id") and source.get_entity_generation() == int(body.get("entity_generation", 0))
+		and int(view.get("entity_generation", 0)) == source.get_entity_generation()
+		and int(source.get_audit().get("stream_id", 0)) == int(movement.get("stream_id", -1))
+		and int(body.get("owner_peer_id", 0)) == _game._network_client_peer_id()
+		and body.get("frame_id") == relationship.get("parent_frame_id")
+		and int(view.get("binding_generation", 0)) == int(host_receipt.get("binding_generation", -1))
+		and int(_game.network_session.get_migration_snapshot().get("migration_generation", 0)) == int(host_receipt.get("migration_generation", -1)))
+
 
 func _host() -> void:
 	_check(_game.host_network_session(_port).accepted, "production host starts")
@@ -1734,7 +2173,7 @@ func _walk(target_local: Vector3, arrival_tolerance: float = 0.30) -> void:
 	if _role in ["client", "client_b"]:
 		print("PASSENGER_WALK_END: role=", _role, " wall=", Time.get_unix_time_from_system(), " local=", _craft.to_local(_player.global_position),
 			" furthest_world_distance_m=", furthest, " floor=", _player.is_on_floor(), " yaw=", _player.get_look_yaw(),
-			" source=", source.get_audit(), " relationship=", _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id()))
+			" source=", source.get_audit() if source != null else {}, " relationship=", _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id()) if source != null and is_instance_valid(_game.network_session) else {})
 
 	_print_walk_support("end", target_local)
 
@@ -1811,7 +2250,7 @@ func _until(predicate: Callable, seconds: float) -> bool:
 			return true
 		if _profile_deadline > 0 and Time.get_ticks_msec() >= _profile_deadline:
 			return false
-		if (_ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and _ordinary_aborted():
+		if (_cinder_cabin_readmission or _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and _ordinary_aborted():
 			return false
 		await _ticks(1)
 	return false
@@ -1829,7 +2268,7 @@ func _ticks(count: int) -> void:
 			_ordinary_motion_samples += 1
 
 func _wait_file(name: String, seconds: float) -> bool:
-	if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only:
+	if _cinder_cabin_readmission or _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only:
 		# Actual wrapper exits retain the full independent 10s cleanup grace.
 		if name.ends_with(".exit"):
 			var exit_deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
@@ -1899,11 +2338,11 @@ func _check(condition: bool, description: String) -> void:
 		if _navigator_rejection and not _role.is_empty() and not FileAccess.file_exists(_directory.path_join(_role + ".first_failure")):
 			_write(_role + ".first_failure", {"description": description})
 			print("NAVIGATOR_FIRST_FAILURE: ", _role, " ", description)
-		if (_ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and not _role.is_empty() and not _ordinary_first_failure:
+		if (_cinder_cabin_readmission or _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and not _role.is_empty() and not _ordinary_first_failure:
 			_ordinary_first_failure = true
 			var first_abort := DirAccess.make_dir_absolute(_directory.path_join("abort-owner")) == OK
-			var snapshot := _network_passenger_destruction_snapshot(description) if _network_passenger_destruction_only else (
-				_network_bunk_snapshot(description) if _network_bunk_refusal_only else _ordinary_failure_snapshot(description))
+			var snapshot := _cinder_readmission_operands(description) if _cinder_cabin_readmission else (_network_passenger_destruction_snapshot(description) if _network_passenger_destruction_only else (
+				_network_bunk_snapshot(description) if _network_bunk_refusal_only else _ordinary_failure_snapshot(description)))
 			_write(_role + ".first_failure", snapshot)
 			if first_abort:
 				_write("abort", {"role": _role, "description": description, "snapshot": _role + ".first_failure"})

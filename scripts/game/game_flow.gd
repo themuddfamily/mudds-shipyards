@@ -27005,11 +27005,14 @@ func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
 			or (_network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound()) \
 			or is_instance_valid(_network_engineer_pending_seat) or is_instance_valid(_network_engineer_client_seat) \
 			or not is_instance_valid(seat) or not seat.is_inside_tree() or seat.is_queued_for_deletion() \
-			or not _network_physical_crew_seat_is_wired(seat) or seat.get_role() != &"passenger" \
-			or seat.get_seat_id() != HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID:
+			or not _network_physical_crew_seat_is_wired(seat) or seat.get_role() != &"passenger":
 		return false
-	var craft := seat.get_ship() as HalyardCrewTransport
-	if not is_instance_valid(craft) or craft != _cabin_ship or not ships.has(craft) \
+	var craft := seat.get_ship() as HeroShip
+	var supported_chair: bool = (craft is HalyardCrewTransport \
+		and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) \
+		or (craft is CinderCargoHauler and seat.get_seat_id() in [
+			CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID])
+	if not supported_chair or not is_instance_valid(craft) or craft != _cabin_ship or not ships.has(craft) \
 			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft.is_destroyed():
 		return false
 	var admission := network_session.get_server_offer().get("admission", {}) as Dictionary
@@ -27047,7 +27050,7 @@ func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
 func _request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> Dictionary:
 	if not _can_request_network_halyard_cabin_berth(seat):
 		return {"accepted": false, "status": &"cabin_readmission_unavailable"}
-	var craft := seat.get_ship() as HalyardCrewTransport
+	var craft := seat.get_ship() as HeroShip
 	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
 	var berths: Array[StringName] = [network_cabin_berth_seat_id(craft.get_ship_id(), 1)]
 	# Generic cabin boarding means the cockpit. This chair asks only for a berth;
