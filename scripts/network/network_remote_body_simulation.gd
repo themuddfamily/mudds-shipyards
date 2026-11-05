@@ -71,6 +71,7 @@ var surface_interaction: Callable
 
 var _session: Node = null
 var _bodies: Dictionary = {}
+var _pilot_departure_generations: Dictionary = {}
 var _audit := {
 	"admitted": 0,
 	"released": 0,
@@ -129,7 +130,8 @@ func admit(
 	craft: Node3D,
 	frame: Node,
 	frame_id: StringName,
-	entity_generation: int = 1
+	entity_generation: int = 1,
+	pilot_anchor: Node3D = null
 ) -> Dictionary:
 	if not is_inside_tree():
 		return _result(false, &"simulation_not_in_tree")
@@ -149,7 +151,7 @@ func admit(
 	var report: Dictionary = craft.get_in_flight_cabin_report()
 	if not bool(report.get("supported", false)):
 		return _result(false, &"cabin_unavailable")
-	var stand := report.get("stand_transform", craft.global_transform) as Transform3D
+	var stand: Transform3D = pilot_anchor.global_transform if is_instance_valid(pilot_anchor) else report.get("stand_transform", craft.global_transform) as Transform3D
 	stand = Transform3D(stand.basis.orthonormalized(), stand.origin)
 	var body := PlayerScene.instantiate() as CharacterBody3D
 	if body == null or not body.has_method(&"set_remote_drive_enabled"):
@@ -176,7 +178,8 @@ func admit(
 		remove_child(body)
 		body.free()
 		return _result(false, StringName(registration.get("status", &"frame_rejected_body")))
-	body.set_cabin_containment(craft, report.get("local_bounds", AABB()) as AABB, stand)
+	if not is_instance_valid(pilot_anchor):
+		body.set_cabin_containment(craft, report.get("local_bounds", AABB()) as AABB, stand)
 	var avatar: Dictionary = _session.register_avatar(
 		owner_peer_id, entity_id, entity_generation, &"on_foot"
 	)
@@ -208,6 +211,7 @@ func admit(
 		"last_interaction_id": 0,
 		"intents_applied": 0,
 	}
+	_pilot_departure_generations[entity_id] = maxi(int(_pilot_departure_generations.get(entity_id, 0)), entity_generation)
 	_audit["admitted"] = int(_audit["admitted"]) + 1
 	return _result(true, &"body_admitted", {
 		"entity_id": entity_id,
@@ -215,6 +219,39 @@ func admit(
 		"owner_peer_id": owner_peer_id,
 		"body": body,
 	})
+
+
+## A trusted GameFlow departure creates the physical replacement at the host's
+## held pilot anchor. Neither a client pose nor an exterior spawn is accepted.
+func admit_pilot_departure(owner_peer_id: int, entity_id: StringName, craft: HeroShip,
+		frame: MovingInteriorFrame, frame_id: StringName, admission: Callable,
+		duration: float) -> Dictionary:
+	if not admission.is_valid() or admission.call() != true:
+		return _result(false, &"pilot_departure_retired")
+	var generation := maxi(2, int(_pilot_departure_generations.get(entity_id, 1)) + 1)
+	_pilot_departure_generations[entity_id] = generation
+	var anchor := craft.get_pilot_seat_anchor()
+	if not is_instance_valid(anchor):
+		return _result(false, &"pilot_anchor_unavailable")
+	var admitted := admit(owner_peer_id, entity_id, craft, frame, frame_id, generation, anchor)
+	if not bool(admitted.get("accepted", false)):
+		return admitted
+	var body := get_body(entity_id) as PlayerController
+	var record := _bodies[entity_id] as Dictionary
+	record["surface_admission"] = admission
+	record["surface_gravity"] = func(_position: Vector3) -> float: return 1.0
+	record["cabin_gravity_multiplier"] = body.gravity_multiplier
+	record["seat_state"] = &"departing"
+	record["departure_start"] = body.global_transform
+	if not body.begin_boarding(anchor.global_transform, anchor, 0.0, craft):
+		release(entity_id, &"pilot_seated_embodiment_failed")
+		return _result(false, &"pilot_seated_embodiment_failed")
+	var exit_pose := body.settle_exit_onto_support(craft.get_exit_transform())
+	if not body.begin_disembark(exit_pose, duration, craft, craft.get_exterior_exit_waypoints()):
+		release(entity_id, &"pilot_departure_motion_failed")
+		return _result(false, &"pilot_departure_motion_failed")
+	admitted.erase("body")
+	return admitted
 
 
 func release(entity_id: StringName, reason: StringName = &"released") -> Dictionary:
@@ -421,6 +458,8 @@ func get_body_record(entity_id: StringName) -> Dictionary:
 		"frozen": bool(record.get("frozen", false)),
 		"seat_state": StringName(record.get("seat_state", &"standing")),
 		"avatar_mode": StringName(record.get("avatar_mode", MovementAuthority.MODE_ON_FOOT)),
+		"departure_completed": bool(record.get("departure_completed", false)),
+		"departure_start": record.get("departure_start", Transform3D.IDENTITY),
 		"seated": is_instance_valid(record.get("seat")),
 		"last_interaction_id": int(record.get("last_interaction_id", 0)),
 		"crew_interaction_result": interaction.duplicate(true),
@@ -664,7 +703,13 @@ func _on_body_boarded(entity_id: StringName) -> void:
 
 func _on_body_stood(entity_id: StringName) -> void:
 	var record := _bodies.get(entity_id, {}) as Dictionary
-	if record.is_empty() or StringName(record.get("seat_state", &"")) != &"rising":
+	if record.is_empty():
+		return
+	if record.get("seat_state") == &"departing":
+		record["seat_state"] = &"standing"
+		record["departure_completed"] = true
+		return
+	if StringName(record.get("seat_state", &"")) != &"rising":
 		return
 	var body := record.get("body") as CharacterBody3D
 	var seat_variant: Variant = record.get("seat")

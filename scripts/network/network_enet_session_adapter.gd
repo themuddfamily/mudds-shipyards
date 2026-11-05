@@ -1065,6 +1065,7 @@ func _boarding_intent_answer_packet(result: Dictionary, request: Dictionary) -> 
 			"avatar_id": StringName(request.get("avatar_id", &"")),
 			"sequence": int(request.get("sequence", -1)),
 			"released_seat_id": StringName(released.get("seat_id", &"")),
+			"cinder_pilot_exterior": (result.get("cinder_pilot_exterior", {}) as Dictionary).duplicate(true),
 		},
 	}
 
@@ -1119,6 +1120,8 @@ func consume_boarding_intent_result(packet: Dictionary) -> Dictionary:
 		"migration_generation": generation,
 		"presentation_only": true,
 	}
+	if answer.get("cinder_pilot_exterior") is Dictionary and not (answer.cinder_pilot_exterior as Dictionary).is_empty():
+		applied["cinder_pilot_exterior"] = (answer.cinder_pilot_exterior as Dictionary).duplicate(true)
 	_boarding_intent_result_replica = applied.duplicate(true)
 	return _remember(applied.duplicate(true))
 
@@ -4870,7 +4873,7 @@ func _receive_boarding_intent(wire: Dictionary) -> void:
 		departure_status = _boarding_departure_guard.call(source_peer_id, payload)
 	var result: Dictionary = _boarding.accept_intent(source_peer_id, payload) \
 		if departure_status.is_empty() else _result(false, departure_status)
-	if bool(result.get("accepted", false)) and result.get("status") == &"boarded" \
+	if bool(result.get("accepted", false)) and result.get("status") in [&"boarded", &"disembarked"] \
 			and _boarding_result_finalizer.is_valid():
 		var finalized: Variant = _boarding_result_finalizer.call(result.duplicate(true), payload.duplicate(true))
 		if finalized is Dictionary:

@@ -92,6 +92,9 @@ var _immediate_stall_claim: Array = []
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.has("--cinder-pilot-exterior"):
+		await _run_cinder_pilot_exterior()
+		return
 	_immediate_stall_probe = args.has("--immediate-stall-probe")
 	args.erase("--immediate-stall-probe")
 	var package_index := args.find("--package-under-test")
@@ -1812,3 +1815,348 @@ func _assert_landing_marked_helm_rate_limit() -> void:
 func _landing_toast_is(title: String) -> bool:
 	return _host.hud._toast_title.text == title.to_upper() \
 		or String(_host.hud._toast_deferred.get("title", "")) == title
+
+var _cinder_client: GameFlow
+var _cinder_hauler: CinderCargoHauler
+var _cinder_client_hauler: CinderCargoHauler
+var _cinder_avatar: StringName
+var _cinder_departure_answers: Array[Dictionary] = []
+var _cinder_stage := ""
+
+
+func _run_cinder_pilot_exterior() -> void:
+	_roll_directory = OS.get_user_data_dir().path_join("cinder-pilot-exterior-%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(_roll_directory)
+	Engine.max_physics_steps_per_frame = 1
+	var built := await _build_cinder_pilot_exterior()
+	if built:
+		for cut in ["disconnect", "lease", "source", "attachment"]:
+			_cinder_stage = cut
+			if not await _assert_cinder_pilot_exterior_cycle(cut):
+				break
+	Input.action_release("move_forward")
+	Input.action_release("move_back")
+	Input.action_release("move_left")
+	Input.action_release("move_right")
+	if is_instance_valid(_cinder_client):
+		_cinder_client.shutdown_network_session(&"suite_complete")
+	if is_instance_valid(_stranger):
+		_stranger.shutdown(&"suite_complete")
+	if is_instance_valid(_host):
+		_host.shutdown_network_session(&"suite_complete")
+	for node: Node in [_cinder_client, _host]:
+		if is_instance_valid(node):
+			node.queue_free()
+	await _drive(3)
+	if _failures.is_empty():
+		print("CINDER_REMOTE_PILOT_EXTERIOR_OK")
+		quit(0)
+	else:
+		print("CINDER_REMOTE_PILOT_EXTERIOR_FAILED stage=%s failures=%s" % [_cinder_stage, _failures])
+		quit(1)
+
+
+func _build_cinder_pilot_exterior() -> bool:
+	_host = MAIN_SCENE.instantiate() as GameFlow
+	_host.name = "CinderExteriorHost"
+	_host.configure_runtime_settings_persistence(UserDataStore.new(_roll_directory + "/host.json"), _roll_directory + "/host.cfg")
+	root.add_child(_host)
+	set_multiplayer(SceneMultiplayer.new(), _host.get_path())
+	await _drive(3)
+	_host.start_shift()
+	_host.player.set_control_enabled(false)
+	_cinder_hauler = _host._find_flyable_ship_by_id(&"cinder_cargo_hauler") as CinderCargoHauler
+	if not await _stage_cinder_exterior_craft(_host, _cinder_hauler, true):
+		return false
+	var branch := SubViewport.new()
+	branch.name = "CinderExteriorClientViewport"
+	branch.size = Vector2i(64, 64)
+	branch.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	branch.own_world_3d = true
+	root.add_child(branch)
+	_cinder_client = MAIN_SCENE.instantiate() as GameFlow
+	_cinder_client.name = "CinderExteriorClient"
+	_cinder_client.configure_runtime_settings_persistence(UserDataStore.new(_roll_directory + "/client.json"), _roll_directory + "/client.cfg")
+	branch.add_child(_cinder_client)
+	set_multiplayer(SceneMultiplayer.new(), _cinder_client.get_path())
+	await _drive(3)
+	_cinder_client.start_shift()
+	_cinder_client_hauler = _cinder_client._find_flyable_ship_by_id(&"cinder_cargo_hauler") as CinderCargoHauler
+	if not await _stage_cinder_exterior_craft(_cinder_client, _cinder_client_hauler, false):
+		return false
+	var foreign_branch := SubViewport.new()
+	foreign_branch.name = "CinderExteriorForeign"
+	root.add_child(foreign_branch)
+	set_multiplayer(SceneMultiplayer.new(), foreign_branch.get_path())
+	_stranger = Adapter.new()
+	_stranger.name = GameFlow.NETWORK_SESSION_NODE_NAME
+	foreign_branch.add_child(_stranger)
+	var probe := UDPServer.new()
+	if probe.listen(0, "127.0.0.1") != OK:
+		_check(false, "Cinder exterior fixture reserves loopback port")
+		return false
+	_roll_port = probe.get_local_port()
+	probe.stop()
+	_host._ensure_lan_discovery().discovery_port = 0
+	_cinder_client._ensure_lan_discovery().discovery_port = 0
+	_check(bool(_host.host_network_session(_roll_port, 4).get("accepted", false)), "Cinder exterior Main hosts real ENet")
+	_server = _host.network_session
+	_server.boarding_intent_result.connect(func(result: Dictionary) -> void:
+		_cinder_departure_answers.append(result.duplicate(true)))
+	_server.movement_intent_result.connect(func(result: Dictionary) -> void:
+		_movement_results.append(result.duplicate(true)))
+	_cinder_client.join_network_session("127.0.0.1", _roll_port)
+	_pilot = _cinder_client.network_session
+	_stranger.join("127.0.0.1", _roll_port)
+	var admitted := await _wait_until(func() -> bool:
+		return not _pilot.get_server_offer().is_empty() and not _stranger.get_server_offer().is_empty(), 8.0)
+	_check(admitted, "actual Cinder client Main and foreign peer authenticate with host")
+	return admitted
+
+
+## Only the initial craft/platform/lease are staged. No Player is placed at
+## the exit, terminal or route: the host actor is born at its held seat later.
+func _stage_cinder_exterior_craft(game: GameFlow, craft: CinderCargoHauler, occupied: bool) -> bool:
+	if not is_instance_valid(craft):
+		_check(false, "actual Main contains Cinder Hauler")
+		return false
+	game.active_ship = craft
+	game._piloting = true
+	craft.set_piloted(true)
+	game._release_ship_berth(craft)
+	var location = preload("res://assets/world/locations/cinder_reach.tres")
+	craft.global_position = location.get_anchor_position() + Vector3(0, 0, 499.9)
+	var bootstrap := game.get_node(^"CinderStreamingBootstrap") as CinderStreamingBootstrap
+	var loaded := await _wait_until(func() -> bool: return is_instance_valid(bootstrap.get_loaded_instance()), 8.0)
+	_check(loaded, "initial craft fixture loads real attached Cinder production cluster")
+	if not loaded:
+		return false
+	var access := (bootstrap.get_loaded_instance() as NearbySectorCluster).get_cinder_cargo_access()
+	var berth := access.get_berth()
+	craft.global_transform = access.global_transform * CinderCargoAccess.HAULER_DOCK_LOCAL
+	craft.velocity = Vector3.ZERO
+	game.phase = GameFlow.Phase.APPROACH_SHIP
+	if occupied:
+		_check(game._reserve_berth_for_ship(craft, berth.get_berth_id(), true), "host initial fixture owns exact occupied Cinder lease")
+	await _drive(3)
+	return _failures.is_empty()
+
+
+func _cinder_board(action: StringName, role: StringName = BoardingIntent.ROLE_PILOT) -> Dictionary:
+	_cinder_departure_answers.clear()
+	_boarding_sequence += 1
+	var ship_id := _cinder_hauler.get_ship_id()
+	_cinder_avatar = GameFlow.network_client_boarding_avatar_id(_pilot.multiplayer.get_unique_id())
+	var intent = BoardingIntent.create(_pilot.multiplayer.get_unique_id(), _cinder_avatar, ship_id, 1,
+		StringName("frame_%s" % ship_id), 1,
+		StringName("%s_pilot" % ship_id) if role == BoardingIntent.ROLE_PILOT else GameFlow.network_cabin_berth_seat_id(ship_id, 1), 1,
+		role, _boarding_sequence, _pilot.get_boarding_server_tick_estimate(), action)
+	_pilot.send_boarding_intent(intent.to_dictionary())
+	await _wait_until(func() -> bool: return not _cinder_departure_answers.is_empty(), 8.0)
+	return {} if _cinder_departure_answers.is_empty() else _cinder_departure_answers[-1]
+
+
+func _assert_cinder_pilot_exterior_cycle(cut: String) -> bool:
+	if cut == "disconnect":
+		pass
+	elif not _pilot.is_session_active():
+		_cinder_client.join_network_session("127.0.0.1", _roll_port)
+		_pilot = _cinder_client.network_session
+		var rejoined := await _wait_until(func() -> bool: return not _pilot.get_server_offer().is_empty(), 8.0)
+		_check(rejoined, "fresh pilot session authenticates after disconnect")
+		if not rejoined:
+			return false
+	if cut != "disconnect":
+		if not await _stage_cinder_exterior_craft(_host, _cinder_hauler, true):
+			return false
+	var berth := _host._get_current_cinder_cargo_berth()
+	var access := berth.get_parent() as CinderCargoAccess
+	if berth.get_occupant() != _cinder_hauler:
+		_check(_host._reserve_berth_for_ship(_cinder_hauler, berth.get_berth_id(), true), "next independent retirement fixture restores initial occupied berth")
+	var binding := _host._get_nearby_activity_binding() as NearbySectorActivityBinding
+	binding._refresh_cargo_occupant()
+	await _drive(3)
+	var authority = binding.get_cargo_transfer_authority()
+	var source := binding.get_cargo_source_handle()
+	var destination := binding.get_cargo_destination_handle()
+	var stock_before: Dictionary = authority.get_manifest_snapshot(source)
+	var destination_before: Dictionary = authority.get_manifest_snapshot(destination)
+	var payment_before: Dictionary = binding.get_cargo_reward_handoff_snapshot()
+	var host_player := _host.player
+	_host._piloting = false
+	_cinder_hauler.set_piloted(false)
+	var cabin_grant := await _cinder_board(BoardingIntent.ACTION_BOARD, GameFlow.NETWORK_CABIN_BERTH_ROLE)
+	_check(cabin_grant.get("status") == &"boarded", "A's ordinary initial cabin grant admits a real host walking body")
+	var prior_simulation := _host.get_network_remote_body_simulation()
+	var prior_body := prior_simulation.get_body(_cinder_avatar) as PlayerController
+	if not is_instance_valid(prior_body):
+		_check(false, "prior cabin body actually exists before pilot promotion")
+		return false
+	var prior_generation := int(prior_simulation.get_body_record(_cinder_avatar).get("entity_generation", 0))
+	var prior_weak := weakref(prior_body)
+	var grant := await _cinder_board(BoardingIntent.ACTION_SWAP)
+	var prior_retired := await _wait_until(func() -> bool: return prior_weak.get_ref() == null, 8.0)
+	_check(prior_retired, "actual pilot promotion retires the former cabin walking body")
+	var host_pose := host_player.global_transform
+	var host_camera := _host.get_viewport().get_camera_3d()
+	_check(grant.get("status") == &"seat_swapped", "authenticated pilot obtains current Cinder helm for %s" % cut)
+	if not _failures.is_empty():
+		return false
+	# Fixture starts A in its actual confirmed seat. Departure below uses the
+	# normal client request, trusted host finalization and real answer consumer.
+	var client_anchor := _cinder_client_hauler.get_pilot_seat_anchor()
+	var client_player := _cinder_client.player
+	_check(client_player.begin_boarding(client_anchor.global_transform, client_anchor, 0.0, _cinder_client_hauler), "client starts in its actual granted pilot seat")
+	_cinder_client.active_ship = _cinder_client_hauler
+	_cinder_client._piloting = true
+	_cinder_client.phase = GameFlow.Phase.SHUT_DOWN
+	_cinder_client._network_client_boarding_claim = {"ship_id": _cinder_hauler.get_ship_id(),
+		"seat_id": StringName("%s_pilot" % _cinder_hauler.get_ship_id()), "role": BoardingIntent.ROLE_PILOT}
+	_cinder_client._network_client_boarding_sequence = _boarding_sequence
+	_cinder_departure_answers.clear()
+	var request := _cinder_client._request_network_client_boarding(_cinder_client_hauler, null)
+	_check(bool(request.get("accepted", false)), "ordinary client pilot departure sends authenticated request")
+	var answered := await _wait_until(func() -> bool: return not _cinder_departure_answers.is_empty(), 8.0)
+	var answer: Dictionary = _cinder_departure_answers[-1] if answered else {}
+	_check(answer.get("status") == &"disembarked" and answer.has("cinder_pilot_exterior"), "trusted host answer carries fresh actor generation and stream")
+	if not _failures.is_empty():
+		return false
+	_boarding_sequence = _cinder_client._network_client_boarding_sequence
+	var simulation := _host.get_network_remote_body_simulation()
+	var body := simulation.get_body(_cinder_avatar) as PlayerController
+	var record := simulation.get_body_record(_cinder_avatar)
+	var generation := int(record.get("entity_generation", 0))
+	_check(is_instance_valid(body) and simulation.get_body_count() == 1 and generation > prior_generation,
+		"exactly one host production actor replaces the seated pilot")
+	if not _failures.is_empty():
+		return false
+	_check((record.get("departure_start") as Transform3D).is_equal_approx(_cinder_hauler.get_pilot_seat_anchor().global_transform),
+		"host actor starts at actual host pilot anchor")
+	var early := binding.authorize_cargo_terminal_actor(body, _cinder_hauler)
+	_check(not bool(early.get("accepted", false)), "actual cargo owner refuses actor before physical seat exit")
+	print("CINDER_EXTERIOR_OPERANDS cut=%s phase=departure generation=%s record=%s early=%s lease=%s attachment=%s source=%s" % [cut, generation, record, early, berth.get_reservation_token(_cinder_hauler), access.get_attachment_generation(), source])
+	if not _failures.is_empty():
+		return false
+	var completed := await _wait_until(func() -> bool:
+		return is_instance_valid(body) and bool(simulation.get_body_record(_cinder_avatar).get("departure_completed", false)) and body.is_on_floor(), 10.0)
+	_check(completed, "host physical seat-exit completes onto real floor within ten seconds")
+	if not completed:
+		return false
+	var collision := body.get_node(^"PlayerCollision") as CollisionShape3D
+	_check(not collision.disabled and not body.is_seated(), "host exit restores collision and on-foot embodiment")
+	var support := _cinder_exterior_support(body)
+	_check(is_instance_valid(support) and access.is_ancestor_of(support), "host actor stands on the current Cinder access physical support")
+	print("CINDER_EXTERIOR_OPERANDS cut=%s phase=supported position=%s support=%s client_context=%s" % [cut, body.global_position,
+		str(support.get_path()) if is_instance_valid(support) else "NONE", _cinder_client._network_client_cinder_pilot_exterior])
+	if not _failures.is_empty():
+		return false
+	var authorized := binding.authorize_cargo_terminal_actor(body, _cinder_hauler)
+	_check(bool(authorized.get("accepted", false)), "completed actual actor qualifies under exact live Cinder cargo lease")
+	if not _failures.is_empty():
+		return false
+	var bound := await _wait_until(func() -> bool:
+		var producer = _cinder_client.get_network_remote_body_intent_source()
+		return producer != null and producer.is_bound() and producer.get_entity_generation() == generation \
+			and not _pilot.get_moving_interior_latest_relationship(_cinder_avatar).is_empty(), 8.0)
+	_check(bound and _cinder_client._network_client_cinder_pilot_exterior_is_current(), "actual client answer binds matching exterior actor generation and prediction")
+	if not _failures.is_empty():
+		return false
+	var before := body.global_position
+	var tick_before := int(_pilot.get_moving_interior_latest_relationship(_cinder_avatar).get("server_tick", -1))
+	# Input is sampled by the actual client producer; the server only receives
+	# authenticated intent. Stay on the existing landing deck beside the exit.
+	Input.action_press("move_forward")
+	var walk_deadline := Time.get_ticks_msec() + 15000
+	for _input_iteration in 240:
+		await _drive(1)
+		if body.global_position.distance_to(before) >= 1.05 or Time.get_ticks_msec() >= walk_deadline:
+			break
+	Input.action_release("move_forward")
+	await _drive(15)
+	var after := body.global_position
+	var relationship := _pilot.get_moving_interior_latest_relationship(_cinder_avatar)
+	_check(after.distance_to(before) >= 1.0 and simulation.get_body(_cinder_avatar) == body,
+		"normal client input moves the same authoritative exterior actor at least one metre")
+	_check(int(relationship.get("entity_generation", 0)) == generation and int(relationship.get("server_tick", -1)) > tick_before,
+		"fresh exterior publication advances with matching client/body generation")
+	_check(host_player == _host.player and host_player.global_transform.is_equal_approx(host_pose)
+		and _host.get_viewport().get_camera_3d() == host_camera, "remote exterior handoff preserves host local Player and camera")
+	if not _failures.is_empty():
+		return false
+	# Stop fresh input and wait through the bounded hold window before probing.
+	await _drive(20)
+	var stationary := body.global_position
+	_movement_results.clear()
+	var live_source = _cinder_client.get_network_remote_body_intent_source()
+	var stream_id := int(live_source.get_audit().stream_id)
+	_cinder_client.bind_network_remote_body(_cinder_avatar, generation, stream_id + 1)
+	var restarted := await _wait_until(func() -> bool:
+		return bool(_cinder_client.get_network_remote_body_intent_source().get_audit().get("opening_confirmed", false)), 8.0)
+	_check(restarted, "fresh same-body client stream opens before retired-stream probe")
+	if not _failures.is_empty():
+		return false
+	var old_stream_wire := _cinder_exterior_wire(_pilot, generation, stream_id, 8999)
+	_pilot.send_movement_intent(old_stream_wire)
+	var old_wire := _cinder_exterior_wire(_pilot, generation - 1, stream_id, 9000)
+	var foreign_wire := _cinder_exterior_wire(_stranger, generation, stream_id, 9001)
+	_pilot.send_movement_intent(old_wire)
+	_stranger.send_movement_intent(foreign_wire)
+	var duplicate := await _cinder_board(BoardingIntent.ACTION_DISEMBARK)
+	await _drive(15)
+	_check(not bool(duplicate.get("accepted", false)) and simulation.get_body_count() == 1
+		and body.global_position.distance_to(stationary) < 0.1, "foreign, stale-generation and duplicate departure cannot move or duplicate actor")
+	var refused_statuses: Array = []
+	for verdict: Dictionary in _movement_results:
+		if not bool(verdict.get("accepted", false)):
+			refused_statuses.append(verdict.get("status"))
+	_check(refused_statuses.has(&"not_avatar_owner"),
+		"authenticated movement authority explicitly refuses foreign entity owner (%s)" % [refused_statuses])
+	_check(refused_statuses.has(&"stale_avatar_generation"),
+		"movement authority explicitly refuses retired body generation (%s)" % [refused_statuses])
+	_check(refused_statuses.has(&"stale_stream"), "movement authority explicitly refuses the retired same-body input stream")
+	_check(authority.get_manifest_snapshot(source) == stock_before and authority.get_manifest_snapshot(destination) == destination_before
+		and binding.get_cargo_reward_handoff_snapshot() == payment_before, "actor handoff and rejected requests change no stock or payment")
+	if not _failures.is_empty():
+		return false
+	var weak_body := weakref(body)
+	var release_before := int(simulation.get_audit().get("released", 0))
+	match cut:
+		"disconnect":
+			_cinder_client.shutdown_network_session(&"test_disconnect")
+		"lease":
+			_host._release_ship_berth(_cinder_hauler)
+		"source":
+			binding._release_cargo_source_binding()
+		"attachment":
+			# Actual access detach advances its attachment and removes its floor.
+			var parent := access.get_parent()
+			parent.remove_child(access)
+			parent.add_child(access)
+	var retired := await _wait_until(func() -> bool:
+		return not simulation.has_body(_cinder_avatar) and weak_body.get_ref() == null, 8.0)
+	_check(retired and int(simulation.get_audit().get("released", 0)) == release_before + 1,
+		"%s cut retires actual exterior actor once within eight seconds" % cut)
+	if cut != "disconnect":
+		_pilot.send_movement_intent(_cinder_exterior_wire(_pilot, generation, stream_id, 9002))
+	await _drive(15)
+	_check(not bool(binding.authorize_cargo_terminal_actor(weak_body.get_ref(), _cinder_hauler).get("accepted", false)),
+		"retired actor cannot obtain cargo authorization after %s cut" % cut)
+	_check(not simulation.has_body(_cinder_avatar) and not _host._network_moving_interior_records.has(_cinder_avatar),
+		"%s retirement drops publication and late packets cannot resurrect actor" % cut)
+	print("CINDER_EXTERIOR_OPERANDS cut=%s phase=retired before=%s after=%s relation=%s stream=%s rejections=%s audit=%s" % [cut, before, after, relationship, stream_id, _movement_results, simulation.get_audit()])
+	return _failures.is_empty()
+
+
+func _cinder_exterior_wire(adapter: Adapter, generation: int, stream_id: int, sequence: int) -> Dictionary:
+	var intent = preload("res://scripts/network/network_movement_intent.gd").create(
+		adapter.multiplayer.get_unique_id(), _cinder_avatar, generation, stream_id, sequence,
+		adapter.get_boarding_server_tick_estimate(), Vector2(0, -1), false, &"", false, 0.0, 0.0, false, false, false, 0)
+	return intent.to_dictionary()
+
+func _cinder_exterior_support(body: PlayerController) -> Node:
+	var query := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 0.25,
+		body.global_position - Vector3.UP * 0.5, body.collision_mask)
+	query.exclude = [body.get_rid()]
+	query.collide_with_areas = false
+	var hit := body.get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.get("collider") as Node
