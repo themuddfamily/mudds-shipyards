@@ -1993,7 +1993,7 @@ func _assert_cinder_pilot_exterior_cycle(cut: String) -> bool:
 		_check(false, "prior cabin body actually exists before pilot promotion")
 		return false
 	var prior_generation := int(prior_simulation.get_body_record(_cinder_avatar).get("entity_generation", 0))
-	var prior_weak := weakref(prior_body)
+	var prior_weak: WeakRef = weakref(prior_body)
 	var grant := await _cinder_board(BoardingIntent.ACTION_SWAP)
 	var prior_retired := await _wait_until(func() -> bool: return prior_weak.get_ref() == null, 8.0)
 	_check(prior_retired, "actual pilot promotion retires the former cabin walking body")
@@ -2124,7 +2124,7 @@ func _assert_cinder_pilot_exterior_cycle(cut: String) -> bool:
 		body = simulation.get_body(_cinder_avatar) as PlayerController
 		generation = int(simulation.get_body_record(_cinder_avatar).get("entity_generation", 0))
 		stream_id = int(_cinder_client.get_network_remote_body_intent_source().get_audit().get("stream_id", 0))
-	var weak_body := weakref(body)
+	var weak_body: WeakRef = weakref(body)
 	var release_before := int(simulation.get_audit().get("released", 0))
 	match cut:
 		"disconnect":
@@ -2225,7 +2225,7 @@ func _assert_cinder_pilot_reboard_and_exit(body: PlayerController, generation: i
 		body.global_position, str(support.get_path()) if is_instance_valid(support) else "NONE", body.get_interaction_origin().distance_to(_cinder_hauler.get_boarding_position()), budget.iterations])
 	if not _failures.is_empty():
 		return false
-	var old_body := weakref(body)
+	var old_body: WeakRef = weakref(body)
 	var releases := int(simulation.get_audit().get("released", 0))
 	_cinder_departure_answers.clear()
 	Input.action_press("interact")
