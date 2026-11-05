@@ -38,6 +38,56 @@ func _initialize() -> void:
 	await physics_frame
 	await process_frame
 	_check(not ramp.disabled and tread.visible, "landed unpiloted hull deploys the ordinary boarding ramp")
+	# Baseline-compatible regression: older runtime lacks the optional host
+	# eligibility seam and must fail on its actual retained-helm ramp behavior.
+	craft.set_remote_piloted(true)
+	if craft.has_method(&"set_guest_ramp_home_eligibility"):
+		craft.call(&"set_guest_ramp_home_eligibility", true)
+	await physics_frame
+	await process_frame
+	_check(craft.is_remote_piloted() and not ramp.disabled and tread.visible,
+		"strict home eligibility deploys the existing guest ramp while retaining remote helm")
+	if craft.has_method(&"set_guest_ramp_home_eligibility"):
+		craft.call(&"set_guest_ramp_home_eligibility", false)
+	await physics_frame
+	await process_frame
+	_check(ramp.disabled and not tread.visible,
+		"withdrawn home eligibility retracts both guest ramp rendering and support")
+	# Accepted authority facts, never replica local flight flags, own support.
+	craft.set_network_damage_presentation_enabled(true)
+	var operation := craft.get_network_operation_presentation_snapshot()
+	operation["landed"] = true
+	operation["docked"] = true
+	operation["landing"] = false
+	operation["engine"] = HeroShip.ENGINE_OFFLINE
+	operation["cinder_guest_ramp_safe"] = true
+	craft.apply_network_operation_presentation({"operation_presentation": operation, "destroyed": false})
+	await physics_frame
+	await process_frame
+	_check(not ramp.disabled and tread.visible, "replica ramp consumes current accepted safe home fact")
+	operation.erase("cinder_guest_ramp_safe")
+	craft.apply_network_operation_presentation({"operation_presentation": operation, "destroyed": false})
+	await physics_frame
+	await process_frame
+	_check(ramp.disabled and not tread.visible, "legacy accepted sample cannot retain previous safe guest ramp")
+	operation["cinder_guest_ramp_safe"] = true
+	for unsafe: String in ["landing", "landed", "docked", "engine"]:
+		var rejected := operation.duplicate(true)
+		rejected[unsafe] = true if unsafe == "landing" else (HeroShip.ENGINE_ONLINE if unsafe == "engine" else false)
+		craft.apply_network_operation_presentation({"operation_presentation": rejected, "destroyed": false})
+		await physics_frame
+		await process_frame
+		_check(ramp.disabled and not tread.visible, "unsafe accepted " + unsafe + " retracts guest visual and collision")
+	craft.apply_network_operation_presentation({"operation_presentation": operation, "destroyed": true})
+	await physics_frame
+	await process_frame
+	_check(ramp.disabled and not tread.visible, "accepted destroyed craft retracts guest ramp")
+	craft.clear_network_operation_presentation()
+	await physics_frame
+	await process_frame
+	_check(ramp.disabled and not tread.visible, "cleared accepted owner retracts guest ramp")
+	craft.set_network_damage_presentation_enabled(false)
+	craft.set_remote_piloted(false)
 	_test_recessed_exhaust(craft)
 	_test_cockpit_fairing(craft)
 	_test_fitted_canopy(craft)

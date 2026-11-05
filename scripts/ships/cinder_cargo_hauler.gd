@@ -396,6 +396,7 @@ var _loadmaster_manifest_receipt: Dictionary = {}
 var _loadmaster_manifest_generation := 1
 var _interior_occupant_count := 0
 var _cargo_built := false
+var _guest_ramp_home_eligible := false
 var _boarding_ramp_visual: MeshInstance3D
 var _boarding_ramp_collision: CollisionShape3D
 var _weapon_definition: WeaponDefinition
@@ -2383,6 +2384,7 @@ func _sync_interior_occupant_collision() -> void:
 
 
 func _commit_variant_reset_for_reuse(context: Dictionary) -> void:
+	_guest_ramp_home_eligible = false
 	super._commit_variant_reset_for_reuse(context)
 	_sync_engine_damage_shoulders()
 	_clear_loadmaster_manifest(&"ship_reused", false)
@@ -2400,10 +2402,102 @@ func _commit_variant_reset_for_reuse(context: Dictionary) -> void:
 	_sync_interior_occupant_collision()
 
 
+## GameFlow derives this from the existing occupied home attachment. It is
+## only a display/support fact; it grants no berth, chair or flight authority.
+func set_guest_ramp_home_eligibility(eligible: bool) -> void:
+	_guest_ramp_home_eligible = eligible
+	_sync_boarding_ramp()
+
+
+func get_network_operation_presentation_snapshot() -> Dictionary:
+	var snapshot := super.get_network_operation_presentation_snapshot()
+	snapshot["cinder_guest_ramp_safe"] = _guest_ramp_home_eligible
+	return snapshot
+
+
+func is_guest_ramp_deployed() -> bool:
+	if _destroyed or _reset_for_reuse_mutation_blocked():
+		return false
+	if _network_damage_presentation_enabled:
+		# Replica flight flags belong to its solo simulation. Only the current
+		# accepted authority sample may deploy network guest infrastructure.
+		return not _network_operation_state.is_empty() \
+			and bool(_network_operation_state.get("cinder_guest_ramp_safe", false)) \
+			and bool(_network_operation_state.get("landed", false)) \
+			and bool(_network_operation_state.get("docked", false)) \
+			and not bool(_network_operation_state.get("landing", true)) \
+			and not bool(_network_operation_state.get("destroyed", true)) \
+			and _network_operation_state.get("engine") == ENGINE_OFFLINE
+	return _landed and ((not _piloted and not _remote_piloted) or (_guest_ramp_home_eligible \
+		and not _landing_active and _engine_state == ENGINE_OFFLINE \
+		and velocity.length() <= 0.05))
+
+
+func get_guest_exterior_exit_waypoints() -> Array[Transform3D]:
+	var route: Array[Transform3D] = []
+	for point in [Vector3(-1.60, -0.86, 0.0), Vector3(-2.20, -0.86, 0.0),
+			Vector3(-2.75, -0.86, 0.0), Vector3(-3.40, -0.89, 0.0),
+			Vector3(-3.72, -0.89, 0.0), Vector3(-4.20, -1.20, 0.0),
+			Vector3(-4.75, -1.52, 0.0)]:
+		route.append(global_transform * Transform3D(Basis.IDENTITY, point))
+	return route
+
+
+## Uses the unchanged suit capsule and the actual WORLD/SHIP support. The
+## existing disembark animation interpolates with collision disabled; this
+## preflight rejects a blocked or unsupported physical route before it starts.
+func guest_exit_route_is_clear(actor: PlayerController) -> bool:
+	if not is_guest_ramp_deployed() or not is_instance_valid(actor) \
+			or not actor.is_on_floor() or not actor.is_inside_tree():
+		return false
+	var collision := actor.get_node_or_null(^"PlayerCollision") as CollisionShape3D
+	if collision == null or not collision.shape is CapsuleShape3D:
+		return false
+	var route := get_guest_exterior_exit_waypoints()
+	route.push_front(actor.global_transform)
+	route.append(actor.settle_exit_onto_support(get_exit_transform()))
+	var space := get_world_3d().direct_space_state
+	var up := global_basis.y.normalized()
+	var previous := Transform3D.IDENTITY
+	var have_previous := false
+	for index in range(1, route.size()):
+		var from := route[index - 1].origin
+		var to := route[index].origin
+		var steps := maxi(1, ceili(from.distance_to(to) / 0.15))
+		for step in range(steps + 1):
+			var point := from.lerp(to, float(step) / float(steps))
+			var ray := PhysicsRayQueryParameters3D.create(point + up * 0.65, point - up * 1.0,
+				actor.collision_mask, [actor.get_rid()])
+			var support := space.intersect_ray(ray)
+			if support.is_empty() or (support.normal as Vector3).dot(up) < cos(actor.floor_max_angle):
+				return false
+			var gap: float = (point - (support.position as Vector3)).dot(up)
+			if gap < -0.01 or gap > 0.20:
+				return false
+			var pose := Transform3D(global_basis.orthonormalized(), point) * collision.transform
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = collision.shape
+			query.transform = pose
+			query.collision_mask = actor.collision_mask
+			query.exclude = [actor.get_rid()]
+			query.margin = 0.0
+			if not space.intersect_shape(query, 1).is_empty():
+				return false
+			if have_previous:
+				query.transform = previous
+				query.motion = pose.origin - previous.origin
+				var sweep := space.cast_motion(query)
+				if sweep[0] < 0.999:
+					return false
+			previous = pose
+			have_previous = true
+	return true
+
+
 func _sync_boarding_ramp() -> void:
 	if not is_instance_valid(_boarding_ramp_visual) or not is_instance_valid(_boarding_ramp_collision):
 		return
-	var deployed := _landed and not _piloted and not _remote_piloted and not _destroyed and not _reset_for_reuse_mutation_blocked()
+	var deployed := is_guest_ramp_deployed()
 	_boarding_ramp_visual.visible = deployed
 	_boarding_ramp_collision.set_deferred(&"disabled", not deployed)
 

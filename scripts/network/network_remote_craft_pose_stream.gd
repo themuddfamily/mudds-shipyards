@@ -649,6 +649,8 @@ func _sample_from_entry(entry: Dictionary, display_batch: Dictionary = {}, stati
 		# Preserve the original packed row so older admitted peers still decode
 		# poses. Missing optional header data means neutral, never a stale helm.
 		operation["throttle"] = entry.get("operation_throttle", 0.0)
+		if entry.has("cinder_guest_ramp_safe"):
+			operation["cinder_guest_ramp_safe"] = entry.cinder_guest_ramp_safe
 		if not operation.renderers is Array or operation.renderers.size() != shape.paths.size():
 			return {}
 		var renderers: Array = []
@@ -782,6 +784,8 @@ func _bounded_number(value: Variant, lower: float, upper: float) -> bool:
 
 
 func _valid_operation_presentation(operation: Dictionary) -> bool:
+	if operation.has("cinder_guest_ramp_safe") and not operation.cinder_guest_ramp_safe is bool:
+		return false
 	if StringName(operation.get("engine", &"")) not in [HeroShip.ENGINE_OFFLINE, HeroShip.ENGINE_STARTING, HeroShip.ENGINE_ONLINE]:
 		return false
 	for field: String in ["landed", "docked", "landing", "canopy_open"]:
@@ -850,6 +854,8 @@ static func pack_display_facts(entries: Array) -> Array:
 		# rows byte-compatible and leave the ten-field display layout untouched.
 		if operation.get("throttle", 0.0) != 0.0:
 			wire["operation_throttle"] = operation.throttle
+		if operation.has("cinder_guest_ramp_safe"):
+			wire["cinder_guest_ramp_safe"] = operation.cinder_guest_ramp_safe
 		var paths: Array = []
 		var renderers: Array = []
 		for row: Array in operation.renderers:

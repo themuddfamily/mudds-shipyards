@@ -29,6 +29,8 @@ var _directory := ""
 var _role := ""
 var _game: GameFlow
 var _craft: HeroShip
+var _cinder_passenger_egress := false
+var _cinder_passenger_egress_complete := false
 var _cinder := false
 var _navigator := false
 var _navigator_rejection := false
@@ -120,6 +122,9 @@ var _ordinary_pilot_loss_retained: Dictionary = {}
 ## Optional ordinary-controls callers share this harness and its owned exits.
 ## Empty defaults retain every existing Halyard/Cinder profile and deadline.
 func _peer_profile() -> Dictionary:
+	if _cinder_passenger_egress:
+		return {"client_roles": ["client"], "private_environment": true,
+			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
 	if _halyard_seat_rejection:
 		return {"client_roles": ["client"], "private_environment": true,
 			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
@@ -136,6 +141,8 @@ func _init() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	_cinder_passenger_egress = "--cinder-passenger-egress" in args
+	args.erase("--cinder-passenger-egress")
 	_halyard_seat_rejection = "--halyard-seat-rejection" in args
 	args.erase("--halyard-seat-rejection")
 	_network_passenger_destruction_only = "--network-passenger-destruction-only" in args
@@ -189,7 +196,7 @@ func _run() -> void:
 	args.erase("--halyard-gunner")
 	_navigator_rejection = "--navigator-rejection" in args
 	args.erase("--navigator-rejection")
-	_navigator = "--cinder-navigator" in args
+	_navigator = "--cinder-navigator" in args or _cinder_passenger_egress
 	args.erase("--cinder-navigator")
 	_host_loadmaster_flight = "--host-loadmaster-flight" in args
 	args.erase("--host-loadmaster-flight")
@@ -214,7 +221,7 @@ func _run() -> void:
 	_port = int(args[2])
 	if _network_bunk_refusal_only or _network_passenger_destruction_only:
 		_profile_deadline = Time.get_ticks_msec() + 180000
-	elif _halyard_seat_rejection:
+	elif _halyard_seat_rejection or _cinder_passenger_egress:
 		_profile_deadline = Time.get_ticks_msec() + 300000
 	_write(_role + ".script_ready", {})
 	_game = Main.instantiate() as GameFlow
@@ -239,7 +246,13 @@ func _run() -> void:
 	if _gunner:
 		_craft.projectile_fired.connect(func(_origin: Vector3, _direction: Vector3): _gunner_shots += 1)
 	_write(_role + ".main_ready", {})
-	if _network_passenger_destruction_only:
+	if _cinder_passenger_egress:
+		if _role == "host":
+			await _cinder_egress_host()
+		else:
+			await _cinder_egress_client()
+		_check(_cinder_passenger_egress_complete, "selected Cinder physical guest exit and reboard completes")
+	elif _network_passenger_destruction_only:
 		if _role == "host":
 			await _network_passenger_destruction_host()
 		else:
@@ -275,7 +288,9 @@ func _run() -> void:
 	await _ticks(3)
 	DirAccess.remove_absolute(_store_path)
 	var done := {"checks": _checks, "failures": _failures}
-	if _halyard_seat_rejection:
+	if _cinder_passenger_egress:
+		done["complete"] = _cinder_passenger_egress_complete
+	elif _halyard_seat_rejection:
 		done["complete"] = _halyard_seat_rejection_complete
 	elif _network_passenger_destruction_only:
 		done["complete"] = _network_passenger_destruction_complete
@@ -372,7 +387,7 @@ func _orchestrate() -> void:
 	for role in peers:
 		var result := _read(role + ".done")
 		_check(not result.is_empty() and (result.get("failures", []) as Array).is_empty(), "%s ordinary production route passes" % role)
-		if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only or _halyard_seat_rejection:
+		if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only or _halyard_seat_rejection or _cinder_passenger_egress:
 			_check(bool(result.get("complete", false)), "%s selected ordinary scenario completed" % role)
 		if not result.is_empty():
 			_checks += int(result.get("checks", 0))
@@ -406,7 +421,9 @@ func _check_peer_execution_receipts(_peers: Dictionary) -> void:
 	pass
 
 func _print_peer_success() -> void:
-	if _halyard_seat_rejection:
+	if _cinder_passenger_egress:
+		print("CINDER_NETWORK_PASSENGER_EGRESS_OK checks=%d" % _checks)
+	elif _halyard_seat_rejection:
 		print("HALYARD_NETWORK_SEAT_REJECTION_OK checks=%d" % _checks)
 	elif _network_passenger_destruction_only:
 		print("NETWORK_PASSENGER_DESTRUCTION_ONLY_OK checks=%d" % _checks)
@@ -477,6 +494,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 	if not _package_under_test.is_empty():
 		args.append_array(["--main-pack", _package_under_test])
 	args.append_array(["--script", script, "--", role, _directory, str(_port)])
+	if _cinder_passenger_egress:
+		args.append("--cinder-passenger-egress")
 	if _halyard_seat_rejection:
 		args.append("--halyard-seat-rejection")
 	if _network_passenger_destruction_only:
@@ -567,6 +586,224 @@ func _spawn_peer(role: String, args: PackedStringArray) -> int:
 		_write(role + ".launch_arguments", {"wrapper_pid": wrapper_pid,
 			"executable": executable, "wrapper_arguments": wrapper, "engine_arguments": args})
 	return wrapper_pid
+
+
+## Finite two-process member: initial exterior approaches retain the existing
+## fixture staging. Every chair, hatch, exit, apron walk and return uses Input.
+## It qualifies neither moving roles nor fresh-session cabin admission.
+func _cinder_egress_host() -> void:
+	_check(_game.host_network_session(_port).accepted, "Cinder egress host starts real session")
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(),
+		_craft.get_boarding_position() + Vector3.UP * 0.05 - _craft.global_basis.x * 0.8))
+	await _ticks(20)
+	await _press(&"interact")
+	if not await _until(func(): return _game._piloting and _player.is_seated() and not _game._transition_busy, 12.0):
+		_check(false, "host ordinary hatch takes retained A pilot seat")
+		return
+	var source := _craft.get_command_source()
+	var seat := _game.get_network_host_boarding_seat()
+	var claim := _game.network_session.get_owned_ship(_craft.get_ship_id())
+	var cargo := _cargo_state()
+	var consumed := _craft.get_last_ship_command()
+	if not await _until(func(): return bool(_craft.get_network_operation_presentation_snapshot().get("cinder_guest_ramp_safe", false)), 5.0):
+		_check(false, "strict occupied home OFFLINE publishes usable guest ramp beside A helm")
+		return
+	_check(not seat.is_empty() and _craft.is_piloted() and _craft.get_telemetry().engine_state == HeroShip.ENGINE_OFFLINE,
+		"strict occupied home retains exact pilot seat with propulsion OFFLINE")
+	_write("host.ready", {"seat": seat, "ownership": claim, "operation": _craft.get_network_operation_presentation_snapshot(),
+		"pose": _craft.global_transform, "landing": _craft.get_landing_contract_report()})
+	for stage in ["first_role", "exited", "reboarded", "finished"]:
+		if not await _wait_file("client.egress_" + stage, 60.0):
+			return
+		var current_command := _craft.get_last_ship_command()
+		_check(current_command.stream_id == consumed.stream_id and current_command.sequence > consumed.sequence,
+			"B " + stage + " retains advancing actual A command consumption")
+		consumed = current_command
+		var role_observation: Dictionary = {}
+		if stage in ["first_role", "reboarded"]:
+			var peers := _game.network_session.get_admitted_peer_ids()
+			_check(peers.size() == 1, "one authenticated B owns current guest role")
+			if peers.size() != 1:
+				return
+			var peer := int(peers[0])
+			var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+			var body := _game.get_network_remote_body_simulation().get_body(avatar) as PlayerController
+			var assignment: Dictionary = _craft.get_crew_role_authority().get_assignment(peer, avatar)
+			var ping := (_craft as CinderCargoHauler).get_navigator_ping_snapshot()
+			var receipt: Dictionary = ping.get("receipt", {})
+			_check(is_instance_valid(body) and body.is_seated_at(_station_anchor())
+				and assignment.get("seat_id") == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID
+				and receipt.get("occupant_peer_id") == peer and receipt.get("avatar_id") == avatar
+				and receipt.get("seat_generation") == assignment.get("seat_generation")
+				and _role_effect_ready(ping), "host authentic B body/chair/receipt agree at " + stage)
+			role_observation = {"peer": peer, "avatar": avatar, "body_id": body.get_instance_id() if is_instance_valid(body) else 0,
+				"assignment": assignment, "ping": ping}
+		_check(_game._piloting and _player.is_seated() and _craft.get_command_source() == source
+			and _game.get_network_host_boarding_seat() == seat
+			and _game.network_session.get_owned_ship(_craft.get_ship_id()) == claim
+			and _cargo_state() == cargo,
+			"B " + stage + " preserves exact A helm body/seat/source/ownership and all stock")
+		_check(bool(_craft.get_network_operation_presentation_snapshot().get("cinder_guest_ramp_safe", false)),
+			"B " + stage + " retains current strict occupied home eligibility")
+		_write("host.egress_" + stage, {"seat": _game.get_network_host_boarding_seat(),
+			"ownership": _game.network_session.get_owned_ship(_craft.get_ship_id()), "cargo": _cargo_state(),
+			"operation": _craft.get_network_operation_presentation_snapshot(), "tick": Engine.get_physics_frames(),
+			"command": current_command.to_dictionary(), "role": role_observation})
+	_cinder_passenger_egress_complete = _failures.is_empty()
+
+
+func _cinder_egress_client() -> void:
+	_check(_game.join_network_session("127.0.0.1", _port).accepted, "Cinder guest joins real host")
+	if not await _until(_admitted_session_ready, 60.0):
+		_check(false, "Cinder guest receives authenticated current admission")
+		return
+	_game.network_session.crew_snapshot_applied.connect(_capture_navigator_applied)
+	var body_id := _player.get_instance_id()
+	var cargo := _cargo_state()
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(),
+		_craft.get_boarding_position() + Vector3.UP * 0.05 - _craft.global_basis.x * 0.8))
+	await _ticks(20)
+	await _press(&"interact")
+	if not await _until(func(): return (_game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and _game.get_network_remote_body_intent_source() != null and not _game._transition_busy), 12.0):
+		_check(false, "ordinary Cinder hatch admits current guest berth")
+		return
+	await _walk(_craft.to_local(_station_contract().entry_transform.origin))
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	await _press(&"interact")
+	if not await _until(func(): return _player.is_seated_at(_station_anchor()) and not _game._transition_busy, 8.0):
+		_check(false, "ordinary Cinder navigator chair acquires current guest claim")
+		return
+	await _press(&"fire")
+	_check(await _until(func(): return _role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator", {})), 5.0),
+		"first navigator action receives current host effect within existing receipt limit")
+	var first: Dictionary = _game.network_session.get_passenger_replica_snapshot().duplicate(true)
+	_check(_role_effect_ready(first.get("navigator", {})), "first actual remapped FIRE reaches current navigator consumer")
+	_write("client.egress_first_role", first)
+	if not await _wait_file("host.egress_first_role", 10.0):
+		return
+	await _press(&"interact")
+	if not await _until(func(): return not _player.is_seated() and _player.is_on_floor() and not _game._transition_busy, 8.0):
+		_check(false, "ordinary role stand restores supported guest before hatch exit")
+		return
+	await _walk(Vector3(-1.60, -0.86, 0.0))
+	var route_observation := _cinder_egress_geometry()
+	print("CINDER_GUEST_EXIT_GEOMETRY: ", route_observation)
+	var before := _player.global_position
+	var previous := before
+	var maximum_step := 0.0
+	var saw_physical_transition := false
+	var began := Time.get_ticks_msec()
+	await _press(&"interact")
+	while Time.get_ticks_msec() - began <= 10000:
+		saw_physical_transition = saw_physical_transition or _game.phase == GameFlow.Phase.DISEMBARKING
+		maximum_step = maxf(maximum_step, previous.distance_to(_player.global_position))
+		previous = _player.global_position
+		if _game.phase == GameFlow.Phase.APPROACH_SHIP and not _game._transition_busy:
+			break
+		await physics_frame
+	var exited: bool = saw_physical_transition and _game.phase == GameFlow.Phase.APPROACH_SHIP \
+		and not _game._transition_busy and maximum_step < 0.65 \
+		and _player.get_instance_id() == body_id and before.distance_to(_player.global_position) > 1.0
+	_check(exited, "same Player continuously follows physical Cinder hatch route within ten seconds")
+	if not exited:
+		return
+	for _tick in 15:
+		await physics_frame
+		_check(_player.is_on_floor() and _player.is_control_enabled(), "actual exterior body remains supported with restored collision")
+	var exit_position := _player.global_position
+	var apron := _game.world.global_position + Vector3(8.8, 4.18, 90.0)
+	if not await _cinder_egress_walk(apron, 0.30):
+		return
+	_check(_player.global_position.distance_to(exit_position) >= 1.0, "ordinary supported apron walk covers at least one metre")
+	# Walk clear of the real seven-metre boarding suppression, then approach
+	# the same hatch. No lockout write or second staging placement is permitted.
+	if not await _cinder_egress_walk(_game.world.global_position + Vector3(8.8, 4.18, 94.0), 0.25):
+		return
+	_game._refresh_interaction_targets()
+	_check(_game._reboard_blocked_ship == null, "ordinary exterior walk clears actual seven-metre boarding lockout")
+	_write("client.egress_exited", {"body_id": body_id, "before": before, "exit": exit_position,
+		"apron": _player.global_position, "maximum_step": maximum_step, "elapsed_ms": Time.get_ticks_msec() - began,
+		"geometry": route_observation})
+	if not await _wait_file("host.egress_exited", 10.0):
+		return
+	if not await _cinder_egress_walk(_craft.get_boarding_position() - _craft.global_basis.x * 0.8, 0.30):
+		return
+	await _press(&"interact")
+	if not await _until(func(): return (_game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and not _game._transition_busy and _game.get_network_remote_body_intent_source() != null), 12.0):
+		_check(false, "ordinary same-session Cinder hatch reboards fresh guest berth")
+		return
+	await _walk(_craft.to_local(_station_contract().entry_transform.origin))
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	await _press(&"interact")
+	if not await _until(func(): return _player.is_seated_at(_station_anchor()) and not _game._transition_busy, 8.0):
+		_check(false, "reboarded guest takes navigator chair freshly")
+		return
+	await _press(&"fire")
+	_check(await _until(func(): return _role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator", {})), 5.0),
+		"fresh navigator action receives current host effect within existing receipt limit")
+	var fresh: Dictionary = _game.network_session.get_passenger_replica_snapshot().duplicate(true)
+	_check(_role_effect_ready(fresh.get("navigator", {}))
+		and int((fresh.get("assignment", {}) as Dictionary).get("claim_sequence", 0))
+		> int((first.get("assignment", {}) as Dictionary).get("claim_sequence", 0)),
+		"fresh role FIRE names newer actual chair claim after ordinary physical return")
+	_check(_player.get_instance_id() == body_id and _cargo_state() == cargo, "exit and fresh role retain exact Player and unchanged stock")
+	_write("client.egress_reboarded", fresh)
+	if not await _wait_file("host.egress_reboarded", 10.0):
+		return
+	await _press(&"interact")
+	_check(await _until(func(): return not _player.is_seated() and _player.is_on_floor() and not _game._transition_busy, 8.0),
+		"final normal stand clears fresh navigator claim")
+	_write("client.egress_finished", {"body_id": _player.get_instance_id(), "cargo": _cargo_state()})
+	if not await _wait_file("host.egress_finished", 10.0):
+		return
+	_cinder_passenger_egress_complete = _failures.is_empty()
+
+
+
+func _cinder_egress_geometry() -> Dictionary:
+	var capsule := _player.get_node(^"PlayerCollision") as CollisionShape3D
+	var shape := capsule.shape as CapsuleShape3D
+	var rows: Array[Dictionary] = []
+	var route: Array[Transform3D] = _craft.call(&"get_guest_exterior_exit_waypoints") \
+		if _craft.has_method(&"get_guest_exterior_exit_waypoints") else _craft.get_exterior_exit_waypoints()
+	route.push_front(_player.global_transform)
+	route.append(_player.settle_exit_onto_support(_craft.get_exit_transform()))
+	for pose: Transform3D in route:
+		var ray := PhysicsRayQueryParameters3D.create(pose.origin + Vector3.UP * 0.65,
+			pose.origin - Vector3.UP, _player.collision_mask, [_player.get_rid()])
+		var hit := _player.get_world_3d().direct_space_state.intersect_ray(ray)
+		rows.append({"root": pose, "capsule": pose * capsule.transform,
+			"support_position": hit.get("position", Vector3.INF), "support_normal": hit.get("normal", Vector3.ZERO),
+			"support_owner": str(hit.get("collider", null))})
+	return {"body_id": _player.get_instance_id(), "radius": shape.radius, "height": shape.height,
+		"collision_mask": _player.collision_mask, "route": rows}
+
+
+func _cinder_egress_walk(target: Vector3, tolerance: float) -> bool:
+	var began := Time.get_ticks_msec()
+	for _tick in 240:
+		var delta := (target - _player.global_position).slide(Vector3.UP)
+		if delta.length() <= tolerance:
+			break
+		var forward := (-_player.get_camera().global_basis.z).slide(Vector3.UP).normalized()
+		var right := forward.cross(Vector3.UP).normalized()
+		var direction := delta.normalized()
+		var strength := clampf(delta.length() / 1.5, 0.2, 1.0)
+		for action in ORDINARY_WALK_ACTIONS:
+			Input.action_release(action)
+		Input.action_press(&"move_left" if direction.dot(right) < 0.0 else &"move_right", absf(direction.dot(right)) * strength)
+		Input.action_press(&"move_forward" if direction.dot(forward) > 0.0 else &"move_back", absf(direction.dot(forward)) * strength)
+		await physics_frame
+	for action in ORDINARY_WALK_ACTIONS:
+		Input.action_release(action)
+	var supported: bool = await _until(func(): return _player.is_on_floor() and _player.velocity.length() < 0.1, 3.0)
+	var arrived: bool = (target - _player.global_position).slide(Vector3.UP).length() <= tolerance
+	_check(supported and arrived and Time.get_ticks_msec() - began <= 15000,
+		"ordinary exterior walk arrives supported within fifteen seconds at " + str(target))
+	return supported and arrived and Time.get_ticks_msec() - began <= 15000
+
 
 func _host() -> void:
 	_check(_game.host_network_session(_port).accepted, "production host starts")
@@ -1633,7 +1870,7 @@ func _walk(target_local: Vector3, arrival_tolerance: float = 0.30) -> void:
 	var source := _game.get_network_remote_body_intent_source()
 	# Ordinary Halyard prediction can arrive before reconciliation moves it
 	# away again before the blind final sample. Reuse the same bounded settlement.
-	var settle_authoritative := (_ember_surface or _shared_cruise \
+	var settle_authoritative := (_ember_surface or _shared_cruise or _cinder_passenger_egress \
 		or _craft.get_ship_id() == GameFlow.HALYARD_SHIP_ID) and _role in ["client", "client_b"] \
 		and source != null and source.is_bound()
 	var source_entity := source.get_entity_id() if settle_authoritative else &""

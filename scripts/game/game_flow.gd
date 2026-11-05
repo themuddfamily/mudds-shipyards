@@ -7630,6 +7630,9 @@ func _on_network_session_started(mode: StringName) -> void:
 
 
 func _on_network_session_stopped(reason: StringName) -> void:
+	for craft: HeroShip in ships:
+		if is_instance_valid(craft) and craft is CinderCargoHauler:
+			(craft as CinderCargoHauler).set_guest_ramp_home_eligibility(false)
 	_clear_network_halyard_repair_panel()
 	_retire_network_client_bunk_rest()
 	_disconnect_client_navigator_audio()
@@ -11184,6 +11187,9 @@ func _is_transition_current(
 	if (active_ship != craft and not passenger_exit) or craft.is_queued_for_deletion() or not craft.is_inside_tree() \
 			or not is_ancestor_of(craft) or craft.is_destroyed():
 		return false
+	if passenger_exit and craft is CinderCargoHauler and not (craft as CinderCargoHauler).is_guest_ramp_deployed():
+		_cancel_network_exterior_transition(true)
+		return false
 	if expected_phase == Phase.BOARDING:
 		return is_instance_valid(_boarding_area) \
 			and _boarding_area.is_inside_tree() and not _boarding_area.is_queued_for_deletion() \
@@ -11587,6 +11593,14 @@ func _network_boarding_departure_status(peer_id: int, request: Dictionary) -> St
 		var gravity := _network_ember_passenger_gravity(body.global_position, policy)
 		if not is_finite(gravity) or gravity <= 0.0:
 			return &"surface_gravity_unavailable"
+		return &""
+	if craft is CinderCargoHauler and held.get("role") == NETWORK_CABIN_BERTH_ROLE:
+		if not _cinder_guest_home_is_safe(craft):
+			return &"physical_berth_not_secured"
+		var body := _network_remote_body_simulation.get_body(avatar) as PlayerController \
+			if is_instance_valid(_network_remote_body_simulation) else null
+		if not (craft as CinderCargoHauler).guest_exit_route_is_clear(body):
+			return &"supported_hatch_route_unavailable"
 		return &""
 	var berth_id := StringName(_reserved_berth_ids.get(craft.get_instance_id(), &""))
 	if berth_id.is_empty() or not _ship_owns_exact_occupied_berth(craft, berth_id):
@@ -12186,7 +12200,7 @@ func _consume_network_ember_passenger_retirement(epoch: int, ship_id: StringName
 func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool = false) -> void:
 	if not is_instance_valid(transition_ship) \
 			or (not passenger_exit and active_ship != transition_ship) \
-			or (passenger_exit and (not transition_ship is JovianLightFreighter \
+			or (passenger_exit and (not (transition_ship is JovianLightFreighter or transition_ship is CinderCargoHauler) \
 				or not _network_client_boarding_is_live())):
 		return
 	var entry := _get_ship_entry_descriptor(transition_ship)
@@ -12211,6 +12225,10 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool
 		if not canopy_acquired:
 			_cancel_network_exterior_transition()
 			return
+	if passenger_exit and transition_ship is CinderCargoHauler \
+			and not (transition_ship as CinderCargoHauler).guest_exit_route_is_clear(player):
+		_cancel_network_exterior_transition()
+		return
 	phase = Phase.DISEMBARKING
 	_present_boarding_confirmation(&"disembarking", transition_ship)
 	hud.set_interaction("", false)
@@ -12227,7 +12245,9 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool
 		transition_ship.get_camera().current = false
 	player.set_camera_active(true)
 	var exterior_waypoints := transition_ship.get_exterior_exit_waypoints()
-	if passenger_exit:
+	if passenger_exit and transition_ship is CinderCargoHauler:
+		exterior_waypoints = (transition_ship as CinderCargoHauler).get_guest_exterior_exit_waypoints()
+	if passenger_exit and transition_ship is JovianLightFreighter:
 		# A berth holder starts aft of the pilot's seat-swap reach. Clear the
 		# cockpit jamb before joining the unchanged six-point hatch/stair route.
 		exterior_waypoints.push_front(transition_ship.global_transform \
@@ -12250,6 +12270,18 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool
 	if not _is_transition_current(transition_generation, transition_ship, Phase.DISEMBARKING):
 		_release_network_exterior_canopy_motion(transition_generation)
 		return
+	if passenger_exit and transition_ship is CinderCargoHauler:
+		var supported := false
+		for _tick in 30:
+			await get_tree().physics_frame
+			if not _is_transition_current(transition_generation, transition_ship, Phase.DISEMBARKING):
+				return
+			if player.is_on_floor():
+				supported = true
+				break
+		if not supported:
+			_cancel_network_exterior_transition()
+			return
 	if not passenger_exit:
 		_authorize_cinder_cargo_terminal_actor(transition_ship)
 	audio.play_canopy(false)
@@ -12873,6 +12905,31 @@ func _network_client_remote_helm_ship() -> HeroShip:
 ## Host: the movement entries for every craft somebody is piloting right now --
 ## each remote pilot's craft and the host's own while it flies -- on the pose
 ## stream's publish cadence. Empty on the other ticks.
+## Read-only admission from the existing expansion attachment and live dock.
+## This query never reserves, repairs or replaces a berth lease.
+func _cinder_guest_home_is_safe(craft: CinderCargoHauler) -> bool:
+	if not is_instance_valid(craft) or craft.is_destroyed() or craft.is_landing_active() \
+			or craft._reset_for_reuse_mutation_blocked() or craft.velocity.length() > 0.05:
+		return false
+	var telemetry := craft.get_telemetry()
+	if telemetry.get("engine_state") != HeroShip.ENGINE_OFFLINE \
+			or not bool(telemetry.get("landed", false)) \
+			or not bool(craft.get_network_operation_presentation_snapshot().get("docked", false)):
+		return false
+	var binding: Node = world.call(&"get_fleet_expansion_production_binding") as Node \
+		if is_instance_valid(world) and world.has_method(&"get_fleet_expansion_production_binding") else null
+	var contract := _get_expansion_flyable_contract(craft, binding)
+	if contract.get("pad_id") != &"dock_04_cargo" or not bool(contract.get("attached", false)):
+		return false
+	var berth := _resolve_berth_node(&"dock_04_cargo")
+	if berth == null or berth.get_occupant() != craft:
+		return false
+	var target := berth.get_dock_transform()
+	return craft.global_position.distance_to(target.origin) <= 0.05 \
+		and craft.global_basis.y.normalized().dot(target.basis.y.normalized()) >= cos(deg_to_rad(1.0)) \
+		and craft.global_basis.z.normalized().dot(target.basis.z.normalized()) >= cos(deg_to_rad(1.0))
+
+
 func _build_network_craft_pose_entries() -> Array:
 	if not is_instance_valid(network_session) or not network_session.is_server():
 		return []
@@ -12886,6 +12943,9 @@ func _build_network_craft_pose_entries() -> Array:
 		pilots[active_ship.get_ship_id()] = {
 			"craft": active_ship, "peer_id": NetworkSessionAdapterType.AUTHORITY_PEER_ID,
 		}
+	for craft: HeroShip in ships:
+		if craft is CinderCargoHauler:
+			(craft as CinderCargoHauler).set_guest_ramp_home_eligibility(_cinder_guest_home_is_safe(craft))
 	var entries := _network_craft_pose_stream.build_host_entries(pilots, _network_boarding_server_tick, ships, maxi(1, _network_hud_session_epoch), _network_station_frame_origin())
 	return NetworkRemoteCraftPoseStreamType.pack_display_facts(_shift_network_craft_pose_entries(entries, -_network_station_frame_origin()))
 
@@ -13077,7 +13137,11 @@ func _advance_network_craft_pose_replica(delta: float) -> void:
 			continue
 		var displayed: Dictionary = {}
 		if is_instance_valid(replica):
-			replica.apply_network_operation_presentation(latest)
+			var operation_sample := latest
+			if replica is CinderCargoHauler and not fresh:
+				operation_sample = latest.duplicate(true)
+				(operation_sample["operation_presentation"] as Dictionary)["cinder_guest_ramp_safe"] = false
+			replica.apply_network_operation_presentation(operation_sample)
 			var hull := latest.get("hull_presentation", {}) as Dictionary
 			var damaged := not hull.is_empty() and float(hull.get("health", 0.0)) < float(hull.get("maximum_health", 0.0))
 			for component: Dictionary in hull.get("components", []):
@@ -13086,6 +13150,9 @@ func _advance_network_craft_pose_replica(delta: float) -> void:
 				displayed = replica.apply_network_damage_presentation(latest)
 			else:
 				replica.clear_network_damage_presentation()
+		if replica is CinderCargoHauler and replica == _network_exterior_canopy_ship \
+				and _network_exterior_passenger and (not fresh or not (replica as CinderCargoHauler).is_guest_ramp_deployed()):
+			_cancel_network_exterior_transition(true)
 		if replica == _network_exterior_canopy_ship and bool(latest.get("destroyed", false)):
 			_cancel_network_exterior_transition(true)
 		if not bool(latest.get("destroyed", false)) or not fresh:
@@ -15115,7 +15182,8 @@ func _release_network_client_boarding_presentation(
 	# observer's local flight flags are not authoritative landed/engine state.
 	var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
 	var operation := sample.get("operation_presentation", {}) as Dictionary
-	var physical_passenger_exit := craft is JovianLightFreighter \
+	var physical_passenger_exit := (craft is JovianLightFreighter or (craft is CinderCargoHauler \
+		and bool(operation.get("cinder_guest_ramp_safe", false)))) \
 		and not sample.is_empty() and not bool(sample.get("destroyed", false)) \
 		and bool(operation.get("landed", false)) and bool(operation.get("docked", false)) \
 		and not bool(operation.get("landing", true)) \

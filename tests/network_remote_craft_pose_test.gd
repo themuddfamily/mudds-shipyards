@@ -988,6 +988,25 @@ func _assert_throttle_wire_compatibility(ship: HeroShip, entry: Dictionary, phys
 	ship._update_presentation(TICK, ShipCommand.new())
 	_check(physical.text == "+00\nTHR %", "legacy unpacked facts replace stale host throttle with neutral display")
 	ship.clear_network_operation_presentation()
+	for safe: bool in [false, true]:
+		var guest := entry.duplicate(true)
+		guest.operation_presentation["cinder_guest_ramp_safe"] = safe
+		for compact: bool in [false, true]:
+			var probe := PoseStream.new()
+			probe.bind_replica_craft_presentations([ship])
+			var rows := PoseStream.pack_display_facts([guest]) if compact else [guest]
+			_check(probe.consume_movement_section(rows) == 1
+				and probe.latest_sample(ship.get_ship_id()).get("operation_presentation", {}).get("cinder_guest_ramp_safe") == safe,
+				"optional Cinder safe-ramp fact survives direct and unchanged compact operation rows")
+	for invalid: Variant in [0, 1, "true", null]:
+		var guest := entry.duplicate(true)
+		guest.operation_presentation["cinder_guest_ramp_safe"] = invalid
+		var packed := wire.duplicate(true)
+		packed[0]["cinder_guest_ramp_safe"] = invalid
+		for rows: Array in [[guest], packed]:
+			var probe := PoseStream.new()
+			probe.bind_replica_craft_presentations([ship])
+			_check(probe.consume_movement_section(rows) == 0, "malformed optional Cinder ramp fact is rejected before consumption")
 	var refused := true
 	for invalid: Variant in [NAN, INF, -INF, 1.01, -1.01, "0.5", true]:
 		var unpacked := entry.duplicate(true)
