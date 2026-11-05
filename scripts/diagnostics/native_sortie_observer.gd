@@ -61,6 +61,9 @@ var _crew_recovery := false
 var _crew_sequence := 0
 var _habitat_restart := false
 var _restart_sequence: int = 0
+var _ember_outbound := false
+var _ember_outbound_last: Dictionary = {}
+var _ember_outbound_rebases: Array[Dictionary] = []
 var _ember := false
 var _ember_started := false
 var _player: PlayerController
@@ -167,6 +170,14 @@ func on_startup_completed(main: Node) -> void:
 		_ship = _game.get_node(^"ZenithInterceptor") as HeroShip
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		return
+	_ember_outbound = "--native-sortie-observer=ember-outbound" in OS.get_cmdline_args()
+	if _ember_outbound:
+		_ship = _game.get_node(^"ArrowReconShip") as HeroShip
+		_parked = _ship.global_transform
+		_tuning = _sortie_tuning()
+		_game.common_world_origin_rebase_owner.rebase_committed.connect(_observe_ember_outbound_rebase)
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_arrow = "--native-sortie-observer=arrow-return-reuse" in OS.get_cmdline_args()
@@ -810,6 +821,166 @@ func _ember_observation() -> Dictionary:
 	return result
 
 
+func _observe_ember_outbound_rebase(receipt: Dictionary) -> void:
+	# Copy every actual receipt synchronously. Drain once per emitted observation;
+	# a count/last-receipt poll could silently lose intermediate transactions.
+	var record := receipt.duplicate(true)
+	record["world_translation_delta"] = _v(receipt.get("world_translation_delta", Vector3.ZERO))
+	_ember_outbound_rebases.append(record)
+
+
+func _ember_outbound_button(name_hint: String) -> Dictionary:
+	var button := _game.hud.find_child(name_hint, true, false) as Button
+	if not is_instance_valid(button):
+		return {"visible": false, "enabled": false}
+	var rect := button.get_global_rect()
+	return {"path": str(button.get_path()), "text": button.text,
+		"visible": button.is_visible_in_tree(), "enabled": not button.disabled,
+		"center": [rect.get_center().x, rect.get_center().y]}
+
+
+func _ember_outbound_ui() -> Dictionary:
+	var hud := _game.hud
+	var page := hud.get("_pause_main_page") as Control
+	var activity := hud.get("_activity_selection_page") as Control
+	var destinations := hud.get("_planetary_destination_page") as Control
+	var actions := hud.get("_runtime_status_actions") as Control
+	var briefing: Dictionary = {"visible": false, "enabled": false}
+	if is_instance_valid(actions) and actions.is_visible_in_tree():
+		for child: Node in actions.get_children():
+			if child is Button and child.is_visible_in_tree() and not child.disabled:
+				var rect := (child as Button).get_global_rect()
+				briefing = {"visible": true, "enabled": true, "path": str(child.get_path()),
+					"text": child.text, "center": [rect.get_center().x, rect.get_center().y]}
+				break
+	var mouse := get_viewport().get_mouse_position()
+	var viewport_size := get_viewport().get_visible_rect().size
+	var window_size := DisplayServer.window_get_size()
+	var focus := get_viewport().gui_get_focus_owner()
+	return {"focus_path": str(focus.get_path()) if is_instance_valid(focus) else "", "main_visible": is_instance_valid(page) and page.is_visible_in_tree(),
+		"activity_visible": is_instance_valid(activity) and activity.is_visible_in_tree(),
+		"destinations_visible": is_instance_valid(destinations) and destinations.is_visible_in_tree(),
+		"mouse": [mouse.x, mouse.y], "viewport_size": [viewport_size.x, viewport_size.y],
+		"window_size": [window_size.x, window_size.y], "mouse_down": Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT),
+		"activity": _ember_outbound_button("ActivityBoardButton"),
+		"convoy": _ember_outbound_button("ConvoyEscortActivityButton"),
+		"destinations": _ember_outbound_button("PlanetaryDestinationOpenButton"),
+		"ember": _ember_outbound_button("PlanetaryDestinationAction_ember_moon"),
+		"quit": _ember_outbound_button("ExitButton"), "briefing": briefing,
+		"runtime_kind": str(hud.get("_runtime_status_kind"))}
+
+
+## Passive pointer/fence operands: never ensure sources or reconcile Host state.
+func _ember_outbound_command_ownership() -> Dictionary:
+	var local := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var actual := _ship.get("_command_source") as ShipCommandSource
+	var host := _game.ember_surface_loop_host
+	var owned := host.get("_command_source") as EmberSurfaceLoopCommandSource if _ember_node_current(host) else null
+	var original := host.get("_original_command_source") as ShipCommandSource if _ember_node_current(host) else null
+	var session := host.get("_session") as PlanetaryTravelSession if _ember_node_current(host) else null
+	var frame := _game.ember_streaming_bootstrap.get_coordinate_frame_for_session()
+	var host_frame := host.get("_frame") as PlanetaryCoordinateFrame if _ember_node_current(host) else null
+	var session_frame := session.get("_coordinate_frame") as PlanetaryCoordinateFrame if session != null else null
+	var boarding := _ship.get_node_or_null(^"ShipBoardingArea") as ShipBoardingArea
+	var reservation := boarding.get("_reservation_token") as Object if is_instance_valid(boarding) else null
+	var command := _ship.get("_last_ship_command") as ShipCommand
+	return {
+		"actual_id": actual.get_instance_id() if is_instance_valid(actual) else 0,
+		"actual_current": _ember_node_current(actual),
+		"actual_is_ember": actual is EmberSurfaceLoopCommandSource,
+		"actual_parent_id": actual.get_parent().get_instance_id() if _ember_node_current(actual) else 0,
+		"actual_stream": actual.get_stream_id() if is_instance_valid(actual) else -1,
+		"actual_enabled": actual.is_enabled_owner() if is_instance_valid(actual) else false,
+		"default_id": local.get_instance_id() if is_instance_valid(local) else 0,
+		"default_provider_null": is_instance_valid(local) and local.get_input_provider() == null,
+		"default_stream": local.get_stream_id() if is_instance_valid(local) else -1,
+		"command_stream": command.stream_id if command != null else -1,
+		"command_sequence": command.sequence if command != null else -1,
+		"host_id": host.get_instance_id() if _ember_node_current(host) else 0,
+		"host_parent_id": host.get_parent().get_instance_id() if _ember_node_current(host) else 0,
+		"host_source_id": owned.get_instance_id() if is_instance_valid(owned) else 0,
+		"host_source_current": _ember_node_current(owned),
+		"host_source_parent_id": owned.get_parent().get_instance_id() if _ember_node_current(owned) else 0,
+		"host_source_generation": int(host.get("_source_generation")) if _ember_node_current(host) else -1,
+		"host_source": owned.get_snapshot() if is_instance_valid(owned) else {},
+		"original_id": original.get_instance_id() if is_instance_valid(original) else 0,
+		"host_frame_generation": int(host.get("_coordinate_frame_generation")) if _ember_node_current(host) else -1,
+		"host_location_generation": int(host.get("_location_generation")) if _ember_node_current(host) else -1,
+		"frame_id": frame.get_instance_id() if frame != null else 0,
+		"frame_generation": frame.get_generation() if frame != null else -1,
+		"host_frame_id": host_frame.get_instance_id() if host_frame != null else 0,
+		"session_frame_id": session_frame.get_instance_id() if session_frame != null else 0,
+		"session_frame_generation": session_frame.get_generation() if session_frame != null else -1,
+		"session_id": session.get_instance_id() if session != null else 0,
+		"session": session.get_presentation_snapshot() if session != null else {},
+		"boarding_area_id": boarding.get_instance_id() if is_instance_valid(boarding) else 0,
+		"reservation_id": reservation.get_instance_id() if is_instance_valid(reservation) else 0}
+
+
+func _ember_outbound_observation() -> Dictionary:
+	# Paused physics space is deliberately never queried. Gameplay values are
+	# explicitly stale while only current UI/input/identity data advances.
+	if get_tree().paused:
+		var paused := _ember_outbound_last.duplicate(true)
+		_arrow_sequence += 1
+		paused.merge({"sequence": _arrow_sequence, "frame": Engine.get_physics_frames(),
+			"paused": true, "gameplay_fresh": false, "ui": _ember_outbound_ui(),
+			"actors_current": is_instance_valid(_game) and _game.is_inside_tree() and not _game.is_queued_for_deletion() \
+				and get_parent().call("get_main") == _game and _ember_node_current(_ship) and _ember_node_current(_player),
+			"selected_activity": str(_game.get("_selected_activity_kind")),
+			"activity_generation": int(_game.get("_active_activity_generation")),
+			"activity_locked": bool(_game.get("_activity_selection_locked")),
+			"cruise": {"requested": bool(_game.planetary_cruise_binding.get("_engagement_requested"))},
+			"native_keys": {"escape": Input.is_physical_key_pressed(KEY_ESCAPE),
+				"tab": Input.is_physical_key_pressed(KEY_TAB), "return": Input.is_physical_key_pressed(KEY_ENTER)}}, true)
+		return paused
+	var sample := _arrow_observation(false, false, null, false)
+	if not bool(sample.get("actors_current", false)):
+		return sample
+	sample["mode"] = "ember-outbound"
+	sample["gameplay_fresh"] = true
+	sample["ui"] = _ember_outbound_ui()
+	sample["selected_activity"] = str(_game.get("_selected_activity_kind"))
+	sample["activity_generation"] = int(_game.get("_active_activity_generation"))
+	sample["activity_locked"] = bool(_game.get("_activity_selection_locked"))
+	sample["origin_count"] = int(_game.common_world_origin_rebase_owner.get("_transaction_count"))
+	sample["rebases"] = _ember_outbound_rebases.duplicate(true)
+	_ember_outbound_rebases.clear()
+	var origin := _game.ember_streaming_bootstrap.get_coordinate_frame_for_session()
+	var cruise := _game.planetary_cruise_binding.get_snapshot()
+	var destination := origin.orbital_to_world_streaming_position(
+		cruise.get("canonical_destination_orbital", {}), origin.get_generation())
+	sample["destination"] = _v(destination.get("position", Vector3.INF))
+	sample["cruise"] = {"requested": cruise.get("engagement_requested", false),
+		"reason": str(cruise.get("last_reason", &"")), "controller": cruise.get("controller", {})}
+	var ember := _ember_observation()
+	sample["ember"] = ember.get("ember", {})
+	sample["command_ownership"] = _ember_outbound_command_ownership()
+	sample["surface_supported"] = ember.get("player", {}).get("supported_ember", false)
+	sample["awake_unclaimed"] = not _player.is_sleeping() and not is_instance_valid(_player.get("_cabin_frame")) \
+		and not is_instance_valid(_game.get("_solo_crew_seat")) and not is_instance_valid(_game.get("_cabin_ship")) \
+		and not bool(_game.get("_network_exterior_passenger"))
+	var berth := _game.ember_surface_berth
+	var contract := _ship.get("_landing_contract") as Dictionary
+	var token := StringName(berth.get("_reservation_token"))
+	sample["caldera"] = {"instance_id": berth.get_instance_id(), "berth_id": str(berth.get_berth_id()),
+		"occupant_id": berth.get_occupant().get_instance_id() if is_instance_valid(berth.get_occupant()) else 0,
+		"token": str(token), "lease": berth.get_occupant() == _ship and berth.get_reservation_owner() == _ship
+			and token != &"" and StringName(berth.get("_reserved_ship_id")) == _ship.get_ship_id(),
+		"exact": _ship.global_transform.is_equal_approx(berth.get_dock_transform()),
+		"strict": bool(contract.get("contract_accepted", false)) and bool(contract.get("strict_dock_acceptance", false))
+			and int(_ship.get("_landing_berth_instance_id")) == berth.get_instance_id()
+			and StringName(_ship.get("_landing_berth_id")) == berth.get_berth_id()
+			and token == StringName(_ship.get("_landing_reservation_token"))}
+	var collision := _ship.get_landing_collision_report()
+	var bounds := collision.get("local_bounds", AABB()) as AABB
+	var corner := Vector3(maxf(absf(bounds.position.x), absf(bounds.end.x)),
+		maxf(absf(bounds.position.y), absf(bounds.end.y)), maxf(absf(bounds.position.z), absf(bounds.end.z)))
+	sample["departure_clearance_y"] = AbandonedStationHulk.HULK_ANCHOR.y + AbandonedStationHulk.HULL_BOUNDING_RADIUS + corner.length() + 5.0
+	_ember_outbound_last = sample.duplicate(true)
+	return sample
+
+
 func _ember_node_current(node: Node) -> bool:
 	return is_instance_valid(node) and node.is_inside_tree() and not node.is_queued_for_deletion() \
 		and _game.is_ancestor_of(node)
@@ -847,6 +1018,9 @@ func _physics_process(delta: float) -> void:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_ember_observation()))
 		return
 	if _game == null:
+		return
+	if _ember_outbound:
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_ember_outbound_observation(), "", true, true))
 		return
 	if _guided and get_tree().paused:
 		# Keep the last gameplay frame explicitly stale. Only UI/identity/retained

@@ -4542,6 +4542,208 @@ class ArrowReturnReuseTests(unittest.TestCase):
         self.assertEqual(p.stage, 'shutdown')
 
 
+class EmberOutboundTests(unittest.TestCase):
+    def observation(self):
+        s = ArrowReturnReuseTests().observation()
+        s.update(mode='ember-outbound', gameplay_fresh=True, origin_count=0, rebases=[],
+                 selected_activity='timed_race', activity_generation=0, activity_locked=False,
+                 destination=[0,130000,-8000000], departure_clearance_y=92,
+                 cruise={'requested': False, 'reason': ''},
+                 ember={'loaded': False, 'loaded_instance_id':0, 'host':{'attached':False}},
+                 surface_supported=False, caldera={'lease':False,'strict':False,'exact':False})
+        s['command_ownership'] = dict(actual_id=s['source_id'], actual_current=True, actual_is_ember=False,
+            actual_parent_id=s['ship_id'], actual_stream=1, actual_enabled=True, default_id=s['source_id'],
+            default_provider_null=True, default_stream=1, command_stream=1, command_sequence=1,
+            host_id=0, host_parent_id=0, host_source_id=0, host_source_current=False,
+            host_source_parent_id=0, host_source_generation=-1, host_source={}, original_id=0,
+            host_frame_generation=-1, host_location_generation=-1, frame_id=201, frame_generation=1,
+            host_frame_id=0, session_frame_id=0, session_frame_generation=-1, session_id=0, session={},
+            boarding_area_id=202, reservation_id=0)
+        s['ui'].update(activity_visible=False, destinations_visible=False, mouse=[0,0],
+                       briefing={'visible':False,'enabled':False}, runtime_kind='')
+        return s
+
+    def start(self):
+        p, s = native.EmberOutboundPilot(), self.observation()
+        p.validate_observation(copy.deepcopy(s))
+        return p, s
+
+    def tick(self, p, s, **changes):
+        s.update(changes)
+        s['frame'] += 1; s['sequence'] += 1
+        p.validate_observation(copy.deepcopy(s))
+
+    def host_takeover(self, s, phase='orbit_approach', mode='approach'):
+        s.update(default_sampler=False, seated=True, piloted=True, active_ship=True,
+                 seated_at_pilot=True, boarding_reserved=True)
+        s['ember'] = dict(loaded=True, loaded_instance_id=301, location_generation=4,
+            coordinate_frame_generation=1, host=dict(instance_id=302, attached=True,
+                phase_id=phase, generation=5, attachment_generation=6, terminal_reason='',
+                identities=dict(loaded_scene_instance_id=301, ship_instance_id=s['ship_id'],
+                                player_instance_id=s['player_id'])))
+        s['command_ownership'].update(actual_id=303, actual_is_ember=True, actual_parent_id=302,
+            actual_stream=2, host_id=302, host_parent_id=s['main_id'], host_source_id=303,
+            host_source_current=True, host_source_parent_id=302, host_source_generation=7,
+            host_source=dict(attached=True,generation=7,mode_id=mode), original_id=s['source_id'],
+            host_frame_generation=1, host_location_generation=4, host_frame_id=201,
+            session_frame_id=201, session_frame_generation=1, session_id=304,
+            session=dict(generation=5,attachment_generation=6,attached=True,terminal=False,
+                         state_id='orbit_approach'), reservation_id=s['player_id'])
+
+    def test_exact_host_child_takes_approach_and_neutral_landing_ownership(self):
+        p,s=self.start(); self.host_takeover(s); self.tick(p,s)
+        self.assertEqual(p.command_handoff[:3],(302,303,7))
+        phases = [('descent','approach','descent'), ('surface_approach','approach','surface_flight'),
+                  ('surface_approach','brake','surface_flight'), ('landing_approach','neutral','surface_flight'),
+                  ('landed','neutral','landed'), ('disembarking','neutral','landed'),
+                  ('surface_outbound','neutral','on_foot')]
+        for phase,mode,state in phases:
+            s['ember']['host']['phase_id']=phase
+            s['command_ownership']['host_source']['mode_id']=mode
+            s['command_ownership']['session']['state_id']=state
+            if phase=='disembarking': s.update(piloted=False,transition_busy=True)
+            if phase=='surface_outbound':
+                s.update(seated=False,boarding_reserved=False)
+                s['command_ownership']['reservation_id']=0
+            self.tick(p,s)
+        self.assertIn('command_handoff',p.receipts)
+
+    def test_wrong_unrelated_stale_host_source_and_fences_are_rejected(self):
+        changes = [('actual_id',999), ('actual_parent_id',999), ('actual_is_ember',False),
+                   ('host_source_id',999), ('host_source_current',False), ('host_source_parent_id',999),
+                   ('host_id',999), ('host_parent_id',999), ('original_id',999),
+                   ('host_source_generation',8), ('host_frame_id',999), ('session_frame_id',999),
+                   ('frame_generation',2), ('host_frame_generation',2), ('host_location_generation',8),
+                   ('reservation_id',999), ('default_provider_null',False), ('actual_enabled',False)]
+        for key,value in changes:
+            with self.subTest(key=key):
+                p,s=self.start();self.host_takeover(s);s['command_ownership'][key]=value
+                with self.assertRaises(AssertionError):self.tick(p,s)
+        for key,value in [('generation',9),('attachment_generation',9),('attached',False),('state_id','landed')]:
+            p,s=self.start();self.host_takeover(s);s['command_ownership']['session'][key]=value
+            with self.assertRaises(AssertionError):self.tick(p,s)
+        for key,value in [('attached',False),('generation',8),('mode_id','neutral')]:
+            p,s=self.start();self.host_takeover(s);s['command_ownership']['host_source'][key]=value
+            with self.assertRaises(AssertionError):self.tick(p,s)
+
+    def test_default_wrong_phase_and_replacement_after_handoff_are_rejected(self):
+        p,s=self.start();self.host_takeover(s);s['default_sampler']=True
+        s['command_ownership']['actual_id']=s['source_id']
+        with self.assertRaises(AssertionError):self.tick(p,s)
+        p,s=self.start();self.host_takeover(s);self.tick(p,s)
+        s['command_ownership']['host_source_generation']=8
+        s['command_ownership']['host_source']['generation']=8
+        with self.assertRaisesRegex(AssertionError,'same retained Host'):self.tick(p,s)
+        p,s=self.start();self.host_takeover(s);s['ember']['host']['phase_id']='landing_approach'
+        s['command_ownership']['session']['state_id']='surface_flight'
+        with self.assertRaises(AssertionError):self.tick(p,s)
+
+    def test_hud_click_converts_actual_viewport_units_at_two_window_scales(self):
+        for window in ([1280,720], [800,450]):
+            with self.subTest(window=window):
+                p = native.EmberOutboundPilot()
+                s = self.observation()
+                s['ui'].update(viewport_size=[1600,900], window_size=window, mouse=[800,450])
+                button = {'visible':True,'enabled':True,'path':'/HUD/ActivityBoardButton',
+                          'center':[760,348.5]}
+                keys, dx, dy, pressed = p.pulse(s,1,button=button)
+                self.assertEqual(keys,set()); self.assertTrue(pressed)
+                self.assertEqual((dx,dy),(round(-40*window[0]/1600),round(-101.5*window[1]/900)))
+                reached = [800+dx*1600/window[0],450+dy*900/window[1]]
+                self.assertLessEqual(abs(reached[0]-760),1600/window[0]/2)
+                self.assertLessEqual(abs(reached[1]-348.5),900/window[1]/2)
+
+    def test_route_deadline_is_local_and_exact(self):
+        self.assertEqual(native.route_cap('ember-outbound'),1800)
+        for route in ('guided','arrow-return-reuse','hulk-home','crew-recovery'):
+            self.assertEqual(native.route_cap(route),300)
+        p = native.EmberOutboundPilot(); p.started=10; p.admission_frame=1
+        p.check_deadline(1809.99)
+        with self.assertRaisesRegex(AssertionError,'1800-second'):
+            p.check_deadline(1810)
+        p.stage='launch';p.stage_started=20;p.stage_frame=0;p.frame=241
+        with self.assertRaisesRegex(AssertionError,'240-observation'):
+            p.check_deadline(21)
+
+    def test_original_prefix_deadline_ends_only_at_actual_ember_admission(self):
+        p = native.EmberOutboundPilot(); p.started = 10
+        p.check_deadline(309.99)
+        p.receipts['departed'] = {}
+        with self.assertRaisesRegex(AssertionError, '300-second Arrow'):
+            p.check_deadline(310)
+        p.admission_frame = 1000
+        p.check_deadline(310)
+
+    def test_departed_pilot_cannot_lose_seat_or_reservation_in_transit(self):
+        for changes in ({'seated':False}, {'piloted':False}, {'active_ship':False},
+                        {'seated_at_pilot':False}, {'boarding_reserved':False}):
+            with self.subTest(changes=changes):
+                p, s = self.start()
+                p.receipts['departed'] = {}
+                s.update(seated=True, piloted=True, active_ship=True,
+                         seated_at_pilot=True, boarding_reserved=True)
+                with self.assertRaisesRegex(AssertionError, 'continuous same reservation-backed'):
+                    self.tick(p, s, **changes)
+
+    def test_same_actor_and_default_sampler_are_required(self):
+        for key,value in (('ship_id',999),('seat_id',999),('source_id',999),
+                          ('default_sampler',False),('physics_ticks',120),('time_scale',2)):
+            with self.subTest(key=key):
+                p,s=self.start()
+                with self.assertRaises(AssertionError): self.tick(p,s,**{key:value})
+
+    def test_actual_rebase_receipt_removes_only_committed_translation(self):
+        p,s=self.start()
+        receipt={'reason':'rebase_committed','transaction_index':1,'source_generation':1,
+                 'target_generation':2,'request_id':1,'world_translation_delta':[0,0,10000],
+                 'covered_instance_ids':[s['ship_id'],s['player_id']]}
+        self.tick(p,s,origin_count=1,rebases=[receipt],
+                  position=[s['position'][0],s['position'][1],s['position'][2]+10000],
+                  player=[s['player'][0],s['player'][1],s['player'][2]+10000])
+        self.assertEqual(p.rebase_count,1)
+        self.assertEqual(p.distance,0)
+        self.assertEqual(len(p.rebase_receipts),1)
+
+    def test_missing_replayed_or_foreign_rebases_are_refused(self):
+        for mutation in ('missing','replayed','foreign'):
+            with self.subTest(mutation=mutation):
+                p,s=self.start()
+                receipt={'reason':'rebase_committed','transaction_index':1,'source_generation':1,
+                         'target_generation':2,'request_id':1,'world_translation_delta':[0,0,10000],
+                         'covered_instance_ids':[s['ship_id'],s['player_id']]}
+                if mutation=='replayed': receipt['transaction_index']=0
+                if mutation=='foreign': receipt['covered_instance_ids']=[999]
+                with self.assertRaises(AssertionError):
+                    self.tick(p,s,origin_count=1,rebases=[] if mutation=='missing' else [receipt])
+
+    def test_unexplained_teleport_and_missing_raw_frame_are_refused(self):
+        for changes in ({'position':[0,0,-8000000]},{'frame':105}):
+            p,s=self.start()
+            with self.assertRaises(AssertionError): self.tick(p,s,**changes)
+
+    def test_paused_gameplay_cannot_add_distance_or_replay_rebases(self):
+        p,s=self.start()
+        self.tick(p,s,paused=True,gameplay_fresh=False)
+        self.assertEqual(p.distance,0)
+        self.assertEqual(p.rebase_count,0)
+        with self.assertRaisesRegex(AssertionError,'paused UI cannot manufacture'):
+            self.tick(p,s,position=[100,100,100])
+
+    def test_convoy_requires_ordinary_idle_selection_before_resume(self):
+        p,s=self.start();p.stage='convoy_resume';s['paused']=True
+        p.last_state=s
+        with self.assertRaisesRegex(AssertionError,'idle Convoy'):
+            p.ui_update(s,1)
+
+    def test_finish_refuses_partial_route_or_nonzero_process(self):
+        p=native.EmberOutboundPilot();p.quit_requested=True;p.stage='quit_wait'
+        p.receipts={'surface_exited':{},'exit_ui':{}}
+        p.distance=7800001;p.rebase_count=701
+        with self.assertRaises(AssertionError):p.finish(1)
+        p.distance=100
+        with self.assertRaises(AssertionError):p.finish(0)
+
+
 class HeavyBreachCallerTests(unittest.TestCase):
     """Focused caller/decoder fixtures; the full game must prove the sortie."""
     @staticmethod
