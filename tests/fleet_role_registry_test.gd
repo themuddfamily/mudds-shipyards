@@ -144,7 +144,7 @@ func _check_light_contract() -> void:
 		_check(Registry.get_boarding_choice_facts(DEFINITIONS[index]).is_empty(), "other craft have no Light choice claim")
 	var tied_arrow := DEFINITIONS[1].duplicate(true) as ShipDefinition
 	tied_arrow.maximum_speed = 102.0
-	var tied: Array = Array(DEFINITIONS)
+	var tied: Array = DEFINITIONS.duplicate()
 	tied[1] = tied_arrow
 	_check(str(Registry.audit_definitions(tied).errors).contains("cinder_light_interceptor no longer owns the contracted maximum of maximum_speed"), "same-band base-speed tie rejects Light's signature")
 	var fast_medium := DEFINITIONS[4] as ShipDefinition
@@ -154,7 +154,7 @@ func _check_light_contract() -> void:
 		dominating_light.set(axis, float(DEFINITIONS[1].get(axis)) + 1.0)
 	for axis in Registry.LOWER_IS_BETTER:
 		dominating_light.set(axis, float(DEFINITIONS[1].get(axis)) * 0.5)
-	var dominated: Array = Array(DEFINITIONS)
+	var dominated: Array = DEFINITIONS.duplicate()
 	dominated[6] = dominating_light
 	_check(str(Registry.audit_definitions(dominated).errors).contains("cinder_light_interceptor is a strict upgrade over arrow_provisional"), "non-dominance failure names the actual dominating craft before its victim")
 	var duplicate_profile := light.duplicate(true) as ShipDefinition
@@ -162,7 +162,7 @@ func _check_light_contract() -> void:
 		duplicate_profile.set(key, DEFINITIONS[1].get_flight_profile()[key])
 	for key in DEFINITIONS[1].get_systems_profile():
 		duplicate_profile.set(key, DEFINITIONS[1].get_systems_profile()[key])
-	var collapsed: Array = Array(DEFINITIONS)
+	var collapsed: Array = DEFINITIONS.duplicate()
 	collapsed[6] = duplicate_profile
 	var collapsed_errors := str(Registry.audit_definitions(collapsed).errors)
 	_check(collapsed_errors.contains("differ on only 0 handling axes") and collapsed_errors.contains("strict upgrade"), "new same-band scope never weakens global separation or non-dominance")
