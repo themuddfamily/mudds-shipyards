@@ -348,6 +348,103 @@ class NativeSortieSafetyTests(unittest.TestCase):
                         route_local=[p[:] for p in native.CinderHaulerSupplyPilot.CARGO_LOCAL_POINTS],
                         dock_local=[-29, 4.25, 0], dock_yaw_pi=True))
 
+    def hauler_weapon_event(self, kind='launch', flight=1, **changes):
+        record = dict(flight_id=flight, weapon_id=native.HaulerWeaponPilot.WEAPON_ID,
+                      speed=150, lifetime=1.2, range=180, radius=.45,
+                      origin=[0, 0, 0], position=[0, 0, -30], elapsed=.2, travelled=30)
+        event = dict(kind=kind, frame=30, pool_id=9, record=record,
+                     source_id=1109, source_entity_id=4)
+        if kind == 'terminal':
+            record['terminal_reason'] = 'impact'
+            event.update(request=dict(source_id=1109, source_entity_id=4,
+                         weapon_id=native.HaulerWeaponPilot.WEAPON_ID, sequence=0, range=180, damage=26),
+                         result=dict(accepted=True, resolved=True, hit=True, damaged=True,
+                         destroyed=False, target_id=5, adapter_id=6, applied_damage=26, remaining_health=74))
+        event.update(changes)
+        return event
+
+    def hauler_weapon_hit_pilot(self):
+        pilot = native.HaulerWeaponPilot()
+        pilot.fire_edges = [{'frame': 10}]
+        launch = self.hauler_weapon_event(frame=10)
+        state = dict(ship_id=4, target=dict(id=5, adapter_id=6))
+        pilot.validate_flight_event(launch, state)
+        pilot.flight_events['launch', 1] = launch
+        pilot.airborne[1] = [dict(frame=11+i, health=100,
+            record=dict(elapsed=(i+1)/60, position=[0, 0, -(i+1)*2.5])) for i in range(2)]
+        return pilot, state
+
+    def test_hauler_weapon_terminal_requires_actual_request_and_two_airborne_samples(self):
+        pilot, state = self.hauler_weapon_hit_pilot()
+        event = self.hauler_weapon_event('terminal')
+        pilot.validate_flight_event(event, state)
+        self.assertEqual(pilot.weapon_receipts['hit']['result']['remaining_health'], 74)
+        for mutation in ('source', 'entity', 'weapon', 'adapter', 'damage', 'one_airborne', 'same_position', 'late_airborne'):
+            pilot, state = self.hauler_weapon_hit_pilot()
+            bad = copy.deepcopy(event)
+            if mutation == 'source': bad['request']['source_id'] = 1101
+            elif mutation == 'entity': bad['request']['source_entity_id'] = 99
+            elif mutation == 'weapon': bad['request']['weapon_id'] = 'range_pulse'
+            elif mutation == 'adapter': bad['result']['adapter_id'] = 99
+            elif mutation == 'damage': bad['result']['applied_damage'] = 24
+            elif mutation == 'one_airborne': pilot.airborne[1].pop()
+            elif mutation == 'same_position': pilot.airborne[1][1]['record']['position'] = pilot.airborne[1][0]['record']['position'][:]
+            else: pilot.airborne[1][1]['frame'] = 30
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
+                pilot.validate_flight_event(bad, state)
+
+    def test_hauler_weapon_second_flight_requires_real_cadence_and_lifetime_miss(self):
+        pilot, state = self.hauler_weapon_hit_pilot()
+        hit = self.hauler_weapon_event('terminal')
+        pilot.validate_flight_event(hit, state)
+        pilot.flight_events['terminal', 1] = hit
+        pilot.fire_edges.append({'frame': 60})
+        second = self.hauler_weapon_event(flight=2, frame=60)
+        pilot.validate_flight_event(second, state)
+        early = copy.deepcopy(second); early['frame'] = 51
+        with self.assertRaises(AssertionError): pilot.validate_flight_event(early, state)
+        pilot.flight_events['launch', 2] = second
+        pilot.airborne[2] = [dict(frame=61+i, health=74,
+            record=dict(elapsed=(i+1)/60, position=[0, (i+1)*2.5, 0])) for i in range(2)]
+        miss = self.hauler_weapon_event('terminal', flight=2, frame=132)
+        miss['record'].update(terminal_reason='lifetime', elapsed=1.2, travelled=180)
+        miss['request']['sequence'] = 1
+        miss['result'].update(hit=False, damaged=False, target_id=0, adapter_id=0, applied_damage=0, remaining_health=-1)
+        for mutation in ('impact', 'short', 'damage', 'sequence'):
+            bad = copy.deepcopy(miss)
+            if mutation == 'impact': bad['record']['terminal_reason'] = 'impact'
+            elif mutation == 'short': bad['record']['travelled'] = 179
+            elif mutation == 'damage': bad['result']['damaged'] = True
+            else: bad['request']['sequence'] = 0
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError): pilot.validate_flight_event(bad, state)
+        pilot.validate_flight_event(miss, state)
+        self.assertEqual(pilot.weapon_receipts['miss']['record']['travelled'], 180)
+
+    def test_hauler_weapon_leg_rejects_actual_blockage_before_controls(self):
+        pilot = native.HaulerWeaponPilot()
+        s = {'legs': {'high': dict(clear=False, shapes=10, target=[0, 120, -200], reason='sweep_blocked')}}
+        with patch.object(pilot, 'flight') as flight, self.assertRaises(AssertionError):
+            pilot.checked_flight(s, 'high', set())
+        flight.assert_not_called()
+
+    def test_hauler_weapon_success_requires_retired_flights_and_actual_home_ui_exit(self):
+        pilot = native.HaulerWeaponPilot()
+        pilot.fire_edges = [{}, {}]
+        pilot.weapon_receipts = {'hit': {}, 'miss': {}}
+        s = {'weapon': dict(active=[], authority_active=0,
+             statistics=dict(launched=2, resolved=2, abandoned=0, rejected=0, active=0, capacity=3))}
+        pilot.require_retired(s)
+        for field in ('active', 'abandoned', 'rejected'):
+            bad = copy.deepcopy(s); bad['weapon']['statistics'][field] = 1
+            with self.subTest(field=field), self.assertRaises(AssertionError): pilot.require_retired(bad)
+        pilot.last_state = s
+        pilot.stage = 'quit_wait'; pilot.quit_requested = True
+        with self.assertRaises(AssertionError): pilot.finish(0)
+        pilot.receipts['home_usable'] = {}
+        with self.assertRaises(AssertionError): pilot.finish(1)
+        pilot.finish(0)
+        self.assertEqual(pilot.result['completion_marker'], 'NATIVE_HAULER_WEAPON_OK')
+
     def test_hauler_supply_requires_actual_production_craft_and_contact(self):
         pilot = native.CinderHaulerSupplyPilot()
         with patch.object(native.CinderSupplyPilot, 'validate_observation') as baseline:

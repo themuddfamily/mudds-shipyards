@@ -10410,6 +10410,231 @@ class CinderHaulerSupplyPilot(CinderSupplyPilot):
         super().validate_observation(s)
 
 
+class HaulerWeaponPilot(CinderHaulerSupplyPilot):
+    """Two ordinary production mass-driver flights and strict original Dock04 home."""
+    MODE = 'hauler-weapon'
+    MARKER = 'NATIVE_HAULER_WEAPON_OK'
+    WEAPON_ID = 'cinder_cargo_mass_driver'
+    WEAPON_CAP = 45
+
+    def __init__(self):
+        super().__init__()
+        self.weapon_started = None
+        self.weapon_start_frame = None
+        self.board_neutral = self.home_neutral = None
+        self.goal_index = 0
+        self.flight_events = {}
+        self.airborne = {}
+        self.fire_edges = []
+        self.weapon_receipts = {}
+        self.fire_until = self.fire_frame = 0
+        self.target_identity = None
+        self.pool_identity = None
+        self.hit_frame = None
+
+    def validate_observation(self, s):
+        previous = self.previous
+        super().validate_observation(s)
+        w, target = s['weapon'], s['target']
+        require(s['default_controls'] and s['weapon_controls_default'], 'unchanged ordinary walking and weapon input bindings')
+        require(target['name'] == 'TargetDrone01' and target['target_id'] == 'DRONE-01'
+                and target['base_position'] == [-13, 7, -95] and target['maximum_health'] == 100
+                and target['collider_radius'] == 2.35,
+                'actual authored moving DRONE-01 health and geometry identity')
+        ids = target['id'], target['adapter_id']
+        if self.target_identity is None: self.target_identity = ids
+        require(ids == self.target_identity and all(ids), 'same current production target and damage adapter')
+        profile = w['profile']
+        require(w['source_id'] == 1109 and profile['range'] == 180 and profile['damage'] == 26
+                and s['tuning']['cooldown'] == .7, 'unchanged actual Hauler source/profile/cadence')
+        require(not s['paid_slot'] and s['reward_record'].get('total_receipts', 0) == 0
+                and not s['selected_activity'], 'no supply/activity/reward work is armed or credited')
+        if s['native_fire'] and not (previous and previous['native_fire']):
+            require(self.stage in ('hit_fire', 'hit_wait', 'miss_fire', 'miss_wait'), 'native FIRE only in the two selected pulses')
+            self.fire_edges.append({'frame': s['frame'], 'stage': self.stage})
+        require(len(self.fire_edges) <= 2, 'at most two ordinary FIRE edges')
+        if w['pool_id']:
+            if self.pool_identity is None: self.pool_identity = w['pool_id']
+            require(w['pool_id'] == self.pool_identity, 'one retained GameFlow production pool')
+        for record in w['active']:
+            flight = record['flight_id']
+            if record['elapsed'] > 0 and norm(sub(record['position'], record['origin'])) > 0:
+                samples = self.airborne.setdefault(flight, [])
+                if not samples or samples[-1]['frame'] != s['frame']:
+                    samples.append({'frame': s['frame'], 'record': copy.deepcopy(record), 'health': target['health']})
+        for event in w['events']:
+            identity = event['kind'], event['record']['flight_id']
+            if identity in self.flight_events:
+                require(event == self.flight_events[identity], 'retained flight events never mutate')
+                continue
+            require(event['kind'] != 'abandon', 'neither selected flight may be abandoned')
+            self.validate_flight_event(event, s)
+            self.flight_events[identity] = copy.deepcopy(event)
+        terminal_count = sum(kind == 'terminal' for kind, _ in self.flight_events)
+        require(target['health'] == (74 if terminal_count else 100), 'one actual26 hit and no additional target damage')
+        if terminal_count:
+            require(target['source_id'] == 1109 and target['source_entity_id'] == s['ship_id']
+                    and target['weapon_id'] == self.WEAPON_ID and target['sequence'] == self.weapon_receipts['hit']['request']['sequence'],
+                    'actual damage adapter retains matching authoritative hit attribution')
+
+    def validate_flight_event(self, event, s):
+        record = event['record']; flight = record['flight_id']
+        require(flight > 0 and record['weapon_id'] == self.WEAPON_ID and record['speed'] == 150
+                and record['lifetime'] == 1.2 and record['range'] == 180 and record['radius'] == .45,
+                'actual authority-issued flight envelope, never a replacement shot')
+        launches = [e for (kind, _), e in self.flight_events.items() if kind == 'launch']
+        if event['kind'] == 'launch':
+            require(len(launches) < 2 and len(self.fire_edges) == len(launches)+1
+                    and event['source_id'] == 1109 and event['source_entity_id'] == s['ship_id'],
+                    'one actual launch per observed ordinary FIRE edge from current source')
+            if launches:
+                require(flight != launches[0]['record']['flight_id']
+                        and event['frame']-launches[0]['frame'] >= 42, 'second distinct flight preserves actual .70s cadence')
+            return
+        require(event['kind'] == 'terminal' and ('launch', flight) in self.flight_events,
+                'terminal belongs to an actually observed production launch')
+        samples = self.airborne.get(flight, [])
+        require(len(samples) >= 2 and all(x['frame'] < event['frame'] for x in samples)
+                and samples[1]['record']['elapsed'] > samples[0]['record']['elapsed']
+                and norm(sub(samples[1]['record']['position'], samples[0]['record']['position'])) > 0,
+                'two advancing positive-age displaced airborne observations precede terminal')
+        request, result = event['request'], event['result']
+        require(request['source_id'] == 1109 and request['source_entity_id'] == s['ship_id']
+                and request['weapon_id'] == self.WEAPON_ID and request['range'] == 180 and request['damage'] == 26
+                and result['accepted'] and result['resolved'], 'actual terminal ShotRequest owns source/profile/sequence and resolution')
+        if 'hit' not in self.weapon_receipts:
+            require(record['terminal_reason'] == 'impact' and result['hit'] and result['damaged']
+                    and result['target_id'] == s['target']['id'] and result['adapter_id'] == s['target']['adapter_id']
+                    and result['applied_damage'] == 26 and result['remaining_health'] == 74 and not result['destroyed']
+                    and all(x['health'] == 100 for x in samples), 'first real travelling terminal applies26 once after flight')
+            self.weapon_receipts['hit'] = copy.deepcopy(event)
+            self.hit_frame = event['frame']
+        else:
+            hit = self.weapon_receipts['hit']
+            require('miss' not in self.weapon_receipts and flight != hit['record']['flight_id']
+                    and request['sequence'] == hit['request']['sequence']+1
+                    and record['terminal_reason'] == 'lifetime' and abs(record['elapsed']-1.2) < .00001
+                    and abs(record['travelled']-180) < .001 and not result['hit'] and not result['damaged']
+                    and result['applied_damage'] == 0 and all(x['health'] == 74 for x in samples),
+                    'second actual terminal is a harmless full1.2s/180m lifetime miss')
+            self.weapon_receipts['miss'] = copy.deepcopy(event)
+
+    def checked_flight(self, s, goal, keys):
+        leg = s['legs'][goal]
+        require(leg['clear'] and leg['shapes'] > 0, 'current complete actual hull has clear leg '+goal+': '+str(leg))
+        return self.flight(s, leg['target'], keys)
+
+    def clearance_flight(self, s, keys, reverse=False):
+        # Retain the accepted two-point vertical station clearance, adding only
+        # passive full-shape collision admission before every commanded leg.
+        goal = ('upper', 'capture')[self.clearance_index] if reverse else ('capture', 'upper')[self.clearance_index]
+        dx, dy, settled = self.checked_flight(s, goal, keys)
+        if settled:
+            self.receipts[('home' if reverse else 'outbound')+'_clearance_'+str(self.clearance_index)] = s
+            self.clearance_index += 1
+            if self.clearance_index == 2: self.enter('home_flight' if reverse else 'outbound', s)
+        return dx, dy
+
+    def aim_weapon(self, s, target):
+        desired = unit(sub(target, s['camera']))
+        local = [dot(desired, s[axis]) for axis in ('camera_right', 'camera_up', 'camera_back')]
+        yaw = math.atan2(local[0], -local[2])
+        pitch = math.atan2(local[1], math.hypot(local[0], local[2]))
+        clamp = lambda value: round(max(-35, min(35, value*.4/s['tuning']['mouse'])))
+        return clamp(yaw), clamp(-pitch), -local[2]
+
+    def pulse(self, keys, now):
+        if self.tap_key is not None:
+            if now < self.tap_until or self.frame < self.tap_frame+6: keys.add(self.tap_key)
+            else:
+                self.tap_key = None; self.tap_cooldown = now+.3; self.tap_release_frame = self.frame
+        if now < self.fire_until or self.frame < self.fire_frame+6: keys.add('f')
+
+    def update(self, s, now):
+        self.frame = s['frame']
+        keys, dx, dy = set(), 0, 0
+        if self.weapon_started is not None and self.stage in ('hit_aim', 'hit_fire', 'hit_wait', 'miss_aim', 'miss_fire', 'miss_wait'):
+            require(now-self.weapon_started <= self.WEAPON_CAP
+                    and s['frame']-self.weapon_start_frame <= self.WEAPON_CAP*60,
+                    'complete Hauler aim/hit/cooldown/upward miss within45seconds')
+        if self.stage == 'pilot_settle':
+            require(s['seated_at_pilot'] and s['piloted'] and not s['transition_busy'] and s['engine'] == 'OFFLINE'
+                    and s['home']['lease'] and not s['native_thrust'] and not s['native_fire'], 'ninety neutral original pilot admission observations')
+            if self.board_neutral is None: self.board_neutral = s['frame']
+            if s['frame']-self.board_neutral >= 90: self.enter('launch', s)
+        elif self.stage in ('weapon_outbound', 'weapon_return'):
+            goals = ('high', 'firing') if self.stage == 'weapon_outbound' else ('high', 'upper')
+            dx, dy, settled = self.checked_flight(s, goals[self.goal_index], keys)
+            if settled:
+                self.receipts[self.stage+'_'+goals[self.goal_index]] = s
+                self.goal_index += 1
+                if self.goal_index == 2:
+                    if self.stage == 'weapon_outbound':
+                        self.weapon_started = now; self.weapon_start_frame = s['frame']; self.enter('hit_aim', s)
+                    else: self.enter('home_flight', s)
+        elif self.stage in ('hit_aim', 'miss_aim'):
+            keys.add('Prior')
+            w = s['weapon']
+            target = w['lead'] if self.stage == 'hit_aim' else w['miss_aim']
+            # Align the camera toward the measured muzzle-to-moving-target lead;
+            # the admission gate reads the production next-muzzle convergence.
+            dx, dy, _ = self.aim_weapon(s, target)
+            gate = (w['camera_target'] and w['muzzle_target']) if self.stage == 'hit_aim' else (w['up_alignment'] >= .9999 and w['empty_corridor'])
+            if gate and w['status']['ready'] and norm(s['ship_velocity']) <= .5:
+                name = 'hit' if self.stage == 'hit_aim' else 'miss'
+                if name == 'miss': require(self.hit_frame is not None and s['frame']-self.hit_frame >= 42, 'real cooldown wait before second pulse')
+                self.weapon_receipts[name+'_pre_fire'] = copy.deepcopy(s)
+                self.fire_until = now+.1; self.fire_frame = s['frame']
+                self.enter(name+'_fire', s)
+                dx = dy = 0
+        elif self.stage in ('hit_fire', 'hit_wait', 'miss_fire', 'miss_wait'):
+            keys.add('Prior')
+            name = self.stage.split('_')[0]
+            if name in self.weapon_receipts:
+                if name == 'hit': self.enter('miss_aim', s)
+                else:
+                    self.require_retired(s)
+                    self.goal_index = 0; self.enter('weapon_return', s)
+            elif self.stage.endswith('_fire') and len(self.fire_edges) >= (1 if name == 'hit' else 2): self.enter(name+'_wait', s)
+        elif self.stage == 'home_flight':
+            dx, dy, _ = self.checked_flight(s, 'capture', keys)
+            if s['home']['capture']: self.request('l', 'home_land', s, now)
+        elif self.stage == 'home_shutdown':
+            require(s['home']['lease'] and s['home']['contract'] and s['landed'], 'strict occupied original home throughout neutral shutdown')
+            if s['engine'] == 'OFFLINE':
+                if self.home_neutral is None: self.home_neutral = s['frame']
+                require(not s['native_thrust'] and not s['native_fire'], 'neutral offline home controls')
+                if s['frame']-self.home_neutral >= 90: self.request('e', 'home_exit', s, now)
+            else: self.home_neutral = None
+        elif self.stage == 'home_walk':
+            dx, reached = self.walk_to(s, self.route[0], keys, now)
+            require(s['home']['lease'] and s['home']['contract'] and s['engine'] == 'OFFLINE', 'strict occupied offline home remains usable after exit')
+            if reached and self.home_walked >= 1:
+                self.require_retired(s); self.receipts['home_usable'] = s; self.enter('pause', s)
+        else:
+            result = super().update(s, now)
+            if self.stage == 'launch' and self.board_neutral is None: self.enter('pilot_settle', s)
+            if self.stage == 'outbound': self.goal_index = 0; self.enter('weapon_outbound', s)
+            return result
+        self.pulse(keys, now)
+        return keys, dx, dy, False
+
+    def require_retired(self, s):
+        w = s['weapon']; stats = w['statistics']
+        require(set(self.weapon_receipts) >= {'hit', 'miss'} and len(self.fire_edges) == 2
+                and not w['active'] and w['authority_active'] == 0 and stats['launched'] == stats['resolved'] == 2
+                and stats['active'] == stats['abandoned'] == stats['rejected'] == 0 and stats['capacity'] == 3,
+                'both actual selected flights retire once without leaked or extra authority/pool work')
+
+    def finish(self, code):
+        require(code == 0 and self.quit_requested and self.stage == 'quit_wait' and 'home_usable' in self.receipts,
+                'complete ordinary Hauler weapon/home journey ends through actual HUD Exit OS0')
+        self.require_retired(self.last_state)
+        self.result = {'completion_marker': self.MARKER, 'stages': self.stages, 'visited': self.visited,
+                       'receipts': self.receipts, 'weapon': self.weapon_receipts, 'fire_edges': self.fire_edges,
+                       'airborne': self.airborne, 'walked_m': self.walked, 'home_walked_m': self.home_walked}
+
+
 class CinderSupplyFiles(HabitatRestartFiles):
     MUTABLE = HabitatRestartFiles.MUTABLE | {'cinder_cargo_delivery', 'game_flow_reward_store'}
 
@@ -10800,7 +11025,7 @@ def game_leg_umask(route, future_format):
 
 
 def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
-    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol", "station-flash"), "known ordinary-input route")
+    require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol", "station-flash", "hauler-weapon"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
     require((route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) == (retained_data is not None),
@@ -10952,7 +11177,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                              RetainedHeavyPilot(retained_files.expected, game.pid) if retained_files else
                              CrewRecoveryPilot(cold=bool(leg), expected_pid=game.pid) if isinstance(restart_files, CrewRecoveryFiles) else
                              HabitatRestartPilot(cold=bool(leg)) if restart_files else {
-                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
+                        "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "hauler-weapon": HaulerWeaponPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol"), "station-flash": StationFlashPilot}[route]()))
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
@@ -10986,10 +11211,10 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                         if corrupt_files: corrupt_files.finish_leg(leg, pilot)
                                         if unsupported_files: unsupported_files.finish_leg(leg, pilot)
                                         leg_result.update(exit_code=0, reaped=True, normal_ui_exit=True)
-                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot, StationFlashPilot)):
+                                        if isinstance(pilot, (GuidedExitPilot, ZenithTorrentHandbackPilot, StationFlashPilot, HaulerWeaponPilot)):
                                             leg_result['exit_ui'] = pilot.receipts['exit_ui']
                                             result['post_exit_user_data'] = capture_guided_shutdown(profile, output)
-                                            if isinstance(pilot, (ZenithTorrentHandbackPilot, StationFlashPilot)):
+                                            if isinstance(pilot, (ZenithTorrentHandbackPilot, StationFlashPilot, HaulerWeaponPilot)):
                                                 closed = result['post_exit_user_data']
                                                 require(closed.get('captured') and closed.get('crash_recovery_state') == 'clean'
                                                         and closed.get('safe_start_recovery_state') == 'clean_shutdown',
@@ -11202,6 +11427,8 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 result['partial_sortie'].update(last_state=pilot.last_state, visited=pilot.visited,
                                                receipts=pilot.receipts, native_interact_edges=pilot.native_edges,
                                                walked_m=pilot.walked)
+            if isinstance(pilot, HaulerWeaponPilot):
+                result['partial_sortie'].update(weapon=pilot.weapon_receipts, fire_edges=pilot.fire_edges, airborne=pilot.airborne)
             if isinstance(pilot, CinderSupplyPilot):
                 result['partial_sortie'].update(last_state=pilot.last_state, visited=pilot.visited, receipts=pilot.receipts, native_edges=pilot.native_edges)
             if isinstance(pilot, BeaconEntryPilot):
@@ -11294,7 +11521,7 @@ def main():
                         help='unsupported-save format, default outer; settings/legacy require primary and their dedicated fixture')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
-    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol', 'station-flash'), default='guided',
+    parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol', 'station-flash', 'hauler-weapon'), default='guided',
                         help='station-flash checks ordinary station OFF/ON/OFF/ON, final Save and normal UI exit using actual property readbacks; zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-escorted-withdrawal wounds the runner once, waits for both actual escorts, kills the defender and verifies withdrawal through strict home/physical exit; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
     if args.qualify_beacon_outbound and args.route != 'beacon-home':

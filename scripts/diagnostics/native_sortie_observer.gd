@@ -28,6 +28,11 @@ const LIFE_ROUTES := {
 }
 var _cinder_supply := false
 var _hauler_supply := false
+var _hauler_weapon := false
+var _hauler_bolt_events: Array[Dictionary] = []
+var _hauler_pool_id := 0
+var _hauler_target_previous := Vector3.INF
+var _hauler_target_frame := 0
 var _supply_sequence := 0
 var _zenith_reuse := false
 var _zenith_handback := false
@@ -135,7 +140,8 @@ func on_startup_completed(main: Node) -> void:
 		_tuning = _sortie_tuning()
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
-	_hauler_supply = "--native-sortie-observer=hauler-supply" in OS.get_cmdline_args()
+	_hauler_weapon = "--native-sortie-observer=hauler-weapon" in OS.get_cmdline_args()
+	_hauler_supply = "--native-sortie-observer=hauler-supply" in OS.get_cmdline_args() or _hauler_weapon
 	_cinder_supply = "--native-sortie-observer=cinder-supply" in OS.get_cmdline_args() or _hauler_supply
 	if _cinder_supply:
 		if _hauler_supply:
@@ -146,6 +152,9 @@ func on_startup_completed(main: Node) -> void:
 			_ship = _game.get_node(^"JovianLightFreighter") as HeroShip
 		_parked = _ship.global_transform
 		_tuning = _sortie_tuning()
+		if _hauler_weapon:
+			_game.child_entered_tree.connect(_hauler_observe_pool)
+			_hauler_observe_pool(_game.get_player_bolt_pool())
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		return
 	_heavy_breach = "--native-sortie-observer=heavy-breach" in OS.get_cmdline_args()
@@ -869,7 +878,10 @@ func _physics_process(delta: float) -> void:
 		return
 	if _cinder_supply:
 		_supply_sequence += 1
-		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_cinder_supply_observation(), "", true, true))
+		var supply_sample: Dictionary = _cinder_supply_observation()
+		if _hauler_weapon:
+			supply_sample.merge(_hauler_weapon_observation(), true)
+		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(supply_sample, "", true, true))
 		return
 	if _zenith_handback:
 		print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(_zenith_handback_observation()))
@@ -2731,3 +2743,182 @@ func _station_flash_observation() -> Dictionary:
 			"focus_name": str(focus.name) if focus != null else "", "controls": controls,
 			"flash_pressed": flash.button_pressed, "flash_visible": flash.is_visible_in_tree(),
 			"dirty": hud.has_unsaved_settings(), "status_text": status.text, "status_visible": status.is_visible_in_tree()}}
+
+
+# Passive observation of the production pool. Connecting on tree entry precedes
+# GameFlow's synchronous first launch; no diagnostic pool or flight is created.
+func _hauler_observe_pool(node: Node) -> void:
+	if not node is MassDriverBoltPool or not is_instance_valid(node):
+		return
+	var pool := node as MassDriverBoltPool
+	if _hauler_pool_id == pool.get_instance_id():
+		return
+	_hauler_pool_id = pool.get_instance_id()
+	pool.bolt_launched.connect(_hauler_bolt_launched)
+	pool.bolt_resolved.connect(_hauler_bolt_resolved)
+	pool.bolt_abandoned.connect(_hauler_bolt_abandoned)
+
+
+func _hauler_bolt_launched(record: Dictionary) -> void:
+	_hauler_bolt_events.append({"kind": "launch", "frame": Engine.get_physics_frames(),
+		"pool_id": _hauler_pool_id, "record": _hauler_bolt_record(record),
+		"source_id": _game.combat_authority.get_source_id(_ship),
+		"source_entity_id": _ship.get_instance_id()})
+
+
+func _hauler_bolt_record(record: Dictionary) -> Dictionary:
+	var result := record.duplicate(true)
+	for key: String in ["origin", "direction", "position", "terminal_position"]:
+		if result.get(key) is Vector3:
+			result[key] = _v(result[key] as Vector3)
+	return result
+
+
+func _hauler_bolt_resolved(record: Dictionary, result: Dictionary) -> void:
+	var request := result.get("request") as ShotRequest
+	var target := result.get("target_entity") as Node
+	var adapter := result.get("damageable") as Node
+	var source := request.source_entity if request != null else null
+	_hauler_bolt_events.append({"kind": "terminal", "frame": Engine.get_physics_frames(),
+		"pool_id": _hauler_pool_id, "record": _hauler_bolt_record(record),
+		"request": {"source_id": request.source_id, "source_entity_id": source.get_instance_id() if is_instance_valid(source) else 0,
+			"weapon_id": str(request.weapon_id), "sequence": request.sequence,
+			"presentation_receipt_id": request.presentation_receipt_id,
+			"origin": _v(request.origin), "direction": _v(request.direction),
+			"range": request.range, "damage": request.damage} if request != null else {},
+		"result": {"accepted": bool(result.get("accepted", false)), "resolved": bool(result.get("resolved", false)),
+			"hit": bool(result.get("hit", false)), "damaged": bool(result.get("damaged", false)),
+			"destroyed": bool(result.get("destroyed", false)), "status": str(result.get("status", &"")),
+			"target_id": target.get_instance_id() if is_instance_valid(target) else 0,
+			"adapter_id": adapter.get_instance_id() if is_instance_valid(adapter) else 0,
+			"applied_damage": float(result.get("applied_damage", 0.0)),
+			"remaining_health": float(result.get("remaining_health", -1.0))}})
+
+
+func _hauler_bolt_abandoned(record: Dictionary, reason: StringName) -> void:
+	_hauler_bolt_events.append({"kind": "abandon", "frame": Engine.get_physics_frames(),
+		"record": _hauler_bolt_record(record), "reason": str(reason)})
+
+
+# Sweep every enabled root physics shape, including initial/end overlap. The
+# query never advances physics, reserves a berth, or changes the hull transform.
+func _hauler_hull_leg(target: Vector3) -> Dictionary:
+	var space := _ship.get_world_3d().direct_space_state
+	var motion := target - _ship.global_position
+	var count := 0
+	for owner_id: int in _ship.get_shape_owners():
+		if _ship.is_shape_owner_disabled(owner_id):
+			continue
+		for shape_index: int in _ship.shape_owner_get_shape_count(owner_id):
+			var shape := _ship.shape_owner_get_shape(owner_id, shape_index)
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = shape
+			query.transform = _ship.global_transform * _ship.shape_owner_get_transform(owner_id)
+			query.collision_mask = _ship.collision_mask
+			query.exclude = [_ship.get_rid()]
+			query.margin = 0.0
+			query.collide_with_areas = false
+			count += 1
+			var start: Array[Dictionary] = space.intersect_shape(query, 1)
+			if not start.is_empty():
+				return {"clear": false, "reason": "start_overlap", "shapes": count, "target": _v(target)}
+			query.motion = motion
+			var fractions := space.cast_motion(query)
+			if fractions.size() != 2 or fractions[0] < 1.0:
+				return {"clear": false, "reason": "sweep_blocked", "shapes": count, "target": _v(target)}
+			query.motion = Vector3.ZERO
+			query.transform.origin += motion
+			if not space.intersect_shape(query, 1).is_empty():
+				return {"clear": false, "reason": "end_overlap", "shapes": count, "target": _v(target)}
+	return {"clear": count > 0, "reason": "clear", "shapes": count, "target": _v(target)}
+
+
+func _hauler_weapon_observation() -> Dictionary:
+	var target := _game.world.get_node(^"ExteriorTargetRange/TargetDrone01") as Node3D
+	var adapter := target.get_node(^"AuthoritativeDamageable") as RangeTargetDamageableAdapter
+	var camera := _ship.get_camera()
+	var muzzle := _ship.get("_muzzle_left") as Marker3D if bool(_ship.get("_fire_from_left")) else _ship.get("_muzzle_right") as Marker3D
+	var frame := Engine.get_physics_frames()
+	var target_velocity := Vector3.ZERO
+	if _hauler_target_previous.is_finite() and frame > _hauler_target_frame:
+		target_velocity = (target.global_position - _hauler_target_previous) * 60.0 / float(frame - _hauler_target_frame)
+	_hauler_target_previous = target.global_position
+	_hauler_target_frame = frame
+	var lead := target.global_position + target_velocity * muzzle.global_position.distance_to(target.global_position) / 150.0
+	var space := _ship.get_world_3d().direct_space_state
+	var camera_direction := camera.project_ray_normal(camera.get_viewport().get_visible_rect().size * 0.5).normalized()
+	var camera_end := camera.global_position + camera_direction * float(_ship.call("_get_weapon_targeting_distance"))
+	var camera_query := PhysicsRayQueryParameters3D.create(camera.global_position, camera_end, HeroShip.WEAPON_AIM_MASK, [_ship.get_rid()])
+	camera_query.collide_with_areas = true
+	var camera_hit := space.intersect_ray(camera_query)
+	var convergence: Vector3 = camera_hit.get("position", camera_end)
+	var direction := (convergence - muzzle.global_position).normalized()
+	var resolver := _game.combat_authority.get_resolver()
+	var exclusions: Array[RID] = resolver.call("_collect_source_exclusions", _ship)
+	var muzzle_query := PhysicsRayQueryParameters3D.create(muzzle.global_position, muzzle.global_position + direction * 180.0, PhysicsLayers.HITSCAN_QUERY_MASK, exclusions)
+	muzzle_query.collide_with_areas = true
+	muzzle_query.hit_from_inside = true
+	var muzzle_hit := space.intersect_ray(muzzle_query)
+	var up := _game.world.global_basis.y.normalized()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.45
+	var corridor := PhysicsShapeQueryParameters3D.new()
+	corridor.shape = sphere
+	corridor.transform = Transform3D(Basis.IDENTITY, muzzle.global_position)
+	corridor.motion = direction * 180.0
+	corridor.collision_mask = PhysicsLayers.HITSCAN_QUERY_MASK
+	corridor.exclude = exclusions
+	corridor.collide_with_areas = true
+	corridor.margin = 0.0
+	var empty_start := space.intersect_shape(corridor, 1).is_empty()
+	var fractions := space.cast_motion(corridor)
+	var empty_corridor := empty_start and fractions.size() == 2 and fractions[0] >= 1.0
+	corridor.transform.origin += corridor.motion
+	corridor.motion = Vector3.ZERO
+	empty_corridor = empty_corridor and space.intersect_shape(corridor, 1).is_empty()
+	var home := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var capture := home.get_assist_capture_transform().origin
+	var goals := {"capture": capture, "upper": capture + Vector3.UP * 60.0,
+		"high": _game.world.to_global(Vector3(0, 120, -200)), "firing": _game.world.to_global(Vector3(0, 30, -75))}
+	var legs: Dictionary = {}
+	for key: String in goals:
+		legs[key] = _hauler_hull_leg(goals[key] as Vector3)
+	var pool := _game.get_player_bolt_pool()
+	var active: Array = []
+	if is_instance_valid(pool):
+		for record: Dictionary in pool.get_active_bolt_records():
+			active.append(_hauler_bolt_record(record))
+	var context := adapter.get_last_hit_context().get("source", {}) as Dictionary
+	var hit_source := context.get("source_entity") as Node
+	var controls_default := true
+	for action: StringName in [&"fire", &"landing_assist", &"brake", &"hover", &"pitch_up", &"pitch_down", &"roll_left", &"roll_right"]:
+		var authored: Dictionary = ProjectSettings.get_setting("input/" + str(action), {})
+		var expected: Array = []
+		var actual: Array = []
+		for event: InputEvent in authored.get("events", []):
+			expected.append(event.as_text())
+		for event: InputEvent in InputMap.action_get_events(action):
+			actual.append(event.as_text())
+		controls_default = controls_default and expected == actual
+	return {"mode": "hauler-weapon", "weapon_controls_default": controls_default, "native_fire": Input.is_action_pressed("fire"),
+		"command_fire": _ship.get_last_ship_command().fire if _ship.get_last_ship_command() != null else false,
+		"camera_right": _v(camera.global_basis.x), "camera_up": _v(camera.global_basis.y), "camera_back": _v(camera.global_basis.z),
+		"weapon": {"source_id": _game.combat_authority.get_source_id(_ship),
+			"profile": _game.combat_authority.get_weapon_profile(_ship, &"cinder_cargo_mass_driver"),
+			"status": _ship.get_weapon_fire_status(), "pool_id": _hauler_pool_id,
+			"events": _hauler_bolt_events.duplicate(true), "active": active,
+			"statistics": pool.get_statistics() if is_instance_valid(pool) else {},
+			"authority_active": _game.combat_authority.get_active_projectile_flight_count(),
+			"lead": _v(lead), "muzzle": _v(muzzle.global_position), "direction": _v(direction),
+			"camera_target": camera_hit.get("collider") == target,
+			"muzzle_target": muzzle_hit.get("collider") == target,
+			"empty_corridor": empty_corridor, "up_alignment": direction.dot(up), "station_up": _v(up),
+			"miss_aim": _v(muzzle.global_position + up * float(_ship.call("_get_weapon_targeting_distance")))},
+		"target": {"id": target.get_instance_id(), "adapter_id": adapter.get_instance_id(),
+			"name": str(target.name), "target_id": str(target.get_meta("target_id")),
+			"base_position": _v(target.get_meta("base_position")), "position": _v(target.global_position),
+			"collider_radius": ((target.get_node(^"CollisionShape3D") as CollisionShape3D).shape as SphereShape3D).radius,
+			"velocity": _v(target_velocity), "health": adapter.get_health(), "maximum_health": adapter.get_maximum_health(),
+			"source_id": int(context.get("source_id", 0)), "source_entity_id": hit_source.get_instance_id() if is_instance_valid(hit_source) else 0,
+			"weapon_id": str(context.get("weapon_id", &"")), "sequence": int(context.get("sequence", -1))},
+		"legs": legs}
