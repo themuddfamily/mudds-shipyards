@@ -2605,6 +2605,7 @@ func _jovian_kit_ui() -> Dictionary:
 func _jovian_kit_observation() -> Dictionary:
 	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
 	var home := _game.world.get_berth_node(_ship.get_home_berth_id()) as ShipBerth
+	var cargo_destination := _game.get("_cargo_delivery_destination") as JovianFreightBerth
 	var yaw := _player.get_node(^"%CameraYaw") as Node3D
 	var capsule := _player.get_node(^"PlayerCollision") as CollisionShape3D
 	var support: Dictionary = {}
@@ -2657,6 +2658,7 @@ func _jovian_kit_observation() -> Dictionary:
 		"player_id": _player.get_instance_id(), "ship_id": _ship.get_instance_id(),
 		"source_id": source.get_instance_id() if source != null else 0,
 		"seat_id": _ship.get_pilot_seat_anchor().get_instance_id(), "home_node_id": home.get_instance_id(),
+		"cargo_destination_id": cargo_destination.get_instance_id() if _ember_node_current(cargo_destination) else 0,
 		"ship_definition_id": str(_ship.get_ship_id()), "phase": GameFlow.Phase.keys()[_game.phase],
 		"menu_ready": StartupLoader.is_title_menu_ready(_game) and not is_instance_valid(get_parent().call("get_loading_screen")),
 		"player": _v(_player.global_position), "spawn": _v(_spawn), "velocity": _v(_player.velocity),
@@ -2715,7 +2717,10 @@ func _jovian_kit_observation() -> Dictionary:
 			"source_manifest": authority.get_manifest_snapshot(source_handle),
 			"destination_manifest": authority.get_manifest_snapshot(destination_handle),
 			"source_current": _game.get("_cargo_delivery_source_ship") == _ship,
-			"destination_current": _game.get("_cargo_delivery_destination") == home,
+			"destination_current": _ember_node_current(cargo_destination)
+				and cargo_destination == _game.world.get_jovian_freight_berth()
+				and cargo_destination.get_berth_id() == _ship.get_home_berth_id()
+				and _game.world.get_berth_node(cargo_destination.get_berth_id()) == home,
 			"selected_kind": str(_game.get("_selected_activity_kind")),
 			"active_id": str(_game.get("_active_activity_id")),
 			"active_generation": int(_game.get("_active_activity_generation")),

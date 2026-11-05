@@ -10243,7 +10243,7 @@ class JovianKitDeliveryPilot(CinderSupplyPilot):
     MARKER = 'NATIVE_JOVIAN_KIT_DELIVERY_OK'
     ACTIVITY = 'jovian_fabrication_kit_delivery'
     IDS = ('pid', 'main_id', 'world_id', 'player_id', 'ship_id', 'source_id',
-           'capsule_id', 'shape_id', 'seat_id', 'home_node_id')
+           'capsule_id', 'shape_id', 'seat_id', 'home_node_id', 'cargo_destination_id')
     APPROACH = ([0, 0, 13.5], [-35, 0, 13.5], [-35, 0, 22], [-48, 0, 22],
                 [-48, .38, 24], [-49, .38, 26], [-51.5, .38, 26],
                 [-53, .38, 27.5], [-53, .38, 33.5], [-53, .38, 40], [-42, .38, 40])
