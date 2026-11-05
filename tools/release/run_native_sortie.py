@@ -10586,7 +10586,8 @@ class HaulerWeaponPilot(CinderHaulerSupplyPilot):
             # the admission gate reads the production next-muzzle convergence.
             dx, dy, _ = self.aim_weapon(s, target)
             gate = (w['camera_target'] and w['muzzle_target']) if self.stage == 'hit_aim' else (w['up_alignment'] >= .9999 and w['empty_corridor'])
-            if gate and w['status']['ready'] and norm(s['ship_velocity']) <= .5:
+            cooldown_elapsed = self.stage == 'hit_aim' or (self.hit_frame is not None and s['frame']-self.hit_frame >= 42)
+            if gate and w['status']['ready'] and norm(s['ship_velocity']) <= .5 and cooldown_elapsed:
                 name = 'hit' if self.stage == 'hit_aim' else 'miss'
                 if name == 'miss': require(self.hit_frame is not None and s['frame']-self.hit_frame >= 42, 'real cooldown wait before second pulse')
                 self.weapon_receipts[name+'_pre_fire'] = copy.deepcopy(s)

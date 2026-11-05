@@ -452,6 +452,23 @@ class NativeSortieSafetyTests(unittest.TestCase):
         pilot.validate_flight_event(miss, state)
         self.assertEqual(pilot.weapon_receipts['miss']['record']['travelled'], 180)
 
+    def test_hauler_weapon_ready_miss_waits_full_terminal_cooldown_before_pulse(self):
+        pilot = native.HaulerWeaponPilot()
+        pilot.stage = 'miss_aim'; pilot.hit_frame = 100
+        s = dict(frame=141, player=[0, 30, -75], position=[0, 30, -75], phase='FREE_FLIGHT',
+                 ship_velocity=[0, 0, 0], weapon=dict(miss_aim=[0, 650, 0],
+                 up_alignment=1, empty_corridor=True, status={'ready': True}))
+        with patch.object(pilot, 'aim_weapon', return_value=(0, 0, 1)):
+            keys, _, _, _ = pilot.update(s, 10)
+            self.assertNotIn('f', keys)
+            self.assertEqual(pilot.stage, 'miss_aim')
+            self.assertNotIn('miss_pre_fire', pilot.weapon_receipts)
+            s['frame'] = 142
+            keys, _, _, _ = pilot.update(s, 11)
+            self.assertIn('f', keys)
+            self.assertEqual(pilot.stage, 'miss_fire')
+            self.assertEqual(pilot.fire_frame, 142)
+
     def test_hauler_weapon_leg_rejects_actual_blockage_before_controls(self):
         pilot = native.HaulerWeaponPilot()
         s = {'legs': {'high': dict(clear=False, shapes=10, target=[0, 120, -200], reason='sweep_blocked')}}
