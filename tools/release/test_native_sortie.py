@@ -7959,5 +7959,187 @@ class CrewRecoverySafetyTests(unittest.TestCase):
             with self.assertRaises(AssertionError): files.observe(s, pilot)
 
 
+
+class GuidedFlightObservationTests(unittest.TestCase):
+    def sample(self, frame=100):
+        s = GuidedExitTests().observation()
+        s.update(frame=frame, sequence=frame, phase='TARGET_PRACTICE', piloted=True, seated=True,
+                 source_enabled=True, application_focused=True, transition_busy=False,
+                 landed=False, lease=False, lease_free=True, landing_active=False,
+                 position=[0,8,-78], velocity=[0,0,0], targets=[1,2,3,4],
+                 command_fire=False, shot_accepted=False, guided_complete=False,
+                 telemetry={'engine':'ONLINE','hull':100}, tuning={'maximum_hull':100})
+        command = dict(stream_id=1, sequence=frame, brake=True,
+                       **{key:False for key in ('throttle','yaw','pitch','roll','hover','boost','fire',
+                                                'barrel_roll','landing','interact','camera_toggle')},
+                       look_yaw_delta=0., look_pitch_delta=0., camera_distance_delta=0.)
+        basis = [[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]
+        f = dict(producer_frame=frame, physics_hz=60, camera_id=20, current_camera_id=20,
+                 chase_camera_id=20, cockpit_camera_id=21, view='CHASE',
+                 camera_basis=copy.deepcopy(basis), ship_basis=copy.deepcopy(basis), follow_basis=copy.deepcopy(basis),
+                 lag=0., cap=8., response=7., desired_zoom=18., spring_zoom=18.,
+                 viewport_position=[0.,0.], viewport_size=[1280.,720.],
+                 projection=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,-1.,-1.],[0.,0.,-.1,0.]],
+                 velocity=[0.,0.,0.], nose=[0.,0.,-1.], landed=False, destroyed=False,
+                 command=command, pending_look=[0.,0.], pending_wheel=0., look_divisor=math.radians(18)/.0022,
+                 raw_motion=[0.,0.], raw_motion_events=0, raw_wheel_events=0, raw_view_edges=0,
+                 bindings={'brake':['PageUp']}, obstacles=[], sight={})
+        s['flight'] = dict(copy.deepcopy(f), hud_frame=frame, post_step=copy.deepcopy(f),
+                           hud=dict(visible=False, reticle_visible=True, position=[0.,0.], clamped=False,
+                                    rearward=False, alignment=0., view='CHASE', mouse_passthrough=True),
+                           reticle=dict(id=10,position=[640.,360.],size=[0.,0.],mouse_filter=2,marks=[]))
+        s['flight']['presentation']=dict(copy.deepcopy(f),missing_keys=[],
+            decorated=dict(visible=False,position=[0.,0.],clamped=False,rearward=False,alignment=0.,view='CHASE'))
+        s['flight'].update(publication_count=1,hud_piloting=True)
+        return s
+
+    def pilot(self):
+        p = native.GuidedFlightPilot()
+        s = self.sample()
+        p.expected_pid = s['pid']; p.stage='range'
+        p.validate_observation(s)
+        return p,s
+
+    def start(self):
+        p,s=self.pilot()
+        p.flight_receipts['departure']=copy.deepcopy(s)
+        p.flight_stage_frame=s['frame']-6
+        controls=p.update(s,1.)
+        self.assertEqual(controls,({'Prior'},120,0,False))
+        self.assertEqual(p.flight_stage,'impulse_wait')
+        return p,s
+
+    def advance(self,p,s,**motion):
+        s=copy.deepcopy(s); s['frame']+=1; s['sequence']+=1
+        f=s['flight']; f['producer_frame']=f['hud_frame']=s['frame']
+        f['presentation']['producer_frame']=s['frame']
+        m=f['post_step']; m.update(motion); m['producer_frame']=s['frame']
+        m['command']['sequence']=s['frame']
+        p.validate_observation(s)
+        return s
+
+    def turned(self):
+        p,s=self.start()
+        angle=.264; c=math.cos(angle); a=math.sin(angle)
+        m=s['flight']['post_step']; m['command']['look_yaw_delta']=120/m['look_divisor']
+        s=self.advance(p,s,raw_motion=[120.,0.],raw_motion_events=1,lag=7.,
+                       ship_basis=[[c,0.,a],[0.,1.,0.],[-a,0.,c]],
+                       camera_basis=[[c,0.,a],[0.,1.,0.],[-a,0.,c]],nose=[a,0.,-c])
+        self.assertEqual(p.flight_stage,'settle')
+        s['flight']['post_step']['command']['look_yaw_delta']=0.
+        return p,s
+
+    def settled(self):
+        p,s=self.turned()
+        for index in range(45):
+            s=self.advance(p,s,lag=7*math.exp(-7*(index+1)/60))
+        self.assertEqual(p.flight_stage,'chase_wheel_ready')
+        return p,s
+
+    def test_independent_projection_known_forward_side_reverse_and_minimum_speed(self):
+        f=self.sample()['flight']
+        self.assertFalse(native.GuidedFlightPilot.projection(f)['visible'])
+        f['velocity']=[0,0,-30]
+        q=native.GuidedFlightPilot.projection(f)
+        self.assertEqual(q['position'],[640.,360.]); self.assertFalse(q['clamped']); self.assertEqual(q['alignment'],1.)
+        f['velocity']=[30,0,0]
+        q=native.GuidedFlightPilot.projection(f)
+        self.assertAlmostEqual(q['position'][0],640+345.6); self.assertEqual(q['position'][1],360.)
+        self.assertTrue(q['clamped']); self.assertFalse(q['rearward'])
+        f['velocity']=[0,0,30]
+        q=native.GuidedFlightPilot.projection(f)
+        self.assertTrue(q['rearward']); self.assertEqual(q['position'],[640.,489.6])
+        f['velocity']=[3,0,-30]
+        q=native.GuidedFlightPilot.projection(f)
+        self.assertAlmostEqual(q['position'][0],704.); self.assertEqual(q['position'][1],360.)
+
+    def test_projection_rejects_stale_phase_or_wrong_visible_hud(self):
+        for mutation in ('frame','visible','reticle','missing','multiple','absent'):
+            p,s=self.pilot()
+            if mutation=='frame': s['flight']['hud_frame']-=1
+            elif mutation=='visible': s['flight']['hud']['visible']=True
+            elif mutation=='reticle': s['flight']['reticle']['position'][0]+=1
+            elif mutation=='missing': s['flight']['presentation']['missing_keys']=['flight_path_alignment']
+            elif mutation=='multiple': s['flight']['publication_count']=2
+            else: s['flight']['presentation']={}
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError): p.cue(s)
+
+    def test_one_real_turn_then_exactly45_neutral_ticks(self):
+        p,s=self.settled()
+        self.assertEqual(len(p.neutral_frames),45)
+        self.assertEqual(p.flight_look_pixels,120.)
+        self.assertEqual([x['kind'] for x in p.flight_inputs],['mouse'])
+        self.assertLess(s['flight']['post_step']['lag'],.25)
+        self.assertIsNone(p.result)
+        with self.assertRaises(AssertionError): p.finish(0)
+
+    def test_turn_rejects_wrong_raw_total_lost_pixels_or_absent_lag(self):
+        for mutation in ('pixels','raw','lag'):
+            p,s=self.start(); m=s['flight']['post_step']
+            m['command']['look_yaw_delta']=(121 if mutation=='pixels' else 120)/m['look_divisor']
+            m['ship_basis']=[[.96,0,.28],[0,1,0],[-.28,0,.96]]
+            m['camera_basis']=copy.deepcopy(m['ship_basis']); m['nose']=[.28,0,-.96]
+            # Use an exact orthonormal turn so each failure is the selected operand.
+            angle=.264; c=math.cos(angle); a=math.sin(angle)
+            m['ship_basis']=m['camera_basis']=[[c,0,a],[0,1,0],[-a,0,c]]; m['nose']=[a,0,-c]
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
+                self.advance(p,s,raw_motion=[119 if mutation=='raw' else 120,0],raw_motion_events=1,
+                             lag=0. if mutation=='lag' else 7.)
+
+    def test_neutral_interval_rejects_gap_steering_extra_input_or_lag_growth(self):
+        for mutation in ('gap','steering','raw','lag','wheel'):
+            p,s=self.turned()
+            if mutation=='gap': s['frame']+=1; s['sequence']+=1
+            if mutation=='steering': s['flight']['post_step']['command']['yaw']=.1
+            if mutation=='wheel': s['flight']['post_step']['command']['camera_distance_delta']=-1.
+            changes={'lag':6.5}
+            if mutation=='raw': changes['raw_motion']=[121,0]
+            if mutation=='lag': changes['lag']=7.1
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError): self.advance(p,s,**changes)
+
+    def test_native_zoom_view_and_cockpit_sight_transaction(self):
+        from unittest.mock import Mock
+        p,s=self.settled(); desktop=Mock()
+        self.assertEqual(p.update(s,2.),({'Prior'},0,0,False))
+        p.send_wheel(desktop,s); p.send_wheel(desktop,s)
+        desktop.wheel.assert_called_once_with(-1)
+        s['flight']['post_step']['command']['camera_distance_delta']=-1.
+        s=self.advance(p,s,desired_zoom=16.5,raw_wheel_events=1)
+        self.assertEqual(p.flight_stage,'cockpit_ready')
+        s['flight']['post_step']['command']['camera_distance_delta']=0.
+        self.assertIn('v',p.update(s,3.)[0])
+        s['flight']['post_step']['command']['camera_toggle']=True
+        sight=dict(valid=True,samples=5,distance=10.,blocked=0,near=.04,alignment=1.,panel_area=.1,
+                   anti_glare=True,readout=True,interpretation='modern')
+        s=self.advance(p,s,view='COCKPIT',camera_id=21,current_camera_id=21,raw_view_edges=1,lag=0.,sight=sight)
+        self.assertEqual(p.flight_stage,'cockpit_wheel_ready')
+        s['flight']['post_step']['command']['camera_toggle']=False
+        p.update(s,3.1); p.send_wheel(desktop,s)
+        s['flight']['post_step']['command']['camera_distance_delta']=-1.
+        s=self.advance(p,s,raw_wheel_events=2)
+        self.assertEqual(p.flight_stage,'chase_ready')
+        self.assertEqual(s['flight']['post_step']['desired_zoom'],16.5)
+        self.assertEqual(desktop.wheel.call_count,2)
+
+    def test_optin_preserves_opaque_signed_or_string_actor_ids(self):
+        for value in (-42,'18446744073709551615'):
+            s=self.sample(); s['ship_id']=value
+            p=native.GuidedFlightPilot(); p.expected_pid=s['pid']
+            p.validate_observation(s)
+            self.assertEqual(p.initial['ship_id'],value)
+        for value in (0,'0','',None,True):
+            self.assertFalse(native.GuidedFlightPilot.valid_actor_id(value))
+        self.assertFalse(native.GuidedExitPilot.valid_actor_id(-42))
+
+    def test_wrong_route_cli_rejected_before_binary_or_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            output=Path(root)/'must-not-exist'
+            result=subprocess.run([sys.executable,str(Path(native.__file__)), '/missing/game',
+                                   '--observe-flight','--route','sandbox','--output',str(output)],capture_output=True,text=True)
+            self.assertEqual(result.returncode,2)
+            self.assertIn('--observe-flight requires --route guided',result.stderr)
+            self.assertFalse(output.exists())
+
+
 if __name__ == '__main__':
     unittest.main()

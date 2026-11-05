@@ -60,6 +60,9 @@ signal session_recovery_safe_requested(recovery_token: int, recovery_generation:
 signal session_recovery_continue_requested(recovery_token: int, recovery_generation: int)
 signal session_recovery_discard_requested(recovery_token: int, recovery_generation: int)
 signal session_recovery_support_export_requested(recovery_token: int, recovery_generation: int)
+## Passive observation of the exact flight-path input consumed by this HUD.
+## Detached values prevent an observer from changing production telemetry.
+signal flight_path_telemetry_presented(data: Dictionary)
 
 const INK := Color("07111d")
 const PANEL := Color("101c2bd9")
@@ -2123,6 +2126,13 @@ func update_ship_telemetry(data: Dictionary) -> void:
 	set_engine_state(str(data.get("engine_state", "OFFLINE")))
 	if _flight_cue_layer != null:
 		_flight_cue_layer.update_from_telemetry(data)
+	if flight_path_telemetry_presented.has_connections():
+		var observed: Dictionary = {}
+		for key: String in ["flight_path_screen_position", "flight_path_visible",
+			"flight_path_clamped", "flight_path_rearward", "flight_path_alignment", "camera_view"]:
+			if data.has(key):
+				observed[key] = data[key]
+		flight_path_telemetry_presented.emit(observed)
 
 
 ## Static geometry on the existing hull-telemetry frame. HeroShip remains the

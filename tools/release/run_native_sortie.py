@@ -172,6 +172,13 @@ class _XDesktop:
             self.fire = fire
         self.x.XFlush(self.d)
 
+    def wheel(self, direction):
+        require(direction in (-1, 1), 'one private native wheel step')
+        button = 4 if direction < 0 else 5
+        self.xt.XTestFakeButtonEvent(self.d, button, True, 0)
+        self.xt.XTestFakeButtonEvent(self.d, button, False, 0)
+        self.x.XFlush(self.d)
+
     def close(self):
         self.keys([])
         self.mouse(0, 0, False)
@@ -193,6 +200,7 @@ def _input_worker(display, authority, connection):
                 desktop.x.XSetInputFocus(desktop.d, command[1], 1, 0)
             elif kind == 'keys': desktop.keys(command[1])
             elif kind == 'mouse': desktop.mouse(*command[1:])
+            elif kind == 'wheel': desktop.wheel(command[1])
             elif kind == 'close':
                 desktop.close()
                 desktop = None
@@ -239,6 +247,7 @@ class Desktop:
     def focus(self, window): self._send(('focus', window))
     def keys(self, keys): self._send(('keys', sorted(keys)))
     def mouse(self, dx, dy, fire): self._send(('mouse', dx, dy, fire))
+    def wheel(self, direction): self._send(('wheel', direction))
 
     def _reap(self):
         self.process.join(timeout=1)
@@ -5985,9 +5994,13 @@ class GuidedExitPilot(Pilot):
         self.ui_until = self.ui_release_until = 0
         self.quit_requested = False
 
+    @staticmethod
+    def valid_actor_id(value):
+        return value > 0
+
     def validate_observation(self, s):
         require(s['mode'] == 'guided' and s['pid'] == self.expected_pid
-                and all(s[k] > 0 for k in self.IDS), 'exact Guided process and actor identities')
+                and all(self.valid_actor_id(s[k]) for k in self.IDS), 'exact Guided process and actor identities')
         if self.initial is None:
             self.initial = copy.deepcopy(s)
         require(all(s[k] == self.initial[k] for k in self.IDS),
@@ -6042,6 +6055,302 @@ class GuidedExitPilot(Pilot):
         self.require_home(self.last_state)
         self.result = dict(self.guided_result, normal_ui_exit=True, exit_code=exit_code,
                            receipts=self.receipts, same_actor_identities={k: self.initial[k] for k in self.IDS})
+        return self.result
+
+
+class GuidedFlightPilot(GuidedExitPilot):
+    """One passive flight window inside the complete ordinary Guided journey."""
+    def __init__(self):
+        super().__init__()
+        self.flight_stage = 'arrival'
+        self.flight_receipts = {}
+        self.flight_inputs = []
+        self.flight_previous = None
+        self.flight_baseline = None
+        self.flight_command_ids = set()
+        self.flight_look_pixels = 0.
+        self.neutral_frames = []
+        self.flight_start_frame = None
+        self.flight_stage_frame = None
+        self.wheel_pending = False
+        self.view_pending = False
+        self.reticle_geometry = None
+
+    @staticmethod
+    def valid_actor_id(value):
+        return ((isinstance(value, int) and not isinstance(value, bool) and value != 0)
+                or (isinstance(value, str) and value not in ('', '0')))
+
+    @staticmethod
+    def check(condition, name, **operands):
+        require(condition, name + ': ' + json.dumps(operands, sort_keys=True))
+
+    @classmethod
+    def basis(cls, basis, name):
+        cls.check(len(basis) == 3 and all(len(v) == 3 and all(math.isfinite(x) for x in v) for v in basis),
+                  'finite '+name, basis=basis)
+        cls.check(all(abs(norm(v)-1) <= .002 for v in basis)
+                  and all(abs(dot(basis[i], basis[j])) <= .002 for i, j in ((0,1),(0,2),(1,2)))
+                  and dot(basis[0], [basis[1][1]*basis[2][2]-basis[1][2]*basis[2][1],
+                                    basis[1][2]*basis[2][0]-basis[1][0]*basis[2][2],
+                                    basis[1][0]*basis[2][1]-basis[1][1]*basis[2][0]]) > .998,
+                  'orthonormal '+name, basis=basis)
+
+    @classmethod
+    def projection(cls, f):
+        """Recompute screen projection and ellipse independently of game/HUD code."""
+        velocity, nose = f['velocity'], f['nose']
+        if f['landed'] or f['destroyed'] or norm(velocity) < 1.5 or norm(nose) <= .001:
+            return dict(visible=False, position=[0.,0.], clamped=False, rearward=False, alignment=0.)
+        direction = unit(velocity)
+        local = [dot(direction, axis) for axis in f['camera_basis']]
+        width, height = f['viewport_size']
+        origin = f['viewport_position']
+        center = [origin[0]+width/2, origin[1]+height/2]
+        radii = [min(width*.27, height*.52), height*.18]
+        rearward, clamped = -local[2] < 0, False
+        if rearward:
+            offset = [max(-1., min(1., local[0]))*radii[0]*.75, radii[1]]
+            clamped = True
+        elif -local[2] <= .001:
+            offset = [local[0], -local[1]]
+            metric = math.hypot(offset[0]/radii[0], offset[1]/radii[1])
+            offset = [x/metric for x in offset] if metric > .000001 else [0., -radii[1]]
+            clamped = True
+        else:
+            # Raw production Camera3D projection matrix, not unproject_position.
+            vector = [x*100 for x in local]+[1.]
+            clip = [sum(f['projection'][j][i]*vector[j] for j in range(4)) for i in range(4)]
+            offset = [clip[0]/clip[3]*width/2, -clip[1]/clip[3]*height/2]
+            metric = math.hypot(offset[0]/radii[0], offset[1]/radii[1])
+            if metric > 1:
+                offset = [x/metric for x in offset]
+                clamped = True
+        return dict(visible=True, position=[center[i]+offset[i] for i in range(2)],
+                    clamped=clamped, rearward=rearward, alignment=dot(direction, unit(nose)))
+
+    def cue(self, s):
+        pair = s['flight']
+        f = pair.get('presentation', {})
+        self.check(bool(f), 'actual HUD publication captured', frame=s['frame'], pair=pair)
+        self.check(f['producer_frame'] == pair['hud_frame'] == s['frame'],
+                   'same physics tick producer/HUD association', producer=f['producer_frame'], hud=pair['hud_frame'], frame=s['frame'])
+        self.check(pair['publication_count'] == 1 and not f['missing_keys']
+                   and f['camera_id'] == f['current_camera_id'],
+                   'one complete actual publication from current camera', count=pair['publication_count'],
+                   missing=f['missing_keys'], camera=f['camera_id'], current=f['current_camera_id'])
+        expected = self.projection(f)
+        hud = pair['hud']
+        for name, report in (('decorated',f['decorated']),('HUD', hud)):
+            # A detached/on-foot HUD clears its cue independently of retained telemetry.
+            visible = expected['visible'] if name == 'decorated' else expected['visible'] and pair['hud_piloting']
+            self.check(report['visible'] == visible, name+' cue visibility', expected=visible, actual=report, sample=f)
+            if visible:
+                self.check(norm(sub(report['position'], expected['position'])) <= .5
+                           and report['clamped'] == expected['clamped'] and report['rearward'] == expected['rearward']
+                           and abs(report['alignment']-expected['alignment']) < .0001
+                           and report['view'] == f['view'],
+                           name+' independent projection', expected=expected, actual=report)
+        if hud['visible'] and not hud['rearward']:
+            center = [f['viewport_position'][i]+f['viewport_size'][i]/2 for i in range(2)]
+            radii = [min(f['viewport_size'][0]*.27, f['viewport_size'][1]*.52), f['viewport_size'][1]*.18]
+            self.check(sum(((hud['position'][i]-center[i])/radii[i])**2 for i in range(2)) <= 1.0001,
+                       'safe cue ellipse', hud=hud, radii=radii)
+        if s['piloted']:
+            self.check(hud['reticle_visible'] and hud['mouse_passthrough'] and pair['reticle']['mouse_filter'] == 2 and hud['view'] == f['view'],
+                       'current passive piloting cue', hud=hud, view=f['view'])
+            if self.reticle_geometry is None: self.reticle_geometry = copy.deepcopy(pair['reticle'])
+            self.check(pair['reticle'] == self.reticle_geometry, 'fixed weapon reticle geometry',
+                       expected=self.reticle_geometry, actual=pair['reticle'])
+
+    def retain_flight(self, name, s):
+        self.flight_receipts[name] = copy.deepcopy(s)
+
+    def window_safe(self, s):
+        f = s['flight']['post_step']
+        self.check(s['phase'] == 'TARGET_PRACTICE' and norm(sub(s['position'], [0,8,-78])) <= 5
+                   and s['position'][2] < -66 and norm(s['velocity']) <= .8
+                   and s['piloted'] and s['seated'] and s['active_ship'] and s['source_enabled']
+                   and s['application_focused'] and s['window_focused'] and not s['transition_busy']
+                   and not s['landed'] and s['lease_free'] and not s['landing_active']
+                   and s['telemetry']['engine'] == 'ONLINE' and s['telemetry']['hull'] == s['tuning']['maximum_hull']
+                   and not s['command_fire'] and not s['shot_accepted'] and len(s['targets']) == 4
+                   and f['physics_hz'] == 60 and not f['obstacles']
+                   and f['camera_id'] == f['current_camera_id'],
+                   'unchanged safe ordinary observation window', state=s)
+        for name in ('ship_basis','camera_basis','follow_basis'): self.basis(f[name], name)
+        self.check(dot([-x for x in f['camera_basis'][2]], f['nose']) > .999,
+                   'nose locked optical axis', camera=f['camera_basis'], nose=f['nose'])
+        self.check(f['response'] == 7 and f['cap'] == 8 and 0 <= f['lag'] <= 8.1,
+                   'authored chase response/cap', response=f['response'], cap=f['cap'], lag=f['lag'])
+
+    def validate_observation(self, s):
+        super().validate_observation(s)
+        self.check('flight' in s, 'opt-in flight observation present', keys=list(s))
+        f = s['flight'].get('post_step', s['flight'])
+        if not s['paused'] and s['piloted']:
+            self.cue(s)
+            if not s['flight']['presentation']['landed'] and norm(s['flight']['presentation']['velocity']) > 1.5 and 'departure' not in self.flight_receipts:
+                self.check(s['flight']['hud']['visible'], 'ordinary departure cue visible', sample=s['flight'])
+                self.retain_flight('departure', s)
+        if s['phase'] == 'COMPLETE' and not s['paused']:
+            self.check(not s['flight']['hud']['visible'] and not s['flight']['hud']['reticle_visible'],
+                       'physical home exit hides cue and weapon reticle', hud=s['flight']['hud'])
+            if 'exit' not in self.flight_receipts: self.retain_flight('exit', s)
+        if self.flight_stage in ('arrival','done'): return
+        self.window_safe(s)
+        self.check(s['frame']-self.flight_start_frame <= 600, 'bounded ten-second observation window',
+                   start=self.flight_start_frame, frame=s['frame'], stage=self.flight_stage)
+        command = f['command']
+        self.check(command and command['brake'] and not any(command[k] for k in ('throttle','yaw','pitch','roll','hover','boost','fire','barrel_roll','landing','interact')),
+                   'brake-only flight demand', command=command, stage=self.flight_stage)
+        identity = (command['stream_id'], command['sequence'])
+        fresh = identity not in self.flight_command_ids
+        if fresh: self.flight_command_ids.add(identity)
+        self.check(not command['camera_toggle'] or self.flight_stage in ('cockpit_wait','chase_wait'),
+                   'view edge only for outstanding native V', stage=self.flight_stage, command=command)
+        self.check(not command['camera_distance_delta'] or self.flight_stage in ('chase_wheel_wait','cockpit_wheel_wait'),
+                   'wheel command only for outstanding native wheel', stage=self.flight_stage, command=command)
+        if self.flight_stage == 'impulse_wait':
+            if fresh: self.flight_look_pixels += command['look_yaw_delta']*f['look_divisor']
+            self.check(abs(command['look_pitch_delta']) < 1e-8 and self.flight_look_pixels <= 120.001,
+                       'only finite horizontal stimulus consumed', pixels=self.flight_look_pixels, command=command)
+            if self.flight_look_pixels >= 119.999 and norm(f['pending_look']) < .0001:
+                delta = sub(f['raw_motion'], self.flight_baseline['raw_motion'])
+                self.check(norm(sub(delta, [120,0])) < .001 and f['raw_motion_events'] > self.flight_baseline['raw_motion_events']
+                           and f['lag'] > .5
+                           and dot(f['ship_basis'][2], self.flight_baseline['ship_basis'][2]) < .999,
+                           'actual OS turn response and initial chase lag', raw_delta=delta, lag=f['lag'], pixels=self.flight_look_pixels,
+                           before=self.flight_baseline['ship_basis'], after=f['ship_basis'])
+                self.retain_flight('turn', s)
+                self.flight_stage = 'settle'
+                self.flight_stage_frame = s['frame']
+                self.flight_previous = copy.deepcopy(f)
+        elif self.flight_stage == 'settle':
+            if not fresh: return
+            self.check(s['frame'] == self.flight_stage_frame+len(self.neutral_frames)+1
+                       and abs(command['look_yaw_delta']) < 1e-8 and abs(command['look_pitch_delta']) < 1e-8
+                       and norm(f['pending_look']) < .0001
+                       and f['raw_motion'] == self.flight_previous['raw_motion']
+                       and f['lag'] <= self.flight_previous['lag']+.05,
+                       '45 consecutive neutral 60Hz ticks settle monotonically', frame=s['frame'], start=self.flight_stage_frame,
+                       count=len(self.neutral_frames), previous=self.flight_previous, actual=f)
+            self.neutral_frames.append(dict(frame=s['frame'], command=copy.deepcopy(command), lag=f['lag']))
+            self.flight_previous = copy.deepcopy(f)
+            if len(self.neutral_frames) == 45:
+                self.check(f['lag'] < .25, 'final chase lag', lag=f['lag'])
+                self.retain_flight('settled', s)
+                self.flight_stage = 'chase_wheel_ready'
+        else:
+            self.check(abs(command['look_yaw_delta']) < 1e-8 and abs(command['look_pitch_delta']) < 1e-8
+                       and norm(f['pending_look']) < .0001, 'attitude neutral view/zoom observation', command=command, pending=f['pending_look'])
+            if self.flight_stage.endswith('_wait'):
+                self.check(s['frame']-self.flight_stage_frame <= 60, 'single native event acknowledgement deadline', stage=self.flight_stage, frame=s['frame'])
+            if self.flight_stage in ('chase_wheel_wait', 'cockpit_wheel_wait') and fresh and command['camera_distance_delta']:
+                before = self.flight_baseline
+                self.check(command['camera_distance_delta'] == -1 and f['raw_wheel_events'] == before['raw_wheel_events']+1
+                           and abs(f['pending_wheel']) < .0001,
+                           'one physical wheel edge one consumed step', command=command, before=before, actual=f)
+                expected = max(9., min(24., before['desired_zoom']-1.5)) if self.flight_stage == 'chase_wheel_wait' else before['desired_zoom']
+                self.check(abs(f['desired_zoom']-expected) < .0001, 'chase clamp or cockpit ignored wheel', expected=expected, actual=f['desired_zoom'])
+                name = 'chase_wheel' if self.flight_stage == 'chase_wheel_wait' else 'cockpit_wheel'
+                self.retain_flight(name, s)
+                self.flight_stage = 'cockpit_ready' if name == 'chase_wheel' else 'chase_ready'
+            elif self.flight_stage in ('cockpit_wait','chase_wait') and fresh and command['camera_toggle']:
+                before = self.flight_baseline
+                view = 'COCKPIT' if self.flight_stage == 'cockpit_wait' else 'CHASE'
+                self.check(f['view'] == view and f['camera_id'] == f['cockpit_camera_id' if view == 'COCKPIT' else 'chase_camera_id']
+                           and f['raw_view_edges'] == before['raw_view_edges']+1 and f['lag'] <= .1,
+                           'one native V edge selects current camera and clears lag', expected=view, before=before, actual=f)
+                if view == 'COCKPIT':
+                    q = f['sight']
+                    self.check(q['valid'] and q['samples'] >= 5 and q['distance'] >= 10 and q['blocked'] == 0
+                               and q['near'] <= .05 and q['alignment'] > .999 and q['panel_area'] > .01
+                               and q['anti_glare'] and q['readout'] and q['interpretation'] == 'modern',
+                               'actual cockpit five-ray sight', sight=q)
+                    self.retain_flight('cockpit', s)
+                    self.flight_stage = 'cockpit_wheel_ready'
+                else:
+                    self.retain_flight('chase_return', s)
+                    self.flight_stage = 'done'
+        self.flight_previous = copy.deepcopy(f)
+
+    def update(self, s, now):
+        if self.guided_result is not None: return super().update(s, now)
+        f = s['flight']['post_step']
+        if self.stage == 'range' and self.flight_stage == 'arrival':
+            if norm(s['velocity']) > .8: return {'Prior'}, 0, 0, False
+            self.window_safe(s)
+            # Release residual approach motion before selecting the one stimulus.
+            c = f['command']
+            neutral = c and c['brake'] and not any(c[k] for k in ('look_yaw_delta','look_pitch_delta','yaw','pitch','roll')) and norm(f['pending_look']) < .0001
+            if not neutral:
+                self.flight_stage_frame = s['frame']
+                return {'Prior'}, 0, 0, False
+            if self.flight_stage_frame is None: self.flight_stage_frame = s['frame']
+            if s['frame']-self.flight_stage_frame < 6: return {'Prior'}, 0, 0, False
+            self.check('departure' in self.flight_receipts, 'valid original departure observed')
+            self.retain_flight('stop', s)
+            self.flight_baseline = copy.deepcopy(f)
+            self.flight_start_frame = s['frame']
+            self.flight_stage = 'impulse_wait'
+            self.flight_command_ids = {(c['stream_id'],c['sequence'])}
+            self.flight_inputs.append(dict(frame=s['frame'], kind='mouse', dx=120, dy=0))
+            return {'Prior'}, 120, 0, False
+        if self.flight_stage not in ('arrival','done'):
+            if self.flight_stage in ('chase_wheel_ready','cockpit_wheel_ready'):
+                self.flight_baseline = copy.deepcopy(f)
+                self.flight_stage = self.flight_stage.replace('_ready','_wait')
+                self.flight_stage_frame = s['frame']
+                self.wheel_pending = True
+            elif self.flight_stage in ('cockpit_ready','chase_ready'):
+                # A native key pulse is held until six observed ticks; no repeat.
+                if self.tap_key is None and self.frame >= self.tap_release_frame+6 and now >= self.tap_cooldown:
+                    self.flight_baseline = copy.deepcopy(f)
+                    self.flight_stage = self.flight_stage.replace('_ready','_wait')
+                    self.flight_stage_frame = s['frame']
+                    self.tap('v', now)
+                    self.flight_inputs.append(dict(frame=s['frame'], kind='key', key='v'))
+            self.frame = s['frame']
+            keys = {'Prior'}
+            if self.tap_key:
+                if now < self.tap_until or self.frame < self.tap_frame+6: keys.add(self.tap_key)
+                else:
+                    self.tap_key = None
+                    self.tap_release_frame = self.frame
+                    self.tap_cooldown = now+.3
+            return keys, 0, 0, False
+        # Release the final V before ordinary targeting resumes.
+        if self.flight_stage == 'done' and self.tap_key:
+            self.frame = s['frame']
+            if now < self.tap_until or self.frame < self.tap_frame+6: return {'Prior', self.tap_key}, 0, 0, False
+            self.tap_key = None
+            self.tap_release_frame = self.frame
+            self.tap_cooldown = now+.3
+        return super().update(s, now)
+
+    def send_wheel(self, desktop, state):
+        if self.wheel_pending:
+            self.wheel_pending = False
+            self.flight_inputs.append(dict(frame=state['frame'], kind='wheel', direction=-1))
+            desktop.wheel(-1)
+
+    def finish(self, exit_code):
+        super().finish(exit_code)
+        required = {'departure','stop','turn','settled','chase_wheel','cockpit','cockpit_wheel','chase_return','exit'}
+        self.check(self.flight_stage == 'done' and set(self.flight_receipts) == required and len(self.neutral_frames) == 45,
+                   'complete ordinary flight observations before full Guided OS0', stage=self.flight_stage,
+                   receipts=list(self.flight_receipts), neutral_ticks=len(self.neutral_frames))
+        last = self.flight_receipts['chase_return']['flight']['post_step']
+        stop = self.flight_receipts['stop']['flight']['post_step']
+        self.check(last['raw_wheel_events']-stop['raw_wheel_events'] == 2
+                   and last['raw_view_edges']-stop['raw_view_edges'] == 2
+                   and sum(x['kind']=='mouse' for x in self.flight_inputs) == 1
+                   and sum(x['kind']=='wheel' for x in self.flight_inputs) == 2
+                   and sum(x['kind']=='key' for x in self.flight_inputs) == 2,
+                   'exact native observation event roster', inputs=self.flight_inputs, stop=stop, last=last)
+        self.result['flight_observations'] = dict(receipts=self.flight_receipts, inputs=self.flight_inputs,
+                                                neutral_ticks=self.neutral_frames, scope='numeric engineering observations; rendered and physical devices NOT_RUN')
         return self.result
 
 
@@ -10583,7 +10892,8 @@ def game_leg_umask(route, future_format):
     return 0o077 if route == 'unsupported-save' and future_format in ('settings','legacy') else -1
 
 
-def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None):
+def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_data=None, future_artifact=None, future_format=None, observe_flight=False):
+    require(not observe_flight or route == "guided", "flight observations require ordinary Guided")
     require(route in ("zenith-torrent-handback", "zenith-return-reuse", "patrol-relay-home", "race-home", "heavy-breach", "retained-heavy", "corrupt-retained-heavy", "unsupported-save", "bomber-rearm", "cinder-supply", "hauler-supply", "arrow-return-reuse", "torrent-return-reuse", "torrent-damaged-return", "torrent-arrow-handoff", "guided", "courier-intercept", "courier-escape", "courier-escorted-withdrawal", "courier-withdraw-phase", "courier-withdraw-distance", "beacon-entry", "beacon-settlement", "beacon-home", "sandbox-walk", "sandbox", "hulk-arrival", "hulk-breaker", "hulk-home", "habitat-loop", "habitat-restart", "crew-recovery", "life-tow", "life-gantry", "life-arm", "life-patrol"), "known ordinary-input route")
     require(not qualify_beacon_outbound or route == 'beacon-home',
             'outbound timing qualification requires the full beacon-home route')
@@ -10639,6 +10949,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                 result['retained_input'] = retained_files.fixture
             env = {'PATH':'/usr/local/bin:/usr/bin:/bin', 'HOME':os.environ.get('HOME','/tmp'),
                    'MUDDS_PRIVATE_PROBE_INPUT':'native-sortie-x11', 'GODOT_SILENCE_ROOT_WARNING':'1'}
+            if observe_flight: env['MUDDS_OBSERVE_GUIDED_FLIGHT'] = '1'
             for key, name in [('XDG_DATA_HOME','data'),('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME','cache'),
                               ('XDG_STATE_HOME','state'),('XDG_RUNTIME_DIR','runtime'),('XDG_DATA_DIRS','data-dirs'),
                               ('XDG_CONFIG_DIRS','config-dirs'),('TMPDIR','tmp')]: env[key] = str(profile/name)
@@ -10739,6 +11050,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                         "zenith-torrent-handback": ZenithTorrentHandbackPilot, "zenith-return-reuse": ZenithReturnReusePilot, "patrol-relay-home": PatrolRelayHomePilot, "race-home": RaceHomePilot, "heavy-breach": HeavyBreachPilot, "bomber-rearm": BomberRearmPilot, "cinder-supply": CinderSupplyPilot, "hauler-supply": CinderHaulerSupplyPilot, "arrow-return-reuse": ArrowReturnReusePilot, "torrent-return-reuse": TorrentReturnReusePilot, "torrent-damaged-return": TorrentDamagedReturnPilot, "torrent-arrow-handoff": TorrentArrowHandoffPilot, "guided": GuidedExitPilot, "courier-intercept": CourierPilot, "courier-escape": CourierEscapePilot, "courier-escorted-withdrawal": CourierEscortedWithdrawalPilot, "courier-withdraw-phase": CourierWithdrawPhasePilot, "courier-withdraw-distance": CourierWithdrawDistancePilot, "beacon-entry": BeaconEntryPilot, "beacon-settlement": BeaconSettlementPilot, "beacon-home": BeaconHomePilot, "sandbox-walk": SandboxWalkPilot, "sandbox": SandboxPilot,
                         "hulk-arrival": HulkArrivalPilot, "hulk-breaker": HulkBreakerPilot,
                         "hulk-home": HulkHomePilot, "habitat-loop": HabitatLoopPilot, "life-tow": LifeTowPilot, "life-gantry": lambda: LifeTowPilot("life-gantry"), "life-arm": lambda: LifeTowPilot("life-arm"), "life-patrol": lambda: LifeTowPilot("life-patrol")}[route]()))
+                    if observe_flight: pilot = GuidedFlightPilot()
                     if isinstance(pilot, BeaconHomePilot): pilot.file_snapshots = settlement_files.snapshots
                     if qualify_beacon_outbound: outbound_timing = BeaconOutboundTiming(game.pid)
                     if isinstance(pilot, (BomberRearmPilot, GuidedExitPilot, ZenithTorrentHandbackPilot)): pilot.expected_pid = game.pid
@@ -10846,6 +11158,7 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                                             outbound_timing.send_input(desktop, pilot.stage, state, keys, dx, dy, fire)
                                         else:
                                             desktop.keys(keys); desktop.mouse(dx,dy,fire)
+                                            if isinstance(pilot, GuidedFlightPilot): pilot.send_wheel(desktop, state)
                                         if isinstance(restart_files, CrewRecoveryFiles) and pilot.cut_ready:
                                             restart_files.kill(game, desktop, leg_result, output/'game.log')
                                             leg_result['sortie'] = pilot.report()
@@ -10955,6 +11268,10 @@ def run(binary, output, route="guided", qualify_beacon_outbound=False, retained_
                     board_since=pilot.board_since, clear_since=pilot.clear_since,
                     zenith_corner_required=pilot.walker.zenith_corner_required(),
                     zenith_corner_safe=pilot.walker.zenith_corner_safe(pilot.last_state) if pilot.last_state else None)
+            if isinstance(pilot, GuidedFlightPilot):
+                result['partial_sortie'].update(flight_stage=pilot.flight_stage,
+                    flight_receipts=pilot.flight_receipts, flight_inputs=pilot.flight_inputs,
+                    neutral_ticks=pilot.neutral_frames, consumed_look_pixels=pilot.flight_look_pixels)
             if isinstance(pilot, GuidedExitPilot):
                 result['partial_sortie'].update(last_state=pilot.last_state, receipts=pilot.receipts,
                                                guided_prerequisite=pilot.guided_result)
@@ -11073,11 +11390,15 @@ def main():
                         help='required only for unsupported-save; run exactly one canonical future-envelope placement')
     parser.add_argument('--future-format', choices=('outer','settings','legacy'),
                         help='unsupported-save format, default outer; settings/legacy require primary and their dedicated fixture')
+    parser.add_argument('--observe-flight', action='store_true',
+                        help='observe complete ordinary Guided camera, input and HUD flight clauses')
     parser.add_argument('--qualify-beacon-outbound', action='store_true',
                         help='qualify the fixed 60.0s outbound monotonic maximum within the unchanged full beacon-home route')
     parser.add_argument('--route', choices=('zenith-torrent-handback', 'zenith-return-reuse', 'patrol-relay-home', 'race-home', 'heavy-breach', 'retained-heavy', 'corrupt-retained-heavy', 'unsupported-save', 'bomber-rearm', 'cinder-supply', 'hauler-supply', 'arrow-return-reuse', 'torrent-return-reuse', 'torrent-damaged-return', 'torrent-arrow-handoff', 'guided', 'courier-intercept', 'courier-escape', 'courier-escorted-withdrawal', 'courier-withdraw-phase', 'courier-withdraw-distance', 'beacon-entry', 'beacon-settlement', 'beacon-home', 'sandbox-walk', 'sandbox', 'hulk-arrival', 'hulk-breaker', 'hulk-home', 'habitat-loop', 'habitat-restart', 'crew-recovery', 'life-tow', 'life-gantry', 'life-arm', 'life-patrol'), default='guided',
                         help='zenith-torrent-handback walks unchanged LIFE-ARM, exits docked Zenith, completes actual Guided in Torrent, and physically reclaims the same Zenith for90 fresh neutral ticks and normal HUD OS0; zenith-return-reuse covers selected Zenith LIFE-ARM admission, pilot controls/cameras, actual28-point repeater hit, two strict home/OFFLINE/wing-clear exits and normal UI OS0; patrol-relay-home completes genuine Guided, actual pause-board relay selection, five continuous two-second holds, exact durable payment, strict home and normal UI exit; race-home completes the genuine Guided prerequisite then same-Torrent timed race, exact durable reward, strict home and normal UI exit; heavy-breach completes real posted Heavy/picket kill/payment/home/next posting/UI exit; courier-withdraw-distance flies beyond all actual contacts for real seven-second grace withdrawal before original defender and home; courier-escorted-withdrawal wounds the runner once, waits for both actual escorts, kills the defender and verifies withdrawal through strict home/physical exit; courier-withdraw-phase kills the original defender after actual first courier dispatch and verifies phase withdrawal/standdown through home; courier-escape lets the actual first live runner escape and verifies standdown through home; courier-intercept destroys the actual first courier before escape then returns home; beacon-home retains payment through genuine Guided combat, home docking and usable exterior walking; hauler-supply flies the actual Dock04 Hauler through the funded Cinder terminal/home journey; cinder-supply flies the full funded Jovian/Cinder terminal/home journey; beacon-settlement continues the accepted entry through four physical beacons and durable reward; beacon-entry departs normally and physically reaches/starts the first Beacon through actual pause controls; life-patrol walks Habitat through the real door beside patrol drones and boards Torrent; life-arm walks Aft stairs past the live service arm and boards Zenith; life-gantry walks Freight past the live gantry and boards Jovian; life-tow walks Central beside live tow service and boards Torrent; hulk-home carries the earned HULK cell back to a supported home exit; hulk-breaker continues HULK arrival through its breaker; hulk-arrival flies the normal Guided prelude then docks/exits at HULK; sandbox runs fleet/crash/reuse; sandbox-walk covers station traversal')
     args=parser.parse_args()
+    if args.observe_flight and args.route != 'guided':
+        parser.error('--observe-flight requires --route guided')
     if args.qualify_beacon_outbound and args.route != 'beacon-home':
         parser.error('--qualify-beacon-outbound requires --route beacon-home')
     if (args.route in ('retained-heavy', 'corrupt-retained-heavy', 'unsupported-save')) != (args.retained_data is not None):
@@ -11090,7 +11411,7 @@ def main():
         parser.error('--future-format settings/legacy requires --future-artifact primary')
     try: binary=validate_binary(args.binary)
     except ValueError as error: parser.error(str(error))
-    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format)
+    result=run(binary,args.output.absolute(),args.route,qualify_beacon_outbound=args.qualify_beacon_outbound,retained_data=args.retained_data,future_artifact=args.future_artifact,future_format=args.future_format,observe_flight=args.observe_flight)
     print(json.dumps(result,indent=2))
     return 0 if result['success'] and result.get('inputs_released') and result['game_reaped'] and result['xvfb_reaped'] and result['input_helper_reaped'] else 1
 

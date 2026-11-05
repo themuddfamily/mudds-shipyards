@@ -3,6 +3,22 @@ extends Node
 ## Read-only exported-game telemetry. No input, actor writes, gameplay actions,
 ## timing overrides, or process shutdown: the external OS-input driver owns those.
 var _game: GameFlow
+# Only the admitted ordinary Guided observer can enable this passive pair.
+class FlightPresentationSampler:
+	extends Node
+	var observer: Node
+	func _physics_process(_delta: float) -> void:
+		observer.call("_emit_guided_flight_sample")
+
+var _observe_flight := false
+var _flight_pending: Dictionary = {}
+var _flight_publication: Dictionary = {}
+var _flight_publication_count := 0
+var _flight_publication_frame := -1
+var _flight_motion := Vector2.ZERO
+var _flight_motion_events := 0
+var _flight_wheel_events := 0
+var _flight_view_edges := 0
 var _guided := false
 var _guided_sequence := 0
 var _guided_last_gameplay: Dictionary = {}
@@ -117,6 +133,18 @@ func on_startup_completed(main: Node) -> void:
 	_guided = "--native-sortie-observer" in OS.get_cmdline_args()
 	if _guided:
 		process_mode = Node.PROCESS_MODE_ALWAYS
+		_observe_flight = OS.get_environment("MUDDS_OBSERVE_GUIDED_FLIGHT") == "1"
+		if _observe_flight:
+			# GameFlow publishes HUD before its child ship advances. Capture the
+			# producer state first, then read its actual HUD publication late in
+			# this SAME tick. No production callback/order is changed.
+			process_physics_priority = -100
+			_game.hud.connect(&"flight_path_telemetry_presented", _capture_flight_publication)
+			var sampler := FlightPresentationSampler.new()
+			sampler.observer = self
+			sampler.process_mode = Node.PROCESS_MODE_ALWAYS
+			sampler.process_physics_priority = 101
+			add_child(sampler)
 	_player = _game.get_node("Player") as PlayerController
 	_spawn = _player.global_position
 	_crew_recovery = "--native-sortie-observer=crew-recovery" in OS.get_cmdline_args()
@@ -832,6 +860,16 @@ func _craft_tuning(craft: HeroShip) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if _observe_flight and _game != null:
+		_guided_sequence += 1
+		if get_tree().paused:
+			_flight_pending = _guided_last_gameplay.duplicate(true)
+		else:
+			_flight_pending = _basic_sortie_observation(_ship, _parked, _tuning)
+			_flight_pending["flight"] = _flight_observation()
+		_flight_pending.merge(_guided_exit_observation(), true)
+		_guided_last_gameplay = _flight_pending.duplicate(true)
+		return
 	if _crew_recovery and _game != null:
 		_crew_sequence += 1
 		var crew_sample: Dictionary = _habitat_restart_pause_observation() if get_tree().paused else _crew_recovery_observation()
@@ -2621,3 +2659,144 @@ func _crew_recovery_observation() -> Dictionary:
 		"command_throttle": command.throttle if command != null else 0.0,
 		"flight_demand": craft.has_manual_flight_intent(), "native_forward": Input.is_action_pressed("move_forward")}, true)
 	return result
+
+
+## Passive OS-event totals, independent of the source's consumed command/backlog.
+func _input(event: InputEvent) -> void:
+	if not _observe_flight:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_flight_motion += (event as InputEventMouseMotion).relative
+		_flight_motion_events += 1
+	elif event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.pressed and button.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_flight_wheel_events += 1
+	elif event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and key.physical_keycode == KEY_V:
+			_flight_view_edges += 1
+
+
+func _emit_guided_flight_sample() -> void:
+	if _flight_pending.is_empty():
+		return
+	var sample: Dictionary = _flight_pending
+	_flight_pending = {}
+	var flight: Dictionary = sample.get("flight", {})
+	flight["hud_frame"] = Engine.get_physics_frames()
+	if not get_tree().paused:
+		flight["post_step"] = _flight_observation()
+	flight["presentation"] = _flight_publication.duplicate(true)
+	flight["publication_count"] = _flight_publication_count if _flight_publication_frame == Engine.get_physics_frames() else 0
+	flight["hud_piloting"] = bool(_game.get("_piloting"))
+	var cue: Dictionary = _game.hud.get_flight_cue_report()
+	flight["hud"] = {"visible": bool(cue.get("marker_visible", false)),
+		"reticle_visible": bool(cue.get("reticle_visible", false)),
+		"position": _flight_v2(cue.get("marker_position", Vector2.ZERO)),
+		"clamped": bool(cue.get("clamped", false)), "rearward": bool(cue.get("rearward", false)),
+		"alignment": float(cue.get("alignment", 0.0)), "view": str(cue.get("camera_view", &"")),
+		"mouse_passthrough": bool(cue.get("mouse_passthrough", false))}
+	var reticle := _game.hud.get("_reticle") as Control
+	var marks: Array = []
+	for mark: ColorRect in _game.hud.get("_reticle_marks"):
+		marks.append({"id": mark.get_instance_id(), "position": _flight_v2(mark.position), "size": _flight_v2(mark.size)})
+	flight["reticle"] = {"id": reticle.get_instance_id(), "position": _flight_v2(reticle.position),
+		"size": _flight_v2(reticle.size), "mouse_filter": reticle.mouse_filter, "marks": marks}
+	sample["flight"] = flight
+	print("NATIVE_SORTIE_OBSERVATION: " + JSON.stringify(sample))
+
+
+## The actual production publication provides its decorated dictionary. This
+## signal handler only copies values and samples the exact current producer;
+## it cannot publish HUD data, call the decorator or advance the game.
+func _capture_flight_publication(data: Dictionary) -> void:
+	var frame: int = Engine.get_physics_frames()
+	if _flight_publication_frame != frame:
+		_flight_publication_frame = frame
+		_flight_publication_count = 0
+	_flight_publication_count += 1
+	_flight_publication = _flight_observation()
+	var missing: Array = []
+	for key: String in ["flight_path_visible", "flight_path_screen_position", "flight_path_clamped",
+		"flight_path_rearward", "flight_path_alignment", "camera_view"]:
+		if not data.has(key):
+			missing.append(key)
+	_flight_publication["missing_keys"] = missing
+	_flight_publication["decorated"] = {
+		"visible": bool(data.get("flight_path_visible", false)),
+		"position": _flight_v2(data.get("flight_path_screen_position", Vector2.ZERO)),
+		"clamped": bool(data.get("flight_path_clamped", false)),
+		"rearward": bool(data.get("flight_path_rearward", false)),
+		"alignment": float(data.get("flight_path_alignment", 0.0)),
+		"view": str(data.get("camera_view", &""))}
+
+
+func _flight_v2(value: Vector2) -> Array:
+	return [value.x, value.y]
+
+
+func _flight_basis(value: Basis) -> Array:
+	return [_v(value.x), _v(value.y), _v(value.z)]
+
+
+func _flight_observation() -> Dictionary:
+	var camera: Camera3D = _ship.get_camera()
+	var source := _ship.get("_default_local_command_source") as LocalShipInputSource
+	var command: ShipCommand = _ship.get_last_ship_command()
+	var viewport_rect: Rect2 = camera.get_viewport().get_visible_rect()
+	var projection: Projection = camera.get_camera_projection()
+	var telemetry: Dictionary = _ship.get_telemetry()
+	var bindings: Dictionary = {}
+	for action: StringName in [&"toggle_ship_camera_view", &"camera_distance_in", &"camera_distance_out", &"brake"]:
+		var events: Array = []
+		for event: InputEvent in InputMap.action_get_events(action):
+			events.append(event.as_text())
+		bindings[str(action)] = events
+	var obstacles: Array = []
+	if _game.phase == GameFlow.Phase.TARGET_PRACTICE and not _ship.is_landing_active():
+		var sphere := SphereShape3D.new()
+		sphere.radius = 12.0
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = sphere
+		query.transform = Transform3D(Basis.IDENTITY, _ship.global_position)
+		var excluded: Array[RID] = [_ship.get_rid(), _player.get_rid()]
+		for node: Node in _ship.find_children("*", "CollisionObject3D", true, false):
+			excluded.append((node as CollisionObject3D).get_rid())
+		query.exclude = excluded
+		for hit: Dictionary in _ship.get_world_3d().direct_space_state.intersect_shape(query, 8):
+			var collider := hit.get("collider") as Node
+			obstacles.append(str(collider.get_path()) if is_instance_valid(collider) else "unknown")
+	var sight: Dictionary = _ship.get_cockpit_quality_report() if _ship.get_camera_view() == HeroShip.CAMERA_VIEW_COCKPIT else {}
+	return {"producer_frame": Engine.get_physics_frames(), "physics_hz": Engine.physics_ticks_per_second,
+		"camera_id": camera.get_instance_id(), "current_camera_id": get_viewport().get_camera_3d().get_instance_id(),
+		"chase_camera_id": (_ship.get("_camera") as Camera3D).get_instance_id(),
+		"cockpit_camera_id": (_ship.get("_cockpit_camera") as Camera3D).get_instance_id(),
+		"view": str(_ship.get_camera_view()), "camera_position": _v(camera.global_position),
+		"camera_basis": _flight_basis(camera.global_basis), "ship_basis": _flight_basis(_ship.global_basis),
+		"follow_basis": _flight_basis(Basis(_ship.get("_chase_follow_rotation") as Quaternion)),
+		"lag": _ship.get_current_chase_camera_rotation_lag_degrees(),
+		"cap": _ship.maximum_chase_camera_rotation_lag_degrees, "response": _ship.chase_camera_rotation_response,
+		"desired_zoom": _ship.get_chase_camera_distance(), "spring_zoom": _ship.get_current_chase_camera_distance(),
+		"fov": camera.fov, "keep_aspect": camera.keep_aspect,
+		"projection": [[projection.x.x, projection.x.y, projection.x.z, projection.x.w],
+			[projection.y.x, projection.y.y, projection.y.z, projection.y.w],
+			[projection.z.x, projection.z.y, projection.z.z, projection.z.w],
+			[projection.w.x, projection.w.y, projection.w.z, projection.w.w]],
+		"viewport_position": _flight_v2(viewport_rect.position), "viewport_size": _flight_v2(viewport_rect.size),
+		"velocity": _v(_ship.velocity), "nose": _v(-_ship.global_basis.z.normalized()),
+		"landed": bool(telemetry.get("landed", false)), "destroyed": _ship.is_destroyed(),
+		"command": command.to_dictionary() if command != null else {},
+		"pending_look": _flight_v2(source.get("_pending_look_motion") as Vector2),
+		"pending_wheel": float(source.get("_pending_camera_distance_delta")),
+		"look_divisor": source.look_motion_for_full_axis,
+		"raw_motion": _flight_v2(_flight_motion), "raw_motion_events": _flight_motion_events,
+		"raw_wheel_events": _flight_wheel_events, "raw_view_edges": _flight_view_edges,
+		"bindings": bindings, "obstacles": obstacles,
+		"sight": {"valid": bool(sight.get("valid", false)), "errors": sight.get("errors", []),
+			"samples": int(sight.get("sight_sample_count", 0)), "distance": float(sight.get("sight_distance", 0)),
+			"blocked": int(sight.get("opaque_obstruction_count", -1)), "near": float(sight.get("camera_near", 0)),
+			"alignment": float(sight.get("camera_forward_alignment", 0)), "panel_area": float(sight.get("forward_panel_area", 0)),
+			"anti_glare": bool(sight.get("anti_glare_texture_loaded", false)),
+			"readout": bool(sight.get("instrument_readout_present", false)), "interpretation": str(sight.get("modern_interpretation", &""))},
+	}
