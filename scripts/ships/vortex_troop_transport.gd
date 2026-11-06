@@ -231,7 +231,7 @@ func _ramp_leaf(label: String, parent: Node3D, toe_depth: float, material: Mater
 		for triangle in [[face[0], face[1], face[2]], [face[0], face[2], face[3]]]:
 			if (points[triangle[1]] - points[triangle[0]]).cross(points[triangle[2]] - points[triangle[0]]).length_squared() < 0.000001:
 				continue
-			for index in triangle:
+			for index in [triangle[2], triangle[1], triangle[0]]:
 				surface.add_vertex(points[index])
 	surface.generate_normals()
 	var mesh := MeshInstance3D.new()
