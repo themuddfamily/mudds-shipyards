@@ -32,7 +32,11 @@ seam inspection; **60 minutes all-in, hard deadline 01:11:50 UTC**. Aim for a
 clean passing source candidate by 00:48, leaving export/integration/cleanup time.
 One high implementer owns Titan's script, the narrow anchor-specific lookup in
 ShipCrewSeat, Main's explicit Titan solo-seat admission/roster hookup and the
-existing Titan component/Main integration tests. One independent high reviewer
+existing Titan component/Main integration tests. Actual additional seam: the
+shared roster seal requires all four roles; allow a validated nonempty required-role
+configuration with default ROLES unchanged, so Titan seals pilot/passenger only.
+Extend the nearest existing role-authority test; no specialist placeholder seats
+or altered claim/intent semantics. One independent high reviewer
 checks seat identity, lifecycle and authority. Root owns integration/release and
 cleanup. No nested agents or unrelated shared-file changes.
 
