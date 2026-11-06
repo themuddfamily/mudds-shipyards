@@ -43,7 +43,7 @@ func is_available() -> bool:
 		return true
 	# A grounded Halyard's walking crew share this same physical control while
 	# the host retains the helm. Propulsion must remain stopped for that access.
-	return _ship is HalyardCrewTransport \
+	return (_ship is HalyardCrewTransport or _ship is TitanMediumTransport) \
 		and bool(_ship.get_in_flight_cabin_report().get("supported", false)) \
 		and StringName(_ship.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_OFFLINE
 

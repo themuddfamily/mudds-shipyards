@@ -1,3 +1,4 @@
+class_name TitanMediumTransport
 extends HeroShip
 
 ## Owner-approved original modern shell. Historical evidence supports name/role
@@ -590,3 +591,10 @@ func _preflight_variant_reset_for_reuse(spawn_transform: Transform3D) -> Diction
 
 func _commit_variant_reset_for_reuse(_context: Dictionary) -> void:
 	_set_canopy_open_fraction(0.0)
+
+
+## The shared remote binding releases only this candidate's current roster.
+func release_crew_role(source_peer_id: int, occupant_peer_id: int, avatar_id: StringName, seat_id: StringName, request_sequence: int, seat_generation: int = 0) -> Dictionary:
+	if _crew_role_authority == null:
+		return {"accepted": false, "status": &"authority_unavailable"}
+	return _crew_role_authority.release(source_peer_id, occupant_peer_id, avatar_id, seat_id, request_sequence, seat_generation)

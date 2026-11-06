@@ -11,6 +11,7 @@ var authority: CrewSeatRoleAuthority
 var gunner: NetworkBulwarkGunnerBinding
 var passenger: NetworkHalyardPassengerBinding
 var loadmaster: NetworkHalyardPassengerBinding
+var titan: NetworkHalyardPassengerBinding
 var _session: NetworkEnetSessionAdapter
 var _ship: HeroShip
 var _shared_authority := false
@@ -68,6 +69,9 @@ func attach_shared(session: NetworkEnetSessionAdapter, ship: HalyardCrewTranspor
 
 
 func detach() -> void:
+	if titan != null:
+		titan.detach()
+		titan = null
 	if loadmaster != null:
 		loadmaster.detach()
 		loadmaster = null
@@ -124,6 +128,8 @@ func get_request_sequence_cursor() -> int:
 func claim(record: Dictionary, seat: ShipCrewSeat) -> Dictionary:
 	if not is_instance_valid(seat):
 		return _result(false, &"engineer_unavailable")
+	if titan != null and seat.get_ship() is TitanMediumTransport:
+		return titan.claim(record, seat)
 	if loadmaster != null and seat.get_ship() is CinderCargoHauler:
 		return loadmaster.claim(record, seat)
 	if passenger != null and seat.get_ship() is HalyardCrewTransport:
@@ -153,6 +159,8 @@ func claim(record: Dictionary, seat: ShipCrewSeat) -> Dictionary:
 
 
 func release(record: Dictionary) -> void:
+	if titan != null:
+		titan.release(record)
 	if loadmaster != null:
 		loadmaster.release(record)
 	if passenger != null:
@@ -246,6 +254,8 @@ func dispatch(peer_id: int, payload: Dictionary) -> Dictionary:
 
 
 func advance(delta: float) -> void:
+	if titan != null:
+		titan.advance(delta)
 	if loadmaster != null:
 		loadmaster.advance(delta)
 	if passenger != null:
@@ -387,13 +397,13 @@ func _result(accepted: bool, status: StringName) -> Dictionary:
 
 
 func owns_role_authority(owner: CrewSeatRoleAuthority) -> bool:
-	return owner != null and (owner == authority or (gunner != null and gunner.owns(owner)) or (passenger != null and passenger.owns(owner)) or (loadmaster != null and loadmaster.owns(owner)))
+	return owner != null and (owner == authority or (gunner != null and gunner.owns(owner)) or (passenger != null and passenger.owns(owner)) or (loadmaster != null and loadmaster.owns(owner)) or (titan != null and titan.owns(owner)))
 
 func role_authority_for(craft: HeroShip) -> CrewSeatRoleAuthority:
-	return loadmaster.authority if craft is CinderCargoHauler and loadmaster != null else passenger.authority if craft is HalyardCrewTransport and passenger != null else gunner.authority if craft is BulwarkHeavyGunship and gunner != null else authority if craft == _ship else null
+	return titan.authority if craft is TitanMediumTransport and titan != null else loadmaster.authority if craft is CinderCargoHauler and loadmaster != null else passenger.authority if craft is HalyardCrewTransport and passenger != null else gunner.authority if craft is BulwarkHeavyGunship and gunner != null else authority if craft == _ship else null
 
 func next_role_sequence(owner: CrewSeatRoleAuthority, previous: int) -> int:
-	return loadmaster.next_request_sequence(previous) if loadmaster != null and loadmaster.owns(owner) else passenger.next_request_sequence(previous) if passenger != null and passenger.owns(owner) else gunner.next_request_sequence(previous) if gunner != null and gunner.owns(owner) else next_request_sequence(previous)
+	return titan.next_request_sequence(previous) if titan != null and titan.owns(owner) else loadmaster.next_request_sequence(previous) if loadmaster != null and loadmaster.owns(owner) else passenger.next_request_sequence(previous) if passenger != null and passenger.owns(owner) else gunner.next_request_sequence(previous) if gunner != null and gunner.owns(owner) else next_request_sequence(previous)
 
 
 func _engineer_seat_id() -> StringName:

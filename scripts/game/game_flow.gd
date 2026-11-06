@@ -11641,6 +11641,12 @@ func _network_boarding_departure_status(peer_id: int, request: Dictionary) -> St
 		if not is_finite(gravity) or gravity <= 0.0:
 			return &"surface_gravity_unavailable"
 		return &""
+	if craft is TitanMediumTransport and held.get("role") == NETWORK_CABIN_BERTH_ROLE:
+		var body := _network_remote_body_simulation.get_body(avatar) as PlayerController if is_instance_valid(_network_remote_body_simulation) else null
+		var hatch := craft.get_node_or_null("TitanOriginalShell/CabinHatchInteraction") as ShipCabinHatch
+		var frame: MovingInteriorFrame = craft.get_moving_interior_component()
+		if body == null or hatch == null or not body.is_on_floor() or body.is_seated() or not frame.is_occupant_registered(body) or body.get_interaction_origin().distance_to(hatch.global_position) > ShipCabinHatch.MAX_REACH:
+			return &"titan_departure_requires_supported_hatch"
 	var berth_id := StringName(_reserved_berth_ids.get(craft.get_instance_id(), &""))
 	if berth_id.is_empty() or not _ship_owns_exact_occupied_berth(craft, berth_id):
 		return &"physical_berth_not_secured"
@@ -14445,6 +14451,8 @@ func _on_network_boarding_intent_result(result: Dictionary) -> void:
 				return
 			(_network_ember_passenger_surfaces[avatar_id] as Dictionary).clear()
 			_network_ember_passenger_surfaces.erase(avatar_id)
+		if craft is TitanMediumTransport:
+			craft.set_canopy_open(true, ShipCabinHatch.MOTION_SECONDS)
 		var released := release_network_remote_body(avatar_id, &"hatch_disembark")
 		if bool(released.get("accepted", false)):
 			_network_hatch_audit["hatch_releases"] = int(_network_hatch_audit["hatch_releases"]) + 1
@@ -15118,7 +15126,7 @@ func _present_network_client_ember_passenger_departure(craft: HeroShip, area: Sh
 	player.clear_cabin_containment()
 	craft.set_canopy_open(true, ShipCabinHatch.MOTION_SECONDS)
 	phase = Phase.APPROACH_SHIP
-	var frame := craft.get_moving_interior_component() as MovingInteriorFrame
+	var frame: MovingInteriorFrame = craft.get_moving_interior_component() as MovingInteriorFrame
 	var predicted := frame.bind_local_prediction(player, _network_client_peer_id(),
 		Callable(self, "_network_local_ember_passenger_prediction_is_current").bind(_network_client_ember_passenger_surface))
 	if not bool(predicted.get("accepted", false)):
@@ -15168,12 +15176,24 @@ func _release_network_client_boarding_presentation(
 	# observer's local flight flags are not authoritative landed/engine state.
 	var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
 	var operation := sample.get("operation_presentation", {}) as Dictionary
-	var physical_passenger_exit := craft is JovianLightFreighter \
+	var physical_passenger_exit := (craft is JovianLightFreighter or craft is TitanMediumTransport) \
 		and not sample.is_empty() and not bool(sample.get("destroyed", false)) \
 		and bool(operation.get("landed", false)) and bool(operation.get("docked", false)) \
 		and not bool(operation.get("landing", true)) \
 		and StringName(operation.get("engine", &"")) == HeroShip.ENGINE_OFFLINE
 	_release_cabin_occupancy()
+	if physical_passenger_exit and craft is TitanMediumTransport:
+		# Retain the real standing body at its hatch; ordinary walking takes it
+		# down the authored ramp after the authority retires its cabin grant.
+		if is_instance_valid(area):
+			area.release_reservation(player)
+		_boarding_area = null
+		_clear_boarding_confirmation_reservation()
+		_piloting = false
+		phase = Phase.APPROACH_SHIP
+		player.set_control_enabled(true)
+		hud.set_mode("on-foot")
+		return
 	if physical_passenger_exit:
 		_disembark_ship_to_exterior(craft, true)
 		return
@@ -15354,10 +15374,10 @@ func _advance_network_remote_body_intent_stream() -> void:
 	if player.is_control_enabled() and not player.is_seated() and Input.is_action_just_pressed("interact") \
 			and _network_client_boarding_request.is_empty() and is_instance_valid(_cabin_ship):
 		var epoch := int(get_network_planetary_journey_snapshot().get("journey_epoch", 0))
-		var hatch := _cabin_ship.get_node_or_null(^"WalkableInterior/CabinHatchInteraction") as ShipCabinHatch
+		var hatch := _cabin_ship.get_node_or_null(^"TitanOriginalShell/CabinHatchInteraction" if _cabin_ship is TitanMediumTransport else ^"WalkableInterior/CabinHatchInteraction") as ShipCabinHatch
 		var surface_arrival := _network_planetary_journey.is_surface_arrival() \
 			and _cabin_ship.get_ship_id() == _network_planetary_journey.get_ship_id()
-		if (_network_client_ember_surface_scene_is_current(_cabin_ship, epoch) or surface_arrival) and is_instance_valid(hatch) \
+		if (_network_client_ember_surface_scene_is_current(_cabin_ship, epoch) or surface_arrival or (_cabin_ship is TitanMediumTransport and _cabin_ship.has_supported_exterior_access())) and is_instance_valid(hatch) \
 				and player.get_nearby_interactables().has(hatch) \
 				and player.get_interaction_origin().distance_to(hatch.global_position) <= ShipCabinHatch.MAX_REACH:
 			var requested := _request_network_client_boarding(_cabin_ship, _boarding_area)
@@ -27029,6 +27049,10 @@ func _attach_network_engineer_binding() -> void:
 		var passenger := NetworkHalyardPassengerBinding.new()
 		if passenger.attach(network_session, halyard, simulation, _network_engineer_generation):
 			binding.passenger = passenger
+		var titan_ship := _find_flyable_ship_by_id(TITAN_SHIP_ID) as TitanMediumTransport
+		var titan_passenger := NetworkHalyardPassengerBinding.new()
+		if titan_passenger.attach(network_session, titan_ship, simulation, _network_engineer_generation):
+			binding.titan = titan_passenger
 		var hauler := _find_flyable_ship_by_id(CINDER_CARGO_SHIP_ID) as CinderCargoHauler
 		var loadmaster := NetworkHalyardPassengerBinding.new()
 		if loadmaster.attach(network_session, hauler, simulation, _network_engineer_generation):
@@ -27067,7 +27091,7 @@ func _release_confirmed_cinder_navigator_ping(peer: int) -> void:
 ## The host ledger still decides; this predicate only offers the interaction.
 func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
 	if not _network_client_boarding_is_live() or not network_session.is_session_active() \
-			or phase != Phase.IN_FLIGHT_CABIN or _piloting or _driving or _station_seated or _transition_busy \
+			or (phase != Phase.IN_FLIGHT_CABIN and not (is_instance_valid(seat) and seat.get_ship() is TitanMediumTransport and phase in [Phase.APPROACH_SHIP, Phase.COMPLETE])) or _piloting or _driving or _station_seated or _transition_busy \
 			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
 			or not player.is_control_enabled() or player.is_seated() or not player.is_on_floor() \
 			or not _network_client_boarding_claim.is_empty() or not _network_client_boarding_request.is_empty() \
@@ -27075,10 +27099,10 @@ func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
 			or is_instance_valid(_network_engineer_pending_seat) or is_instance_valid(_network_engineer_client_seat) \
 			or not is_instance_valid(seat) or not seat.is_inside_tree() or seat.is_queued_for_deletion() \
 			or not _network_physical_crew_seat_is_wired(seat) or seat.get_role() != &"passenger" \
-			or seat.get_seat_id() != HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID:
+			or not ((seat.get_ship() is HalyardCrewTransport and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) or (seat.get_ship() is TitanMediumTransport and seat.get_seat_id() in TitanMediumTransport.PASSENGER_IDS)):
 		return false
-	var craft := seat.get_ship() as HalyardCrewTransport
-	if not is_instance_valid(craft) or craft != _cabin_ship or not ships.has(craft) \
+	var craft := seat.get_ship() as HeroShip
+	if not is_instance_valid(craft) or (craft != _cabin_ship and not craft is TitanMediumTransport) or not ships.has(craft) \
 			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft.is_destroyed():
 		return false
 	var admission := network_session.get_server_offer().get("admission", {}) as Dictionary
@@ -27116,7 +27140,7 @@ func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
 func _request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> Dictionary:
 	if not _can_request_network_halyard_cabin_berth(seat):
 		return {"accepted": false, "status": &"cabin_readmission_unavailable"}
-	var craft := seat.get_ship() as HalyardCrewTransport
+	var craft := seat.get_ship() as HeroShip
 	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
 	var berths: Array[StringName] = [network_cabin_berth_seat_id(craft.get_ship_id(), 1)]
 	# Generic cabin boarding means the cockpit. This chair asks only for a berth;
@@ -27257,7 +27281,7 @@ func _advance_network_engineer(delta: float) -> void:
 		and int(view.get("server_tick", -1)) >= _network_client_boarding_claim_server_tick \
 		and StringName(assignment.get("avatar_id", &"")) == _network_remote_body_intent_source.get_entity_id() \
 		and int(view.get("entity_generation", 0)) == _network_remote_body_intent_source.get_entity_generation() \
-		and ((assignment.get("role") == &"engineer" and ((assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("seat_id") == HalyardCrewTransport.ENGINEER_SEAT_ID and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"gunner" and ((assignment.get("seat_id") == BulwarkHeavyGunship.GUNNER_SEAT_ID and _cabin_ship is BulwarkHeavyGunship) or (assignment.get("seat_id") == &"co_pilot_station" and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID and _cabin_ship is HalyardCrewTransport) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == JovianLightFreighter.COPILOT_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID] and _cabin_ship is CinderCargoHauler)) \
+		and ((assignment.get("role") == &"passenger" and _cabin_ship is TitanMediumTransport and assignment.get("seat_id") in TitanMediumTransport.PASSENGER_IDS) or (assignment.get("role") == &"engineer" and ((assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("seat_id") == HalyardCrewTransport.ENGINEER_SEAT_ID and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"gunner" and ((assignment.get("seat_id") == BulwarkHeavyGunship.GUNNER_SEAT_ID and _cabin_ship is BulwarkHeavyGunship) or (assignment.get("seat_id") == &"co_pilot_station" and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID and _cabin_ship is HalyardCrewTransport) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == JovianLightFreighter.COPILOT_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID] and _cabin_ship is CinderCargoHauler)) \
 		if _network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound() else false
 	if is_instance_valid(_network_engineer_client_seat):
 		if _network_engineer_client_seat.get_role_contract().is_empty() or not _network_client_boarding_holds(_network_engineer_client_seat.get_ship()):
@@ -27582,7 +27606,7 @@ func _send_network_loadmaster_intent(view: Dictionary, action: StringName = &"ca
 
 
 func _network_physical_crew_seat_is_wired(seat: ShipCrewSeat) -> bool:
-	return is_instance_valid(seat) and ((seat.get_ship() is CinderCargoHauler and seat.get_role() == &"passenger" and seat.get_seat_id() in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID]) or (seat.get_ship() is HalyardCrewTransport and ((seat.get_role() == &"passenger" and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) or (seat.get_role() == &"gunner" and seat.get_seat_id() == &"co_pilot_station") or (seat.get_role() == &"engineer" and seat.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID))) or (seat.get_ship() is JovianLightFreighter and ((seat.get_role() == &"engineer" and seat.get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID) or (seat.get_role() == &"passenger" and seat.get_seat_id() == JovianLightFreighter.COPILOT_SEAT_ID))) or (seat.get_ship() is BulwarkHeavyGunship and seat.get_role() == &"gunner"))
+	return is_instance_valid(seat) and ((seat.get_ship() is TitanMediumTransport and seat.get_role() == &"passenger" and seat.get_seat_id() in TitanMediumTransport.PASSENGER_IDS and not seat.get_role_contract().is_empty()) or (seat.get_ship() is CinderCargoHauler and seat.get_role() == &"passenger" and seat.get_seat_id() in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID]) or (seat.get_ship() is HalyardCrewTransport and ((seat.get_role() == &"passenger" and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) or (seat.get_role() == &"gunner" and seat.get_seat_id() == &"co_pilot_station") or (seat.get_role() == &"engineer" and seat.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID))) or (seat.get_ship() is JovianLightFreighter and ((seat.get_role() == &"engineer" and seat.get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID) or (seat.get_role() == &"passenger" and seat.get_seat_id() == JovianLightFreighter.COPILOT_SEAT_ID))) or (seat.get_ship() is BulwarkHeavyGunship and seat.get_role() == &"gunner"))
 
 func _network_physical_crew_view() -> Dictionary:
 	if _cabin_ship is JovianLightFreighter:
@@ -27601,7 +27625,7 @@ func _network_physical_crew_view() -> Dictionary:
 		if engineer.get("ship_id") == _cabin_ship.get_ship_id() and not (engineer.get("assignment", {}) as Dictionary).is_empty():
 			return engineer
 		return gunner if gunner.get("ship_id") == _cabin_ship.get_ship_id() and not (gunner.get("assignment", {}) as Dictionary).is_empty() else passenger
-	if _cabin_ship is CinderCargoHauler:
+	if _cabin_ship is CinderCargoHauler or _cabin_ship is TitanMediumTransport:
 		return network_session.get_passenger_replica_snapshot()
 	return network_session.get_gunner_replica_snapshot() if _cabin_ship is BulwarkHeavyGunship else network_session.get_engineer_replica_snapshot()
 

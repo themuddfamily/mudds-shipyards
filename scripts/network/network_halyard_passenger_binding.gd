@@ -32,7 +32,7 @@ func attach(session: NetworkEnetSessionAdapter, ship: HeroShip,
 			or not is_instance_valid(simulation) or ship.get_crew_role_authority() != null:
 		return false
 	var owner := CrewSeatRoleAuthority.new(1)
-	var roster := owner.register_cinder_roster() if ship is CinderCargoHauler else owner.register_halyard_roster()
+	var roster: Dictionary = ship.register_crew_seat_roster(owner) if ship is TitanMediumTransport else owner.register_cinder_roster() if ship is CinderCargoHauler else owner.register_halyard_roster()
 	if not roster.accepted or not ship.attach_crew_role_authority(owner).accepted:
 		return false
 	authority = owner
@@ -81,6 +81,7 @@ func claim(record: Dictionary, seat: ShipCrewSeat) -> Dictionary:
 	if body == null or peer <= 1 or peer not in _session.get_admitted_peer_ids() \
 			or _simulation.get_body(avatar) != body \
 			or int(_simulation.get_body_record(avatar).get("owner_peer_id", 0)) != peer \
+			or int(_simulation.get_body_record(avatar).get("entity_generation", 0)) != int(record.get("entity_generation", 0)) \
 			or record.get("craft") != _ship or record.get("frame") != frame \
 			or not frame.is_occupant_registered(body) or not body.is_on_floor() \
 			or body.get_interaction_origin().distance_to(seat.get_entry_transform().origin) > 3.25 \
@@ -202,7 +203,7 @@ func advance(delta: float) -> void:
 		_session.publish_passenger_snapshot(int(peer), {
 			"ship_id": _ship.get_ship_id(), "binding_generation": _generation,
 			"assignment": assignment, "entity_generation": int(record.get("entity_generation", 0)),
-			"manifest": _ship.get_loadmaster_manifest_snapshot(),
+			"manifest": {} if _ship is TitanMediumTransport else _ship.get_loadmaster_manifest_snapshot(),
 			"navigator": _ship.get_navigator_ping_snapshot() if _ship is CinderCargoHauler else {},
 			"crew_interaction_result": interaction,
 			"seated": _live() and body != null and not record.is_empty() and record.get("seat_state") == &"seated"
@@ -398,7 +399,7 @@ func _physical_crew_seat_matches(seat: ShipCrewSeat) -> bool:
 func _physical_passenger_seat_matches(seat: ShipCrewSeat) -> bool:
 	if not is_instance_valid(seat) or seat.get_ship() != _ship or seat.get_role() != &"passenger":
 		return false
-	var contract: Dictionary = _ship.get_navigator_station_role_contract() if _ship is CinderCargoHauler and seat.get_seat_id() == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID else _ship.get_passenger_station_role_contract()
+	var contract: Dictionary = _ship.get_crew_seat_role_contract(seat.get_seat_anchor()) if _ship is TitanMediumTransport else _ship.get_navigator_station_role_contract() if _ship is CinderCargoHauler and seat.get_seat_id() == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID else _ship.get_passenger_station_role_contract()
 	return not contract.is_empty() and contract.get("seat_id") == seat.get_seat_id() and contract.get("seat") == seat.get_seat_anchor()
 
 
