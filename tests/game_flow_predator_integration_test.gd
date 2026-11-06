@@ -99,6 +99,7 @@ func _run() -> void:
 	_active = true
 	for index in ROUTE.size():
 		if not await _walk_to(ROUTE[index],index): return
+	if not await _local_chairs_route(identity,area): return
 	for sortie in 2:
 		if not await _board_from_stern(sortie,identity,area): return
 		if not await _sortie_home(sortie,identity,area,berth,dock): return
@@ -115,6 +116,177 @@ func _run() -> void:
 		and _game.get_flyable_ships().size()==11 and not area.is_reserved()
 		and not _ship.is_canopy_open(),"same Player finishes second complete sortie outside sealed unique real craft"): return
 	await _quit_normally()
+
+## The same normal-spawn body uses ordinary walking and typed Interact throughout.
+func _local_chairs_route(identity: int, area: ShipBoardingArea) -> bool:
+	var frame := _ship.get_node("MovingInteriorFrame") as MovingInteriorFrame
+	if not _check(not frame.auto_register_from_volume and frame.get_occupant_count()==0
+		and frame.get_interior_bounds()==AABB(Vector3(-3,1,-6.5),Vector3(6,3.6,13))
+		and _ship.find_children("*","MovingInteriorFrame",true,false).size()==1
+		and _ship.find_children("*","Area3D",true,false).filter(func(n: Node): return n.name==&"CabinOccupancyVolume").is_empty()
+		and not _ship.supports_in_flight_cabin_access(),"one manual static cabin frame and no travelling admission"): return false
+	var hatch := _ship.get_node("PredatorOriginalShell/CabinHatchInteraction") as ShipCabinHatch
+	await _aim(hatch.global_position)
+	await _tap(&"interact")
+	await _wait_frames(30)
+	for point in [Vector3(3.2,0,12.1),Vector3(1,0,12.1),Vector3(1,0,13),Vector3(1,0,11),Vector3(1,0.5,9),Vector3(1,1,7),Vector3(1,1,6),Vector3(1,1,0)]:
+		if not await _walk_to(_ship.to_global(point),100,true): return false
+	var guard := _ship.get_node("guard_station/SoloPassengerSeatInteraction") as ShipCrewSeat
+	var detainee := _ship.get_node("detainee_station/SoloPassengerSeatInteraction") as ShipCrewSeat
+	var custody := _game.titan_cargo.snapshot()
+	var saved := _game._runtime_settings_user_data_store.get_snapshot()
+	var hull: float = _ship.get_telemetry().hull
+	var input_settings := [_player.mouse_sensitivity,_player.invert_mouse_y]
+	for chair in [guard,detainee]:
+		if not _check(not _ship.call(&"prepare_local_volunteer_intent",_player,chair)
+			and not _ship.call(&"local_volunteer_intent_matches",_player,chair),"direct prepare without exact ordinary live target refuses before intent"): return false
+		var generation := _game._transition_generation
+		_game._sit_in_solo_crew_seat(chair)
+		if not _check(_ship.call(&"get_crew_role_authority")==null and not area.is_reserved()
+			and _game._transition_generation==generation and frame.get_occupant_count()==0
+			and not _ship.call(&"local_consent_is_ready"),"direct generic chair claim refuses before authority/reservation/generation/consent"): return false
+	for cycle in 2:
+		if not await _claim_local_chair(guard,identity,area,false): return false
+		if not await _stand_local_chair(guard,area): return false
+	# Walk through the actual 1.4m open doorway, then to the inside-cell pose.
+	for point in [Vector3(1,1,1.8),Vector3(-1.6,1,1.8)]:
+		if not await _walk_to(_ship.to_global(point),110,true): return false
+	var prompt := detainee.get_interaction_prompt()
+	if not _check("VOLUNTEER FOR SECURE TRANSPORT" in prompt
+		and "INTERACT" in prompt and "FIRE" in prompt,"explicit ordinary voluntary prompt with remapped action labels"): return false
+	if not await _claim_local_chair(detainee,identity,area,true): return false
+	Input.action_press(&"fire")
+	await _wait_frames(12)
+	Input.action_release(&"fire")
+	await _wait_frames(3)
+	if not _check(not _ship.call(&"local_consent_is_ready") and _player.is_seated_at(detainee.get_seat_anchor())
+		and _game._solo_crew_claim_is_current(),"transformed FIRE rising edge withdraws immediately and stays safely seated"): return false
+	if not await _stand_local_chair(detainee,area): return false
+	if not await _claim_local_chair(detainee,identity,area,true): return false
+	# Declared actual physical obstruction at the authored inside stand pose.
+	var blocker := StaticBody3D.new()
+	blocker.name = "DeclaredDetaineeStandBlocker"
+	blocker.collision_layer = PhysicsLayers.WORLD
+	blocker.collision_mask = 0
+	var solid := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.5,1.6,0.5)
+	solid.shape = box
+	blocker.add_child(solid)
+	root.add_child(blocker)
+	blocker.global_transform = _ship.global_transform * Transform3D(Basis.IDENTITY,Vector3(-1.6,1.8,1.8))
+	await _wait_frames(3)
+	var generation := _game._transition_generation
+	await _tap(&"interact")
+	await _wait_frames(4)
+	if not _check(_player.is_seated_at(detainee.get_seat_anchor()) and _game._solo_crew_claim_is_current()
+		and not _ship.call(&"local_consent_is_ready") and _game._transition_generation==generation
+		and frame.get_occupant_count()==1 and area.get_reservation_token()==_player,
+		"blocked E revokes before clearance and retains exact seated claim with retry"): return false
+	blocker.free()
+	await _wait_frames(3)
+	if not await _stand_local_chair(detainee,area): return false
+	if not await _claim_local_chair(detainee,identity,area,true): return false
+	if not await _stand_local_chair(detainee,area): return false
+	for point in [Vector3(-1.6,1,1.8),Vector3(1,1,1.8),Vector3(1,1,6.5),Vector3(1,1,7),Vector3(1,0.5,9),Vector3(1,0,11),Vector3(1,0,13),Vector3(1,0,12.1),Vector3(3.2,0,12.1),Vector3(3.2,0,8.8)]:
+		if not await _walk_to(_ship.to_global(point),120,true): return false
+	await _aim(hatch.global_position)
+	await _tap(&"interact")
+	await _wait_frames(30)
+	return _check(not _ship.is_canopy_open() and frame.get_occupant_count()==0 and not area.is_reserved()
+		and _ship.call(&"get_crew_role_authority")==null and not _ship.call(&"local_consent_is_ready")
+		and _game.titan_cargo.snapshot()==custody and _ship.get_telemetry().hull==hull
+		and _game._runtime_settings_user_data_store.get_snapshot()==saved
+		and [_player.mouse_sensitivity,_player.invert_mouse_y]==input_settings,
+		"ordinary local chair journey exits physically and leaves no frame/role/consent/reservation")
+
+
+func _claim_local_chair(chair: ShipCrewSeat, identity: int, area: ShipBoardingArea, consent: bool) -> bool:
+	await _aim(chair.global_position)
+	if not _check(_game.station_interaction_candidate==chair,"normal supported look discovers exact "+chair.get_role_label()): return false
+	await _tap(&"interact")
+	for tick in 180:
+		if _game._station_seated and not _game._transition_busy: break
+		await _wait_frames(1)
+	if not _check(_player.get_instance_id()==identity and _player.is_seated_at(chair.get_seat_anchor())
+		and _game._solo_crew_claim_is_current() and area.get_reservation_token()==_player
+		and _ship.call(&"local_consent_is_ready")==consent and not _ship.is_piloted()
+		and (_player.get_node("%PlayerCamera") as Camera3D).current and not _ship.get_camera().current,
+		"same actual body claims exact local fitting and consent="+str(consent)): return false
+	var authority := _game._solo_crew_authority
+	var snapshot := authority.get_snapshot()
+	var records: Array = snapshot.get("seats",[])
+	var roles := {}
+	for record: Dictionary in records: roles[record.seat_id]=record.role
+	if not _check(roles=={&"pilot_station":&"pilot",&"guard_station":&"passenger",&"detainee_station":&"passenger"},"exact three roster IDs with only underlying pilot/passenger roles"): return false
+	var generation := _game._transition_generation
+	_game._sit_in_solo_crew_seat(chair)
+	_game._board_ship(_ship)
+	_ship.request_engine_start()
+	var other := _ship.get_node("detainee_station/SoloPassengerSeatInteraction" if chair.get_seat_id()==&"guard_station" else "guard_station/SoloPassengerSeatInteraction") as ShipCrewSeat
+	var wrong_body := PlayerController.new()
+	var wrong_prepare: bool = _ship.call(&"prepare_local_volunteer_intent",wrong_body,chair)
+	var wrong := _ship.attach_solo_crew_role_occupant(GameFlow.SOLO_CREW_AVATAR_ID,chair,wrong_body)
+	wrong_body.free()
+	var wrong_chair := _ship.attach_solo_crew_role_occupant(GameFlow.SOLO_CREW_AVATAR_ID,other,_player)
+	var stale_ship := _ship.release_solo_crew_role_occupant(GameFlow.SOLO_CREW_AVATAR_ID,chair.get_seat_id(),_player,999,_game._solo_crew_seat_generation+1,authority)
+	var stale := authority.release(1,1,GameFlow.SOLO_CREW_AVATAR_ID,chair.get_seat_id(),999,_game._solo_crew_seat_generation+1)
+	if not _check(not wrong_prepare and not bool(wrong.get("accepted",false)) and not bool(wrong_chair.get("accepted",false))
+		and not bool(stale_ship.get("accepted",false)) and not bool(stale.get("accepted",false)) and authority.get_snapshot()==snapshot
+		and _game._transition_generation==generation and not _ship.is_piloted()
+		and StringName(_ship.get_telemetry().engine_state)==HeroShip.ENGINE_OFFLINE
+		and _ship.call(&"local_consent_is_ready")==consent,"wrong body/chair/stale/duplicate/helm/start refuse without ownership or consent mutation"): return false
+	var body := _player.get_node("PlayerCollision") as CollisionShape3D
+	var capsule := body.shape.duplicate() as CapsuleShape3D
+	capsule.radius-=0.005
+	capsule.height-=0.01
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape=capsule
+	query.transform=body.global_transform
+	query.margin=0
+	query.collision_mask=PhysicsLayers.WORLD|PhysicsLayers.SHIP
+	query.exclude=[_player.get_rid()]
+	if not _check(_ship.get_world_3d().direct_space_state.intersect_shape(query,16).is_empty(),"actual seated capsule/head clears "+chair.get_role_label()): return false
+	var eye := SphereShape3D.new()
+	eye.radius=0.08
+	query.shape=eye
+	query.transform=(_player.get_node("%PlayerCamera") as Camera3D).global_transform
+	if not _check(_ship.get_world_3d().direct_space_state.intersect_shape(query,16).is_empty(),"actual seated camera eye clears "+chair.get_role_label()): return false
+	var point := _ship.to_local(chair.get_seat_anchor().global_position)
+	var expected := Vector3(2.3,1.45,0) if chair.get_seat_id()==&"guard_station" else Vector3(-1.8,1.45,0)
+	var facing := -chair.get_seat_anchor().basis.z
+	if not _check(point.distance_to(expected)<0.0001 and facing.distance_to(Vector3.LEFT if chair.get_seat_id()==&"guard_station" else Vector3.RIGHT)<0.0001,"actual exact fitting pose and facing "+chair.get_role_label()): return false
+	var health: float = _ship.get_telemetry().hull
+	var shots := _shots
+	var position := _ship.global_transform
+	Input.action_press(&"move_forward")
+	Input.action_press(&"move_right")
+	if not consent: Input.action_press(&"fire")
+	await _wait_frames(12)
+	_release_inputs()
+	return _check(_ship.global_transform.is_equal_approx(position) and _ship.get_telemetry().hull==health
+		and _shots==shots and _projectiles==0 and _ship._weapon_heat==0 and _ship._weapon_timer==0
+		and _game._solo_crew_claim_is_current() and _ship.call(&"local_consent_is_ready")==consent,
+		"held local crew controls cannot drive/fire/seal/repair or acquire helm")
+
+
+func _stand_local_chair(chair: ShipCrewSeat, area: ShipBoardingArea) -> bool:
+	await _tap(&"interact")
+	for tick in 180:
+		if not _game._transition_busy and not _player.is_seated(): break
+		await _wait_frames(1)
+	await _wait_frames(3)
+	var frame := _ship.get_node("MovingInteriorFrame") as MovingInteriorFrame
+	var point := _ship.to_local(_player.global_position)
+	var expected := Vector3(1,1,0) if chair.get_seat_id()==&"guard_station" else Vector3(-1.6,1,1.8)
+	return _check(not _player.is_seated() and _player.is_on_floor() and _player.is_control_enabled()
+		and point.distance_to(expected)<0.05 and not area.is_reserved() and _game._boarding_area==null
+		and frame.get_occupant_count()==0 and not _player.has_meta(HeroShip.SOLO_CREW_ROLE_OCCUPANT_META)
+		and not bool(_player.get_cabin_containment_report().get("active",false))
+		and _ship.call(&"get_crew_role_authority")==null and not _ship.call(&"local_consent_is_ready")
+		and (_player.get_node("%PlayerCamera") as Camera3D).current and not _ship.get_camera().current
+		and _player.collision_layer==_body_layer and _player.collision_mask==_body_mask,
+		"normal E restores supported inside pose/camera/body/onfoot and retires role/frame/tag/reservation once")
 
 func _board_from_stern(sortie: int,identity: int,area: ShipBoardingArea) -> bool:
 	var hatch := _ship.get_node("PredatorOriginalShell/CabinHatchInteraction") as ShipCabinHatch
@@ -150,7 +322,9 @@ func _board_from_stern(sortie: int,identity: int,area: ShipBoardingArea) -> bool
 	if not _check(_game.active_ship==_ship and _game._piloting and not _game._transition_busy
 		and _player.is_seated_at(_ship.get_pilot_seat_anchor()) and area.get_reservation_token()==_player
 		and _player.get_instance_id()==identity and not _ship.is_canopy_open()
-		and _ship.get_camera().current and not _ship.has_node("MovingInteriorFrame"),
+		and _ship.get_camera().current and _ship.has_node("MovingInteriorFrame")
+		and (_ship.get_node("MovingInteriorFrame") as MovingInteriorFrame).get_occupant_count()==0
+		and not _ship.supports_in_flight_cabin_access(),
 		"normal Interact boards exact production seat/camera/claim and seals hatch sortie="+str(sortie)): return false
 	generation = _game._transition_generation
 	_game._board_ship(_ship)
@@ -554,13 +728,14 @@ func _test_physical_alignment(ship: HeroShip, phase: String, turning: bool = fal
 				and not registered.has(mesh), "physical mesh has visible paired collider " + phase + " " + mesh.name):
 				return false
 			paired_meshes += 1
-	if not _check(physical_count==32 and paired_meshes==32 and overlays==2 and registered.size()==2,
-		"unchanged32 physical pairs and only two cosmetic engine overlays " + phase):
+	if not _check(physical_count==35 and paired_meshes==35 and overlays==2 and registered.size()==2,
+		"production35 physical pairs and only two cosmetic engine overlays " + phase):
 		return false
-	for label in ["PilotSeat","PilotBack"]:
+	for label in ["PilotSeat","PilotBack","GuardSeat","GuardBack","DetaineeSeat","DetaineeBack"]:
 		var mesh := ship.get_node(label) as MeshInstance3D
 		var collision := ship.get_node(label+"Collision") as CollisionShape3D
 		if not _check(mesh.is_visible_in_tree() and not collision.disabled
+			and (mesh.mesh as BoxMesh).size==(collision.shape as BoxShape3D).size
 			and _ship_relative_pose(ship,mesh).is_equal_approx(_ship_relative_pose(ship,collision)),
 			"actual production pilot furniture stays aligned " + phase + " " + label):
 			return false

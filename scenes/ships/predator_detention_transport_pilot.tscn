@@ -1,7 +1,8 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/ships/predator_detention_transport.tscn" id="1_base"]
 [ext_resource type="Script" path="res://scripts/interaction/ship_boarding_area.gd" id="2_area"]
+[ext_resource type="Script" path="res://scripts/ships/predator_local_crew_fitout.gd" id="3_local"]
 [sub_resource type="BoxShape3D" id="SeatShape"]
 size = Vector3(0.8, 0.4, 0.8)
 [sub_resource type="BoxMesh" id="SeatMesh"]
@@ -17,6 +18,7 @@ albedo_color = Color(0.14, 0.2, 0.23, 1)
 roughness = 0.85
 
 [node name="PredatorDetentionTransport" instance=ExtResource("1_base")]
+script = ExtResource("3_local")
 [node name="PilotSeatCollision" type="CollisionShape3D" parent="."]
 position = Vector3(-0.2, 1.25, -5.5)
 shape = SubResource("SeatShape")

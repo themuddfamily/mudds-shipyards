@@ -1001,6 +1001,7 @@ var _active_station_seat: StationSeat
 var _network_client_bunk_rest: Dictionary = {}
 const NETWORK_BUNK_CONFIRMATION_SECONDS := 4.0
 const SOLO_CREW_AVATAR_ID: StringName = &"solo_halyard_passenger"
+var _predator_local_interact_target: ShipCrewSeat
 var _solo_crew_seat: ShipCrewSeat
 var _solo_crew_ship: HeroShip
 var _solo_crew_authority: CrewSeatRoleAuthority
@@ -10131,7 +10132,17 @@ func _on_interact_requested() -> void:
 			if _network_session_mode == &"client":
 				_request_network_engineer_seat(station_interaction_candidate as ShipCrewSeat)
 				return
-			_sit_in_solo_crew_seat(station_interaction_candidate as ShipCrewSeat)
+			var local_chair := station_interaction_candidate as ShipCrewSeat
+			var local_craft := local_chair.get_ship()
+			if local_craft.get_ship_id() == &"predator_provisional":
+				_predator_local_interact_target = local_chair
+				if not local_craft.call(&"prepare_local_volunteer_intent",player,local_chair):
+					_predator_local_interact_target = null
+					return
+			_sit_in_solo_crew_seat(local_chair)
+			if local_craft.get_ship_id() == &"predator_provisional":
+				local_craft.call(&"clear_local_volunteer_intent")
+				_predator_local_interact_target = null
 			return
 		if station_interaction_candidate is StationSeat:
 			if _network_client_boarding_is_live() and station_interaction_candidate is ShipBunk:
@@ -10349,12 +10360,15 @@ func _sit_in_solo_crew_seat(seat: ShipCrewSeat) -> void:
 	var contract := seat.get_role_contract()
 	var retained_host_cabin := _can_reseat_host_remote_crew_seat(seat)
 	if not is_instance_valid(craft) or craft not in ships or (not craft.is_boardable() and not retained_host_cabin) \
-			or craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID, &"titan_provisional"] \
+			or craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID, &"titan_provisional", &"predator_provisional"] \
 			or contract.is_empty() or contract.get("seat") != seat.get_seat_anchor() \
 			or (phase == Phase.IN_FLIGHT_CABIN and craft != _cabin_ship) \
 			or player.get_interaction_origin().distance_to(seat.global_position) > STATION_SEAT_MAX_REACH \
 			or not player.is_on_floor() \
 			or not (craft.get_in_flight_cabin_report().get("local_bounds", AABB()) as AABB).has_point(craft.to_local(player.global_position)):
+		return
+	if craft.get_ship_id() == &"predator_provisional" and (not craft.call(&"local_chairs_are_supported") \
+			or not craft.call(&"local_volunteer_intent_matches",player,seat)):
 		return
 	var cabin := _solo_safe_recovery_cabin(craft)
 	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
@@ -10387,7 +10401,7 @@ func _sit_in_solo_crew_seat(seat: ShipCrewSeat) -> void:
 			roster = _solo_crew_authority.register_jovian_roster()
 		elif craft is CinderCargoHauler:
 			roster = _solo_crew_authority.register_cinder_roster()
-		elif craft.get_ship_id() == &"titan_provisional":
+		elif craft.get_ship_id() in [&"titan_provisional", &"predator_provisional"]:
 			roster = craft.call(&"register_crew_seat_roster", _solo_crew_authority)
 		else:
 			roster = _solo_crew_authority.register_bulwark_roster()
@@ -10472,6 +10486,10 @@ func _stand_from_solo_crew_seat() -> void:
 	var seat := _solo_crew_seat
 	var craft := _solo_crew_ship
 	var owner := _solo_crew_authority
+	if craft.get_ship_id() == &"predator_provisional":
+		craft.call(&"withdraw_local_consent",player)
+		if not craft.call(&"has_clear_local_chair_stand",player,seat):
+			return
 	_reset_solo_gunner_input()
 	_transition_busy = true
 	var generation := _begin_transition_generation()
@@ -10497,7 +10515,7 @@ func _stand_from_solo_crew_seat() -> void:
 	_solo_crew_seat_generation = 0
 	_station_seated = false
 	_transition_busy = false
-	if _titan_grounded_crew_stand_is_supported(craft):
+	if _titan_grounded_crew_stand_is_supported(craft) or _predator_grounded_crew_stand_is_supported(craft):
 		# A grounded passenger is ordinary on-foot cabin traffic again. Retain
 		# containment for actual flight; at the owned safe berth it would trap
 		# this standing Player and deny the physical cargo/exit route.
@@ -10597,11 +10615,15 @@ func _cancel_solo_crew_seat() -> void:
 	_station_seated = false
 	_transition_busy = false
 	player.force_recovery_to_on_foot(pose)
-	if live_cabin:
+	if live_cabin and craft.get_ship_id() != &"predator_provisional":
 		_cabin_ship = craft
 		phase = Phase.IN_FLIGHT_CABIN
 		_bind_cabin_occupancy(craft)
 	else:
+		if is_instance_valid(craft) and craft.get_ship_id() == &"predator_provisional" \
+				and is_instance_valid(_boarding_area) and _boarding_area.get_ship() == craft:
+			_boarding_area.release_reservation(player)
+			_boarding_area = null
 		_release_cabin_occupancy()
 		_cabin_ship = null
 		phase = Phase.APPROACH_SHIP
@@ -10637,6 +10659,13 @@ func _update_solo_gunner_input(delta: float) -> void:
 	_solo_gunner_source_profile = source.get_input_profile_generation()
 	var previous_fire := _solo_gunner_fire
 	_solo_gunner_fire = command.fire
+	if _solo_crew_ship.get_ship_id() == &"predator_provisional":
+		if command.fire and not previous_fire and _solo_crew_seat_id == &"detainee_station":
+			_solo_crew_ship.call(&"withdraw_local_consent",player)
+		hud.set_objective("%s // %s // Interact [%s] withdraw/stand // FIRE [%s] release consent" % [
+			_solo_crew_seat.get_role_label(), "CONSENT READY" if _solo_crew_ship.call(&"local_consent_is_ready") else "OPEN / UNENROLLED",
+			hud.get_action_prompt(&"interact"),hud.get_action_prompt(source.fire_action)])
+		return
 	if _solo_crew_ship is CinderCargoHauler:
 		if _solo_crew_seat_id == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID:
 			if command.fire and not previous_fire and _solo_gunner_source_is_current():
@@ -10722,7 +10751,7 @@ func _submit_solo_engineer_intent(component_id: StringName, repair: float, compo
 
 
 func _solo_gunner_input_is_available() -> bool:
-	if not is_instance_valid(_solo_crew_ship) or _transition_busy or not _station_seated or (_solo_crew_role not in [&"gunner", &"engineer"] and not _solo_crew_ship is CinderCargoHauler) \
+	if not is_instance_valid(_solo_crew_ship) or _transition_busy or not _station_seated or (_solo_crew_role not in [&"gunner", &"engineer"] and not _solo_crew_ship is CinderCargoHauler and _solo_crew_ship.get_ship_id() != &"predator_provisional") \
 			or (_network_session_is_live() and not (_network_session_mode == &"server" and _network_physical_crew_seat_is_wired(_solo_crew_seat))) or get_tree().paused or not can_process() \
 			or not player.is_control_enabled() or not _solo_crew_claim_is_current():
 		return false
@@ -28108,3 +28137,18 @@ func _titan_grounded_crew_stand_is_supported(craft: HeroShip) -> bool:
 	var collider := hit.get("collider") as Node
 	return is_instance_valid(collider) and (collider == craft or craft.is_ancestor_of(collider)) \
 		and (hit.get("normal", Vector3.ZERO) as Vector3).normalized().dot(up) >= cos(player.floor_max_angle)
+
+
+## A local fitting hands back ordinary on-foot controls only at its exact home.
+func _predator_grounded_crew_stand_is_supported(craft: HeroShip) -> bool:
+	if _network_session_is_live() or not is_instance_valid(craft) or craft.get_ship_id() != &"predator_provisional" \
+			or craft != _cabin_ship or craft != active_ship or craft not in ships or _piloting \
+			or not craft.call(&"local_chairs_are_supported") or not craft.call(&"has_supported_exterior_access") \
+			or player.is_seated() or not is_instance_valid(_boarding_area) \
+			or _boarding_area.get_ship() != craft or _boarding_area.get_reservation_token() != player:
+		return false
+	var up := craft.global_basis.y.normalized()
+	var query := PhysicsRayQueryParameters3D.create(player.global_position+up*0.2,player.global_position-up*0.25,
+		PhysicsLayers.WORLD|PhysicsLayers.SHIP,[player.get_rid()])
+	var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.get("collider") == craft and (hit.get("normal",Vector3.ZERO) as Vector3).dot(up) >= cos(player.floor_max_angle)

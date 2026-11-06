@@ -97,6 +97,8 @@ func get_interaction_prompt() -> String:
 		for assignment: Dictionary in authority.get_snapshot().get("assignments", []):
 			if assignment.get("seat_id") == _seat_id:
 				return "[ E ] %s SEAT OCCUPIED" % get_role_label().to_upper()
+	if _ship.get_ship_id() == &"predator_provisional" and _seat_id == &"detainee_station":
+		return "VOLUNTEER FOR SECURE TRANSPORT — INTERACT [%s] TO SIT; INTERACT [%s] TO WITHDRAW; FIRE [%s] TO RELEASE" % [_binding_text(&"interact"),_binding_text(&"interact"),_binding_text(_ship.get_local_input_source().fire_action)]
 	return "[ E ] SIT // %s %s" % [_ship.get_display_name().to_upper(), get_role_label().to_upper()]
 
 
@@ -105,6 +107,8 @@ func get_role_label() -> String:
 
 
 func get_seated_prompt() -> String:
+	if _ship.get_ship_id() == &"predator_provisional":
+		return "INTERACT [%s] WITHDRAW / STAND // %s // FIRE [%s] RELEASE CONSENT" % [_binding_text(&"interact"),get_role_label(),_binding_text(_ship.get_local_input_source().fire_action)]
 	return "[ E ] STAND // %s %s" % [_ship.get_display_name().to_upper(), get_role_label().to_upper()]
 
 
@@ -124,3 +128,10 @@ static func _contract_for_ship(ship: HeroShip, anchor: Marker3D = null) -> Dicti
 			if contract.get("seat") == anchor:
 				return contract
 	return {}
+
+
+func _binding_text(action: StringName) -> String:
+	var labels: PackedStringArray = []
+	for event in InputMap.action_get_events(action):
+		labels.append(event.as_text())
+	return " / ".join(labels)
