@@ -122,7 +122,7 @@ func _local_chairs_route(identity: int, area: ShipBoardingArea) -> bool:
 	var frame := _ship.get_node("MovingInteriorFrame") as MovingInteriorFrame
 	if not _check(not frame.auto_register_from_volume and frame.get_occupant_count()==0
 		and frame.get_interior_bounds()==AABB(Vector3(-3,1,-6.5),Vector3(6,3.6,13))
-		and _ship.find_children("*","MovingInteriorFrame",true,false).size()==1
+		and _ship.find_children("*","Node",true,false).filter(func(n: Node): return n is MovingInteriorFrame).size()==1
 		and _ship.find_children("*","Area3D",true,false).filter(func(n: Node): return n.name==&"CabinOccupancyVolume").is_empty()
 		and not _ship.supports_in_flight_cabin_access(),"one manual static cabin frame and no travelling admission"): return false
 	var hatch := _ship.get_node("PredatorOriginalShell/CabinHatchInteraction") as ShipCabinHatch
