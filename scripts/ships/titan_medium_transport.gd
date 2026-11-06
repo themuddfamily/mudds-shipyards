@@ -158,6 +158,11 @@ func get_interior_frame() -> MovingInteriorFrame:
 	return _interior_frame
 
 
+## Existing network passenger owners ask for this same authored coordinator.
+func get_moving_interior_component() -> MovingInteriorFrame:
+	return _interior_frame
+
+
 ## Opt this hull into the same current coordinator predicate for both physical
 ## boarding discovery and Player's cached cabin containment. Player verifies
 ## the live owner, exact bounds and registered occupant before using it.

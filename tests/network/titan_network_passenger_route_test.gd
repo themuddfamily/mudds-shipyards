@@ -386,3 +386,13 @@ func _titan_exit_walk() -> bool:
 		if not await _titan_walk(_craft.to_global(point)): return false
 	if not _ordinary_require(_player.get_instance_id() == _titan_player_id and _player.is_on_floor() and not _player.is_seated() and _game.titan_cargo.snapshot().locker == 4 and _game.titan_cargo.snapshot().titan == 0,"same supported Player physically exits with conserved untouched cargo"): return false
 	return true
+
+
+func _wait_file(name: String, seconds: float) -> bool:
+	# Preserve the runner's independent exit grace even after gameplay abort.
+	if name.ends_with(".exit"):
+		var deadline := Time.get_ticks_msec() + int(seconds * 1000)
+		while Time.get_ticks_msec() < deadline and not FileAccess.file_exists(_directory.path_join(name)):
+			await _ticks(1)
+		return _ordinary_require(FileAccess.file_exists(_directory.path_join(name)),"actual owned OS exit receipt: " + name)
+	return await super._wait_file(name,seconds)
