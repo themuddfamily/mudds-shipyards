@@ -200,13 +200,50 @@ func _sample(label: String) -> bool:
 	query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
 	query.margin = 0
 	query.exclude = [_player.get_rid()]
-	if not _check(space.intersect_shape(query).is_empty(), label + ": actual capsule clear at " + str(_local())): return false
+	var capsule_hits := space.intersect_shape(query)
+	if not capsule_hits.is_empty():
+		_capture_capsule_failure(label, query, capsule_hits)
+	if not _check(capsule_hits.is_empty(), label + ": actual capsule clear at " + str(_local())): return false
 	var head := SphereShape3D.new()
 	head.radius = 0.16
 	query.shape = head
 	query.transform = Transform3D(Basis.IDENTITY, _player.global_position + Vector3.UP * 1.76)
 	if not _check(space.intersect_shape(query).is_empty(), label + ": head/camera clearance"): return false
 	return _check(absf(_local().x) < 0.1, label + ": centre aisle stays capsule safe")
+
+
+func _capture_capsule_failure(label: String, query: PhysicsShapeQueryParameters3D, hits: Array[Dictionary]) -> void:
+	var shape := query.shape as CapsuleShape3D
+	var hit_records: Array[Dictionary] = []
+	for hit in hits:
+		var record := {"collider_id": hit.get("collider_id"), "rid": hit.get("rid"), "shape": hit.get("shape")}
+		var collider := hit.get("collider") as CollisionObject3D
+		if is_instance_valid(collider):
+			record["collider_path"] = collider.get_path()
+			var owner_id := collider.shape_find_owner(int(hit.get("shape", -1)))
+			var owner := collider.shape_owner_get_owner(owner_id) as Node
+			if is_instance_valid(owner): record["shape_owner_path"] = owner.get_path()
+		hit_records.append(record)
+	var collision := KinematicCollision3D.new()
+	var overlapping := _player.test_move(_player.global_transform, Vector3.ZERO,
+		collision, _player.safe_margin, true, 4)
+	var contacts: Array[Dictionary] = []
+	for index in collision.get_collision_count():
+		var collider := collision.get_collider(index) as Node
+		contacts.append({"collider_path": collider.get_path() if is_instance_valid(collider) else NodePath(),
+			"shape": collision.get_collider_shape(index), "normal": collision.get_normal(index),
+			"point": collision.get_position(index), "depth": collision.get_depth()})
+	print("VORTEX_CAPSULE_DIAGNOSTIC: ", {"label": label, "local": _local(),
+		"hits": hit_records, "rest_info": _player.get_world_3d().direct_space_state.get_rest_info(query),
+		"capsule_radius": shape.radius, "capsule_height": shape.height, "capsule_transform": query.transform,
+		"player_transform": _player.global_transform, "player_velocity": _player.velocity,
+		"on_floor": _player.is_on_floor(), "floor_normal": _player.get_floor_normal(), "safe_margin": _player.safe_margin,
+		"ship_transform": _ship.global_transform, "ship_velocity": _ship.velocity,
+		"access_fraction": _ship.get("_access_fraction"), "canopy_open": _ship.is_canopy_open(),
+		"engine_state": _ship.get("_engine_state"), "interactions": _interactions,
+		"input_forward": Input.is_action_pressed("move_forward"), "input_back": Input.is_action_pressed("move_back"),
+		"input_interact": Input.is_action_pressed("interact"), "input_jump": Input.is_action_pressed("jump"),
+		"test_move_overlapping": overlapping, "test_move_travel": collision.get_travel(), "contacts": contacts})
 
 
 func _geometry_motion() -> bool:
