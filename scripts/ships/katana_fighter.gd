@@ -104,7 +104,7 @@ func _leaf_mesh(points: PackedVector3Array, material: Material) -> ArrayMesh:
 		var c := points[triangles[triangle+2]]
 		if (b-a).cross(c-a).length_squared() < 0.00000001:
 			continue
-		for index in [triangles[triangle],triangles[triangle+1],triangles[triangle+2]]:
+		for index in [triangles[triangle+2],triangles[triangle+1],triangles[triangle]]:
 			surface.add_vertex(points[index])
 	surface.generate_normals()
 	return surface.commit()
