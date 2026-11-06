@@ -166,6 +166,9 @@ func _build_ship() -> void:
 	_cockpit_root.add_child(_pilot_seat_anchor)
 	_build_markers_and_camera()
 	_boarding_marker.position = Vector3(0, 1, -5)
+	_boarding_entry_marker = Marker3D.new()
+	_boarding_entry_marker.name = "PilotApproach"
+	_cockpit_root.add_child(_boarding_entry_marker)
 	_boarding_entry_marker.position = Vector3(0, 1, -5)
 	_exit_marker.position = Vector3(0, 0, 13)
 	_camera_pivot.position = Vector3(0, 3, 1)
