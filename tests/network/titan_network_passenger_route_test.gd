@@ -206,7 +206,9 @@ func _titan_client() -> void:
 	_titan_peer = _game.network_session.multiplayer.get_unique_id()
 	_write("client.seated",{"peer":_titan_peer,"view":_game.network_session.get_passenger_replica_snapshot()})
 	if not _reconnect:
-		if not await _wait_file("host.moving",30): return
+		# Physical host cabin/helm setup precedes the unchanged action clock.
+		if not await _wait_file("host.helm",60): return
+		if not await _wait_file("host.moving",8): return
 		await _titan_key(KEY_E)
 		if not await _titan_boundary(func(): return not _player.is_seated() and not _game._transition_busy and _player.is_on_floor(),8,"remote stands on real moving cabin support"): return
 		var start := _craft.to_local(_player.global_position)
