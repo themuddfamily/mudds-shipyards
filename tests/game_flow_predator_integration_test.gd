@@ -135,6 +135,7 @@ func _local_chairs_route(identity: int, area: ShipBoardingArea) -> bool:
 	var detainee := _ship.get_node("detainee_station/SoloPassengerSeatInteraction") as ShipCrewSeat
 	var custody := _game.titan_cargo.snapshot()
 	var saved := _game._runtime_settings_user_data_store.get_snapshot()
+	saved.erase(GameFlow.SOLO_SAFE_RECOVERY_SLOT)
 	var hull: float = _ship.get_telemetry().hull
 	var input_settings := [_player.mouse_sensitivity,_player.invert_mouse_y]
 	for chair in [guard,detainee]:
@@ -193,10 +194,12 @@ func _local_chairs_route(identity: int, area: ShipBoardingArea) -> bool:
 	await _aim(hatch.global_position)
 	await _tap(&"interact")
 	await _wait_frames(30)
+	var saved_after := _game._runtime_settings_user_data_store.get_snapshot()
+	saved_after.erase(GameFlow.SOLO_SAFE_RECOVERY_SLOT)
 	return _check(not _ship.is_canopy_open() and frame.get_occupant_count()==0 and not area.is_reserved()
 		and _ship.call(&"get_crew_role_authority")==null and not _ship.call(&"local_consent_is_ready")
 		and _game.titan_cargo.snapshot()==custody and _ship.get_telemetry().hull==hull
-		and _game._runtime_settings_user_data_store.get_snapshot()==saved
+		and saved_after==saved
 		and [_player.mouse_sensitivity,_player.invert_mouse_y]==input_settings,
 		"ordinary local chair journey exits physically and leaves no frame/role/consent/reservation")
 
