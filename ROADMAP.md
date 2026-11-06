@@ -59,6 +59,16 @@ invalid quantity, insufficient source and capacity overflow refuse with readable
 feedback and zero quantity mutation. Every acknowledged boundary conserves
 locker+Titan=4. Both panels show actual current manifest values.
 
+Actual prerequisite found during review: the existing landed passenger stand
+retains IN_FLIGHT_CABIN containment, incorrectly refusing otherwise valid on-foot
+cargo/exit. Fix only Titan at its healthy supported own occupied/reserved berth,
+landed/OFFLINE: release existing cabin/boarding ownership into ordinary on-foot
+phase/HUD. Preserve in-flight carry and all other craft. After the third chair
+stand, the actual Main proof additionally walks to hold, E-returns both parcels,
+walks out via real ramp, E-loads both again at supply, reenters and then completes
+the entire unchanged flight/home/return/exit/UI Quit route. This is a concrete
+on-foot admission/exit producer repair, not a new feature or smaller endpoint.
+
 Persist this exact pair and the existing SOLO_SAFE_RECOVERY_SLOT on-foot context
 in one UserDataStore commit BEFORE acknowledging success. Use one Titan-owned
 payload entry and an initialization marker sufficient to distinguish a missing
@@ -70,6 +80,12 @@ not a reusable two-way Titan record. Implement the smallest exact scalar pair
 composition; live quantities remain CargoTransferAuthority-owned. If atomic live
 publication needs an actual shared-authority seam, report the exact missing
 precommit/rollback requirement before expanding ownership.
+Exact discovered seam approved: optional guarded precommit callback on
+CargoTransferAuthority.transfer after full preflight and before both writes/
+success publication, default absent behavior unchanged. Fence owner/handle
+invalidation after the callback and retire/block both exact records on failure;
+never permit reattachment of a second spendable pair. Extend the existing cargo
+authority regression test; no generic schema/mission restore change.
 
 Refused/interrupted writes preserve the last committed pair and expose no
 successful live transfer; rollback/refusal must settle both manifests or block,
@@ -84,8 +100,9 @@ seat use and ordinary repair must not reseed. Destruction/recall broader lifecyc
 and remote-peer integration remain child10–12; guard unavailable custody safely.
 
 Extend the existing Main Titan normal-input loop: ordinary Boot/Begin/spawn and
-21-leg station walk, inspect physical locker, real hatch/ramp/cabin route, normal
-E load two parcels (assert2/2 and visible stock), existing port/starboard/port
+21-leg station walk, normal E load two parcels at the physical supply locker (assert2/2 and visible
+stock), real hatch/ramp/cabin route, inspect the hold panel at its actual
+(0,.8,5.2) approach and verify visible2/2, then existing port/starboard/port
 chair cycles, then the entire accepted healthy pilot start/flight/own-home/
 90OFFLINE route. Physically leave helm, E return both parcels from hold panel
 (assert4/0), walk out and actual UI Quit with durable clean markers. No caller
