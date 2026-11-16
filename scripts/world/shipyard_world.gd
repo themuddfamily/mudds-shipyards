@@ -1263,8 +1263,28 @@ func _init() -> void:
 
 
 func bind_station_panel_renderer(renderer: GeometryInstance3D) -> void:
-	if is_instance_valid(_panel_material_binding) and is_ancestor_of(renderer):
+	if is_instance_valid(_panel_material_binding) and _allows_late_panel_binding(renderer):
 		_panel_material_binding.bind_renderer(renderer)
+
+
+func _allows_late_panel_binding(renderer: GeometryInstance3D) -> bool:
+	var ancestor: Node = renderer
+	while ancestor != null and ancestor != self:
+		# Activity captures renderer identities while building. Never replace
+		# those materials after its presentation contract has been recorded.
+		if ancestor is StationOperationsActivity:
+			return false
+		ancestor = ancestor.get_parent()
+	return ancestor == self
+
+
+func _complete_panel_bindings(node: Node) -> void:
+	if node is StationOperationsActivity:
+		return
+	if node is GeometryInstance3D:
+		_panel_material_binding.bind_renderer(node as GeometryInstance3D)
+	for child in node.get_children():
+		_complete_panel_bindings(child)
 
 
 func _panel_material_matches(actual: Material, source: Material) -> bool:
@@ -1279,7 +1299,7 @@ func _panel_material_matches(actual: Material, source: Material) -> bool:
 
 
 func _enter_tree() -> void:
-	_panel_material_binding.observe_subtree(self)
+	_panel_material_binding.observe_subtree(self, _allows_late_panel_binding)
 	# `_ready` runs only once. A detached/re-added built world restores its
 	# component lifecycle after every descendant has re-entered the tree.
 	if _built:
@@ -1727,6 +1747,7 @@ const PROTECTED_DRESSING_NAMES: Array[String] = [
 func _run_build_stages() -> void:
 	for stage: Array in BUILD_STAGES:
 		call(stage[0] as StringName)
+	_complete_panel_bindings(self)
 
 
 ## Re-states the authored activity flag through the setter, which is what
@@ -2034,6 +2055,7 @@ func run_staged_construction(on_stage: Callable = Callable()) -> bool:
 		if not _is_staged_run_current(generation):
 			return false
 		budget_started = Time.get_ticks_usec()
+	_complete_panel_bindings(self)
 	_built = true
 	_staged_construction = false
 	_staged_run_active = false
