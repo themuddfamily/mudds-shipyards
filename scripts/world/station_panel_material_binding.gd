@@ -175,6 +175,16 @@ func _update_material(proxy: StationPanelMaterial) -> void:
 		_shaders[key] = PanelMaterial.make_shader_variant(source)
 	proxy.synchronize(_shaders[key])
 
+## Inspect the existing association without creating or updating a binding.
+func get_render_material(source: Material) -> Material:
+	if _recipe.is_empty() or not source is StandardMaterial3D:
+		return source
+	var proxy: StationPanelMaterial = _materials.get(source.get_instance_id())
+	if proxy == null or proxy.get_panel_source_material() != source \
+			or not PanelMaterial.source_is_supported(source, _defaults, _recipe):
+		return source
+	return proxy
+
 func get_snapshot() -> Dictionary:
 	return {"bound_slot_count": _slots.size(), "source_count": _materials.size(), "shader_count": _shaders.size(),
 		"frame_connected": RenderingServer.frame_pre_draw.is_connected(synchronize),
