@@ -22,6 +22,8 @@ var _registered := 0
 var _retired := 0
 var _failed := false
 var _monitor_walk_samples := false
+var _exterior_control_walk := false
+var _control_walk_z := 0.0
 
 
 class FixtureCommands:
@@ -91,8 +93,10 @@ func _run() -> void:
 	if not _check(_local().z > 8 and not _frame.is_occupant_registered(_player), "closed assembly refuses physical crossing"): return
 	if not await _walk(12.05, "closed return to control apron"): return
 	for cycle in 2:
+		if not await _walk_control_side(1.75): return
 		if not await _interact(true): return
 		if not _geometry(true): return
+		if not await _walk_control_side(0): return
 		# Unsafe demand must be neutralized at its actual command seam while open.
 		var start := _ship.global_transform
 		_ship.set_piloted(true)
@@ -113,8 +117,10 @@ func _run() -> void:
 		if not await _walk(12.05, "same-body aisle ramp exterior return"): return
 		if not _check(not _frame.is_occupant_registered(_player) and _frame.get_occupant_count() == 0,
 			"physical exterior return retires automatic membership"): return
+		if not await _walk_control_side(1.75): return
 		if not await _interact(false): return
 		if not _geometry(false): return
+		if not await _walk_control_side(0): return
 	if not _check(_registered == 2 and _retired == 2 and _interactions == 4,
 		"two physical admissions/retirements and four actual Player Interact edges"): return
 	_monitor_walk_samples = false
@@ -139,6 +145,9 @@ func _dispatch_interact() -> void:
 
 
 func _interact(open: bool) -> bool:
+	var capsule := (_player.get_node("PlayerCollision") as CollisionShape3D).shape as CapsuleShape3D
+	if not _check(_exterior_control_walk and _local().x - capsule.radius > 1.2,
+		"ordinary side-control operator capsule clears full moving ramp width"): return false
 	Input.action_press("interact")
 	await _tick()
 	Input.action_release("interact")
@@ -181,6 +190,36 @@ func _walk(target_z: float, label: String) -> bool:
 	return _check(reached and absf(_local().z - target_z) < 0.35, label + " reaches ordinary walking endpoint")
 
 
+func _walk_control_side(target_x: float) -> bool:
+	if not _exterior_control_walk:
+		if not _check(absf(_local().z - 12.05) < 0.35 and not _frame.is_occupant_registered(_player),
+			"lateral control walk begins at original supported exterior return endpoint"): return false
+		_control_walk_z = _local().z
+		_exterior_control_walk = true
+	var reached := false
+	for _index in 420:
+		var error := target_x - _local().x
+		if absf(error) < 0.025:
+			reached = true
+			break
+		var action := "move_right" if error > 0 else "move_left"
+		Input.action_release("move_left" if error > 0 else "move_right")
+		var strength := 1.0 if absf(error) > 0.5 else lerpf(InputMap.action_get_deadzone(action), 1.0, 0.2)
+		Input.action_press(action, strength)
+		await _tick()
+		if not _sample("supported exterior lateral control walk"): return false
+	Input.action_release("move_left")
+	Input.action_release("move_right")
+	for _index in 12:
+		await _tick()
+		if not _sample("supported exterior lateral stop"): return false
+	if not _check(reached and absf(_local().x - target_x) < 0.1,
+		"normal lateral input reaches supported hatch side or exact aisle centre"): return false
+	if is_zero_approx(target_x):
+		_exterior_control_walk = false
+	return true
+
+
 func _sample(label: String) -> bool:
 	_samples += 1
 	if not _check(_player.get_instance_id() == _actor_id and _player.collision_mask == _mask
@@ -209,6 +248,9 @@ func _sample(label: String) -> bool:
 	query.shape = head
 	query.transform = Transform3D(Basis.IDENTITY, _player.global_position + Vector3.UP * 1.76)
 	if not _check(space.intersect_shape(query).is_empty(), label + ": head/camera clearance"): return false
+	if _exterior_control_walk:
+		return _check(absf(_local().z - _control_walk_z) < 0.1 and not _frame.is_occupant_registered(_player),
+			label + ": lateral interaction stays on supported exterior apron")
 	return _check(absf(_local().x) < 0.1, label + ": centre aisle stays capsule safe")
 
 

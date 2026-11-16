@@ -68,10 +68,17 @@ func _set_canopy_open_fraction(open_fraction: float) -> void:
 		get_node(label + "SternDoorCollision").position = offset
 		_visual_root.get_node(label + "SternDoor").position = offset
 	var folded := 1.0 - _access_fraction
-	_ramp_hinge.position = Vector3(0, 1, 8 + 0.2 * folded)
+	var main_fold := smoothstep(0.5, 1, folded)
+	_ramp_hinge.position = Vector3(0, 1, 8 + 0.2 * main_fold)
 	_ramp_hinge.rotation.x = -PI * 0.5 * smoothstep(0.5, 1, folded)
-	_ramp_toe_hinge.position = Vector3(0, -0.5 + 0.1 * folded, 2)
-	_ramp_toe_hinge.rotation.x = -PI * smoothstep(0, 0.5, folded)
+	# Lift the toe clear of the first leaf before folding. Its sloped distal
+	# edge otherwise initially swings beyond z12; compensate that exact rigid
+	# projection at the toe hinge, without retracting the first leaf into deck.
+	var toe_angle := PI * smoothstep(0.1, 0.5, folded)
+	var toe_retreat := maxf(0, 0.5 * sin(toe_angle) + 2 * cos(toe_angle) - 2)
+	_ramp_toe_hinge.position = Vector3(0,
+		-0.5 + 0.16 * smoothstep(0, 0.1, folded) - 0.06 * main_fold, 2 - toe_retreat)
+	_ramp_toe_hinge.rotation.x = -toe_angle
 	_ramp_first_collision.transform = _ramp_hinge.transform
 	_ramp_toe_collision.transform = _ramp_hinge.transform * _ramp_toe_hinge.transform
 
