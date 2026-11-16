@@ -1334,7 +1334,7 @@ func _test_station_panel_material_bindings(world: ShipyardWorld) -> void:
 	var tread_batch := aft.get_node_or_null(
 		^"Structure/Circulation/VisibleTreadRenderBatch"
 	) as MultiMeshInstance3D if aft != null else null
-	var tread_material := tread_batch.material_override as StandardMaterial3D if tread_batch != null else null
+	var tread_material := StationSurfaceKit.get_panel_source_material(tread_batch.material_override) if tread_batch != null else null
 	var tread_transforms := tread_batch.get_meta("authored_instance_transforms", []) as Array if tread_batch != null else []
 	for index in treads.size():
 		var tread := treads[index] as Marker3D
@@ -1389,8 +1389,14 @@ func _test_station_panel_material_bindings(world: ShipyardWorld) -> void:
 			continue
 		var reference := (owner.get("_materials") as Dictionary).get(phase_group[1]) as StandardMaterial3D
 		coplanar_phase_exact = coplanar_phase_exact and reference != null and reference.uv1_world_triplanar
+		var rendered_reference: Material = null
 		for raw_path in phase_group[2] as Array:
-			coplanar_phase_exact = coplanar_phase_exact and _surface_material(owner, NodePath(raw_path)) == reference
+			var rendered := _surface_material(owner, NodePath(raw_path))
+			coplanar_phase_exact = coplanar_phase_exact and StationSurfaceKit.get_panel_source_material(rendered) == reference
+			if rendered_reference == null:
+				rendered_reference = rendered
+			else:
+				coplanar_phase_exact = coplanar_phase_exact and rendered == rendered_reference
 	_check(coplanar_phase_exact, "coplanar station floor segments share one material resource, scale, and world-metric triplanar phase across seams")
 
 	# Overlay pieces the player physically walks on used to sit unmapped on top of
@@ -1410,7 +1416,7 @@ func _test_station_panel_material_bindings(world: ShipyardWorld) -> void:
 			overlay = overlay_owner.get_node_or_null(NodePath(overlay_spec[1] as String)) as MeshInstance3D
 		var overlay_material: StandardMaterial3D
 		if overlay != null and overlay.mesh != null and overlay.mesh.get_surface_count() > 0:
-			overlay_material = overlay.get_active_material(0) as StandardMaterial3D
+			overlay_material = StationSurfaceKit.get_panel_source_material(overlay.get_active_material(0))
 		walked_overlays_mapped = walked_overlays_mapped \
 			and overlay_material != null \
 			and overlay_material.albedo_texture != null \

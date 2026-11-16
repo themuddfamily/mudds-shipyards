@@ -1267,6 +1267,17 @@ func bind_station_panel_renderer(renderer: GeometryInstance3D) -> void:
 		_panel_material_binding.bind_renderer(renderer)
 
 
+func _panel_material_matches(actual: Material, source: Material) -> bool:
+	if actual == null or source == null:
+		return false
+	var expected := _panel_material_binding.get_render_material(source)
+	return (
+		actual == expected
+		and StationSurfaceKit.get_panel_source_material(actual) == source
+		and (not actual is StationPanelMaterial or (actual as StationPanelMaterial).is_synchronized_to_source())
+	)
+
+
 func _enter_tree() -> void:
 	_panel_material_binding.observe_subtree(self)
 	# `_ready` runs only once. A detached/re-added built world restores its
@@ -2245,7 +2256,7 @@ func get_dock_operations_keyline_allocation_audit() -> Dictionary:
 		var authored_transforms := batch.get_meta("authored_instance_transforms", []) as Array
 		if (
 			batch.multimesh.mesh != _rounded_box_mesh(DOCK_OPERATIONS_KEYLINE_SIZE)
-			or batch.material_override != _materials.get("steel_blue")
+			or not _panel_material_matches(batch.material_override, _materials.get("steel_blue"))
 			or batch.multimesh.instance_count != expected_transforms.size()
 			or batch.multimesh.buffer != _encode_multimesh_transforms(expected_transforms)
 			or authored_transforms != expected_transforms
@@ -2496,7 +2507,7 @@ func get_dock_mast_collar_allocation_audit() -> Dictionary:
 			if collar.position.is_equal_approx(expected_position as Vector3):
 				is_authored_position = true
 				break
-		if not is_authored_position or collar.material_override != _materials.get("orange"):
+		if not is_authored_position or not _panel_material_matches(collar.material_override, _materials.get("orange")):
 			continue
 		collars.append(collar)
 		if collar.mesh != null:
@@ -2510,7 +2521,7 @@ func get_dock_mast_collar_allocation_audit() -> Dictionary:
 				or not collar.position.is_equal_approx(DOCK_MAST_COLLAR_POSITIONS[index] as Vector3) \
 				or not collar.rotation.is_equal_approx(Vector3.ZERO) \
 				or collar.scale != Vector3.ONE \
-				or collar.material_override != _materials.get("orange") \
+				or not _panel_material_matches(collar.material_override, _materials.get("orange")) \
 				or not collar.visible \
 				or collar.get_child_count() != 0 \
 				or collar.get_script() != null \
@@ -2588,7 +2599,7 @@ func get_tie_down_socket_allocation_audit() -> Dictionary:
 				or not is_equal_approx(mesh.outer_radius, 0.25) \
 				or not (is_unbudgeted_authored_recipe or is_budgeted_authored_recipe):
 			errors.append("tie_down_socket_recipe_drift")
-		if socket.material_override != _materials.get("steel_blue") or not bool(socket.get_meta("flush_deck_detail", false)) or not socket.find_children("*", "CollisionObject3D", true, false).is_empty():
+		if not _panel_material_matches(socket.material_override, _materials.get("steel_blue")) or not bool(socket.get_meta("flush_deck_detail", false)) or not socket.find_children("*", "CollisionObject3D", true, false).is_empty():
 			errors.append("tie_down_socket_presentation_or_authority_drift")
 	if sockets.size() != 6:
 		errors.append("tie_down_socket_copy_count_drift")
@@ -2648,7 +2659,7 @@ func get_landing_pad_deck_connector_allocation_audit() -> Dictionary:
 			errors.append("deck_connector_visual_transform_or_visibility_drift")
 		if connector.mesh != _landing_pad_deck_connector_mesh:
 			errors.append("deck_connector_mesh_identity_not_shared")
-		if connector.material_override != _materials.get("black"):
+		if not _panel_material_matches(connector.material_override, _materials.get("black")):
 			errors.append("deck_connector_material_identity_drift")
 		if connector.get_script() != null:
 			scripted_node_count += 1
@@ -9367,7 +9378,7 @@ func get_modern_fleet_registry_render_contract() -> Dictionary:
 		renderer_buffer_matches = multi.buffer == expected_buffer
 		bounds_match = multi.custom_aabb.is_equal_approx(expected_bounds)
 		mesh_identity_matches = multi.mesh == _rounded_box_mesh(MODERN_REGISTRY_COLUMN_SIZE)
-		material_identity_matches = _modern_registry_column_batch.material_override == _materials.get("steel_blue")
+		material_identity_matches = _panel_material_matches(_modern_registry_column_batch.material_override, _materials.get("steel_blue"))
 		batch_configuration_matches = (
 			_modern_registry_column_batch.get_parent() == registry
 			and _modern_registry_column_batch.transform.is_equal_approx(Transform3D.IDENTITY)
