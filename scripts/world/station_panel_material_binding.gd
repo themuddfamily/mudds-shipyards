@@ -2,7 +2,7 @@ class_name StationPanelMaterialBinding
 extends Node
 
 ## Explicitly selected renderers only. Source recipes remain caller-owned.
-const Panel := preload("res://scripts/world/station_panel_material.gd")
+const PanelMaterial := preload("res://scripts/world/station_panel_material.gd")
 var _recipe: Dictionary = {}
 var _defaults: Dictionary = {}
 var _materials: Dictionary = {}
@@ -14,7 +14,7 @@ var _observed_tree: SceneTree
 
 func configure(recipe: Dictionary) -> void:
 	_recipe = recipe.duplicate(true)
-	_defaults = Panel.unsupported_property_defaults()
+	_defaults = PanelMaterial.unsupported_property_defaults()
 
 ## The producer calls this in its enter callback, before children enter/build.
 ## It also works before this binding child itself has entered the SceneTree.
@@ -116,12 +116,12 @@ func bind_renderer(renderer: GeometryInstance3D) -> int:
 	return 0
 
 func _bind_slot(renderer: GeometryInstance3D, surface: int, source: Material) -> int:
-	if source is Panel or not source is StandardMaterial3D or not Panel.source_is_supported(source, _defaults, _recipe):
+	if source is PanelMaterial or not source is StandardMaterial3D or not PanelMaterial.source_is_supported(source, _defaults, _recipe):
 		return 0
 	var identity := source.get_instance_id()
 	var proxy: StationPanelMaterial = _materials.get(identity)
 	if proxy == null:
-		proxy = Panel.new()
+		proxy = PanelMaterial.new()
 		proxy.configure(source)
 		_materials[identity] = proxy
 	var slot := {"renderer": weakref(renderer), "surface": surface, "source": source,
@@ -153,7 +153,7 @@ func synchronize() -> void:
 	var supported_sources := {}
 	for proxy: StationPanelMaterial in _materials.values():
 		var source := proxy.get_panel_source_material()
-		var supported := Panel.source_is_supported(source, _defaults, _recipe)
+		var supported := PanelMaterial.source_is_supported(source, _defaults, _recipe)
 		supported_sources[source.get_instance_id()] = supported
 		if supported:
 			_update_material(proxy)
@@ -170,9 +170,9 @@ func synchronize() -> void:
 
 func _update_material(proxy: StationPanelMaterial) -> void:
 	var source := proxy.get_panel_source_material()
-	var key := Panel.shader_variant_key(source)
+	var key := PanelMaterial.shader_variant_key(source)
 	if not _shaders.has(key):
-		_shaders[key] = Panel.make_shader_variant(source)
+		_shaders[key] = PanelMaterial.make_shader_variant(source)
 	proxy.synchronize(_shaders[key])
 
 func get_snapshot() -> Dictionary:

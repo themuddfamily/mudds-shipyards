@@ -1,7 +1,7 @@
 extends SceneTree
 
 const KIT := preload("res://scripts/world/station_surface_kit.gd")
-const Panel := preload("res://scripts/world/station_panel_material.gd")
+const PanelMaterial := preload("res://scripts/world/station_panel_material.gd")
 var _failed := false
 
 class ObservedWorld:
@@ -55,7 +55,7 @@ func _run() -> void:
 	_check(not proxy.is_synchronized_to_source(), "audit detects foreign source identity before synchronization")
 	proxy.set("_source", source)
 	var exact_shader := proxy.shader
-	proxy.shader = Panel.PANEL_SHADER
+	proxy.shader = PanelMaterial.PANEL_SHADER
 	_check(not proxy.is_synchronized_to_source(), "audit detects substituted Shader resource even with equivalent code")
 	binding.synchronize()
 	_check(proxy.shader == exact_shader and proxy.is_synchronized_to_source(), "synchronization restores assigned Shader resource")
@@ -152,7 +152,7 @@ func _run() -> void:
 		"real tree reentry reconnects retained scope/configuration and synchronizes same exact proxy and Shader IDs")
 	outside.queue_free()
 
-	var weak_proxy := weakref(proxy)
+	var weak_proxy: WeakRef = weakref(proxy)
 	proxy = null
 	binding.queue_free()
 	await process_frame
