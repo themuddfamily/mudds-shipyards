@@ -7,8 +7,9 @@ var _failed := false
 class ObservedWorld:
 	extends Node3D
 	var binding: StationPanelMaterialBinding
+	var late_filter: Callable
 	func _enter_tree() -> void:
-		if is_instance_valid(binding): binding.observe_subtree(self)
+		if is_instance_valid(binding): binding.observe_subtree(self, late_filter)
 
 class ReadyMesh:
 	extends MeshInstance3D
@@ -123,6 +124,21 @@ func _run() -> void:
 	world.add_child(early)
 	_check(early.material_override == proxy and early.captured_material_id == proxy.get_instance_id(),
 		"scoped node_added binds actual renderer before its ready fingerprint is captured")
+	world.late_filter = func(renderer: GeometryInstance3D) -> bool: return not renderer.has_meta("audited")
+	binding.observe_subtree(world, world.late_filter)
+	var late := MeshInstance3D.new()
+	world.add_child(late)
+	late.mesh = surface_mesh
+	var audited := MeshInstance3D.new()
+	audited.set_meta("audited", true)
+	world.add_child(audited)
+	audited.mesh = surface_mesh
+	_check(late.get_active_material(0) == source and audited.get_active_material(0) == source,
+		"post-insertion surface assignment starts with exact native source before deferred retry")
+	await process_frame
+	_check(late.get_active_material(0) == proxy and audited.get_active_material(0) == source
+		and audited.get_surface_override_material(0) == null,
+		"one filtered deferred retry binds late eligible surface while excluded audited renderer remains untouched")
 	var outside := _mesh(root, source)
 	_check(outside.material_override == source, "global node-added callback leaves renderers outside exact selected subtree untouched")
 	var replacement := StandardMaterial3D.new()

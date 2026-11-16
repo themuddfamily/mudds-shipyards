@@ -11,6 +11,8 @@ var _slots: Array[Dictionary] = []
 var _slot_keys: Dictionary = {}
 var _scope: WeakRef
 var _observed_tree: SceneTree
+var _late_filter: Callable
+var _pending_late_bindings: Dictionary = {}
 
 func configure(recipe: Dictionary) -> void:
 	_recipe = recipe.duplicate(true)
@@ -18,9 +20,10 @@ func configure(recipe: Dictionary) -> void:
 
 ## The producer calls this in its enter callback, before children enter/build.
 ## It also works before this binding child itself has entered the SceneTree.
-func observe_subtree(root: Node) -> void:
+func observe_subtree(root: Node, late_filter: Callable = Callable()) -> void:
 	_disconnect_tree_callbacks()
 	_scope = weakref(root)
+	_late_filter = late_filter
 	_connect_scope_callbacks()
 	_connect_tree_callback()
 
@@ -54,6 +57,7 @@ func _notification(what: int) -> void:
 	_defaults.clear()
 	_recipe.clear()
 	_scope = null
+	_late_filter = Callable()
 
 func _connect_scope_callbacks() -> void:
 	var root: Variant = _scope.get_ref() if _scope != null else null
@@ -69,6 +73,7 @@ func _connect_tree_callback() -> void:
 		_observed_tree.node_added.connect(_on_node_added)
 
 func _disconnect_tree_callbacks() -> void:
+	_pending_late_bindings.clear()
 	if is_instance_valid(_observed_tree) and _observed_tree.node_added.is_connected(_on_node_added):
 		_observed_tree.node_added.disconnect(_on_node_added)
 	_observed_tree = null
@@ -87,7 +92,24 @@ func _on_scope_tree_exiting() -> void:
 func _on_node_added(node: Node) -> void:
 	var root: Variant = _scope.get_ref() if _scope != null else null
 	if is_instance_valid(root) and node is GeometryInstance3D and root.is_ancestor_of(node):
-		bind_renderer(node as GeometryInstance3D)
+		if bind_renderer(node as GeometryInstance3D) == 0 and _late_filter.is_valid() and bool(_late_filter.call(node)):
+			var identity := node.get_instance_id()
+			if not _pending_late_bindings.has(identity):
+				var renderer_ref: WeakRef = weakref(node)
+				_pending_late_bindings[identity] = renderer_ref
+				call_deferred("_retry_late_binding", identity, renderer_ref, _scope)
+
+func _retry_late_binding(identity: int, renderer_ref: WeakRef, queued_scope: WeakRef) -> void:
+	if _scope != queued_scope or _pending_late_bindings.get(identity) != renderer_ref:
+		return
+	_pending_late_bindings.erase(identity)
+	var root: Variant = _scope.get_ref() if _scope != null else null
+	var renderer := renderer_ref.get_ref() as GeometryInstance3D
+	if not is_instance_valid(root) or not root.is_inside_tree() or not is_instance_valid(_observed_tree) \
+			or not is_instance_valid(renderer) or not renderer.is_inside_tree() or not root.is_ancestor_of(renderer) \
+			or not _late_filter.is_valid() or not bool(_late_filter.call(renderer)):
+		return
+	bind_renderer(renderer)
 
 func bind_tree(root: Node) -> int:
 	var count := bind_renderer(root) if root is GeometryInstance3D else 0
