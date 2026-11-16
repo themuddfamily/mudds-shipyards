@@ -188,7 +188,7 @@ func _test_live_station_coverage(
 		if encounter_root != null and encounter_root.is_ancestor_of(mesh_instance):
 			continue
 		for surface_index in mesh_instance.mesh.get_surface_count():
-			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 			if material == null:
 				continue
 			var albedo_path := _texture_path(material.albedo_texture)
@@ -812,7 +812,7 @@ func _test_instanced_station_family(
 		if encounter_root != null and encounter_root.is_ancestor_of(batch):
 			continue
 		batches += 1
-		var material := batch.material_override as StandardMaterial3D
+		var material := StationSurfaceKit.get_panel_source_material(batch.material_override)
 		if material == null or _texture_path(material.albedo_texture) != ALBEDO_PATH:
 			continue
 		mapped += 1
@@ -1041,7 +1041,7 @@ func _material_family_roster(module_root: Node) -> Dictionary:
 			continue
 		for surface_index in instance.mesh.get_surface_count():
 			surfaces += 1
-			var material := instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(instance.get_active_material(surface_index))
 			if material != null and _texture_path(material.albedo_texture) == ALBEDO_PATH:
 				mapped_surfaces += 1
 	var batches := 0
@@ -1051,7 +1051,7 @@ func _material_family_roster(module_root: Node) -> Dictionary:
 		if not batch.is_visible_in_tree() or batch.multimesh == null:
 			continue
 		batches += 1
-		var material := batch.material_override as StandardMaterial3D
+		var material := StationSurfaceKit.get_panel_source_material(batch.material_override)
 		if material != null and _texture_path(material.albedo_texture) == ALBEDO_PATH:
 			mapped_batches += 1
 	return {
@@ -1080,7 +1080,7 @@ func _test_cluster_family(cluster_root: Node) -> void:
 		if mesh_instance.mesh == null:
 			continue
 		for surface_index in mesh_instance.mesh.get_surface_count():
-			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 			if material == null or _texture_path(material.albedo_texture) != ALBEDO_PATH:
 				continue
 			mapped += 1
@@ -1144,7 +1144,7 @@ func _test_four_ship_material_identity(game: GameFlow) -> void:
 					continue
 				for surface_index in mesh_instance.mesh.get_surface_count():
 					hull_witnesses += 1
-					var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+					var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 					correct_recipe = correct_recipe and material != null
 					if material == null:
 						continue
@@ -1186,7 +1186,7 @@ func _test_torrent_zenith_uv0_tangent_handedness(game: GameFlow) -> void:
 			if mesh_instance.mesh == null:
 				continue
 			for surface_index in mesh_instance.mesh.get_surface_count():
-				var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+				var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 				if material == null or _texture_path(material.albedo_texture) != SHIP_PAINT_PATH:
 					continue
 				# Modern Zenith shells use local triplanar, already checked above.

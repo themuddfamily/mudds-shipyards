@@ -506,7 +506,7 @@ func _bind_panel_surface_family() -> void:
 	var panel_mesh := get_node_or_null(PANEL_MESH_PATH) as MeshInstance3D
 	if panel_mesh == null:
 		return
-	var live_material := panel_mesh.material_override as StandardMaterial3D
+	var live_material := StationSurfaceKit.get_panel_source_material(panel_mesh.material_override)
 	if live_material == null:
 		return
 	var leaf_material := live_material.duplicate() as StandardMaterial3D
@@ -517,6 +517,12 @@ func _bind_panel_surface_family() -> void:
 			MAXIMUM_PANEL_EMISSION_ENERGY
 		)
 	panel_mesh.material_override = leaf_material
+	var ancestor := get_parent()
+	while ancestor != null:
+		if ancestor.has_method("bind_station_panel_renderer"):
+			ancestor.call("bind_station_panel_renderer", panel_mesh)
+			break
+		ancestor = ancestor.get_parent()
 	_refresh_panel_grain_materials()
 	_apply_panel_transform()
 
@@ -529,7 +535,7 @@ func _refresh_panel_grain_materials() -> void:
 	if _sliding_panel == null:
 		return
 	for candidate in _sliding_panel.find_children("*", "MeshInstance3D", true, false):
-		var material := (candidate as MeshInstance3D).material_override as StandardMaterial3D
+		var material := StationSurfaceKit.get_panel_source_material((candidate as MeshInstance3D).material_override)
 		if material == null or not material.uv1_world_triplanar:
 			continue
 		if _panel_grain_materials.has(material):

@@ -135,7 +135,7 @@ func _test_named_piece(world: ShipyardWorld, node_path: NodePath, authored_size:
 	var size := shape.size
 	if authored_size.z > 0.0:
 		_check(size.is_equal_approx(authored_size), "%s collider keeps its authored size %s" % [node_path, authored_size])
-	var material := visual.material_override as StandardMaterial3D
+	var material := StationSurfaceKit.get_panel_source_material(visual.material_override)
 	_check(
 		visual.mesh != null
 		and visual.mesh.resource_name == StationStructuralEdgeTreatment.MESH_RESOURCE_NAME

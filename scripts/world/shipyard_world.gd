@@ -1251,9 +1251,24 @@ var _station_solar_readability_attach_count := 0
 var _station_solar_readability_detach_count := 0
 var _station_solar_runtime_settings_ref: WeakRef
 var _station_solar_reduced_flash := false
+var _panel_material_binding: StationPanelMaterialBinding
+
+
+func _init() -> void:
+	# Install before authored/procedural descendants enter the tree. Their own
+	# presentation contracts then capture the actual intended render material.
+	_panel_material_binding = StationSurfaceKit.create_panel_material_binding()
+	_panel_material_binding.name = "StationPanelFinishBinding"
+	add_child(_panel_material_binding)
+
+
+func bind_station_panel_renderer(renderer: GeometryInstance3D) -> void:
+	if is_instance_valid(_panel_material_binding) and is_ancestor_of(renderer):
+		_panel_material_binding.bind_renderer(renderer)
 
 
 func _enter_tree() -> void:
+	_panel_material_binding.observe_subtree(self)
 	# `_ready` runs only once. A detached/re-added built world restores its
 	# component lifecycle after every descendant has re-entered the tree.
 	if _built:

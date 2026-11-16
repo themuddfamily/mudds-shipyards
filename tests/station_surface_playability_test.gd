@@ -1309,7 +1309,7 @@ func _test_station_panel_material_bindings(world: ShipyardWorld) -> void:
 			continue
 		audited_station_meshes += 1
 		for surface_index in mesh_instance.mesh.get_surface_count() if mesh_instance.mesh != null else 0:
-			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 			if material == null:
 				continue
 			for texture in [material.albedo_texture, material.normal_texture, material.roughness_texture]:
@@ -1426,7 +1426,7 @@ func _test_station_panel_material_bindings(world: ShipyardWorld) -> void:
 			var plate := candidate as MeshInstance3D
 			if plate.mesh == null or plate.mesh.get_surface_count() == 0:
 				continue
-			var plate_material := plate.get_active_material(0) as StandardMaterial3D
+			var plate_material := StationSurfaceKit.get_panel_source_material(plate.get_active_material(0))
 			if plate_material == null or not plate_materials.has(plate_material):
 				continue
 			if plate_material.albedo_texture != null \
