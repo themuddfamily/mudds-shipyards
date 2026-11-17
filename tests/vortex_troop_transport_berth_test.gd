@@ -194,7 +194,7 @@ func _test_module_geometry(module: VortexTroopTransportBerth, world: ShipyardWor
 	if not _check(utopia.vortex_spur_open and utopia.get_node_or_null("SafetyEdge06North") != null and utopia.get_validation_errors().is_empty(),"production opens only supported Utopia east-spine portal"): return false
 	var standalone := load("res://scenes/world/modules/utopia_dropship_berth.tscn").instantiate() as UtopiaDropshipBerth
 	root.add_child(standalone)
-	var default_closed := not standalone.vortex_spur_open and standalone.get_node_or_null("SafetyEdge06North") == null and standalone.get_performance_contract().within_budget and standalone.get_performance_contract().static_bodies == 10
+	var default_closed: bool = not standalone.vortex_spur_open and standalone.get_node_or_null("SafetyEdge06North") == null and standalone.get_performance_contract().within_budget and standalone.get_performance_contract().static_bodies == 10
 	standalone.free()
 	if not _check(default_closed,"default standalone Utopia retains original closed guard and component budget"): return false
 	for index in range(17,ROUTE.size()-2):
