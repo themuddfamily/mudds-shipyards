@@ -43,7 +43,7 @@ func _run() -> void:
 	_observer = CompletedPlayerTick.new()
 	_observer.process_physics_priority = _player.process_physics_priority + 1
 	root.add_child(_observer)
-	var spawn := _game.world.get_player_spawn().origin
+	var spawn: Vector3 = _game.world.get_player_spawn().origin
 	if _player.global_position != spawn or not is_equal_approx(_shape.radius, 0.38) \
 			or not is_equal_approx(_shape.height, 1.94) \
 			or _local_capsule.origin != Vector3(0, 0.97, 0):
@@ -179,15 +179,15 @@ func _tick(require_floor: bool, phase: String, waypoint: int) -> bool:
 	var support := space.intersect_ray(support_query)
 	var support_body := support.get("collider") as Node
 	var support_normal: Vector3 = support.get("normal", Vector3.ZERO)
-	var supported := is_instance_valid(support_body) and _game.world.is_ancestor_of(support_body) \
+	var supported: bool = is_instance_valid(support_body) and _game.world.is_ancestor_of(support_body) \
 		and support_normal.dot(_player.up_direction) >= cos(_player.floor_max_angle)
 	if supported:
 		_support_paths[String(support_body.get_path())] = true
 	var distance := _previous.distance_to(_player.global_position)
-	var current := int(motion.frame) == Engine.get_physics_frames() \
+	var current: bool = int(motion.frame) == Engine.get_physics_frames() \
 		and Engine.get_physics_frames() == _previous_frame + 1 \
 		and motion.start == _previous and motion.end == _player.global_position and distance < 0.2
-	var unchanged := _player == _game.player and _player.is_physics_processing() \
+	var unchanged: bool = _player == _game.player and _player.is_physics_processing() \
 		and _player.get_node(^"PlayerCollision") == _capsule and _capsule.shape == _shape \
 		and not _capsule.disabled and _capsule.transform == _local_capsule \
 		and is_equal_approx(_shape.radius, 0.38) and is_equal_approx(_shape.height, 1.94) \
@@ -196,7 +196,7 @@ func _tick(require_floor: bool, phase: String, waypoint: int) -> bool:
 		and _player._get_effective_gravity() == _gravity and _player.gravity_multiplier == 1.0 \
 		and is_equal_approx(_player.walk_speed, 5.8) and is_equal_approx(_player.safe_margin, 0.002) \
 		and is_equal_approx(_player.floor_snap_length, 0.35)
-	var floor_valid := not require_floor or (_player.is_on_floor() and supported \
+	var floor_valid: bool = not require_floor or (_player.is_on_floor() and supported \
 		and _player.get_floor_normal().dot(_player.up_direction) >= cos(_player.floor_max_angle))
 	if not current or not unchanged or not floor_valid or not hits.is_empty() or not head_hits.is_empty():
 		var contact := KinematicCollision3D.new()
