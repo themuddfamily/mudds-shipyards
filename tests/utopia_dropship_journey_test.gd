@@ -843,6 +843,28 @@ func _main_shot_diagnostic(request: Variant, result: Dictionary, bad_before: boo
 
 func _main_supply_land(berth: ShipBerth, dock: Transform3D) -> bool:
 	var capture := _main_game._get_active_landing_assist_report()
+	print("UTOPIA_SUPPLY_CAPTURE_BEFORE: ",{"report":capture,"ship_transform":_main_ship.global_transform,
+		"velocity":_main_ship.velocity,"intended_berth":berth.get_berth_id(),"berth":berth.audit()})
+	# Local yaw/pitch steering can arrive stopped with accumulated roll. Use the
+	# real pilot's hover/brake controls to prepare this exact home approach; the
+	# berth's original capture report remains the admission authority.
+	if berth.get_berth_id() == _main_ship.get_home_berth_id() \
+			and StringName(capture.get("selected_berth_id",&"")) == berth.get_berth_id() \
+			and capture.get("errors",PackedStringArray()) == PackedStringArray(["assist_capture_attitude_exceeds_limit"]) \
+			and _main_ship.global_position.distance_to(dock*Vector3(0,8,-20)) < 0.6 \
+			and _main_ship.velocity.length() <= 0.35:
+		Input.action_press(&"hover")
+		Input.action_press(&"brake")
+		for frame in 180:
+			await _main_frames(1)
+			capture = _main_game._get_active_landing_assist_report()
+			if bool(capture.get("assist_capture_accepted",false)): break
+		_main_release_inputs()
+		print("UTOPIA_SUPPLY_CAPTURE_AFTER_HOVER: ",{"report":capture,
+			"ship_transform":_main_ship.global_transform,"velocity":_main_ship.velocity,
+			"endpoint_error":_main_ship.global_position.distance_to(dock*Vector3(0,8,-20))})
+		if not _main_check(_main_ship.global_position.distance_to(dock*Vector3(0,8,-20)) < 0.6 \
+				and _main_ship.velocity.length() <= 0.35,"ordinary hover/brake preserves the same stopped home acquisition endpoint"): return false
 	if not _main_check(bool(capture.get("assist_capture_accepted",false)) and StringName(capture.get("selected_berth_id",&"")) == berth.get_berth_id(),"ordinary capture selects exact intended current destination"): return false
 	await _main_tap(&"landing_assist")
 	for frame in 1200:
@@ -1435,7 +1457,7 @@ func _main_key(key: Key) -> void:
 		await process_frame
 
 func _main_release_inputs() -> void:
-	for action in [&"move_forward",&"move_back",&"move_left",&"move_right",&"pitch_up",&"pitch_down",&"brake",&"sprint_boost",&"interact",&"landing_assist",&"fire"]:
+	for action in [&"move_forward",&"move_back",&"move_left",&"move_right",&"pitch_up",&"pitch_down",&"brake",&"hover",&"sprint_boost",&"interact",&"landing_assist",&"fire"]:
 		Input.action_release(action)
 
 func _main_frames(count: int) -> void:
