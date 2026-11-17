@@ -350,7 +350,7 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 	)
 
 	var live_berth_ids := world.get_berth_ids()
-	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 3 and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
+	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 4 and live_berth_ids.has(&"katana_home_berth") and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
 	var berths_unchanged := true
 	for berth_id in EXPECTED_BERTH_IDS:
 		berth_roster_exact = berth_roster_exact and live_berth_ids.has(berth_id)
@@ -358,13 +358,13 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 		berths_unchanged = berths_unchanged \
 			and berth != null \
 			and world.get_berth_transform(berth_id).is_equal_approx(EXPECTED_BERTH_TRANSFORMS[berth_id] as Transform3D)
-	_check(berth_roster_exact, "the world preserves all twelve accepted physical berths including production Paradox")
+	_check(berth_roster_exact, "the world preserves all twelve accepted homes and adds only the new Katana berth")
 	_check(berths_unchanged, "all nine authoritative berth identities and transforms are untouched by the route registry")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var modules_claim_nothing := true
 	for module_id: StringName in EXPECTED_MODULE_IDS:
-		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth"]:
+		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth", &"katana-fighter-berth"]:
 			continue
 		var entry := modules.get(module_id, {}) as Dictionary
 		modules_claim_nothing = modules_claim_nothing \
