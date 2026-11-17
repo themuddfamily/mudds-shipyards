@@ -465,7 +465,9 @@ func _test_identity_placement_budget_and_authority(
 		and approach_collision != null
 		and not approach_collision.disabled
 		and approach_shape != null
-		and approach_shape.size.is_equal_approx(Vector3(2.4, 0.24, 2.4))
+		and approach_shape.size.is_equal_approx(Vector3(2.4, 0.24, 1.2))
+		and approach_support.position.is_equal_approx(CinderCargoAccess.DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL-Vector3.UP*0.12)
+		and approach_support.basis.is_equal_approx(Basis.looking_at(Vector3(2.4,0,-1.6).normalized(),Vector3.UP))
 		and is_equal_approx(
 			approach_support.global_position.y + approach_shape.size.y * 0.5,
 			live_approach.global_position.y
@@ -809,7 +811,7 @@ func _test_jovian_fit_capture_and_sweep(
 	_check(
 		berth != null
 		and berth.get_berth_id() == CinderCargoAccess.BERTH_ID
-		and berth.get_compatibility_tags() == PackedStringArray(["light_freighter", "cargo_hauler"])
+		and berth.get_compatibility_tags() == PackedStringArray(["light_freighter", "cargo_hauler", "utopia_supply"])
 		and berth.is_compatible_with(JOVIAN_DEFINITION),
 		"one real ShipBerth accepts the live Jovian light-freighter definition"
 	)

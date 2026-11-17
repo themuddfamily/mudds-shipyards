@@ -50,6 +50,10 @@ const HAULER_DOCK_LOCAL := Transform3D(
 	Basis(Vector3.UP, PI),
 	Vector3(-29.0, 4.25, 0.0)
 )
+## Utopia's root is its keel contact. Yaw zero puts the full stern ramp on
+## LandingDeck, with the supported rear apron leading into the existing stairs.
+## Its deployed bounds occupy x[-33.5,-24.5], z[-8.5,12.5] on that deck.
+const UTOPIA_DOCK_LOCAL := Transform3D(Basis.IDENTITY, Vector3(-29.0, 2.9, 0.0))
 ## Frozen copy of the live Jovian `ExitPoint`, in craft-local space. b5c5916af
 ## ("Build Jovian pilot doorway and supported boarding route") rebuilt the
 ## freighter's port side and moved this marker outboard to the foot of the new
@@ -80,7 +84,7 @@ const ASSIST_MAXIMUM_TILT_DEGREES := 75.0
 ## volume. The target stays level with the docked ship root on the authored
 ## departure side of the berth.
 const SUPPLY_CLEAR_GATE_MARGIN := 12.0
-const COMPATIBILITY_TAGS: Array[StringName] = [&"light_freighter", &"cargo_hauler"]
+const COMPATIBILITY_TAGS: Array[StringName] = [&"light_freighter", &"cargo_hauler", &"utopia_supply"]
 
 const LANDING_DECK_TOP := 2.9
 const CATWALK_TOP := 3.8
@@ -154,6 +158,7 @@ const CARGO_ACTIVITY_STATE_ACTIVE := 1
 ## direction is useful before the terminal itself fills the player's view.
 const ROUTE_IDENTITY_HEADER := "< CINDER CARGO TERMINAL | JOVIAN BERTH >"
 const HAULER_ROUTE_IDENTITY_HEADER := "< CINDER CARGO TERMINAL | HAULER BERTH >"
+const UTOPIA_ROUTE_IDENTITY_HEADER := "< CINDER CARGO TERMINAL | UTOPIA BERTH >"
 const ROUTE_IDENTITY_COPY_COUNT := 3
 const ROUTE_IDENTITY_LABEL_LOCAL := Vector3(-14.15, 5.96, 18.99)
 
@@ -321,6 +326,8 @@ func _restore_hauler_exit() -> void:
 
 
 func _get_route_identity_header() -> String:
+	if is_instance_valid(_berth) and _berth.get_occupant() is UtopiaDropship:
+		return UTOPIA_ROUTE_IDENTITY_HEADER
 	if _hauler_exit != null and is_instance_valid(_berth) \
 		and _is_supply_hauler(_berth.get_occupant()):
 		return HAULER_ROUTE_IDENTITY_HEADER
@@ -439,6 +446,22 @@ func authorize_disembarked_terminal_actor(
 	):
 		return {"accepted": false, "reason": &"stale_berth_lease"}
 	var exit_marker := get_route_marker(&"berth_exit")
+	if ship is UtopiaDropship:
+		var craft := ship as UtopiaDropship
+		var landing := craft.get_landing_contract_report()
+		if actor is not PlayerController or actor.is_queued_for_deletion() \
+				or (actor as PlayerController).is_seated() or craft.is_piloted() \
+				or not craft.is_canopy_open() or craft.is_access_motion_active() \
+				or not craft.has_clear_landed_pilot_stand(actor as PlayerController) \
+				or not bool(landing.get("strict_dock_acceptance",false)) \
+				or not bool(landing.get("contract_accepted",false)) \
+				or bool(landing.get("active",false)) \
+				or StringName(landing.get("berth_id",&"")) != BERTH_ID \
+				or int(landing.get("berth_instance_id",0)) != _berth.get_instance_id() \
+				or int(landing.get("berth_parent_instance_id",0)) != get_instance_id() \
+				or actor.global_position.distance_to(craft.get_exit_transform().origin) > 0.05:
+			return {"accepted": false, "reason": &"actor_not_disembarked_at_berth"}
+		exit_marker = craft.get_node_or_null(^"ExitPoint") as Marker3D
 	if _is_supply_hauler(ship):
 		var exit_owner: Node = _hauler_exit_owner.get_ref() if _hauler_exit_owner != null else null
 		exit_marker = _hauler_exit.get_ref() as Marker3D if _hauler_exit != null and exit_owner == ship else null
@@ -468,6 +491,9 @@ func validate_terminal_actor(
 		return {"accepted": false, "reason": &"wrong_terminal_actor"}
 	if ship != authorized_ship or _berth.get_occupant() != ship:
 		return {"accepted": false, "reason": &"wrong_terminal_craft"}
+	if ship is UtopiaDropship and (actor is not PlayerController \
+			or (actor as PlayerController).is_seated() or (ship as UtopiaDropship).is_piloted()):
+		return {"accepted": false, "reason": &"invalid_terminal_actor"}
 	if (
 		_terminal_actor_attachment_generation != expected_attachment_generation
 		or _terminal_actor_lease.is_empty()
@@ -1426,16 +1452,21 @@ func _get_contract_errors(actual_budget: Dictionary) -> PackedStringArray:
 	if collision.disabled:
 		errors.append("terminal_approach_platform_collision_disabled")
 	var shape := collision.shape as BoxShape3D
-	if shape == null or not shape.size.is_equal_approx(Vector3(2.4, 0.24, 2.4)):
+	if shape == null or not shape.size.is_equal_approx(Vector3(2.4, 0.24, 1.2)):
 		errors.append("terminal_approach_platform_collision_size")
 	elif not is_equal_approx(platform.position.y + shape.size.y * 0.5, 4.65):
 		errors.append("terminal_approach_platform_top")
+	if not platform.position.is_equal_approx(DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL-Vector3.UP*0.12):
+		errors.append("terminal_approach_platform_center")
+	if not platform.basis.is_equal_approx(Basis.looking_at(Vector3(2.4,0,-1.6).normalized(),Vector3.UP)):
+		errors.append("terminal_approach_platform_orientation")
 	return errors
 
 
 func _build_berth() -> void:
 	var supply_berth := SupplyBerth.new()
 	supply_berth.hauler_dock_transform = HAULER_DOCK_LOCAL
+	supply_berth.utopia_dock_transform = UTOPIA_DOCK_LOCAL
 	_berth = supply_berth
 	_berth.occupancy_changed.connect(_on_supply_berth_occupancy_changed)
 	_berth.name = "JovianCargoBerth"
@@ -1564,14 +1595,18 @@ func _build_structure() -> void:
 		approach_step.basis = Basis.looking_at(
 			step_direction.normalized(), Vector3.UP
 		)
-	_static_box(
+	# Keep the terminal's exact standing center and height. The old square
+	# projected its high lip over Step2, presenting a .35 m wall before Step3.
+	# Align the final 1.2 m landing with the stairs so Step3 precedes that lip.
+	var approach_platform := _static_box(
 		structure,
 		"TerminalApproachPlatform",
 		DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL - Vector3.UP * 0.12,
-		Vector3(2.4, 0.24, 2.4),
+		Vector3(2.4, 0.24, 1.2),
 		_materials.deck,
 		true
 	)
+	approach_platform.basis = Basis.looking_at((approach_end-approach_start).normalized(),Vector3.UP)
 	var support_transforms: Array[Transform3D] = []
 	for support_side in [-1.0, 1.0]:
 		var support := _static_box(
