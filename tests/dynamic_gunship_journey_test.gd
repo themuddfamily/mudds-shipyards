@@ -861,11 +861,11 @@ func _main_audit_completed_tick() -> void:
 			_main_recovery_ticks += 1
 			var spawn: Vector3 = _main_recovery_settling.spawn
 			var plane: Dictionary = _main_recovery_settling.support
-			var settling_ray := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,
+			var settling_ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,
 				(plane.position as Vector3)-Vector3.UP*_main_player.safe_margin,_main_mask)
 			settling_ray.exclude = [_main_player.get_rid()]
-			var below := state.intersect_ray(settling_ray)
-			var neutral := true
+			var below: Dictionary = state.intersect_ray(settling_ray)
+			var neutral: bool = true
 			for action in [&"move_forward",&"move_back",&"move_left",&"move_right",&"jump",&"sprint_boost",&"interact",&"fire",&"brake"]:
 				neutral = neutral and is_zero_approx(Input.get_action_strength(action))
 			if not _main_check(_main_recovery_ticks <= 20 and neutral and hits.is_empty()
@@ -1411,11 +1411,11 @@ func _run_main_lifecycle(identity: int, area: ShipBoardingArea, berth: ShipBerth
 			if not authority.is_weapon_heat_locked(opponent,GameFlow.OPPONENT_WEAPON_ID): break
 			await _main_frames(1)
 		if float(_main_ship.get_telemetry().hull) <= weapon.damage_per_hit:
-			var spawn := _main_game.world.get_player_spawn().origin
-			var spawn_ray := PhysicsRayQueryParameters3D.create(spawn+Vector3.UP*0.12,
+			var spawn: Vector3 = (_main_game.world.get_player_spawn() as Transform3D).origin
+			var spawn_ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(spawn+Vector3.UP*0.12,
 				spawn-Vector3.UP*_main_player.floor_snap_length,_main_mask)
 			spawn_ray.exclude = [_main_player.get_rid()]
-			var plane := _main_player.get_world_3d().direct_space_state.intersect_ray(spawn_ray)
+			var plane: Dictionary = _main_player.get_world_3d().direct_space_state.intersect_ray(spawn_ray)
 			if not _main_check(not plane.is_empty() and (plane.position as Vector3).y < spawn.y
 				and spawn.y-(plane.position as Vector3).y <= _main_player.floor_snap_length
 				and (plane.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),
