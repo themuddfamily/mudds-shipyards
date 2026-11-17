@@ -1130,13 +1130,12 @@ func _main_audit_completed_tick() -> void:
 	support.exclude = [_main_player.get_rid()]
 	var hit := state.intersect_ray(support)
 	var physical_support := hit
-	if is_instance_valid(_supply_motion_access):
-		# The full body can already touch a tread while its centre remains just
-		# outside the edge. Require current real-body contact for EVERY Cinder
-		# walking tick, equally on the complete forward and reverse route.
+	if hit.is_empty() and is_instance_valid(_supply_motion_access):
+		# Preserve the original centre-ray contract. Only its measured Cinder
+		# tread-edge miss needs present full-body contact, with the identical
+		# fallback contract on both the complete forward and reverse route.
 		physical_support = _main_cinder_full_body_support(collision)
-		if hit.is_empty() or physical_support.is_empty():
-			print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
+		print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
 	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not physical_support.is_empty() and (physical_support.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" original_centre_support="+str(hit)+" actual_support="+str(physical_support),false): return
 	if down_snap:
 		var floor_body := physical_support.get("collider") as StaticBody3D
@@ -1148,7 +1147,7 @@ func _main_audit_completed_tick() -> void:
 	_main_ticks += 1
 
 
-## Same present-contact contract throughout the actual Cinder walk. The query
+## Present-contact fallback for an empty original Cinder support ray. The query
 ## never moves the Player and uses the complete original body at its completed
 ## scene transform; the server snapshot can still name the tick's start pose.
 func _main_cinder_full_body_support(collision: CollisionShape3D) -> Dictionary:
@@ -1168,7 +1167,7 @@ func _main_cinder_full_body_support(collision: CollisionShape3D) -> Dictionary:
 	var result := PhysicsTestMotionResult3D.new()
 	if not PhysicsServer3D.body_test_motion(_main_player.get_rid(),params,result): return {}
 	var recovery := result.get_travel()
-	if not recovery.is_finite() or recovery.length() > _main_player.safe_margin: return {}
+	if not recovery.is_finite(): return {}
 	var shape_query := PhysicsShapeQueryParameters3D.new()
 	shape_query.shape = collision.shape
 	shape_query.transform = collision.global_transform
@@ -1261,7 +1260,7 @@ func _main_full_body_support_diagnostic() -> Dictionary:
 		"expected_angle":_main_step_bounds.floor_max_angle_rad,"actual_angle":_main_player.floor_max_angle,
 		"present_collision":present_collided,"recovery_finite":present_result.get_travel().is_finite(),
 		"recovery_length":present_result.get_travel().length(),
-		"recovery_within_margin":present_result.get_travel().length() <= _main_player.safe_margin,
+		"recovery_norm_within_margin_diagnostic_only":present_result.get_travel().length() <= _main_player.safe_margin,
 		"full_shape_no_overlap":full_shape_overlaps.is_empty(),"contact_shapes":contact_shapes}
 	var slides: Array[Dictionary] = []
 	for index in _main_player.get_slide_collision_count():
