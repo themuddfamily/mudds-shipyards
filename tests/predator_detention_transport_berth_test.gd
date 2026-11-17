@@ -57,7 +57,7 @@ func _run() -> void:
 	var matching := 0
 	for candidate in get_nodes_in_group(ShipBerth.GROUP):
 		if candidate.get_berth_id() == &"predator_home_berth": matching += 1
-	_check(matching == 1 and world.get_berth_ids().size()==15 and game.get_flyable_ships().size()==15, "fifteen physical berths and fifteen registered flyable craft")
+	_check(matching == 1 and world.get_berth_ids().size()==16 and game.get_flyable_ships().size()==15, "sixteen physical berths and fifteen registered flyable craft")
 	var original_berths := OLD_TRANSFORMS.duplicate()
 	original_berths[&"titan_home_berth"] = TITAN_POSE
 	var old_leases := {}
@@ -77,11 +77,11 @@ func _run() -> void:
 	var registry := world.get_station_route_registry_report()
 	var graph := world.get_station_navigation_graph_report()
 	var edge := (graph.get("edges",{}) as Dictionary).get(&"hub-predator-detention-berth",{}) as Dictionary
-	_check(registry.valid and registry.modules.size()==13 and registry.route_marker_count==69
-		and registry.hub_endpoints.size()==13 and registry.slots.size()==13
+	_check(registry.valid and registry.modules.size()==14 and registry.route_marker_count==72
+		and registry.hub_endpoints.size()==14 and registry.slots.size()==14
 		and graph.valid and is_equal_approx(float(edge.get("length",-1)),1.5)
 		and edge.get("hub_node_id")==&"station-hub:hub-predator-detention-berth"
-		and edge.get("module_node_id")==&"predator-detention-berth:approach", "complete thirteen-module/69-marker supported 1.5m navigation edge")
+		and edge.get("module_node_id")==&"predator-detention-berth:approach", "complete fourteen-module/72-marker supported 1.5m navigation edge")
 	_check(world.get_ship_berth_feedback_audit_report().valid, "existing six feedback owners remain valid with fifteenth berth")
 	var ship := game.get_node("PredatorDetentionTransport") as HeroShip
 	_check(game.get_flyable_ships().has(ship) and berth.get_occupant()==ship and berth.get_reservation_owner()==ship, "actual registered production pilot craft owns its existing occupied lease")

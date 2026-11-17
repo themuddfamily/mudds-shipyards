@@ -79,9 +79,9 @@ func _run() -> void:
 	var matching := 0
 	for candidate in get_nodes_in_group(ShipBerth.GROUP):
 		if candidate.get_berth_id() == &"katana_home_berth": matching += 1
-	if not _check(matching == 1 and world.get_berth_ids().size() == 15
+	if not _check(matching == 1 and world.get_berth_ids().size() == 16
 		and _game.get_flyable_ships().size() == 15 and berth.get_occupant() == _game.get_node("KatanaFighter")
-		and berth.get_reservation_owner() == _game.get_node("KatanaFighter"), "fifteen berths and fifteen flyable craft; actual Katana owns its home"): return
+		and berth.get_reservation_owner() == _game.get_node("KatanaFighter"), "sixteen berths and fifteen flyable craft; actual Katana owns its home"): return
 	var old_leases: Dictionary = {}
 	var old_craft := {}
 	for craft in _game.get_flyable_ships():
@@ -110,8 +110,8 @@ func _run() -> void:
 	var registry := world.get_station_route_registry_report()
 	var graph := world.get_station_navigation_graph_report()
 	var edge: Dictionary = graph.get("edges", {}).get(&"hub-katana-fighter-berth", {})
-	if not _check(registry.valid and registry.modules.size() == 13 and registry.route_marker_count == 69
-		and registry.slots.size() == 13 and registry.hub_endpoints.size() == 13 and registry.modules.has(&"katana-fighter-berth")
+	if not _check(registry.valid and registry.modules.size() == 14 and registry.route_marker_count == 72
+		and registry.slots.size() == 14 and registry.hub_endpoints.size() == 14 and registry.modules.has(&"katana-fighter-berth")
 		and graph.valid and is_equal_approx(float(edge.get("length", -1)), 1.5)
 		and edge.get("hub_node_id") == &"station-hub:hub-katana-fighter-berth"
 		and edge.get("module_node_id") == &"katana-fighter-berth:approach", "real new 1.5m supported navigation edge"): return

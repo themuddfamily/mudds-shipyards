@@ -1,4 +1,4 @@
-[gd_scene load_steps=20 format=3]
+[gd_scene load_steps=21 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/shipyard_world.gd" id="1_world"]
 [ext_resource type="PackedScene" path="res://scenes/world/components/ship_berth.tscn" id="2_berth"]
@@ -25,6 +25,8 @@
 [ext_resource type="PackedScene" path="res://scenes/world/modules/utopia_dropship_berth.tscn" id="19_utopia_berth"]
 
 [ext_resource type="PackedScene" path="res://scenes/world/modules/katana_fighter_berth.tscn" id="20_katana_berth"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/vortex_troop_transport_berth.tscn" id="21_vortex_berth"]
 
 [node name="ShipyardWorld" type="Node3D"]
 script = ExtResource("1_world")
@@ -225,6 +227,7 @@ metadata/route_support = &"titan_connector_to_utopia_spur"
 
 [node name="UtopiaDropshipBerth" parent="." instance=ExtResource("19_utopia_berth")]
 position = Vector3(144, 0.38, -30)
+vortex_spur_open = true
 
 [node name="KatanaConnectorRouteAnchor" type="Marker3D" parent="."]
 position = Vector3(47, -0.02, 8.5)
@@ -233,3 +236,11 @@ metadata/route_support = &"starboard_node_south_edge_to_katana_spur"
 
 [node name="KatanaFighterBerth" parent="." instance=ExtResource("20_katana_berth")]
 position = Vector3(72, -0.02, -30)
+
+[node name="VortexConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(135, 0.38, -8.5)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"utopia_spine_to_vortex_dogleg"
+
+[node name="VortexTroopTransportBerth" parent="." instance=ExtResource("21_vortex_berth")]
+position = Vector3(180, 0.38, -30)

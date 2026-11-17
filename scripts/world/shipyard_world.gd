@@ -73,6 +73,7 @@ const SHIP_BERTH_PRODUCTION_IDS: Array[StringName] = [
 	&"dynamic_home_berth",
 	&"utopia_home_berth",
 	&"katana_home_berth",
+	&"vortex_home_berth",
 ]
 const SHIP_BERTH_FEEDBACK_MATERIAL_IDS: Array[StringName] = [
 	&"dim",
@@ -771,6 +772,12 @@ const TOW_TRACTOR_SCENE := preload("res://scenes/world/tow_tractor.tscn")
 ## connectors is proved by `station_surface_playability_test.gd` and the
 ## per-module integration suites.
 const STATION_HUB_ENDPOINT_DECLARATIONS := [
+	{
+		"slot_id": &"hub-vortex-troop-transport-berth",
+		"expects_module": &"vortex-troop-transport-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "VortexConnectorRouteAnchor",
+	},
 	{
 		"slot_id": &"hub-katana-fighter-berth",
 		"expects_module": &"katana-fighter-berth",

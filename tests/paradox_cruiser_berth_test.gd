@@ -71,7 +71,7 @@ func _run() -> void:
 	var matching := 0
 	for candidate in get_nodes_in_group(ShipBerth.GROUP):
 		if candidate.get_berth_id() == &"paradox_home_berth": matching += 1
-	if not _check(matching == 1 and world.get_berth_ids().size() == 15
+	if not _check(matching == 1 and world.get_berth_ids().size() == 16
 		and _game.get_flyable_ships().size() == 15 and berth.get_occupant() == _game.get_node("ParadoxCruiser")
 		and berth.get_reservation_owner() == _game.get_node("ParadoxCruiser"), "fifteen berths and fifteen registered craft; actual new craft owns unique home"): return
 	var old_leases: Dictionary = {}

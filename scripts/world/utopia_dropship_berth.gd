@@ -22,6 +22,8 @@ const OUTLINE := [
 	Vector2(137.5,-45),Vector2(150.5,-45),Vector2(150.5,-15),
 	Vector2(136.4,-15),Vector2(136.4,36.6),
 ]
+## Open only where the production Vortex dogleg provides matching support.
+@export var vortex_spur_open := false
 var _enabled := true
 var _routes: Dictionary = {}
 var _anchor: Marker3D
@@ -51,6 +53,10 @@ func _ready() -> void:
 	for index in OUTLINE.size()-1:
 		var start: Vector2 = OUTLINE[index]
 		var end: Vector2 = OUTLINE[index+1]
+		if index == 6 and vortex_spur_open:
+			_rail("SafetyEdge06", Vector3(-7.48,0.62,16.8), Vector3(0.16,1.24,3.6), rail)
+			_rail("SafetyEdge06North", Vector3(-7.48,0.62,44), Vector3(0.16,1.24,45.2), rail)
+			continue
 		var direction := (end-start).normalized()
 		var outside := Vector2(direction.y,-direction.x)*0.12
 		var center := (start+end)*0.5+outside-SITE_XZ
@@ -196,7 +202,7 @@ func get_authority_contract() -> Dictionary:
 	contract["authority_ids"] = PackedStringArray([str(BERTH_ID)])
 	return contract
 func get_performance_contract() -> Dictionary:
-	return StationModuleContract.build_performance_contract(self, {"static_bodies": 10, "collision_shapes": 12, "mesh_instances": 110, "labels": 1, "lights": 0, "process_loops": 0, "physics_process_loops": 0})
+	return StationModuleContract.build_performance_contract(self, {"static_bodies": 11 if vortex_spur_open else 10, "collision_shapes": 13 if vortex_spur_open else 12, "mesh_instances": 112 if vortex_spur_open else 110, "labels": 1, "lights": 0, "process_loops": 0, "physics_process_loops": 0})
 func set_module_enabled(enabled: bool) -> void:
 	_enabled = enabled
 	StationModuleContract.apply_enabled_state(StationModuleContract.collect_static_bodies(self), WORLD_LAYER, _enabled, self)

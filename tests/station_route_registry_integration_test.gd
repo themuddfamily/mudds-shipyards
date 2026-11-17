@@ -17,12 +17,13 @@ const HUB_ENDPOINT_ID: StringName = &"station-hub"
 const CONNECTION_SLOT_META: StringName = &"station_connection_slot"
 const APPROACH_ROUTE_ID: StringName = &"approach"
 
-const EXPECTED_MODULE_COUNT := 13
-const EXPECTED_HUB_ENDPOINT_COUNT := 13
-const EXPECTED_CONNECTION_SLOT_COUNT := 13
-const EXPECTED_ROUTE_MARKER_COUNT := 69
+const EXPECTED_MODULE_COUNT := 14
+const EXPECTED_HUB_ENDPOINT_COUNT := 14
+const EXPECTED_CONNECTION_SLOT_COUNT := 14
+const EXPECTED_ROUTE_MARKER_COUNT := 72
 
 const EXPECTED_MODULE_IDS: Array[StringName] = [
+	&"vortex-troop-transport-berth",
 	&"katana-fighter-berth",
 	&"utopia-dropship-berth",
 	&"dynamic-gunship-berth",
@@ -40,6 +41,7 @@ const EXPECTED_MODULE_IDS: Array[StringName] = [
 
 ## slot id -> the single module that must claim it opposite the station hub.
 const EXPECTED_EDGES := {
+	&"hub-vortex-troop-transport-berth": &"vortex-troop-transport-berth",
 	&"hub-katana-fighter-berth": &"katana-fighter-berth",
 	&"hub-utopia-dropship-berth": &"utopia-dropship-berth",
 	&"hub-dynamic-gunship-berth": &"dynamic-gunship-berth",
@@ -56,6 +58,7 @@ const EXPECTED_EDGES := {
 }
 
 const EXPECTED_SLOT_ROUTES := {
+	&"vortex-troop-transport-berth": &"approach",
 	&"katana-fighter-berth": &"approach",
 	&"utopia-dropship-berth": &"approach",
 	&"dynamic-gunship-berth": &"approach",
@@ -162,10 +165,10 @@ func _test_production_graph_is_valid(world: ShipyardWorld) -> void:
 # 2. The roster is exactly the thirteen production modules, with exact counts.
 func _test_exact_module_roster(world: ShipyardWorld) -> void:
 	var report := world.get_station_route_registry_report()
-	_check(int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT, "registry records exactly thirteen station modules")
+	_check(int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT, "registry records exactly fourteen station modules")
 	_check(int(report.get("hub_endpoint_count", -1)) == EXPECTED_HUB_ENDPOINT_COUNT, "world publishes exactly thirteen station hub endpoints")
 	_check(int(report.get("connection_slot_count", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "exactly thirteen connection slot ids exist across the station")
-	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all sixty-nine production route markers")
+	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all seventy-two production route markers")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var roster_is_exact := modules.size() == EXPECTED_MODULE_IDS.size()
@@ -298,7 +301,7 @@ func _test_hub_endpoints_resolve_to_world_geometry(world: ShipyardWorld) -> void
 # 5. Only the outward approach marker of each module is a connection slot.
 func _test_only_approach_markers_are_connection_slots(world: ShipyardWorld) -> void:
 	var modules := _module_nodes(world)
-	_check(modules.size() == EXPECTED_MODULE_COUNT, "all thirteen production module nodes are reachable for marker inspection")
+	_check(modules.size() == EXPECTED_MODULE_COUNT, "all fourteen production module nodes are reachable for marker inspection")
 
 	var every_module_tags_only_approach := true
 	var total_route_markers := 0
@@ -351,12 +354,12 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 	var report := world.get_station_route_registry_report()
 	var authority_claims := report.get("authority_claims", {}) as Dictionary
 	_check(
-		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"utopia_home_berth": &"utopia-dropship-berth", &"katana_home_berth": &"katana-fighter-berth"},
-		"only the Titan, Predator, Paradox, Dynamic, Utopia and Katana modules declare their own ShipBerth authority"
+		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"utopia_home_berth": &"utopia-dropship-berth", &"katana_home_berth": &"katana-fighter-berth", &"vortex_home_berth": &"vortex-troop-transport-berth"},
+		"only the Titan, Predator, Paradox, Dynamic, Utopia, Katana and Vortex modules declare their own ShipBerth authority"
 	)
 
 	var live_berth_ids := world.get_berth_ids()
-	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 6 and live_berth_ids.has(&"katana_home_berth") and live_berth_ids.has(&"utopia_home_berth") and live_berth_ids.has(&"dynamic_home_berth") and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
+	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 7 and live_berth_ids.has(&"vortex_home_berth") and live_berth_ids.has(&"katana_home_berth") and live_berth_ids.has(&"utopia_home_berth") and live_berth_ids.has(&"dynamic_home_berth") and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
 	var berths_unchanged := true
 	for berth_id in EXPECTED_BERTH_IDS:
 		berth_roster_exact = berth_roster_exact and live_berth_ids.has(berth_id)
@@ -364,13 +367,13 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 		berths_unchanged = berths_unchanged \
 			and berth != null \
 			and world.get_berth_transform(berth_id).is_equal_approx(EXPECTED_BERTH_TRANSFORMS[berth_id] as Transform3D)
-	_check(berth_roster_exact, "the world preserves all fourteen accepted physical berths and the new empty Katana berth")
+	_check(berth_roster_exact, "the world preserves all fifteen accepted physical berths and the new empty Vortex berth")
 	_check(berths_unchanged, "all nine authoritative berth identities and transforms are untouched by the route registry")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var modules_claim_nothing := true
 	for module_id: StringName in EXPECTED_MODULE_IDS:
-		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth", &"dynamic-gunship-berth", &"utopia-dropship-berth", &"katana-fighter-berth"]:
+		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth", &"dynamic-gunship-berth", &"utopia-dropship-berth", &"katana-fighter-berth", &"vortex-troop-transport-berth"]:
 			continue
 		var entry := modules.get(module_id, {}) as Dictionary
 		modules_claim_nothing = modules_claim_nothing \
@@ -495,7 +498,7 @@ func _test_report_is_deeply_detached(world: ShipyardWorld) -> void:
 	)
 	_check(
 		(fresh.get("hub_endpoints", {}) as Dictionary).size() == EXPECTED_HUB_ENDPOINT_COUNT
-		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"utopia_home_berth": &"utopia-dropship-berth", &"katana_home_berth": &"katana-fighter-berth"},
+		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"utopia_home_berth": &"utopia-dropship-berth", &"katana_home_berth": &"katana-fighter-berth", &"vortex_home_berth": &"vortex-troop-transport-berth"},
 		"hub endpoints and authority claims survive caller mutation"
 	)
 	_check(
@@ -602,7 +605,7 @@ func _edge_module_by_slot(adjacency: Dictionary) -> Dictionary:
 
 func _module_nodes(world: ShipyardWorld) -> Array[Node]:
 	var result: Array[Node] = []
-	for node_name in ["KatanaFighterBerth", "UtopiaDropshipBerth", "DynamicGunshipBerth", "AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth"]:
+	for node_name in ["VortexTroopTransportBerth", "KatanaFighterBerth", "UtopiaDropshipBerth", "DynamicGunshipBerth", "AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth"]:
 		var module := world.get_node_or_null(NodePath(node_name))
 		if module != null:
 			result.append(module)
