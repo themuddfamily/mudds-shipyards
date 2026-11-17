@@ -1452,10 +1452,14 @@ func _get_contract_errors(actual_budget: Dictionary) -> PackedStringArray:
 	if collision.disabled:
 		errors.append("terminal_approach_platform_collision_disabled")
 	var shape := collision.shape as BoxShape3D
-	if shape == null or not shape.size.is_equal_approx(Vector3(2.4, 0.24, 2.4)):
+	if shape == null or not shape.size.is_equal_approx(Vector3(2.4, 0.24, 1.2)):
 		errors.append("terminal_approach_platform_collision_size")
 	elif not is_equal_approx(platform.position.y + shape.size.y * 0.5, 4.65):
 		errors.append("terminal_approach_platform_top")
+	if not platform.position.is_equal_approx(DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL-Vector3.UP*0.12):
+		errors.append("terminal_approach_platform_center")
+	if not platform.basis.is_equal_approx(Basis.looking_at(Vector3(2.4,0,-1.6).normalized(),Vector3.UP)):
+		errors.append("terminal_approach_platform_orientation")
 	return errors
 
 
@@ -1591,14 +1595,18 @@ func _build_structure() -> void:
 		approach_step.basis = Basis.looking_at(
 			step_direction.normalized(), Vector3.UP
 		)
-	_static_box(
+	# Keep the terminal's exact standing center and height. The old square
+	# projected its high lip over Step2, presenting a .35 m wall before Step3.
+	# Align the final 1.2 m landing with the stairs so Step3 precedes that lip.
+	var approach_platform := _static_box(
 		structure,
 		"TerminalApproachPlatform",
 		DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL - Vector3.UP * 0.12,
-		Vector3(2.4, 0.24, 2.4),
+		Vector3(2.4, 0.24, 1.2),
 		_materials.deck,
 		true
 	)
+	approach_platform.basis = Basis.looking_at((approach_end-approach_start).normalized(),Vector3.UP)
 	var support_transforms: Array[Transform3D] = []
 	for support_side in [-1.0, 1.0]:
 		var support := _static_box(
