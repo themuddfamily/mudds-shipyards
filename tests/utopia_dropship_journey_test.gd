@@ -1095,17 +1095,69 @@ func _main_audit_completed_tick() -> void:
 	var support := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,point-Vector3.UP*0.18,_main_mask)
 	support.exclude = [_main_player.get_rid()]
 	var hit := state.intersect_ray(support)
-	if hit.is_empty():
-		print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
-	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not hit.is_empty() and (hit.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" support="+str(hit),false): return
+	var physical_support := hit
+	if is_instance_valid(_supply_motion_access):
+		# The full body can already touch a tread while its centre remains just
+		# outside the edge. Require current real-body contact for EVERY Cinder
+		# walking tick, equally on the complete forward and reverse route.
+		physical_support = _main_cinder_full_body_support(collision)
+		if hit.is_empty():
+			print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
+	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not physical_support.is_empty() and (physical_support.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" original_centre_support="+str(hit)+" actual_support="+str(physical_support),false): return
 	if down_snap:
-		var floor_body := hit.get("collider") as StaticBody3D
+		var floor_body := physical_support.get("collider") as StaticBody3D
 		if not _main_check(is_instance_valid(floor_body) and floor_body.get_parent() == _supply_motion_access.get_node("Structure") and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name),"bounded downward snap lands on the actual current authored Cinder stair floor",false): return
 		_supply_valid_downsnaps += 1
 		print("UTOPIA_VALID_PRODUCTION_DOWNSNAP: ",{"frame":frame,"start":_main_last_point,"end":point,"down":_main_last_point.y-point.y,"floor_snap_length":_main_player.floor_snap_length,"floor":floor_body.get_path()})
 	_main_last_frame = frame
 	_main_last_point = point
 	_main_ticks += 1
+
+
+## Same present-contact contract throughout the actual Cinder walk. The query
+## never moves the Player and uses the complete original body at its completed
+## scene transform; the server snapshot can still name the tick's start pose.
+func _main_cinder_full_body_support(collision: CollisionShape3D) -> Dictionary:
+	if not _main_current_supply_walk(): return {}
+	var berth := _supply_motion_access.get_berth()
+	if not _main_game._has_exact_physical_landed_exit_contract(_main_ship,berth,berth.get_berth_id()) \
+			or not bool(_supply_motion_access.validate_terminal_actor(_main_player,_main_ship,
+				_supply_motion_access.get_attachment_generation()).get("accepted",false)) \
+			or _main_player.safe_margin != float(_main_step_bounds.safe_margin) \
+			or _main_player.floor_max_angle != float(_main_step_bounds.floor_max_angle_rad): return {}
+	var params := PhysicsTestMotionParameters3D.new()
+	params.from = _main_player.global_transform
+	params.motion = Vector3.ZERO
+	params.margin = _main_player.safe_margin
+	params.recovery_as_collision = true
+	params.max_collisions = 32
+	var result := PhysicsTestMotionResult3D.new()
+	if not PhysicsServer3D.body_test_motion(_main_player.get_rid(),params,result): return {}
+	var recovery := result.get_travel()
+	if not recovery.is_finite() or recovery.length() > _main_player.safe_margin: return {}
+	var shape_query := PhysicsShapeQueryParameters3D.new()
+	shape_query.shape = collision.shape
+	shape_query.transform = collision.global_transform
+	shape_query.margin = 0
+	shape_query.collision_mask = _main_mask
+	shape_query.exclude = [_main_player.get_rid()]
+	if not _main_player.get_world_3d().direct_space_state.intersect_shape(shape_query,32).is_empty(): return {}
+	var structure := _supply_motion_access.get_node("Structure")
+	for index in result.get_collision_count():
+		var floor_body := result.get_collider(index) as CollisionObject3D
+		if not is_instance_valid(floor_body) or not floor_body.is_inside_tree() or floor_body.is_queued_for_deletion(): continue
+		var canonical_floor: bool = floor_body is StaticBody3D and floor_body.get_parent() == structure \
+			and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name)
+		if floor_body != _main_ship and not canonical_floor: continue
+		var normal := result.get_collision_normal(index)
+		if not normal.is_finite() or normal.dot(Vector3.UP) < cos(_main_player.floor_max_angle): continue
+		var local_shape := result.get_collision_local_shape(index)
+		if _main_player.shape_owner_get_owner(_main_player.shape_find_owner(local_shape)) != collision: continue
+		return {"collider":floor_body,"collider_rid":result.get_collider_rid(index),
+			"collider_id":result.get_collider_id(index),"collider_shape":result.get_collider_shape(index),
+			"local_shape":local_shape,"normal":normal,"point":result.get_collision_point(index),
+			"depth":result.get_collision_depth(index),"recovery":result.get_travel(),"frame":Engine.get_physics_frames()}
+	return {}
 
 
 ## Read-only evidence at the unchanged failed centre ray. The server tests the
