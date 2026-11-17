@@ -1101,7 +1101,7 @@ func _main_audit_completed_tick() -> void:
 		# outside the edge. Require current real-body contact for EVERY Cinder
 		# walking tick, equally on the complete forward and reverse route.
 		physical_support = _main_cinder_full_body_support(collision)
-		if hit.is_empty():
+		if hit.is_empty() or physical_support.is_empty():
 			print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
 	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not physical_support.is_empty() and (physical_support.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" original_centre_support="+str(hit)+" actual_support="+str(physical_support),false): return
 	if down_snap:
@@ -1183,6 +1183,32 @@ func _main_full_body_support_diagnostic() -> Dictionary:
 	full_shape_query.collision_mask = _main_player.collision_mask
 	full_shape_query.exclude = [_main_player.get_rid()]
 	var full_shape_overlaps := _main_player.get_world_3d().direct_space_state.intersect_shape(full_shape_query,32)
+	var berth := _supply_motion_access.get_berth()
+	var contact_shapes: Array[Dictionary] = []
+	for index in present_result.get_collision_count():
+		var local_shape := present_result.get_collision_local_shape(index)
+		var local_owner := _main_player.shape_owner_get_owner(_main_player.shape_find_owner(local_shape))
+		var floor_body := present_result.get_collider(index) as CollisionObject3D
+		contact_shapes.append({"local_shape":local_shape,"is_original_player_collision":local_owner == collision,
+			"actual_craft":floor_body == _main_ship,
+			"canonical_floor":is_instance_valid(floor_body) and floor_body is StaticBody3D
+				and floor_body.get_parent() == _supply_motion_access.get_node("Structure")
+				and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name),
+			"normal_finite":present_result.get_collision_normal(index).is_finite(),
+			"normal_dot_up":present_result.get_collision_normal(index).dot(Vector3.UP),
+			"minimum_dot_up":cos(_main_player.floor_max_angle)})
+	var gates := {"current_supply_walk":_main_current_supply_walk(),
+		"strict_current_exit":_main_game._has_exact_physical_landed_exit_contract(_main_ship,berth,berth.get_berth_id()),
+		"terminal_actor":_supply_motion_access.validate_terminal_actor(_main_player,_main_ship,_supply_motion_access.get_attachment_generation()),
+		"attachment_generation":_supply_motion_access.get_attachment_generation(),"lease":berth.get_reservation_token(_main_ship),
+		"margin_unchanged":_main_player.safe_margin == float(_main_step_bounds.safe_margin),
+		"expected_margin":_main_step_bounds.safe_margin,"actual_margin":_main_player.safe_margin,
+		"angle_unchanged":_main_player.floor_max_angle == float(_main_step_bounds.floor_max_angle_rad),
+		"expected_angle":_main_step_bounds.floor_max_angle_rad,"actual_angle":_main_player.floor_max_angle,
+		"present_collision":present_collided,"recovery_finite":present_result.get_travel().is_finite(),
+		"recovery_length":present_result.get_travel().length(),
+		"recovery_within_margin":present_result.get_travel().length() <= _main_player.safe_margin,
+		"full_shape_no_overlap":full_shape_overlaps.is_empty(),"contact_shapes":contact_shapes}
 	var slides: Array[Dictionary] = []
 	for index in _main_player.get_slide_collision_count():
 		var slide := _main_player.get_slide_collision(index)
@@ -1198,7 +1224,7 @@ func _main_full_body_support_diagnostic() -> Dictionary:
 		"safe_margin":_main_player.safe_margin,"motion":-Vector3.UP*_main_player.safe_margin,"collided":collided,
 		"travel":result.get_travel(),"remainder":result.get_remainder(),"safe_fraction":result.get_collision_safe_fraction(),
 		"unsafe_fraction":result.get_collision_unsafe_fraction(),"contacts":_main_motion_contacts(result),"slides":slides,
-		"zero_motion":{"collided":present_collided,"travel":present_result.get_travel(),
+		"support_gates":gates,"zero_motion":{"collided":present_collided,"travel":present_result.get_travel(),
 			"remainder":present_result.get_remainder(),"safe_fraction":present_result.get_collision_safe_fraction(),
 			"unsafe_fraction":present_result.get_collision_unsafe_fraction(),"contacts":_main_motion_contacts(present_result)},
 		"full_shape_overlaps":full_shape_overlaps,"body_rid":_main_player.get_rid(),
