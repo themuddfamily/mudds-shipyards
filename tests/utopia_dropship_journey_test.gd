@@ -580,6 +580,8 @@ var _supply_motion_ticks := 0
 var _supply_idle_berth_audit: Dictionary = {}
 var _supply_valid_steps := 0
 var _supply_valid_downsnaps := 0
+var _supply_grounded_nosing_ascent: Dictionary = {}
+var _supply_grounded_nosing_descent: Dictionary = {}
 var _main_step_player_id := 0
 var _main_step_collision_id := 0
 var _main_step_shape_id := 0
@@ -766,7 +768,16 @@ func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth
 	if not await _main_supply_land(home,home_dock): return false
 	if not await _main_release_at_home(identity,area): return false
 	if not await _main_walk_out(1): return false
-	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity and _supply_valid_steps > 0 and _supply_valid_downsnaps > 0,"complete real Cinder outbound/return uses two normal claims/releases and same Player with validated actual production stair steps/downsnaps")
+	var ascent_floors := _supply_grounded_nosing_ascent.keys()
+	var descent_floors := _supply_grounded_nosing_descent.keys()
+	var expected_floors := CinderCargoAccess.STAIR_NOSING_BODY_NAMES.duplicate()
+	ascent_floors.sort()
+	descent_floors.sort()
+	expected_floors.sort()
+	print("UTOPIA_SUPPLY_GROUNDED_STAIR_COVERAGE: ",{"ascent_floors":ascent_floors,
+		"descent_floors":descent_floors,"expected_floors":expected_floors,
+		"step_exceptions":_supply_valid_steps,"downsnap_exceptions":_supply_valid_downsnaps})
+	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity and ascent_floors == expected_floors and descent_floors == expected_floors,"complete real Cinder outbound/return uses two normal claims/releases and same Player with grounded ascent/descent on all six actual stair nosings")
 
 
 func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) -> bool:
@@ -1181,6 +1192,24 @@ func _main_audit_completed_tick() -> void:
 		if not _main_check(is_instance_valid(floor_body) and floor_body.get_parent() == _supply_motion_access.get_node("Structure") and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name),"bounded downward snap lands on the actual current authored Cinder stair floor",false): return
 		_supply_valid_downsnaps += 1
 		print("UTOPIA_VALID_PRODUCTION_DOWNSNAP: ",{"frame":frame,"start":_main_last_point,"end":point,"down":_main_last_point.y-point.y,"floor_snap_length":_main_player.floor_snap_length,"floor":floor_body.get_path()})
+	# Ordinary continuous slope walking is separate from the retained step/snap
+	# exceptions. Count it only after every original body/support gate passes,
+	# on the actual nosing shape of one of the six current canonical stair owners.
+	if _main_current_supply_walk() and _main_last_point.is_finite():
+		var floor_body := physical_support.get("collider") as StaticBody3D
+		var shape_index := int(physical_support.get("shape",physical_support.get("collider_shape",-1)))
+		if is_instance_valid(floor_body) and floor_body.get_parent() == _supply_motion_access.get_node("Structure") \
+				and CinderCargoAccess.STAIR_NOSING_BODY_NAMES.has(floor_body.name) and shape_index >= 0:
+			var owner_node := floor_body.shape_owner_get_owner(floor_body.shape_find_owner(shape_index)) as Node
+			var vertical_travel := point.y-_main_last_point.y
+			if owner_node == floor_body.get_node_or_null(^"NosingCollision") and vertical_travel != 0.0:
+				var evidence := _supply_grounded_nosing_ascent if vertical_travel > 0.0 else _supply_grounded_nosing_descent
+				if not evidence.has(floor_body.name):
+					var record := {"frame":frame,"start":_main_last_point,"end":point,
+						"floor":floor_body.get_path(),"shape_index":shape_index,"support":physical_support,
+						"direction":&"ascent" if vertical_travel > 0.0 else &"descent"}
+					evidence[floor_body.name] = record
+					print("UTOPIA_GROUNDED_NOSING_DIRECTION: ",record)
 	_main_last_frame = frame
 	_main_last_point = point
 	_main_ticks += 1
