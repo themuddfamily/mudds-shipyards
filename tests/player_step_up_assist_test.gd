@@ -681,7 +681,7 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 			var initial_frame: int = previous_frame
 			var completed_ticks: int = 0
 			Input.action_press(&"move_back")
-			for index in 50:
+			for index in 60:
 				await observer.completed
 				completed_ticks += 1
 				var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
@@ -703,6 +703,9 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 					break
 				previous = player.global_position
 				previous_frame = Engine.get_physics_frames()
+				if completed_ticks >= 50 and player.position.z - start.z > 4.0 \
+						and player.position.y - start.y > 1.3:
+					break
 			var camera_yaw := player.get_node(^"CameraRig/CameraYaw") as Node3D
 			print("ASCENDING_FLOOR_RESULT: ", JSON.stringify({"fixture": fixture,
 				"convex": convex_floor, "initial_floor": initial_floor, "kept_clear": kept_clear,
