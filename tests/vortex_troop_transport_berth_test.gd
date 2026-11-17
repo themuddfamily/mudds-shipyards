@@ -113,7 +113,7 @@ func _run() -> void:
 	await _frames(3)
 	_hatch = _ship.get_node("VortexOriginalShell/CabinHatchInteraction") as ShipCabinHatch
 	_frame = _ship.call("get_interior_frame") as MovingInteriorFrame
-	if not _check(_ship.home_berth_id == &"" and not _game.get_flyable_ships().has(_ship) and _ship.global_transform.is_equal_approx(DOCK) and (_ship.get_node("DockingReceiver") as Node3D).transform == Transform3D.IDENTITY,"once-staged standalone candidate keeps unchanged Main roster and identity receiver"): return
+	if not _check(_ship.home_berth_id == &"" and not _game.get_flyable_ships().has(_ship) and _ship.global_transform.is_equal_approx(DOCK) and berth.dock_transform == Transform3D.IDENTITY and berth.get_landing_volume_transform().is_equal_approx(_ship.global_transform*Transform3D(Basis.IDENTITY,berth.landing_volume_center)),"once-staged standalone candidate keeps unchanged Main roster and exact root/strict-volume dock composition"): return
 	if not _test_module_geometry(module,world) or not _test_leases(berth) or not _test_fit(berth,false) or not _test_clearance(module,false): return
 	var empty_before := berth.audit()
 	var collision := _player.get_node("PlayerCollision") as CollisionShape3D
