@@ -1320,10 +1320,47 @@ func _main_walk_to(target: Vector3, leg: int, cabin: bool = false) -> bool:
 		Input.action_press(&"move_right" if direction.x > 0 else &"move_left",absf(direction.x)*strength)
 		Input.action_press(&"move_back" if direction.z > 0 else &"move_forward",absf(direction.z)*strength)
 		await _main_observer.completed_tick
+	if not reached and is_instance_valid(_supply_motion_access):
+		print("UTOPIA_BLOCKED_WALK_DIAGNOSTIC: ",{"target":target,"actual":_main_player.global_position,
+			"velocity":_main_player.velocity,"on_wall":_main_player.is_on_wall(),"on_floor":_main_player.is_on_floor(),
+			"input":Input.get_vector(&"move_left",&"move_right",&"move_forward",&"move_back"),
+			"full_body":_main_full_body_support_diagnostic(),"step_probe":_main_blocked_step_probe(target)})
 	_main_release_inputs()
 	for frame in 12: await _main_observer.completed_tick
 	print("UTOPIA_MAIN_ROUTE_LEG: ",leg," target=",target," actual=",_main_player.global_position," reached=",reached)
 	return _main_check(reached and (not cabin or Vector2(target.x-_main_player.global_position.x,target.z-_main_player.global_position.z).length() < 0.02),"ordinary station .035/900/12 or ramp .02/400 endpoint "+str(leg))
+
+
+## Read-only auxiliary up/forward/down body queries at the unchanged blocked
+## pose use live safe_margin; the unmodified native probe is reported separately.
+## These server tests and the native probe return data, never move Player.
+func _main_blocked_step_probe(target: Vector3) -> Dictionary:
+	var pose := _main_player.global_transform
+	var bounds := _main_player.get_step_up_assist_audit()
+	var direction := (target-pose.origin).slide(Vector3.UP).normalized()
+	var intended := direction*_main_player.walk_speed*(1.0/float(Engine.physics_ticks_per_second))*0.4
+	var lifted := pose
+	var lift := Vector3.UP*(float(bounds.max_step_height)+float(bounds.min_clearance))
+	var up := _main_readonly_motion(pose,lift)
+	lifted.origin += up.travel if up.collided else lift
+	var forward := direction*maxf(intended.length(),float(bounds.probe_reach))
+	var ahead := _main_readonly_motion(lifted,forward)
+	var advanced := lifted.translated(ahead.travel if ahead.collided else forward)
+	var down := _main_readonly_motion(advanced,-Vector3.UP*(float(bounds.max_step_height)+float(bounds.min_clearance)*2.0))
+	return {"from":pose,"intended":intended,"bounds":bounds,"up":up,"forward":ahead,"down":down,
+		"native_probe":_main_player.call("_probe_step_up_landing",pose,intended,Vector3.UP)}
+
+func _main_readonly_motion(pose: Transform3D, motion: Vector3) -> Dictionary:
+	var params := PhysicsTestMotionParameters3D.new()
+	params.from = pose
+	params.motion = motion
+	params.margin = _main_player.safe_margin
+	params.max_collisions = 32
+	var result := PhysicsTestMotionResult3D.new()
+	var collided := PhysicsServer3D.body_test_motion(_main_player.get_rid(),params,result)
+	return {"from":pose,"motion":motion,"query_margin":params.margin,"collided":collided,"travel":result.get_travel(),
+		"safe_fraction":result.get_collision_safe_fraction(),"unsafe_fraction":result.get_collision_unsafe_fraction(),
+		"contacts":_main_motion_contacts(result)}
 
 
 func _main_aim(target: Vector3) -> void:
