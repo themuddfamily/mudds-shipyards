@@ -577,6 +577,13 @@ var _main_releases := 0
 var _supply_motion_access: CinderCargoAccess
 var _supply_motion_ticks := 0
 var _supply_idle_berth_audit: Dictionary = {}
+var _supply_valid_steps := 0
+var _supply_valid_downsnaps := 0
+var _main_step_player_id := 0
+var _main_step_collision_id := 0
+var _main_step_shape_id := 0
+var _main_step_bounds: Dictionary = {}
+var _main_floor_snap_length := 0.0
 
 class MainCompletedPlayerTick:
 	extends Node
@@ -660,6 +667,12 @@ func _run_main() -> void:
 	_main_gravity = _main_player.gravity_multiplier
 	_main_capsule_size = Vector2(capsule.radius,capsule.height)
 	_main_capsule_pose = collision.transform
+	_main_step_player_id = _main_player.get_instance_id()
+	_main_step_collision_id = collision.get_instance_id()
+	_main_step_shape_id = capsule.get_instance_id()
+	_main_step_bounds = _main_player.get_step_up_assist_audit().duplicate(true)
+	_main_step_bounds.erase("completed_motion")
+	_main_floor_snap_length = _main_player.floor_snap_length
 	_main_observer = MainCompletedPlayerTick.new()
 	_main_observer.suite = self
 	_main_observer.process_physics_priority = 1000000
@@ -747,7 +760,7 @@ func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth
 	if not await _main_supply_land(home,home_dock): return false
 	if not await _main_release_at_home(identity,area): return false
 	if not await _main_walk_out(1): return false
-	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity,"complete real Cinder outbound/return uses two normal claims/releases and same Player")
+	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity and _supply_valid_steps > 0 and _supply_valid_downsnaps > 0,"complete real Cinder outbound/return uses two normal claims/releases and same Player with validated actual production stair steps/downsnaps")
 
 
 func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) -> bool:
@@ -981,6 +994,62 @@ func _main_walk_out(sortie: int) -> bool:
 	return _main_check(not _main_ship.is_canopy_open() and _main_player.is_on_floor(),"same Player physically walks out stern ramp, reaches apron and seals outside full sweep")
 
 
+func _main_valid_production_step(completed: Dictionary, point: Vector3, collision: CollisionShape3D, shape: CapsuleShape3D) -> bool:
+	if not _main_current_supply_walk() or not _main_last_point.is_finite(): return false
+	var event: Dictionary = completed.get("step_up",{})
+	var bounds: Dictionary = _main_player.get_step_up_assist_audit().duplicate(true)
+	bounds.erase("completed_motion")
+	if event.is_empty() or int(event.get("frame",-1)) != Engine.get_physics_frames() \
+			or _main_last_frame != Engine.get_physics_frames()-1 \
+			or int(event.get("frame",-1)) != int(completed.get("frame",-2)) \
+			or int(event.get("player_id",0)) != _main_step_player_id or _main_player.get_instance_id() != _main_step_player_id \
+			or int(event.get("capsule_id",0)) != _main_step_collision_id or collision.get_instance_id() != _main_step_collision_id \
+			or int(event.get("shape_id",0)) != _main_step_shape_id or shape.get_instance_id() != _main_step_shape_id \
+			or event.get("start") != _main_last_point or event.get("tick_start") != _main_last_point or completed.get("start") != _main_last_point \
+			or event.get("landing") != point or event.get("tick_end") != point or completed.get("end") != point \
+			or event.get("collision_transform") != Transform3D.IDENTITY \
+			or event.get("bounds") != bounds or bounds != _main_step_bounds \
+			or event.get("up") != bounds.get("movement_up") or event.get("up") != Vector3.UP \
+			or Input.is_action_pressed(&"jump"):
+		return false
+	var intended: Vector3 = event.get("intended",Vector3.ZERO)
+	var up: Vector3 = event.get("up",Vector3.ZERO)
+	var offset: Vector3 = point-_main_last_point
+	var advance: Vector3 = offset.slide(up)
+	var input_vector: Vector2 = Input.get_vector(&"move_left",&"move_right",&"move_forward",&"move_back")
+	var input_direction: Vector3 = _main_player.call("_camera_relative_direction",input_vector)
+	if not intended.is_finite() or intended.dot(up) != 0 or intended.length() <= float(bounds.safe_margin) \
+			or input_vector.is_zero_approx() or intended.dot(input_direction) <= 0 \
+			or advance.dot(intended) <= 0 \
+			or offset.dot(up) <= 0.001 or offset.dot(up) > float(bounds.max_step_height)+0.001 \
+			or advance.length() < float(bounds.min_advance) or advance.length() > float(bounds.probe_reach)+float(bounds.min_advance):
+		return false
+	_supply_valid_steps += 1
+	print("UTOPIA_VALID_PRODUCTION_STEP: ",{"frame":event.frame,"rise":offset.dot(up),"advance":advance.length(),"player_id":event.player_id,"capsule_id":event.capsule_id,"shape_id":event.shape_id,"start":_main_last_point,"end":point,"bounds":bounds})
+	return true
+
+
+func _main_current_supply_walk() -> bool:
+	return "--supply" in OS.get_cmdline_user_args() and is_instance_valid(_supply_motion_access) \
+		and _supply_motion_access.is_inside_tree() and not _supply_motion_access.is_queued_for_deletion() \
+		and _main_game._get_current_cinder_cargo_berth() == _supply_motion_access.get_berth() \
+		and _supply_motion_access.get_berth().get_occupant() == _main_ship
+
+
+func _main_production_downsnap_candidate(completed: Dictionary, point: Vector3, collision: CollisionShape3D, shape: CapsuleShape3D) -> bool:
+	if not _main_current_supply_walk() or not _main_last_point.is_finite(): return false
+	var offset: Vector3 = point-_main_last_point
+	return int(completed.get("frame",-1)) == Engine.get_physics_frames() \
+		and _main_last_frame == Engine.get_physics_frames()-1 \
+		and completed.get("start") == _main_last_point and completed.get("end") == point \
+		and _main_player.get_instance_id() == _main_step_player_id \
+		and collision.get_instance_id() == _main_step_collision_id and shape.get_instance_id() == _main_step_shape_id \
+		and _main_player.floor_snap_length == _main_floor_snap_length \
+		and offset.y < 0 and -offset.y <= _main_player.floor_snap_length \
+		and offset.slide(Vector3.UP).length() < 0.2 and not Input.is_action_pressed(&"jump") \
+		and _main_player.is_on_floor()
+
+
 func _main_audit_completed_tick() -> void:
 	if not _main_active or _failed: return
 	if not _audit_animated_geometry(): return
@@ -1005,9 +1074,13 @@ func _main_audit_completed_tick() -> void:
 	var point := _main_player.global_position
 	var collision := _main_player.get_node("PlayerCollision") as CollisionShape3D
 	var original := collision.shape as CapsuleShape3D
-	if not (_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and (not _main_last_point.is_finite() or point.distance_to(_main_last_point) < 0.2) and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled):
+	var continuous: bool = not _main_last_point.is_finite() or point.distance_to(_main_last_point) < 0.2
+	if not continuous: continuous = _main_valid_production_step(completed,point,collision,original)
+	var down_snap: bool = not continuous and _main_production_downsnap_candidate(completed,point,collision,original)
+	continuous = continuous or down_snap
+	if not (_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and continuous and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled):
 		print("UTOPIA_WALK_AGGREGATE_FAILURE: ",{"frame":frame,"last_frame":_main_last_frame,"completed_motion":completed,"full_step_up_assist_audit":_main_player.get_step_up_assist_audit(),"point":point,"last_point":_main_last_point,"distance":point.distance_to(_main_last_point) if _main_last_point.is_finite() else -1.0,"collision_layer":_main_player.collision_layer,"expected_layer":_main_layer,"collision_mask":_main_player.collision_mask,"expected_mask":_main_mask,"gravity":_main_player.gravity_multiplier,"expected_gravity":_main_gravity,"capsule_size":Vector2(original.radius,original.height),"expected_capsule_size":_main_capsule_size,"capsule_pose":collision.transform,"expected_capsule_pose":_main_capsule_pose,"collision_disabled":collision.disabled,"observer_priority":_main_observer.process_physics_priority,"player_priority":_main_player.process_physics_priority})
-	if not _main_check(_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and (not _main_last_point.is_finite() or point.distance_to(_main_last_point) < 0.2) and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled,"completed actual walking tick stays current/adjacent/continuous with unchanged capsule/masks/gravity",false): return
+	if not _main_check(_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and continuous and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled,"completed actual walking tick stays current/adjacent/continuous with unchanged capsule/masks/gravity",false): return
 	var capsule := original.duplicate() as CapsuleShape3D
 	capsule.radius -= 0.005
 	capsule.height -= 0.01
@@ -1023,6 +1096,11 @@ func _main_audit_completed_tick() -> void:
 	support.exclude = [_main_player.get_rid()]
 	var hit := state.intersect_ray(support)
 	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not hit.is_empty() and (hit.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" support="+str(hit),false): return
+	if down_snap:
+		var floor_body := hit.get("collider") as StaticBody3D
+		if not _main_check(is_instance_valid(floor_body) and floor_body.get_parent() == _supply_motion_access.get_node("Structure") and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name),"bounded downward snap lands on the actual current authored Cinder stair floor",false): return
+		_supply_valid_downsnaps += 1
+		print("UTOPIA_VALID_PRODUCTION_DOWNSNAP: ",{"frame":frame,"start":_main_last_point,"end":point,"down":_main_last_point.y-point.y,"floor_snap_length":_main_player.floor_snap_length,"floor":floor_body.get_path()})
 	_main_last_frame = frame
 	_main_last_point = point
 	_main_ticks += 1
