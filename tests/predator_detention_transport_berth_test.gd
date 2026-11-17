@@ -77,11 +77,11 @@ func _run() -> void:
 	var registry := world.get_station_route_registry_report()
 	var graph := world.get_station_navigation_graph_report()
 	var edge := (graph.get("edges",{}) as Dictionary).get(&"hub-predator-detention-berth",{}) as Dictionary
-	_check(registry.valid and registry.modules.size()==10 and registry.route_marker_count==60
-		and registry.hub_endpoints.size()==10 and registry.slots.size()==10
+	_check(registry.valid and registry.modules.size()==11 and registry.route_marker_count==63
+		and registry.hub_endpoints.size()==11 and registry.slots.size()==11
 		and graph.valid and is_equal_approx(float(edge.get("length",-1)),1.5)
 		and edge.get("hub_node_id")==&"station-hub:hub-predator-detention-berth"
-		and edge.get("module_node_id")==&"predator-detention-berth:approach", "complete ten-module/60-marker supported 1.5m navigation edge")
+		and edge.get("module_node_id")==&"predator-detention-berth:approach", "complete eleven-module/63-marker supported 1.5m navigation edge")
 	_check(world.get_ship_berth_feedback_audit_report().valid, "existing six feedback owners remain valid with twelfth berth")
 	var ship := game.get_node("PredatorDetentionTransport") as HeroShip
 	_check(game.get_flyable_ships().has(ship) and berth.get_occupant()==ship and berth.get_reservation_owner()==ship, "actual registered production pilot craft owns its existing occupied lease")
