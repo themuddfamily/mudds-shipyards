@@ -17,12 +17,13 @@ const HUB_ENDPOINT_ID: StringName = &"station-hub"
 const CONNECTION_SLOT_META: StringName = &"station_connection_slot"
 const APPROACH_ROUTE_ID: StringName = &"approach"
 
-const EXPECTED_MODULE_COUNT := 10
-const EXPECTED_HUB_ENDPOINT_COUNT := 10
-const EXPECTED_CONNECTION_SLOT_COUNT := 10
-const EXPECTED_ROUTE_MARKER_COUNT := 60
+const EXPECTED_MODULE_COUNT := 11
+const EXPECTED_HUB_ENDPOINT_COUNT := 11
+const EXPECTED_CONNECTION_SLOT_COUNT := 11
+const EXPECTED_ROUTE_MARKER_COUNT := 63
 
 const EXPECTED_MODULE_IDS: Array[StringName] = [
+	&"katana-fighter-berth",
 	&"predator-detention-berth",
 	&"paradox-cruiser-berth",
 	&"titan-transport-berth",
@@ -37,6 +38,7 @@ const EXPECTED_MODULE_IDS: Array[StringName] = [
 
 ## slot id -> the single module that must claim it opposite the station hub.
 const EXPECTED_EDGES := {
+	&"hub-katana-fighter-berth": &"katana-fighter-berth",
 	&"hub-predator-detention-berth": &"predator-detention-berth",
 	&"hub-paradox-cruiser-berth": &"paradox-cruiser-berth",
 	&"hub-titan-transport-berth": &"titan-transport-berth",
@@ -50,6 +52,7 @@ const EXPECTED_EDGES := {
 }
 
 const EXPECTED_SLOT_ROUTES := {
+	&"katana-fighter-berth": &"approach",
 	&"predator-detention-berth": &"approach",
 	&"paradox-cruiser-berth": &"approach",
 	&"titan-transport-berth": &"approach",
