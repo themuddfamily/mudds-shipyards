@@ -796,21 +796,26 @@ func _move_in_interior_collision_frame(delta: float) -> void:
 
 ## GodotPhysics can overestimate a capsule's downward snap sweep against a
 ## broad, thin box: a 0.35 m snap has returned 0.175 m travel through Ember's
-## pad while still reporting floor contact. Validate only a descending snap
-## with a separate zero-motion penetration query, which uses overlap recovery
-## rather than the faulty directional sweep. Keep the authored snap distance.
+## pad while still reporting floor contact. Ascending floor slides can also
+## leave a sub-margin overlap. Validate grounded contact with a separate
+## zero-motion full-capsule query; only a descending snap gets its travel back.
 func _recover_floor_snap_penetration(
 		pre_move_transform: Transform3D,
 		pre_move_velocity: Vector3,
 		was_on_floor: bool
 	) -> void:
-	if not was_on_floor or not is_on_floor() or get_slide_collision_count() != 0:
+	if not was_on_floor or not is_on_floor() \
+			or _embodiment_state != EmbodimentState.ON_FOOT:
 		return
 	var movement_up := _get_movement_up_direction()
-	if (pre_move_transform.origin - global_position).dot(movement_up) <= safe_margin \
+	if get_floor_normal().dot(movement_up) < cos(floor_max_angle) \
 			or pre_move_velocity.dot(movement_up) > 0.0:
 		return
-	_recover_descending_floor_penetration(pre_move_transform, pre_move_velocity)
+	var descent := (pre_move_transform.origin - global_position).dot(movement_up)
+	if get_slide_collision_count() == 0 and descent > safe_margin:
+		_recover_descending_floor_penetration(pre_move_transform, pre_move_velocity)
+	else:
+		_recover_floor_contact_penetration(pre_move_velocity, safe_margin)
 
 
 ## Contact validation shared by a normal descending snap and an explicit
@@ -821,6 +826,16 @@ func _recover_descending_floor_penetration(
 	) -> bool:
 	var movement_up := _get_movement_up_direction()
 	var descent := (pre_move_transform.origin - global_position).dot(movement_up)
+	return _recover_floor_contact_penetration(pre_move_velocity, descent + safe_margin)
+
+
+## A residual floor contact can only lift by its caller's explicit budget.
+## Remote/descending snap support retains its original descent-based budget;
+## ordinary already-grounded contact gets exactly the existing safe margin.
+func _recover_floor_contact_penetration(
+		pre_move_velocity: Vector3, maximum_lift: float
+	) -> bool:
+	var movement_up := _get_movement_up_direction()
 	if pre_move_velocity.dot(movement_up) > 0.0:
 		return false
 	var snapped := global_transform
@@ -836,9 +851,8 @@ func _recover_descending_floor_penetration(
 	capsule_query.exclude = excluded_bodies
 	# Each engine query performs bounded fractional overlap recovery. Probe to
 	# actual capsule clearance before committing: a correction below safe_margin
-	# can still leave the body inside a descending convex floor. Cap any lift at
-	# the pre-snap level plus contact tolerance; never change tangent position or
-	# use this as a second step-up/climbing solver.
+	# can still leave the body inside a convex floor. Never change tangent
+	# position or use this as a second step-up/climbing solver.
 	for _attempt in 4:
 		var overlapping := test_move(
 			recovered, Vector3.ZERO, collision, safe_margin, true, 4
@@ -858,7 +872,7 @@ func _recover_descending_floor_penetration(
 				or correction.slide(movement_up).length() > safe_margin:
 			return false
 		recovered.origin += movement_up * correction.dot(movement_up)
-		if (recovered.origin - snapped.origin).length() > descent + safe_margin:
+		if (recovered.origin - snapped.origin).length() > maximum_lift:
 			return false
 
 	return false

@@ -20,6 +20,12 @@ const WORLD_LAYER := PhysicsLayers.WORLD
 
 const WALK_FRAMES := 150
 
+class AscendingCompletedPlayerTick extends Node:
+	signal completed
+
+	func _physics_process(_delta: float) -> void:
+		completed.emit()
+
 var _failures: Array[String] = []
 
 
@@ -40,6 +46,7 @@ func _run() -> void:
 	await _test_ember_pad_floor_contact()
 	await _test_ember_pad_snap_penetration()
 	await _test_floor_snap_descends_walkable_slope()
+	await _test_grounded_ascending_floor_capsule_clearance()
 	await _test_aft_stair_base_lateral_floor_contact()
 	await _test_floor_snap_recovery_requires_headroom()
 	await _test_remote_cabin_interaction_support()
@@ -619,6 +626,87 @@ func _test_convex_floor_snap_capsule_clearance(fixture: Transform3D) -> void:
 		"real 1:4 convex descent keeps full capsule clear on every completed tick " + str(fixture))
 	rig.queue_free()
 	await process_frame
+
+
+## Real 1:3 floor contact can retain sub-margin overlap while walking uphill.
+## Exercise both convex and rotated-box collision at the completed scene pose.
+func _test_grounded_ascending_floor_capsule_clearance() -> void:
+	for fixture: Transform3D in [Transform3D.IDENTITY,
+		Transform3D(Basis(Vector3.UP, deg_to_rad(35)), Vector3(30, 0.38, -20))]:
+		for convex_floor in [true, false]:
+			var rig := Node3D.new()
+			rig.transform = fixture
+			root.add_child(rig)
+			var ramp := StaticBody3D.new()
+			ramp.collision_layer = WORLD_LAYER
+			var collision := CollisionShape3D.new()
+			if convex_floor:
+				var convex := ConvexPolygonShape3D.new()
+				convex.points = PackedVector3Array([
+					Vector3(-1.2, 0, 0), Vector3(1.2, 0, 0),
+					Vector3(1.2, 8.0 / 3.0, 8), Vector3(-1.2, 8.0 / 3.0, 8),
+					Vector3(-1.2, -0.08, 0), Vector3(1.2, -0.08, 0),
+					Vector3(1.2, 8.0 / 3.0 - 0.08, 8), Vector3(-1.2, 8.0 / 3.0 - 0.08, 8)])
+				collision.shape = convex
+			else:
+				var angle := atan(1.0 / 3.0)
+				var box := BoxShape3D.new()
+				box.size = Vector3(2.4, 0.08, 8.0 / cos(angle))
+				collision.shape = box
+				ramp.position = Vector3(0, 4.0 / 3.0 - 0.04 / cos(angle), 4)
+				ramp.rotation.x = -angle
+			ramp.add_child(collision)
+			rig.add_child(ramp)
+			var player := PLAYER_SCENE.instantiate() as PlayerController
+			player.position = Vector3(0, 1.0 / 3.0 + 0.05, 1)
+			rig.add_child(player)
+			player.set_camera_active(false)
+			var observer := AscendingCompletedPlayerTick.new()
+			observer.process_physics_priority = player.process_physics_priority + 1
+			rig.add_child(observer)
+			for _settle in 20:
+				await observer.completed
+			var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = capsule.shape
+			query.collision_mask = player.collision_mask
+			query.exclude = [player.get_rid()]
+			query.margin = 0.0
+			var start := player.position
+			var previous := player.global_position
+			var previous_frame := Engine.get_physics_frames()
+			var kept_clear := player.is_on_floor()
+			Input.action_press(&"move_back")
+			for index in 50:
+				await observer.completed
+				var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
+				query.transform = capsule.global_transform
+				var hits := player.get_world_3d().direct_space_state.intersect_shape(query)
+				var tick_clear := player.is_on_floor() and hits.is_empty() \
+					and int(motion.frame) == Engine.get_physics_frames() \
+					and Engine.get_physics_frames() == previous_frame + 1 \
+					and motion.start == previous and motion.end == player.global_position \
+					and previous.distance_to(player.global_position) < 0.2
+				if not tick_clear:
+					print("ASCENDING_FLOOR_FIRST_FAILURE: ", {"fixture": fixture,
+						"convex": convex_floor, "index": index, "motion": motion,
+						"position": player.global_position, "velocity": player.velocity,
+						"floor": player.is_on_floor(), "normal": player.get_floor_normal(),
+						"query_transform": query.transform, "hits": hits,
+						"rest_info": player.get_world_3d().direct_space_state.get_rest_info(query)})
+					kept_clear = false
+					break
+				previous = player.global_position
+				previous_frame = Engine.get_physics_frames()
+			Input.action_release(&"move_back")
+			_check(kept_clear and player.position.z - start.z > 4.0 \
+				and player.position.y - start.y > 1.3,
+				"real 1:3 %s ascent keeps unchanged full capsule clear each completed tick %s" \
+				% ["convex" if convex_floor else "rotated-box", fixture])
+			rig.queue_free()
+			await process_frame
+			if not kept_clear:
+				return
 
 
 ## The native handback lost floor contact walking east off the ramp's side,
