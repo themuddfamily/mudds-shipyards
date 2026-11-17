@@ -130,6 +130,14 @@ func _preflight_variant_reset_for_reuse(spawn_transform: Transform3D) -> Diction
 		return {"accepted": false, "reason": &"dynamic_transition_active"}
 	if lifecycle_reset_guard.is_valid() and not lifecycle_reset_guard.call(spawn_transform):
 		return {"accepted": false, "reason": &"dynamic_lifecycle_changed"}
+	# Terminal damage queues collision retirement. A same-frame reset must not
+	# restore a new hull while those older disable writes are still pending.
+	if _destroyed:
+		for child in get_children():
+			if child is CollisionShape3D:
+				var collision := child as CollisionShape3D
+				if collision.shape != null and not collision.disabled:
+					return {"accepted": false, "reason": &"dynamic_terminal_transition_active"}
 	return {"accepted": true, "reason": &"variant_ready"}
 
 

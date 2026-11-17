@@ -1321,7 +1321,16 @@ func _run_lifecycle_fixture() -> void:
 	# Recycle before the shared delayed timer expires: that timer must not hide
 	# a healthy new generation when it subsequently wakes.
 	ship.apply_damage(ship.maximum_hull+1.0,ship.global_position,Vector3.UP)
-	if not _check(ship.reset_for_reuse(home).accepted,"fast second reuse commits through same public transaction"): return
+	before = _lifecycle_snapshot(ship)
+	generation = ship.get_component_damage().get_ledger_generation()
+	var immediate := ship.reset_for_reuse(home)
+	if not _check(not immediate.accepted and immediate.reason == &"dynamic_terminal_transition_active"
+		and _lifecycle_snapshot(ship) == before and ship.get_component_damage().get_ledger_generation() == generation,
+		"same-frame public reset refuses pending terminal collision retirement atomically"): return
+	await _frames(2)
+	if not _check((ship.call("get_variant_visual_root") as Node3D).visible,
+		"two actual physics boundaries flush collision retirement before old hull-hide timer expires"): return
+	if not _check(ship.reset_for_reuse(home).accepted,"fast second reuse commits after queued collision retirement through same public transaction"): return
 	await _frames(20)
 	print("DYNAMIC_LIFECYCLE_FAST_RESET_OPERANDS: snapshot=",_lifecycle_snapshot(ship)," healthy=",_lifecycle_healthy(ship,home)," all_root_shapes_enabled=",_lifecycle_shapes_enabled(ship))
 	if not _check(_lifecycle_healthy(ship,home),"old actual destruction timer cannot hide fresh reused shell"): return
