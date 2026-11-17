@@ -11527,7 +11527,7 @@ func _exit_physical_pilot_into_landed_cabin() -> void:
 			or not is_instance_valid(berth) or not berth.is_inside_tree() or berth.is_queued_for_deletion() \
 			or int(landing.get("berth_instance_id",0)) != berth.get_instance_id() \
 			or int(landing.get("berth_parent_instance_id",0)) != berth.get_parent().get_instance_id() \
-			or berth_id != craft.get_home_berth_id() \
+			or not _is_supported_physical_pilot_berth(craft,berth,berth_id) \
 			or not _ship_owns_exact_occupied_berth(craft,berth_id) \
 			or craft.is_canopy_open() or not craft.has_clear_landed_pilot_stand(actor):
 		hud.toast("Exit locked", "Secure the supported home berth and shut down propulsion")
@@ -11572,6 +11572,8 @@ func _exit_physical_pilot_into_landed_cabin() -> void:
 	_observe_session_diagnostic_runtime_mode()
 	_landing_request_active = false
 	actor.set_control_enabled(true)
+	if craft is UtopiaDropship and berth == _get_current_cinder_cargo_berth():
+		_authorize_cinder_cargo_terminal_actor(craft)
 	area.release_reservation(actor)
 	_boarding_area = null
 	_clear_boarding_confirmation_reservation()
@@ -11579,7 +11581,10 @@ func _exit_physical_pilot_into_landed_cabin() -> void:
 	phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
 	hud.set_mode("on-foot")
 	hud.clear_hero_component_ship()
-	hud.set_objective("Walk down the port ramp and return to the shipyard" if craft.get_ship_id() == &"dynamic_provisional" else "Walk to the stern hatch and return to the shipyard")
+	if craft is UtopiaDropship and berth == _get_current_cinder_cargo_berth():
+		hud.set_objective("Walk down the stern ramp to the Cinder cargo terminal")
+	else:
+		hud.set_objective("Walk down the port ramp and return to the shipyard" if craft.get_ship_id() == &"dynamic_provisional" else "Walk to the stern hatch and return to the shipyard")
 	_present_boarding_confirmation(&"approach",craft)
 	audio.set_on_foot(true)
 	audio.play_ui_confirm()
@@ -11587,9 +11592,16 @@ func _exit_physical_pilot_into_landed_cabin() -> void:
 	_capture_solo_safe_recovery_context()
 
 
+func _is_supported_physical_pilot_berth(craft: HeroShip, berth: ShipBerth, berth_id: StringName) -> bool:
+	if berth_id == craft.get_home_berth_id():
+		return true
+	return craft is UtopiaDropship and berth_id == CinderCargoAccess.BERTH_ID \
+		and is_instance_valid(berth) and berth == _get_current_cinder_cargo_berth()
+
+
 func _has_exact_physical_landed_exit_contract(craft: HeroShip, berth: ShipBerth, berth_id: StringName) -> bool:
 	if not is_instance_valid(berth) or not berth.is_inside_tree() or berth.is_queued_for_deletion() \
-			or berth_id != craft.get_home_berth_id() or not _ship_owns_exact_occupied_berth(craft,berth_id):
+			or not _is_supported_physical_pilot_berth(craft,berth,berth_id) or not _ship_owns_exact_occupied_berth(craft,berth_id):
 		return false
 	var landing := craft.get_landing_contract_report()
 	return not bool(landing.get("active",false)) \
@@ -21556,6 +21568,16 @@ func _cinder_nearby_activity_authored_position(actor_sample: Dictionary) -> Vect
 
 
 func _authorize_cinder_cargo_terminal_actor(ship_to_authorize: Node) -> Dictionary:
+	# This is only the real pilot's physical handoff. Utopia has no cargo source
+	# or manifest writer; the existing activity binding still refuses delivery.
+	if ship_to_authorize is UtopiaDropship and ship_to_authorize == active_ship \
+			and is_instance_valid(player):
+		var berth := _get_current_cinder_cargo_berth()
+		if is_instance_valid(berth) and _has_exact_physical_landed_exit_contract(
+				ship_to_authorize as HeroShip,berth,berth.get_berth_id()):
+			var access := berth.get_parent() as CinderCargoAccess
+			return access.authorize_disembarked_terminal_actor(player,ship_to_authorize,
+				berth.get_reservation_token(ship_to_authorize),access.get_attachment_generation())
 	var binding := _get_nearby_activity_binding()
 	if (
 		not is_instance_valid(binding)

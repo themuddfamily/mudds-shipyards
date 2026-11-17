@@ -809,7 +809,7 @@ func _test_jovian_fit_capture_and_sweep(
 	_check(
 		berth != null
 		and berth.get_berth_id() == CinderCargoAccess.BERTH_ID
-		and berth.get_compatibility_tags() == PackedStringArray(["light_freighter", "cargo_hauler"])
+		and berth.get_compatibility_tags() == PackedStringArray(["light_freighter", "cargo_hauler", "utopia_supply"])
 		and berth.is_compatible_with(JOVIAN_DEFINITION),
 		"one real ShipBerth accepts the live Jovian light-freighter definition"
 	)

@@ -551,6 +551,8 @@ var _main_projectiles := 0
 var _main_bad_shot := false
 var _main_claims := 0
 var _main_releases := 0
+var _supply_motion_access: CinderCargoAccess
+var _supply_motion_ticks := 0
 
 class MainCompletedPlayerTick:
 	extends Node
@@ -646,17 +648,20 @@ func _run_main() -> void:
 	if "--crew" in OS.get_cmdline_user_args():
 		await _main_crew_journey(identity,spawn,area)
 		return
-	for sortie in 2:
-		if not await _main_board_from_stern(sortie,identity,area): return
-		if not await _main_sortie_home(sortie,identity,area,berth,dock): return
-		if not await _main_walk_out(sortie): return
-	# A fresh physical third claim proves that the second exit did not strand
-	# the body, reservation, camera, input bank or the generic reboard fence.
-	if not await _main_board_from_stern(2,identity,area): return
-	if not _main_check(_main_claims == 3 and _main_releases == 2 and _main_ticks > 1000 and _main_player.get_instance_id() == identity and _main_game.active_ship == _main_ship and _main_game._piloting and _main_player.is_seated_at(_main_ship.get_pilot_seat_anchor()),"two complete ordinary sorties/exits and fresh third physical claim retain same Player"): return
-	if not await _main_release_at_home(identity,area): return
-	if not await _main_walk_out(2): return
-	if not _main_check(_main_claims == 3 and _main_releases == 3,"fresh third home-only reboard releases normal claims once"): return
+	if "--supply" in OS.get_cmdline_user_args():
+		if not await _main_supply_journey(identity,area,berth,dock): return
+	else:
+		for sortie in 2:
+			if not await _main_board_from_stern(sortie,identity,area): return
+			if not await _main_sortie_home(sortie,identity,area,berth,dock): return
+			if not await _main_walk_out(sortie): return
+		# A fresh physical third claim proves that the second exit did not strand
+		# the body, reservation, camera, input bank or the generic reboard fence.
+		if not await _main_board_from_stern(2,identity,area): return
+		if not _main_check(_main_claims == 3 and _main_releases == 2 and _main_ticks > 1000 and _main_player.get_instance_id() == identity and _main_game.active_ship == _main_ship and _main_game._piloting and _main_player.is_seated_at(_main_ship.get_pilot_seat_anchor()),"two complete ordinary sorties/exits and fresh third physical claim retain same Player"): return
+		if not await _main_release_at_home(identity,area): return
+		if not await _main_walk_out(2): return
+		if not _main_check(_main_claims == 3 and _main_releases == 3,"fresh third home-only reboard releases normal claims once"): return
 	for index in range(MAIN_STATION_ROUTE.size()-2,-1,-1):
 		if not await _main_walk_to(MAIN_STATION_ROUTE[index],100+index): return
 	if not await _main_walk_to(spawn,199): return
@@ -668,6 +673,150 @@ func _run_main() -> void:
 		if not _main_check(home.audit() == saved.audit and home.get_reservation_owner() == saved.owner and home.get_occupant() == saved.occupant and home.get_reservation_token(saved.owner) == saved.token and home.get_dock_transform().is_equal_approx(saved.pose) and home.landing_volume_center == old_centers[home],"all thirteen old berth poses/centers/owners/occupants/tokens preserved "+str(home.get_berth_id())): return
 	if not _main_check(not _main_bad_shot and _main_shots >= 2 and _main_projectiles == _main_shots,"both usable flights emit only real center-muzzle approved pulse with unique source"): return
 	await _main_quit_normally()
+
+
+func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth, home_dock: Transform3D) -> bool:
+	if not await _main_board_from_stern(0,identity,area): return false
+	# The normal unreserved Jovian and leased Utopia capture boxes overlap above
+	# this authored root. This is a flight target, never an actor placement.
+	var authored := CinderCargoAccess.RECOMMENDED_CLUSTER_TRANSFORM * CinderCargoAccess.UTOPIA_DOCK_LOCAL
+	if not await _main_supply_fly(authored * Vector3(0,8,0),home,home_dock): return false
+	var cluster := _main_game.world.get_nearby_sector_cluster()
+	if not _main_check(is_instance_valid(cluster),"real outbound flight streams actual Cinder cluster"): return false
+	var access := cluster.get_cinder_cargo_access()
+	var terminal := cluster.get_cinder_cargo_destination_terminal()
+	var berth := access.get_berth()
+	var binding := cluster.get_node("ActivityBinding") as NearbySectorActivityBinding
+	var inventory := binding.get_cargo_transfer_authority().audit()
+	if not await _main_supply_land(berth,access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL): return false
+	var lease := berth.get_reservation_token(_main_ship)
+	var generation := access.get_attachment_generation()
+	var foreign: HeroShip = _main_game.get_flyable_ships()[0]
+	if foreign == _main_ship: foreign = _main_game.get_flyable_ships()[1]
+	if not _main_check(not lease.is_empty() and berth.try_reserve(foreign,foreign.get_ship_definition()).is_empty() and not berth.release(_main_ship,&"stale-utopia-lease") and not berth.release(foreign,lease) and berth.get_reservation_token(_main_ship) == lease,"destination keeps one exclusive exact lease; foreign/stale claims refuse"): return false
+	if not _main_supply_geometry(access,berth): return false
+	_supply_motion_access = access
+	if not await _main_release_at_home(identity,area): return false
+	if not _main_check(access.validate_terminal_actor(_main_player,_main_ship,generation).accepted and not (_main_ship as UtopiaDropship).is_local_chair_access_supported(),"real nonhome pilot release registers physical actor while home-only chairs refuse"): return false
+	if not _main_supply_geometry(access,berth): return false
+	if not await _main_walk_out(0): return false
+	var route := [Vector3(-32.4,2.9,13.3),Vector3(-29,2.9,13.3),Vector3(-24.3,2.9,13.75),Vector3(-24.3,3.8,17.8),Vector3(-14.15,3.8,18),Vector3(-4,3.8,18),Vector3(-2.4,3.8,16.7),Vector3(-1.6,4.05,16.166667),Vector3(-0.8,4.3,15.633333),CinderCargoAccess.DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL]
+	for index in route.size():
+		if not await _main_walk_to(access.to_global(route[index]),400+index): return false
+	await _main_aim(terminal.global_position)
+	if not _main_check(_main_game.station_interaction_candidate == terminal and terminal.can_interact(_main_player) and access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"same supported actual Player discovers existing terminal through whole physical route"): return false
+	await _main_tap(&"interact")
+	if not _main_check(StringName(binding.get_last_cargo_terminal_request().get("reason",&"")) == &"cargo_source_unavailable" and binding.get_cargo_transfer_authority().audit() == inventory and binding.get_cargo_reward_handoff_snapshot().is_empty(),"actual terminal E refuses absent Utopia custody; original quantities and payment owners unchanged"): return false
+	for index in range(route.size()-2,-1,-1):
+		if not await _main_walk_to(access.to_global(route[index]),430+index): return false
+	if not await _main_walk_to(_main_ship.to_global(Vector3(-3.4,0,10.1)),450): return false
+	if not await _main_board_from_stern(1,identity,area): return false
+	_supply_motion_access = null
+	if not _main_check(_supply_motion_ticks >= 140,"complete destination open/close/reopen/close trajectories clear actual external geometry every moving tick"): return false
+	if not _main_check(not access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"reboarded pilot cannot reuse on-foot physical terminal identity"): return false
+	if not await _main_supply_fly(home_dock*Vector3(0,8,-20),berth,_main_ship.global_transform): return false
+	if not await _main_supply_land(home,home_dock): return false
+	if not await _main_release_at_home(identity,area): return false
+	if not await _main_walk_out(1): return false
+	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity,"complete real Cinder outbound/return uses two normal claims/releases and same Player")
+
+
+func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) -> bool:
+	_main_engine_edges.clear()
+	Input.action_press(&"move_forward")
+	for frame in 500:
+		if not bool(_main_ship.get_telemetry().landed) and not _main_ship.get("_departure_lift_active"): break
+		await _main_frames(1)
+	_main_release_inputs()
+	if not _main_check(_main_engine_edges.size() == 2 and _main_engine_edges[0].state == HeroShip.ENGINE_STARTING and _main_engine_edges[1].state == HeroShip.ENGINE_ONLINE and is_equal_approx(float(_main_engine_edges[0].remaining),3.45) and (_main_ship.global_position-dock.origin).dot(dock.basis.y) >= 3.99 and departure.get_occupant() == null and departure.get_reservation_owner() == null,"normal timed startup and complete4m lift release current exact departure lease"): return false
+	var arrived := false
+	for frame in 3600:
+		if _failed: return false
+		var offset := target-_main_ship.global_position
+		var distance := offset.length()
+		_main_release_inputs()
+		if distance < 0.6 and _main_ship.velocity.length() <= 0.35:
+			arrived = true
+			break
+		var direction := _main_ship.global_basis.inverse()*offset.normalized()
+		var yaw := atan2(direction.x,-direction.z)
+		var pitch := atan2(direction.y,Vector2(direction.x,direction.z).length())
+		if absf(yaw) > 0.003: Input.action_press(&"move_right" if yaw > 0 else &"move_left",clampf(absf(yaw)*3,0.08,1))
+		if absf(pitch) > 0.003: Input.action_press(&"pitch_up" if pitch > 0 else &"pitch_down",clampf(absf(pitch)*3,0.08,1))
+		var desired_speed := minf(45.0,distance*0.9)
+		if absf(yaw) > 0.12 or absf(pitch) > 0.12 or _main_ship.velocity.length() > desired_speed+0.1: Input.action_press(&"brake")
+		elif distance > 0.45: Input.action_press(&"move_forward",clampf((desired_speed-_main_ship.velocity.length())*0.3+0.13,0.12,1))
+		await _main_frames(1)
+		if frame%300 == 0: print("UTOPIA_SUPPLY_FLIGHT: frame=",frame," target=",target," actual=",_main_ship.global_position," speed=",_main_ship.velocity.length())
+	_main_release_inputs()
+	if not _main_check(arrived and _main_game.phase == GameFlow.Phase.FREE_FLIGHT,"ordinary default yaw/pitch/throttle/brake reaches actual destination acquisition endpoint"): return false
+	var shots := _main_shots
+	Input.action_press(&"fire")
+	await _main_frames(20)
+	Input.action_release(&"fire")
+	return _main_check(_main_shots > shots and not _main_bad_shot,"actual usable flight emits only approved source1113 pulse")
+
+
+func _main_supply_land(berth: ShipBerth, dock: Transform3D) -> bool:
+	var capture := _main_game._get_active_landing_assist_report()
+	if not _main_check(bool(capture.get("assist_capture_accepted",false)) and StringName(capture.get("selected_berth_id",&"")) == berth.get_berth_id(),"ordinary capture selects exact intended current destination"): return false
+	await _main_tap(&"landing_assist")
+	for frame in 1200:
+		if _main_game.phase == GameFlow.Phase.SHUT_DOWN: break
+		await _main_frames(1)
+	var landing := _main_ship.get_landing_contract_report()
+	if not _main_check(_main_game.phase == GameFlow.Phase.SHUT_DOWN and berth.get_occupant() == _main_ship and berth.get_reservation_owner() == _main_ship and _main_ship.global_position.distance_to(dock.origin) < 0.05 and _main_ship.global_basis.is_equal_approx(dock.basis) and landing.strict_dock_acceptance and landing.contract_accepted and _main_game._ship_owns_exact_occupied_berth(_main_ship,berth.get_berth_id()),"normal L arrives at exact full-hull strict dock with current occupied lease"): return false
+	_main_release_inputs()
+	await _main_frames(95)
+	return _main_check(StringName(_main_ship.get_telemetry().engine_state) == HeroShip.ENGINE_OFFLINE,"normal neutral destination input establishes OFFLINE")
+
+
+func _main_supply_geometry(access: CinderCargoAccess, berth: ShipBerth) -> bool:
+	var dock := berth.get_dock_transform()
+	var deployed := AABB(Vector3(-4.5,0,-8.5),Vector3(9,4.8,21))
+	var deck := access.get_node("Structure/LandingDeck") as StaticBody3D
+	var collision := deck.get_node("Collision") as CollisionShape3D
+	var deck_box := collision.shape as BoxShape3D
+	if not _main_check(dock.is_equal_approx(access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL) and berth.contains_oriented_bounds(dock,deployed,0.05) and (_main_ship as UtopiaDropship).is_access_supported(),"exact contact-root yaw0 encloses full deployed hull and retains all original actual deck support rays"): return false
+	for x in [deployed.position.x,deployed.end.x]:
+		for z in [deployed.position.z,deployed.end.z]:
+			var corner := collision.to_local(dock*Vector3(x,0,z))
+			if not _main_check(absf(corner.x) <= deck_box.size.x*0.5 and absf(corner.z) <= deck_box.size.z*0.5,"every deployed footprint corner is inside actual unchanged deck bounds"): return false
+	var exclusions: Array[RID] = [_main_ship.get_rid(),deck.get_rid()]
+	var world := access.get_world_3d().direct_space_state
+	# Closed/deployed actual convex leaves and all fitted solids retain neighbor
+	# clearance; the single intentional contact deck is the only external omit.
+	for child in _main_ship.get_children():
+		if child is not CollisionShape3D: continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = (child as CollisionShape3D).shape
+		query.transform = (child as CollisionShape3D).global_transform
+		query.margin = 0
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = exclusions
+		if not _main_check(world.intersect_shape(query,32).is_empty(),"actual destination solid clears surrounding geometry "+str(child.name)): return false
+	var hull := _main_ship.get_landing_collision_report().local_bounds as AABB
+	var shape := BoxShape3D.new()
+	shape.size = hull.size
+	for rise in [3.0,4.0]:
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape
+		query.transform = Transform3D(dock.basis,dock*hull.get_center())
+		query.motion = dock.basis.y*rise
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = exclusions
+		var sweep := world.cast_motion(query)
+		if not _main_check(sweep.size() == 2 and sweep[0] >= 0.999,"complete conservative hull clears vertical staging/departure sweep "+str(rise)): return false
+	for camera: Camera3D in _main_ship.find_children("*","Camera3D",true,false):
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.15
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = sphere
+		query.transform = camera.global_transform
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = [_main_ship.get_rid()]
+		if not _main_check(world.intersect_shape(query,16).is_empty(),"actual pilot/chase camera has destination clearance "+str(camera.name)): return false
+	return _main_check(berth.get_assist_staging_transform().is_equal_approx(Transform3D(dock.basis,dock*Vector3(0,3,0))) and berth.get_departure_lift_for(dock.origin).get("height",0) == 4.0,"candidate-specific exact vertical staging and4m departure preserve shared berth")
 
 
 func _main_board_from_stern(sortie: int, identity: int, area: ShipBoardingArea) -> bool:
@@ -798,6 +947,18 @@ func _main_walk_out(sortie: int) -> bool:
 func _main_audit_completed_tick() -> void:
 	if not _main_active or _failed: return
 	if not _audit_animated_geometry(): return
+	if is_instance_valid(_supply_motion_access) and _main_ship.call("is_access_motion_active"):
+		var deck := _supply_motion_access.get_node("Structure/LandingDeck") as StaticBody3D
+		for leaf: Dictionary in _main_ship.get("_access_leaves"):
+			var collider := leaf.collision as CollisionShape3D
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = collider.shape
+			query.transform = collider.global_transform
+			query.margin = 0
+			query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+			query.exclude = [_main_ship.get_rid(),deck.get_rid()]
+			if not _main_check(_main_ship.get_world_3d().direct_space_state.intersect_shape(query,16).is_empty(),"every actual destination access leaf clears external geometry during complete motion "+str(collider.name),false): return
+		_supply_motion_ticks += 1
 	if _main_game._transition_busy or _main_player.is_seated() or not _main_player.is_control_enabled() or bool(_main_player.get("_disembarking_completion_pending")):
 		_main_last_frame = -1
 		_main_last_point = Vector3.INF
@@ -919,7 +1080,7 @@ func _main_quit_normally() -> void:
 		await _main_key(KEY_TAB)
 	if not _main_check(is_instance_valid(exit_button) and root.gui_get_focus_owner() == exit_button,"normal pause Tab reaches actual Exit to desktop"): return
 	print("UTOPIA_MAIN_USER_DATA_DIR: ",OS.get_user_data_dir())
-	print("UTOPIA_DROPSHIP_CREW_NORMAL_EXIT_READY" if "--crew" in OS.get_cmdline_user_args() else "UTOPIA_DROPSHIP_MAIN_TEST_OK",": claims=",_main_claims," releases=",_main_releases," walking_ticks=",_main_ticks," actual_pulse_shots=",_main_shots," elapsed_ms=",Time.get_ticks_msec()-_profile_started_ms)
+	print("UTOPIA_DROPSHIP_SUPPLY_ACCESS_TEST_OK" if "--supply" in OS.get_cmdline_user_args() else ("UTOPIA_DROPSHIP_CREW_NORMAL_EXIT_READY" if "--crew" in OS.get_cmdline_user_args() else "UTOPIA_DROPSHIP_MAIN_TEST_OK"),": claims=",_main_claims," releases=",_main_releases," walking_ticks=",_main_ticks," actual_pulse_shots=",_main_shots," destination_motion_ticks=",_supply_motion_ticks," elapsed_ms=",Time.get_ticks_msec()-_profile_started_ms)
 	await _main_key(KEY_ENTER)
 	for frame in 120: await process_frame
 	_main_check(false,"normal Main Quit did not terminate actual OS process")
