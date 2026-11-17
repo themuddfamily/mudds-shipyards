@@ -589,6 +589,8 @@ var _main_projectiles := 0
 var _main_bad_shot := false
 var _main_claims := 0
 var _main_releases := 0
+var _main_recovery_settling: Dictionary = {}
+var _main_recovery_ticks := 0
 
 class MainCompletedPlayerTick:
 	extends Node
@@ -854,6 +856,34 @@ func _main_audit_completed_tick() -> void:
 	var support := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,point-Vector3.UP*0.18,_main_mask)
 	support.exclude = [_main_player.get_rid()]
 	var hit := state.intersect_ray(support)
+	if not _main_recovery_settling.is_empty():
+		if not _main_player.is_on_floor():
+			_main_recovery_ticks += 1
+			var spawn: Vector3 = _main_recovery_settling.spawn
+			var plane: Dictionary = _main_recovery_settling.support
+			var settling_ray := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,
+				(plane.position as Vector3)-Vector3.UP*_main_player.safe_margin,_main_mask)
+			settling_ray.exclude = [_main_player.get_rid()]
+			var below := state.intersect_ray(settling_ray)
+			var neutral := true
+			for action in [&"move_forward",&"move_back",&"move_left",&"move_right",&"jump",&"sprint_boost",&"interact",&"fire",&"brake"]:
+				neutral = neutral and is_zero_approx(Input.get_action_strength(action))
+			if not _main_check(_main_recovery_ticks <= 20 and neutral and hits.is_empty()
+				and _main_player.get_instance_id() == int(_main_recovery_settling.identity)
+				and is_equal_approx(point.x,spawn.x) and is_equal_approx(point.z,spawn.z)
+				and point.y <= float(_main_recovery_settling.last_y) and point.y >= (plane.position as Vector3).y
+				and point.y <= spawn.y and _main_player.velocity.y <= 0.0
+				and _main_player.velocity.y <= float(_main_recovery_settling.last_velocity_y)
+				and is_zero_approx(_main_player.velocity.x) and is_zero_approx(_main_player.velocity.z)
+				and not below.is_empty() and below.collider == plane.collider
+				and (below.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),
+				"each ordinary recall settling tick stays neutral/current/clear and falls vertically toward measured supported spawn plane: "+str(point),false): return
+			_main_recovery_settling.last_y = point.y
+			_main_recovery_settling.last_velocity_y = _main_player.velocity.y
+			_main_last_frame = frame
+			_main_last_point = point
+			return
+		_main_recovery_settling.clear()
 	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not hit.is_empty() and (hit.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" support="+str(hit),false): return
 	_main_last_frame = frame
 	_main_last_point = point
@@ -1293,6 +1323,7 @@ func _run_lifecycle_fixture() -> void:
 	ship.apply_damage(ship.maximum_hull+1.0,ship.global_position,Vector3.UP)
 	if not _check(ship.reset_for_reuse(home).accepted,"fast second reuse commits through same public transaction"): return
 	await _frames(20)
+	print("DYNAMIC_LIFECYCLE_FAST_RESET_OPERANDS: snapshot=",_lifecycle_snapshot(ship)," healthy=",_lifecycle_healthy(ship,home)," all_root_shapes_enabled=",_lifecycle_shapes_enabled(ship))
 	if not _check(_lifecycle_healthy(ship,home),"old actual destruction timer cannot hide fresh reused shell"): return
 	ship.set_canopy_open(true,0.0)
 	await _frames(2)
@@ -1333,6 +1364,7 @@ func _lifecycle_healthy(ship: HeroShip, home: Transform3D) -> bool:
 		and (ship.get("_visual_root") as Node3D).visible \
 		and not ship.is_canopy_open() and is_zero_approx(float(ship.get("_access_fraction"))) \
 		and ship.collision_layer == PhysicsLayers.SHIP_BODY_LAYER \
+		and _lifecycle_shapes_enabled(ship) \
 		and not ship.get_camera().current
 
 
@@ -1378,6 +1410,17 @@ func _run_main_lifecycle(identity: int, area: ShipBoardingArea, berth: ShipBerth
 		for vent in 240:
 			if not authority.is_weapon_heat_locked(opponent,GameFlow.OPPONENT_WEAPON_ID): break
 			await _main_frames(1)
+		if float(_main_ship.get_telemetry().hull) <= weapon.damage_per_hit:
+			var spawn := _main_game.world.get_player_spawn().origin
+			var spawn_ray := PhysicsRayQueryParameters3D.create(spawn+Vector3.UP*0.12,
+				spawn-Vector3.UP*_main_player.floor_snap_length,_main_mask)
+			spawn_ray.exclude = [_main_player.get_rid()]
+			var plane := _main_player.get_world_3d().direct_space_state.intersect_ray(spawn_ray)
+			if not _main_check(not plane.is_empty() and (plane.position as Vector3).y < spawn.y
+				and spawn.y-(plane.position as Vector3).y <= _main_player.floor_snap_length
+				and (plane.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),
+				"authored ordinary recovery spawn has real supported plane within unchanged floor-snap clearance"): return
+			_main_recovery_settling = {"identity":identity,"spawn":spawn,"support":plane,"last_y":spawn.y,"last_velocity_y":0.0}
 		var aim := _main_ship.to_global(Vector3(3.6,2.15,3.5))
 		var result := authority.submit_hitscan(opponent,GameFlow.OPPONENT_WEAPON_ID,opponent.global_position,(aim-opponent.global_position).normalized())
 		print("DYNAMIC_LIFECYCLE_INCOMING: index=",index," status=",result.get("status")," damage=",result.get("applied_damage")," target=",result.get("target_entity"))
@@ -1471,3 +1514,12 @@ func _main_lifecycle_neighbors() -> Dictionary:
 			"home":home.get_dock_transform(),"center":home.landing_volume_center,
 			"audit":home.audit(),"occupant":home.get_occupant(),"owner":home.get_reservation_owner(),"token":home.get_reservation_token(craft)}
 	return result
+
+
+func _lifecycle_shapes_enabled(ship: HeroShip) -> bool:
+	var count := 0
+	for child in ship.get_children():
+		if child is CollisionShape3D:
+			count += 1
+			if (child as CollisionShape3D).disabled: return false
+	return count > 0
