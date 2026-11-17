@@ -387,10 +387,64 @@ func _observe_completed_tick() -> void:
 	var support := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,point-Vector3.UP*0.4,_body_mask)
 	support.exclude = [_player.get_rid()]
 	var floor_hit := state.intersect_ray(support)
+	if not hits.is_empty():
+		_capture_capsule_failure(collision,hits,head_hits,floor_hit,completed)
 	if not _check(_player.get_instance_id() == _player_id and not _player.is_seated() and _player.is_on_floor() and hits.is_empty() and head_hits.is_empty() and not floor_hit.is_empty() and (floor_hit.normal as Vector3).dot(Vector3.UP) >= cos(_player.floor_max_angle),"every completed actual Player tick has capsule/head clearance and physical floor support at="+str(point)+" overlaps="+str(hits)+" head="+str(head_hits)+" support="+str(floor_hit),false): return
 	_last_frame = current
 	_last_point = point
 	_samples += 1
+
+
+func _capture_capsule_failure(collision: CollisionShape3D, hits: Array[Dictionary], head_hits: Array[Dictionary], floor_hit: Dictionary, completed: Dictionary) -> void:
+	# Read-only failure operands: keep the exact production shape and query;
+	# do not change the walking oracle or repeat motion with altered inputs.
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = collision.shape
+	query.transform = collision.global_transform
+	query.margin = 0
+	query.collision_mask = _body_mask
+	query.exclude = [_player.get_rid()]
+	var state := _player.get_world_3d().direct_space_state
+	var records: Array[Dictionary] = []
+	for hit in hits:
+		var record := {"rid":hit.get("rid"),"collider_id":hit.get("collider_id"),"shape_index":hit.get("shape")}
+		var body := hit.get("collider") as CollisionObject3D
+		if is_instance_valid(body):
+			var index := int(hit.get("shape",-1))
+			record["body_path"] = body.get_path()
+			record["body_scene_transform"] = body.global_transform
+			record["body_server_transform"] = PhysicsServer3D.body_get_state(body.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM)
+			record["shape_server_transform"] = PhysicsServer3D.body_get_shape_transform(body.get_rid(),index)
+			record["shape_server_data"] = PhysicsServer3D.shape_get_data(PhysicsServer3D.body_get_shape(body.get_rid(),index))
+			var owner := body.shape_find_owner(index)
+			record["shape_owner_transform"] = body.shape_owner_get_transform(owner)
+			var child := body.shape_owner_get_owner(owner) as CollisionShape3D
+			if is_instance_valid(child):
+				record["shape_child_path"] = child.get_path()
+				record["shape_child_local_transform"] = child.transform
+				record["shape_child_global_transform"] = child.global_transform
+				if child.shape is BoxShape3D: record["box_size"] = (child.shape as BoxShape3D).size
+				if child.shape is ConvexPolygonShape3D: record["convex_local_points"] = (child.shape as ConvexPolygonShape3D).points
+		records.append(record)
+	var pairs := state.collide_shape(query,8)
+	var pair_records: Array[Dictionary] = []
+	for index in range(0,pairs.size(),2):
+		if index+1 >= pairs.size(): break
+		var delta: Vector3 = pairs[index+1]-pairs[index]
+		pair_records.append({"query_point":pairs[index],"other_point":pairs[index+1],"depth":delta.length(),"normal":delta.normalized()})
+	var capsule := collision.shape as CapsuleShape3D
+	print("VORTEX_BERTH_CAPSULE_DIAGNOSTIC: ",{
+		"player_position":_player.global_position,"player_scene_transform":_player.global_transform,
+		"player_server_transform":PhysicsServer3D.body_get_state(_player.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM),
+		"capsule_radius":capsule.radius,"capsule_height":capsule.height,"capsule_child_transform":collision.transform,
+		"capsule_global_transform":collision.global_transform,"query_transform":query.transform,
+		"query_margin":query.margin,"query_mask":query.collision_mask,"query_exclude":query.exclude,
+		"hits":records,"rest_info":state.get_rest_info(query),"contact_pairs":pair_records,
+		"head_hits":head_hits,"support":floor_hit,"completed_motion":completed,
+		"step_up_audit":_player.get_step_up_assist_audit(),"velocity":_player.velocity,
+		"real_velocity":_player.get_real_velocity(),"last_motion":_player.get_last_motion(),
+		"floor_normal":_player.get_floor_normal(),"on_floor":_player.is_on_floor(),
+		"safe_margin":_player.safe_margin,"floor_snap_length":_player.floor_snap_length})
 
 
 func _release_inputs() -> void:
