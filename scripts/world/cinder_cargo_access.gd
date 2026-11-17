@@ -1991,7 +1991,8 @@ func _add_stair_nosing(body: StaticBody3D, rise: float, run: float, downhill_sig
 		if normal.dot((a+b+c)/3.0-centre) < 0.0:
 			normal = -normal
 		# Godot fronts wind clockwise when viewed from outside.
-		var order: Array[Vector3] = [a, c, b] if (b-a).cross(c-a).dot(normal) > 0.0 else [a, b, c]
+		var order: Array[Vector3] = []
+		order.assign([a, c, b] if (b-a).cross(c-a).dot(normal) > 0.0 else [a, b, c])
 		for vertex in order:
 			tool.set_normal(normal)
 			tool.set_uv(Vector2(vertex.x, vertex.z) * PANEL_SURFACE_SCALE)
