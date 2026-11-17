@@ -622,8 +622,11 @@ func _run_main() -> void:
 	_main_game.get_combat_authority().authoritative_shot_submitted.connect(func(request: Variant,result: Dictionary):
 		if request.source_entity == _main_ship:
 			var bad_before := _main_bad_shot
+			var muzzle := _main_ship.get_node("CenterMuzzle") as Marker3D
 			_main_shots += 1
-			_main_bad_shot = _main_bad_shot or not bool(result.get("accepted",false)) or request.source_id != 1113 or request.weapon_id != GameFlow.JOVIAN_COMBAT_WEAPON_ID or request.range != 650 or request.damage != 70 or _main_ship.to_local(request.origin).distance_to(Vector3(0,1.5,-8.7)) > 0.0001
+			# Compare in the emitted world frame: a single-precision inverse
+			# round trip at Cinder can exceed the same unchanged .0001 m bound.
+			_main_bad_shot = _main_bad_shot or not bool(result.get("accepted",false)) or request.source_id != 1113 or request.weapon_id != GameFlow.JOVIAN_COMBAT_WEAPON_ID or request.range != 650 or request.damage != 70 or muzzle.get_parent() != _main_ship or muzzle.position != Vector3(0,1.5,-8.7) or request.origin.distance_to(_main_ship.to_global(Vector3(0,1.5,-8.7))) > 0.0001
 			print("UTOPIA_MAIN_SHOT_DIAGNOSTIC: ",_main_shot_diagnostic(request,result,bad_before)))
 	var identity := _main_player.get_instance_id()
 	var spawn := _main_player.global_position
@@ -830,6 +833,7 @@ func _main_shot_diagnostic(request: Variant, result: Dictionary, bad_before: boo
 		"inverse_actual_local":inverse_local,"inverse_error":inverse_local-expected_local,
 		"inverse_error_length":inverse_local.distance_to(expected_local),"unchanged_tolerance":0.0001,
 		"captured_ship_transform":pose,"velocity":_main_ship.velocity,
+		"muzzle_parent_is_ship":left.get_parent() == _main_ship,"muzzle_local_exact":left.position == expected_local,
 		"left_muzzle_local":left.transform,"left_muzzle_global":left.global_transform,
 		"right_muzzle_local":right.transform,"right_muzzle_global":right.global_transform,
 		"fire_status":_main_ship.get_weapon_fire_status(),"telemetry":_main_ship.get_telemetry(),
