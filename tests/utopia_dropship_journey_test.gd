@@ -505,10 +505,33 @@ func _audit_animated_geometry() -> bool:
 		var clearance := SphereShape3D.new()
 		clearance.radius = 0.1
 		eye_query.shape = clearance
-		eye_query.transform = eye.global_transform
+		# Query the authoritative physics-world snapshot. Its body translation
+		# trails the current scene pose by one step during this completed tick.
+		var eye_body_snapshot: Transform3D = PhysicsServer3D.body_get_state(_access_ship.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM)
+		eye_query.transform = eye_body_snapshot*eye.transform
 		eye_query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
 		eye_query.margin = 0
-		if not _check(eye.position == Vector3(0,2.56,-6.05) and _access_ship.get_world_3d().direct_space_state.intersect_shape(eye_query).is_empty(),"actual fixed seated cockpit eye has physical clearance throughout access and flight"): return false
+		var eye_hits: Array[Dictionary] = _access_ship.get_world_3d().direct_space_state.intersect_shape(eye_query)
+		var exact_eye: bool = eye.position == Vector3(0,2.56,-6.05)
+		if not exact_eye or not eye_hits.is_empty():
+			var hit_details: Array[Dictionary] = []
+			for hit: Dictionary in eye_hits:
+				var collider := hit.get("collider") as CollisionObject3D
+				var shape_index: int = int(hit.get("shape",-1))
+				var detail := {"shape_index":shape_index,"rid":str(hit.get("rid")),"collider_path":str(collider.get_path()) if is_instance_valid(collider) else "missing"}
+				if is_instance_valid(collider) and shape_index >= 0:
+					var owner_id: int = collider.shape_find_owner(shape_index)
+					var shape_owner := collider.shape_owner_get_owner(owner_id) as Node
+					detail["shape_owner_id"] = owner_id
+					detail["shape_owner_path"] = str(shape_owner.get_path()) if is_instance_valid(shape_owner) else "missing"
+				hit_details.append(detail)
+			var actions: Dictionary = {}
+			for action: StringName in [&"move_forward",&"move_back",&"move_left",&"move_right",&"pitch_up",&"pitch_down",&"roll_left",&"roll_right",&"brake",&"sprint_boost"]:
+				actions[action] = {"pressed":Input.is_action_pressed(action),"strength":Input.get_action_strength(action)}
+			var server_transform: Transform3D = PhysicsServer3D.body_get_state(_access_ship.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var windshield := _access_ship.get_node("BowWindshieldCollision") as CollisionShape3D
+			print("UTOPIA_COCKPIT_EYE_FAILURE: ",{"exact_eye":exact_eye,"expected_local":Vector3(0,2.56,-6.05),"eye_local":eye.position,"eye_global":eye.global_position,"eye_basis":eye.global_basis,"eye_query_transform":eye_query.transform,"ship_scene_transform":_access_ship.global_transform,"ship_physics_server_transform":server_transform,"scene_minus_server_origin":_access_ship.global_position-server_transform.origin,"windshield_local_transform":windshield.transform,"windshield_scene_transform":windshield.global_transform,"windshield_server_transform":server_transform*windshield.transform,"server_frame_eye_local":server_transform.affine_inverse()*eye.global_position,"ship_position":_access_ship.global_position,"ship_basis":_access_ship.global_basis,"ship_euler":_access_ship.global_basis.get_euler(),"velocity":_access_ship.velocity,"physics_frame":Engine.get_physics_frames(),"hits":hit_details,"requested_actions":actions,"actual_command":_access_ship.get_last_ship_command().to_dictionary()})
+		if not _check(exact_eye and eye_hits.is_empty(),"actual fixed seated cockpit eye has physical clearance throughout access and flight"): return false
 	return true
 
 
@@ -551,6 +574,16 @@ var _main_projectiles := 0
 var _main_bad_shot := false
 var _main_claims := 0
 var _main_releases := 0
+var _supply_motion_access: CinderCargoAccess
+var _supply_motion_ticks := 0
+var _supply_idle_berth_audit: Dictionary = {}
+var _supply_valid_steps := 0
+var _supply_valid_downsnaps := 0
+var _main_step_player_id := 0
+var _main_step_collision_id := 0
+var _main_step_shape_id := 0
+var _main_step_bounds: Dictionary = {}
+var _main_floor_snap_length := 0.0
 
 class MainCompletedPlayerTick:
 	extends Node
@@ -634,6 +667,12 @@ func _run_main() -> void:
 	_main_gravity = _main_player.gravity_multiplier
 	_main_capsule_size = Vector2(capsule.radius,capsule.height)
 	_main_capsule_pose = collision.transform
+	_main_step_player_id = _main_player.get_instance_id()
+	_main_step_collision_id = collision.get_instance_id()
+	_main_step_shape_id = capsule.get_instance_id()
+	_main_step_bounds = _main_player.get_step_up_assist_audit().duplicate(true)
+	_main_step_bounds.erase("completed_motion")
+	_main_floor_snap_length = _main_player.floor_snap_length
 	_main_observer = MainCompletedPlayerTick.new()
 	_main_observer.suite = self
 	_main_observer.process_physics_priority = 1000000
@@ -646,17 +685,20 @@ func _run_main() -> void:
 	if "--crew" in OS.get_cmdline_user_args():
 		await _main_crew_journey(identity,spawn,area)
 		return
-	for sortie in 2:
-		if not await _main_board_from_stern(sortie,identity,area): return
-		if not await _main_sortie_home(sortie,identity,area,berth,dock): return
-		if not await _main_walk_out(sortie): return
-	# A fresh physical third claim proves that the second exit did not strand
-	# the body, reservation, camera, input bank or the generic reboard fence.
-	if not await _main_board_from_stern(2,identity,area): return
-	if not _main_check(_main_claims == 3 and _main_releases == 2 and _main_ticks > 1000 and _main_player.get_instance_id() == identity and _main_game.active_ship == _main_ship and _main_game._piloting and _main_player.is_seated_at(_main_ship.get_pilot_seat_anchor()),"two complete ordinary sorties/exits and fresh third physical claim retain same Player"): return
-	if not await _main_release_at_home(identity,area): return
-	if not await _main_walk_out(2): return
-	if not _main_check(_main_claims == 3 and _main_releases == 3,"fresh third home-only reboard releases normal claims once"): return
+	if "--supply" in OS.get_cmdline_user_args():
+		if not await _main_supply_journey(identity,area,berth,dock): return
+	else:
+		for sortie in 2:
+			if not await _main_board_from_stern(sortie,identity,area): return
+			if not await _main_sortie_home(sortie,identity,area,berth,dock): return
+			if not await _main_walk_out(sortie): return
+		# A fresh physical third claim proves that the second exit did not strand
+		# the body, reservation, camera, input bank or the generic reboard fence.
+		if not await _main_board_from_stern(2,identity,area): return
+		if not _main_check(_main_claims == 3 and _main_releases == 2 and _main_ticks > 1000 and _main_player.get_instance_id() == identity and _main_game.active_ship == _main_ship and _main_game._piloting and _main_player.is_seated_at(_main_ship.get_pilot_seat_anchor()),"two complete ordinary sorties/exits and fresh third physical claim retain same Player"): return
+		if not await _main_release_at_home(identity,area): return
+		if not await _main_walk_out(2): return
+		if not _main_check(_main_claims == 3 and _main_releases == 3,"fresh third home-only reboard releases normal claims once"): return
 	for index in range(MAIN_STATION_ROUTE.size()-2,-1,-1):
 		if not await _main_walk_to(MAIN_STATION_ROUTE[index],100+index): return
 	if not await _main_walk_to(spawn,199): return
@@ -668,6 +710,163 @@ func _run_main() -> void:
 		if not _main_check(home.audit() == saved.audit and home.get_reservation_owner() == saved.owner and home.get_occupant() == saved.occupant and home.get_reservation_token(saved.owner) == saved.token and home.get_dock_transform().is_equal_approx(saved.pose) and home.landing_volume_center == old_centers[home],"all fourteen old berth poses/centers/owners/occupants/tokens preserved "+str(home.get_berth_id())): return
 	if not _main_check(not _main_bad_shot and _main_shots >= 2 and _main_projectiles == _main_shots,"both usable flights emit only real center-muzzle approved pulse with unique source"): return
 	await _main_quit_normally()
+
+
+func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth, home_dock: Transform3D) -> bool:
+	if not await _main_board_from_stern(0,identity,area): return false
+	# The normal unreserved Jovian and leased Utopia capture boxes overlap above
+	# this authored root. This is a flight target, never an actor placement.
+	var authored := CinderCargoAccess.RECOMMENDED_CLUSTER_TRANSFORM * CinderCargoAccess.UTOPIA_DOCK_LOCAL
+	if not await _main_supply_fly(authored * Vector3(0,8,0),home,home_dock): return false
+	var cluster: NearbySectorCluster = _main_game.world.get_nearby_sector_cluster()
+	if not _main_check(is_instance_valid(cluster),"real outbound flight streams actual Cinder cluster"): return false
+	var access: CinderCargoAccess = cluster.get_cinder_cargo_access()
+	var terminal: CargoTransferTerminal = cluster.get_cinder_cargo_destination_terminal()
+	var berth: ShipBerth = access.get_berth()
+	var binding := cluster.get_node("ActivityBinding") as NearbySectorActivityBinding
+	var inventory := binding.get_cargo_transfer_authority().audit()
+	_supply_idle_berth_audit = berth.audit()
+	if not _main_supply_legacy_contracts(access): return false
+	if not await _main_supply_land(berth,access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL): return false
+	var lease: StringName = berth.get_reservation_token(_main_ship)
+	var generation: int = access.get_attachment_generation()
+	var foreign: HeroShip = _main_game.get_flyable_ships()[0]
+	if foreign == _main_ship: foreign = _main_game.get_flyable_ships()[1]
+	if not _main_check(not lease.is_empty() and berth.try_reserve(foreign,foreign.get_ship_definition()).is_empty() and not berth.release(_main_ship,&"stale-utopia-lease") and not berth.release(foreign,lease) and berth.get_reservation_token(_main_ship) == lease,"destination keeps one exclusive exact lease; foreign/stale claims refuse"): return false
+	if not _main_check(not access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation).accepted,"seated/piloted sealed actor cannot acquire physical terminal identity"): return false
+	if not _main_supply_geometry(access,berth): return false
+	_supply_motion_access = access
+	if not await _main_release_at_home(identity,area): return false
+	if not _main_check(access.validate_terminal_actor(_main_player,_main_ship,generation).accepted and not (_main_ship as UtopiaDropship).is_local_chair_access_supported(),"real nonhome pilot release registers physical actor while home-only chairs refuse"): return false
+	if not _main_check(access.authorize_disembarked_terminal_actor(_main_player,_main_ship,&"stale-utopia-lease",generation).reason == &"stale_berth_lease" and access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation-1).reason == &"stale_attachment_generation" and not access.authorize_disembarked_terminal_actor(foreign,_main_ship,lease,generation).accepted and access.validate_terminal_actor(foreign,_main_ship,generation).reason == &"wrong_terminal_actor" and not binding.authorize_cargo_terminal_actor(_main_player,_main_ship).accepted,"wrong/stale lease, attachment and actor refuse while custody binding grants no Utopia cargo authority"): return false
+	if not _main_supply_geometry(access,berth): return false
+	if not await _main_walk_out(0): return false
+	var route := [Vector3(-32.4,2.9,13.3),Vector3(-29,2.9,13.3),Vector3(-24.3,2.9,13.75),Vector3(-24.3,3.8,17.8),Vector3(-14.15,3.8,18),Vector3(-4,3.8,18),Vector3(-2.4,3.8,16.7),Vector3(-1.6,4.05,16.166667),Vector3(-0.8,4.3,15.633333),CinderCargoAccess.DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL]
+	for index in route.size():
+		if not await _main_walk_to(access.to_global(route[index]),400+index): return false
+	await _main_aim(terminal.global_position)
+	if not _main_check(_main_game.station_interaction_candidate == terminal and terminal.can_interact(_main_player) and access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"same supported actual Player discovers existing terminal through whole physical route"): return false
+	if not _main_check(not access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation).accepted and access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"terminal proximity cannot forge a fresh berth-exit handoff or replace the real authorized actor"): return false
+	await _main_tap(&"interact")
+	if not _main_check(StringName(binding.get_last_cargo_terminal_request().get("reason",&"")) == &"cargo_source_unavailable" and binding.get_cargo_transfer_authority().audit() == inventory and binding.get_cargo_reward_handoff_snapshot().is_empty(),"actual terminal E refuses absent Utopia custody; original quantities and payment owners unchanged"): return false
+	for index in range(route.size()-2,-1,-1):
+		if not await _main_walk_to(access.to_global(route[index]),430+index): return false
+	if not await _main_walk_to(_main_ship.to_global(Vector3(-3.4,0,10.1)),450): return false
+	if not await _main_board_from_stern(1,identity,area): return false
+	_supply_motion_access = null
+	if not _main_check(_supply_motion_ticks >= 140,"complete destination open/close/reopen/close trajectories clear actual external geometry every moving tick"): return false
+	if not _main_check(not access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"reboarded pilot cannot reuse on-foot physical terminal identity"): return false
+	if not await _main_supply_fly(home_dock*Vector3(0,8,-20),berth,_main_ship.global_transform): return false
+	if not await _main_supply_land(home,home_dock): return false
+	if not await _main_release_at_home(identity,area): return false
+	if not await _main_walk_out(1): return false
+	return _main_check(_main_claims == 2 and _main_releases == 2 and _main_player.get_instance_id() == identity and _supply_valid_steps > 0 and _supply_valid_downsnaps > 0,"complete real Cinder outbound/return uses two normal claims/releases and same Player with validated actual production stair steps/downsnaps")
+
+
+func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) -> bool:
+	_main_engine_edges.clear()
+	Input.action_press(&"move_forward")
+	for frame in 500:
+		if not bool(_main_ship.get_telemetry().landed) and not _main_ship.get("_departure_lift_active"): break
+		await _main_frames(1)
+	_main_release_inputs()
+	if not _main_check(_main_engine_edges.size() == 2 and _main_engine_edges[0].state == HeroShip.ENGINE_STARTING and _main_engine_edges[1].state == HeroShip.ENGINE_ONLINE and is_equal_approx(float(_main_engine_edges[0].remaining),3.45) and (_main_ship.global_position-dock.origin).dot(dock.basis.y) >= 3.99 and departure.get_occupant() == null and departure.get_reservation_owner() == null,"normal timed startup and complete4m lift release current exact departure lease"): return false
+	if departure.get_parent() is CinderCargoAccess:
+		if not _main_supply_legacy_contracts(departure.get_parent() as CinderCargoAccess): return false
+		if not _main_check(departure.audit() == _supply_idle_berth_audit,"departure restores exact original empty shared berth fields and lease state"): return false
+	var arrived := false
+	for frame in 3600:
+		if _failed: return false
+		var offset := target-_main_ship.global_position
+		var distance := offset.length()
+		_main_release_inputs()
+		if distance < 0.6 and _main_ship.velocity.length() <= 0.35:
+			arrived = true
+			break
+		var direction := _main_ship.global_basis.inverse()*offset.normalized()
+		var yaw := atan2(direction.x,-direction.z)
+		var pitch := atan2(direction.y,Vector2(direction.x,direction.z).length())
+		if absf(yaw) > 0.003: Input.action_press(&"move_right" if yaw > 0 else &"move_left",clampf(absf(yaw)*3,0.08,1))
+		if absf(pitch) > 0.003: Input.action_press(&"pitch_up" if pitch > 0 else &"pitch_down",clampf(absf(pitch)*3,0.08,1))
+		var desired_speed := minf(45.0,distance*0.9)
+		if absf(yaw) > 0.12 or absf(pitch) > 0.12 or _main_ship.velocity.length() > desired_speed+0.1: Input.action_press(&"brake")
+		elif distance > 0.45: Input.action_press(&"move_forward",clampf((desired_speed-_main_ship.velocity.length())*0.3+0.13,0.12,1))
+		await _main_frames(1)
+		if frame%300 == 0: print("UTOPIA_SUPPLY_FLIGHT: frame=",frame," target=",target," actual=",_main_ship.global_position," speed=",_main_ship.velocity.length())
+	_main_release_inputs()
+	if not _main_check(arrived and _main_game.phase == GameFlow.Phase.FREE_FLIGHT,"ordinary default yaw/pitch/throttle/brake reaches actual destination acquisition endpoint"): return false
+	var shots := _main_shots
+	Input.action_press(&"fire")
+	await _main_frames(20)
+	Input.action_release(&"fire")
+	return _main_check(_main_shots > shots and not _main_bad_shot,"actual usable flight emits only approved source1113 pulse")
+
+
+func _main_supply_land(berth: ShipBerth, dock: Transform3D) -> bool:
+	var capture := _main_game._get_active_landing_assist_report()
+	if not _main_check(bool(capture.get("assist_capture_accepted",false)) and StringName(capture.get("selected_berth_id",&"")) == berth.get_berth_id(),"ordinary capture selects exact intended current destination"): return false
+	await _main_tap(&"landing_assist")
+	for frame in 1200:
+		if _main_game.phase == GameFlow.Phase.SHUT_DOWN: break
+		await _main_frames(1)
+	var landing := _main_ship.get_landing_contract_report()
+	if not _main_check(_main_game.phase == GameFlow.Phase.SHUT_DOWN and berth.get_occupant() == _main_ship and berth.get_reservation_owner() == _main_ship and _main_ship.global_position.distance_to(dock.origin) < 0.05 and _main_ship.global_basis.is_equal_approx(dock.basis) and landing.strict_dock_acceptance and landing.contract_accepted and _main_game._ship_owns_exact_occupied_berth(_main_ship,berth.get_berth_id()),"normal L arrives at exact full-hull strict dock with current occupied lease"): return false
+	_main_release_inputs()
+	await _main_frames(95)
+	return _main_check(StringName(_main_ship.get_telemetry().engine_state) == HeroShip.ENGINE_OFFLINE,"normal neutral destination input establishes OFFLINE")
+
+
+func _main_supply_legacy_contracts(access: CinderCargoAccess) -> bool:
+	var berth := access.get_berth()
+	return _main_check(berth.get_dock_transform().is_equal_approx(access.global_transform*CinderCargoAccess.BERTH_DOCK_LOCAL) and berth.dock_transform == CinderCargoAccess.BERTH_DOCK_LOCAL and berth.get("hauler_dock_transform") == CinderCargoAccess.HAULER_DOCK_LOCAL and berth.landing_half_extents == CinderCargoAccess.LANDING_HALF_EXTENTS and berth.assist_capture_center == CinderCargoAccess.ASSIST_CAPTURE_CENTER and berth.assist_capture_half_extents == CinderCargoAccess.ASSIST_CAPTURE_HALF_EXTENTS and berth.assist_capture_maximum_speed == CinderCargoAccess.ASSIST_CAPTURE_MAXIMUM_SPEED and berth.departure_lift_height == 0 and berth.get_departure_lift_for(berth.get_dock_transform().origin).is_empty() and berth.get_assist_staging_transform() == berth.get_assist_capture_transform(),"unoccupied shared berth retains exact original Jovian/Hauler dock fields, captures, no lift and default staging")
+
+
+func _main_supply_geometry(access: CinderCargoAccess, berth: ShipBerth) -> bool:
+	var dock := berth.get_dock_transform()
+	var deployed := AABB(Vector3(-4.5,0,-8.5),Vector3(9,4.8,21))
+	var deck := access.get_node("Structure/LandingDeck") as StaticBody3D
+	var collision := deck.get_node("Collision") as CollisionShape3D
+	var deck_box := collision.shape as BoxShape3D
+	if not _main_check(dock.is_equal_approx(access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL) and berth.contains_oriented_bounds(dock,deployed,0.05) and (_main_ship as UtopiaDropship).is_access_supported(),"exact contact-root yaw0 encloses full deployed hull and retains all original actual deck support rays"): return false
+	for x in [deployed.position.x,deployed.end.x]:
+		for z in [deployed.position.z,deployed.end.z]:
+			var corner := collision.to_local(dock*Vector3(x,0,z))
+			if not _main_check(absf(corner.x) <= deck_box.size.x*0.5 and absf(corner.z) <= deck_box.size.z*0.5,"every deployed footprint corner is inside actual unchanged deck bounds"): return false
+	var exclusions: Array[RID] = [_main_ship.get_rid(),deck.get_rid()]
+	var world := access.get_world_3d().direct_space_state
+	# Closed/deployed actual convex leaves and all fitted solids retain neighbor
+	# clearance; the single intentional contact deck is the only external omit.
+	for child in _main_ship.get_children():
+		if child is not CollisionShape3D: continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = (child as CollisionShape3D).shape
+		query.transform = (child as CollisionShape3D).global_transform
+		query.margin = 0
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = exclusions
+		if not _main_check(world.intersect_shape(query,32).is_empty(),"actual destination solid clears surrounding geometry "+str(child.name)): return false
+	var hull := _main_ship.get_landing_collision_report().local_bounds as AABB
+	var shape := BoxShape3D.new()
+	shape.size = hull.size
+	for rise in [3.0,4.0]:
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape
+		query.transform = Transform3D(dock.basis,dock*hull.get_center())
+		query.motion = dock.basis.y*rise
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = exclusions
+		var sweep := world.cast_motion(query)
+		if not _main_check(sweep.size() == 2 and sweep[0] >= 0.999,"complete conservative hull clears vertical staging/departure sweep "+str(rise)): return false
+	for camera: Camera3D in _main_ship.find_children("*","Camera3D",true,false):
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.15
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = sphere
+		query.transform = camera.global_transform
+		query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+		query.exclude = [_main_ship.get_rid()]
+		if not _main_check(world.intersect_shape(query,16).is_empty(),"actual pilot/chase camera has destination clearance "+str(camera.name)): return false
+	return _main_check(berth.get_assist_staging_transform().is_equal_approx(Transform3D(dock.basis,dock*Vector3(0,3,0))) and berth.get_departure_lift_for(dock.origin).get("height",0) == 4.0,"candidate-specific exact vertical staging and4m departure preserve shared berth")
 
 
 func _main_board_from_stern(sortie: int, identity: int, area: ShipBoardingArea) -> bool:
@@ -795,9 +994,77 @@ func _main_walk_out(sortie: int) -> bool:
 	return _main_check(not _main_ship.is_canopy_open() and _main_player.is_on_floor(),"same Player physically walks out stern ramp, reaches apron and seals outside full sweep")
 
 
+func _main_valid_production_step(completed: Dictionary, point: Vector3, collision: CollisionShape3D, shape: CapsuleShape3D) -> bool:
+	if not _main_current_supply_walk() or not _main_last_point.is_finite(): return false
+	var event: Dictionary = completed.get("step_up",{})
+	var bounds: Dictionary = _main_player.get_step_up_assist_audit().duplicate(true)
+	bounds.erase("completed_motion")
+	if event.is_empty() or int(event.get("frame",-1)) != Engine.get_physics_frames() \
+			or _main_last_frame != Engine.get_physics_frames()-1 \
+			or int(event.get("frame",-1)) != int(completed.get("frame",-2)) \
+			or int(event.get("player_id",0)) != _main_step_player_id or _main_player.get_instance_id() != _main_step_player_id \
+			or int(event.get("capsule_id",0)) != _main_step_collision_id or collision.get_instance_id() != _main_step_collision_id \
+			or int(event.get("shape_id",0)) != _main_step_shape_id or shape.get_instance_id() != _main_step_shape_id \
+			or event.get("start") != _main_last_point or event.get("tick_start") != _main_last_point or completed.get("start") != _main_last_point \
+			or event.get("landing") != point or event.get("tick_end") != point or completed.get("end") != point \
+			or event.get("collision_transform") != Transform3D.IDENTITY \
+			or event.get("bounds") != bounds or bounds != _main_step_bounds \
+			or event.get("up") != bounds.get("movement_up") or event.get("up") != Vector3.UP \
+			or Input.is_action_pressed(&"jump"):
+		return false
+	var intended: Vector3 = event.get("intended",Vector3.ZERO)
+	var up: Vector3 = event.get("up",Vector3.ZERO)
+	var offset: Vector3 = point-_main_last_point
+	var advance: Vector3 = offset.slide(up)
+	var input_vector: Vector2 = Input.get_vector(&"move_left",&"move_right",&"move_forward",&"move_back")
+	var input_direction: Vector3 = _main_player.call("_camera_relative_direction",input_vector)
+	if not intended.is_finite() or intended.dot(up) != 0 or intended.length() <= float(bounds.safe_margin) \
+			or input_vector.is_zero_approx() or intended.dot(input_direction) <= 0 \
+			or advance.dot(intended) <= 0 \
+			or offset.dot(up) <= 0.001 or offset.dot(up) > float(bounds.max_step_height)+0.001 \
+			or advance.length() < float(bounds.min_advance) or advance.length() > float(bounds.probe_reach)+float(bounds.min_advance):
+		return false
+	_supply_valid_steps += 1
+	print("UTOPIA_VALID_PRODUCTION_STEP: ",{"frame":event.frame,"rise":offset.dot(up),"advance":advance.length(),"player_id":event.player_id,"capsule_id":event.capsule_id,"shape_id":event.shape_id,"start":_main_last_point,"end":point,"bounds":bounds})
+	return true
+
+
+func _main_current_supply_walk() -> bool:
+	return "--supply" in OS.get_cmdline_user_args() and is_instance_valid(_supply_motion_access) \
+		and _supply_motion_access.is_inside_tree() and not _supply_motion_access.is_queued_for_deletion() \
+		and _main_game._get_current_cinder_cargo_berth() == _supply_motion_access.get_berth() \
+		and _supply_motion_access.get_berth().get_occupant() == _main_ship
+
+
+func _main_production_downsnap_candidate(completed: Dictionary, point: Vector3, collision: CollisionShape3D, shape: CapsuleShape3D) -> bool:
+	if not _main_current_supply_walk() or not _main_last_point.is_finite(): return false
+	var offset: Vector3 = point-_main_last_point
+	return int(completed.get("frame",-1)) == Engine.get_physics_frames() \
+		and _main_last_frame == Engine.get_physics_frames()-1 \
+		and completed.get("start") == _main_last_point and completed.get("end") == point \
+		and _main_player.get_instance_id() == _main_step_player_id \
+		and collision.get_instance_id() == _main_step_collision_id and shape.get_instance_id() == _main_step_shape_id \
+		and _main_player.floor_snap_length == _main_floor_snap_length \
+		and offset.y < 0 and -offset.y <= _main_player.floor_snap_length \
+		and offset.slide(Vector3.UP).length() < 0.2 and not Input.is_action_pressed(&"jump") \
+		and _main_player.is_on_floor()
+
+
 func _main_audit_completed_tick() -> void:
 	if not _main_active or _failed: return
 	if not _audit_animated_geometry(): return
+	if is_instance_valid(_supply_motion_access) and _main_ship.call("is_access_motion_active"):
+		var deck := _supply_motion_access.get_node("Structure/LandingDeck") as StaticBody3D
+		for leaf: Dictionary in _main_ship.get("_access_leaves"):
+			var collider := leaf.collision as CollisionShape3D
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = collider.shape
+			query.transform = collider.global_transform
+			query.margin = 0
+			query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+			query.exclude = [_main_ship.get_rid(),deck.get_rid()]
+			if not _main_check(_main_ship.get_world_3d().direct_space_state.intersect_shape(query,16).is_empty(),"every actual destination access leaf clears external geometry during complete motion "+str(collider.name),false): return
+		_supply_motion_ticks += 1
 	if _main_game._transition_busy or _main_player.is_seated() or not _main_player.is_control_enabled() or bool(_main_player.get("_disembarking_completion_pending")):
 		_main_last_frame = -1
 		_main_last_point = Vector3.INF
@@ -807,7 +1074,13 @@ func _main_audit_completed_tick() -> void:
 	var point := _main_player.global_position
 	var collision := _main_player.get_node("PlayerCollision") as CollisionShape3D
 	var original := collision.shape as CapsuleShape3D
-	if not _main_check(_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and (not _main_last_point.is_finite() or point.distance_to(_main_last_point) < 0.2) and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled,"completed actual walking tick stays current/adjacent/continuous with unchanged capsule/masks/gravity",false): return
+	var continuous: bool = not _main_last_point.is_finite() or point.distance_to(_main_last_point) < 0.2
+	if not continuous: continuous = _main_valid_production_step(completed,point,collision,original)
+	var down_snap: bool = not continuous and _main_production_downsnap_candidate(completed,point,collision,original)
+	continuous = continuous or down_snap
+	if not (_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and continuous and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled):
+		print("UTOPIA_WALK_AGGREGATE_FAILURE: ",{"frame":frame,"last_frame":_main_last_frame,"completed_motion":completed,"full_step_up_assist_audit":_main_player.get_step_up_assist_audit(),"point":point,"last_point":_main_last_point,"distance":point.distance_to(_main_last_point) if _main_last_point.is_finite() else -1.0,"collision_layer":_main_player.collision_layer,"expected_layer":_main_layer,"collision_mask":_main_player.collision_mask,"expected_mask":_main_mask,"gravity":_main_player.gravity_multiplier,"expected_gravity":_main_gravity,"capsule_size":Vector2(original.radius,original.height),"expected_capsule_size":_main_capsule_size,"capsule_pose":collision.transform,"expected_capsule_pose":_main_capsule_pose,"collision_disabled":collision.disabled,"observer_priority":_main_observer.process_physics_priority,"player_priority":_main_player.process_physics_priority})
+	if not _main_check(_main_observer.process_physics_priority > _main_player.process_physics_priority and int(completed.get("frame",-1)) == frame and (_main_last_frame < 0 or frame == _main_last_frame+1) and continuous and _main_player.collision_layer == _main_layer and _main_player.collision_mask == _main_mask and is_equal_approx(_main_player.gravity_multiplier,_main_gravity) and Vector2(original.radius,original.height) == _main_capsule_size and collision.transform == _main_capsule_pose and not collision.disabled,"completed actual walking tick stays current/adjacent/continuous with unchanged capsule/masks/gravity",false): return
 	var capsule := original.duplicate() as CapsuleShape3D
 	capsule.radius -= 0.005
 	capsule.height -= 0.01
@@ -822,10 +1095,77 @@ func _main_audit_completed_tick() -> void:
 	var support := PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.12,point-Vector3.UP*0.18,_main_mask)
 	support.exclude = [_main_player.get_rid()]
 	var hit := state.intersect_ray(support)
+	if hit.is_empty():
+		print("UTOPIA_FULL_BODY_SUPPORT_DIAGNOSTIC: ",_main_full_body_support_diagnostic())
 	if not _main_check(_main_player.is_on_floor() and hits.is_empty() and not hit.is_empty() and (hit.normal as Vector3).dot(Vector3.UP) >= cos(_main_player.floor_max_angle),"every completed walking tick has actual capsule/head clearance and physical support position="+str(point)+" overlaps="+str(hits)+" support="+str(hit),false): return
+	if down_snap:
+		var floor_body := hit.get("collider") as StaticBody3D
+		if not _main_check(is_instance_valid(floor_body) and floor_body.get_parent() == _supply_motion_access.get_node("Structure") and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name),"bounded downward snap lands on the actual current authored Cinder stair floor",false): return
+		_supply_valid_downsnaps += 1
+		print("UTOPIA_VALID_PRODUCTION_DOWNSNAP: ",{"frame":frame,"start":_main_last_point,"end":point,"down":_main_last_point.y-point.y,"floor_snap_length":_main_player.floor_snap_length,"floor":floor_body.get_path()})
 	_main_last_frame = frame
 	_main_last_point = point
 	_main_ticks += 1
+
+
+## Read-only evidence at the unchanged failed centre ray. The server tests the
+## real body RID, every original shape and the controller's original safe margin;
+## no Player state, shape, mask, transform, velocity or support rule is changed.
+func _main_full_body_support_diagnostic() -> Dictionary:
+	var params := PhysicsTestMotionParameters3D.new()
+	params.from = _main_player.global_transform
+	params.motion = -Vector3.UP * _main_player.safe_margin
+	params.margin = _main_player.safe_margin
+	params.recovery_as_collision = true
+	params.max_collisions = 32
+	var result := PhysicsTestMotionResult3D.new()
+	var collided := PhysicsServer3D.body_test_motion(_main_player.get_rid(),params,result)
+	params.motion = Vector3.ZERO
+	var present_result := PhysicsTestMotionResult3D.new()
+	var present_collided := PhysicsServer3D.body_test_motion(_main_player.get_rid(),params,present_result)
+	var collision := _main_player.get_node("PlayerCollision") as CollisionShape3D
+	var full_shape_query := PhysicsShapeQueryParameters3D.new()
+	full_shape_query.shape = collision.shape
+	full_shape_query.transform = collision.global_transform
+	full_shape_query.margin = 0
+	full_shape_query.collision_mask = _main_player.collision_mask
+	full_shape_query.exclude = [_main_player.get_rid()]
+	var full_shape_overlaps := _main_player.get_world_3d().direct_space_state.intersect_shape(full_shape_query,32)
+	var slides: Array[Dictionary] = []
+	for index in _main_player.get_slide_collision_count():
+		var slide := _main_player.get_slide_collision(index)
+		for contact_index in slide.get_collision_count():
+			var collider := slide.get_collider(contact_index) as Node
+			slides.append({"point":slide.get_position(contact_index),"normal":slide.get_normal(contact_index),
+				"collider_rid":slide.get_collider_rid(contact_index),"collider_id":slide.get_collider_id(contact_index),
+				"collider_path":str(collider.get_path()) if is_instance_valid(collider) else "",
+				"collider_shape":slide.get_collider_shape_index(contact_index),"local_shape":slide.get_local_shape(contact_index)})
+	return {"frame":Engine.get_physics_frames(),"scene_transform":_main_player.global_transform,
+		"server_transform":PhysicsServer3D.body_get_state(_main_player.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM),
+		"on_floor":_main_player.is_on_floor(),"floor_normal":_main_player.get_floor_normal(),
+		"safe_margin":_main_player.safe_margin,"motion":-Vector3.UP*_main_player.safe_margin,"collided":collided,
+		"travel":result.get_travel(),"remainder":result.get_remainder(),"safe_fraction":result.get_collision_safe_fraction(),
+		"unsafe_fraction":result.get_collision_unsafe_fraction(),"contacts":_main_motion_contacts(result),"slides":slides,
+		"zero_motion":{"collided":present_collided,"travel":present_result.get_travel(),
+			"remainder":present_result.get_remainder(),"safe_fraction":present_result.get_collision_safe_fraction(),
+			"unsafe_fraction":present_result.get_collision_unsafe_fraction(),"contacts":_main_motion_contacts(present_result)},
+		"full_shape_overlaps":full_shape_overlaps,"body_rid":_main_player.get_rid(),
+		"player_id":_main_player.get_instance_id(),"shape_rid":collision.shape.get_rid(),
+		"shape_id":collision.shape.get_instance_id(),"shape_transform":collision.transform,
+		"layer":_main_player.collision_layer,"mask":_main_player.collision_mask,
+		"gravity":_main_player.gravity_multiplier,"floor_snap_length":_main_player.floor_snap_length,
+		"completed_motion":_main_player.get_step_up_assist_audit().get("completed_motion",{})}
+
+
+func _main_motion_contacts(result: PhysicsTestMotionResult3D) -> Array[Dictionary]:
+	var contacts: Array[Dictionary] = []
+	for index in result.get_collision_count():
+		var collider := result.get_collider(index) as Node
+		contacts.append({"point":result.get_collision_point(index),"normal":result.get_collision_normal(index),
+			"depth":result.get_collision_depth(index),"collider_rid":result.get_collider_rid(index),
+			"collider_id":result.get_collider_id(index),"collider_path":str(collider.get_path()) if is_instance_valid(collider) else "",
+			"collider_shape":result.get_collider_shape(index),"local_shape":result.get_collision_local_shape(index)})
+	return contacts
 
 
 func _main_walk_to(target: Vector3, leg: int, cabin: bool = false) -> bool:
@@ -919,7 +1259,7 @@ func _main_quit_normally() -> void:
 		await _main_key(KEY_TAB)
 	if not _main_check(is_instance_valid(exit_button) and root.gui_get_focus_owner() == exit_button,"normal pause Tab reaches actual Exit to desktop"): return
 	print("UTOPIA_MAIN_USER_DATA_DIR: ",OS.get_user_data_dir())
-	print("UTOPIA_DROPSHIP_CREW_NORMAL_EXIT_READY" if "--crew" in OS.get_cmdline_user_args() else "UTOPIA_DROPSHIP_MAIN_TEST_OK",": claims=",_main_claims," releases=",_main_releases," walking_ticks=",_main_ticks," actual_pulse_shots=",_main_shots," elapsed_ms=",Time.get_ticks_msec()-_profile_started_ms)
+	print("UTOPIA_DROPSHIP_SUPPLY_ACCESS_TEST_OK" if "--supply" in OS.get_cmdline_user_args() else ("UTOPIA_DROPSHIP_CREW_NORMAL_EXIT_READY" if "--crew" in OS.get_cmdline_user_args() else "UTOPIA_DROPSHIP_MAIN_TEST_OK"),": claims=",_main_claims," releases=",_main_releases," walking_ticks=",_main_ticks," actual_pulse_shots=",_main_shots," destination_motion_ticks=",_supply_motion_ticks," elapsed_ms=",Time.get_ticks_msec()-_profile_started_ms)
 	await _main_key(KEY_ENTER)
 	for frame in 120: await process_frame
 	_main_check(false,"normal Main Quit did not terminate actual OS process")
