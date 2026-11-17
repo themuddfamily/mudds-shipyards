@@ -1267,6 +1267,20 @@ func _run_lifecycle_fixture() -> void:
 	await _frames(20)
 	if not _check(ship.is_destroyed() and not (ship.call("get_variant_visual_root") as Node3D).visible and not (ship.get("_visual_root") as Node3D).visible and ship.collision_layer == 0,"delayed real destruction hides separate solid shell and cockpit rig"): return
 	var restored := ship.reset_for_reuse(home)
+	print("DYNAMIC_LIFECYCLE_RESTORED_OPERANDS: receipt=",restored," snapshot=",_lifecycle_snapshot(ship)," home=",home," generation_before=",generation," generation_after=",ship.get_component_damage().get_ledger_generation(),
+		" flags=",{"not_destroyed":not ship.is_destroyed(),"not_piloted":not ship.is_piloted(),
+		"home_position":ship.global_position.distance_to(home.origin) <= 0.05,"home_basis":ship.global_basis.is_equal_approx(home.basis),
+		"zero_velocity":ship.velocity == Vector3.ZERO,"full_hull":float(ship.get_telemetry().hull) == ship.maximum_hull,
+		"offline":StringName(ship.get_telemetry().engine_state) == HeroShip.ENGINE_OFFLINE,
+		"nominal_components":ship.get_component_damage().get_worst_integrity() == 1.0,
+		"effects_clear":ship.get_damage_presentation().get_active_component_effect_count() == 0,
+		"shell_visible":(ship.call("get_variant_visual_root") as Node3D).visible,
+		"rig_visible":(ship.get("_visual_root") as Node3D).visible,
+		"canopy_closed":not ship.is_canopy_open(),"access_closed":is_zero_approx(float(ship.get("_access_fraction"))),
+		"body_layer":ship.collision_layer == PhysicsLayers.SHIP_BODY_LAYER,"ship_camera_not_current":not ship.get_camera().current,
+		"fresh_generation":ship.get_component_damage().get_ledger_generation() > generation},
+		" ship_camera=",ship.get_camera().get_path()," actor_camera_current=",(actor.get_node("%PlayerCamera") as Camera3D).current,
+		" viewport_camera=",root.get_camera_3d().get_path() if root.get_camera_3d() != null else NodePath())
 	if not _check(restored.accepted and _lifecycle_healthy(ship,home) and ship.get_component_damage().get_ledger_generation() > generation,"same destroyed instance resets with fresh component generation and whole shell"): return
 	before = _lifecycle_snapshot(ship)
 	ship.call("_hide_destroyed_hull",dead_serial)
