@@ -37,7 +37,12 @@ func _run() -> void:
 	_capsule = _player.get_node(^"PlayerCollision") as CollisionShape3D
 	_shape = _capsule.shape as CapsuleShape3D
 	_local_capsule = _capsule.transform
-	_gravity = _player.get_gravity()
+	# The new body's gravity cache is populated by its first physics tick.
+	# Compare completed ticks with the unchanged authored world gravity instead
+	# of capturing the body's pre-registration cache immediately after add_child.
+	var gravity_direction: Vector3 = ProjectSettings.get_setting(
+		"physics/3d/default_gravity_vector", Vector3.DOWN)
+	_gravity = gravity_direction * float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	_previous = _player.global_position
 	_previous_frame = Engine.get_physics_frames()
 	_observer = CompletedPlayerTick.new()
@@ -218,7 +223,8 @@ func _tick(require_floor: bool, phase: String, waypoint: int) -> bool:
 			"margin": query.margin, "mask": query.collision_mask, "exclude": excluded,
 			"hits": hits, "head_hits": head_hits, "rest_info": space.get_rest_info(query),
 			"zero_motion_travel": contact.get_travel() if overlaps else Vector3.ZERO,
-			"contacts": contacts, "gravity": _player._get_effective_gravity()}))
+			"contacts": contacts, "gravity": _player._get_effective_gravity(),
+			"expected_gravity": _gravity, "body_gravity": _player.get_gravity()}))
 		_failure = "completed Main tick must retain actual full-capsule/head clearance, floor/support and unchanged motion contract"
 		return false
 	_previous = _player.global_position
