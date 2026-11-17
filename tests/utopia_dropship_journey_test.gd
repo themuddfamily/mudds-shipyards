@@ -621,8 +621,10 @@ func _run_main() -> void:
 	_main_ship.projectile_fired.connect(func(_origin: Vector3,_direction: Vector3): _main_projectiles += 1)
 	_main_game.get_combat_authority().authoritative_shot_submitted.connect(func(request: Variant,result: Dictionary):
 		if request.source_entity == _main_ship:
+			var bad_before := _main_bad_shot
 			_main_shots += 1
-			_main_bad_shot = _main_bad_shot or not bool(result.get("accepted",false)) or request.source_id != 1113 or request.weapon_id != GameFlow.JOVIAN_COMBAT_WEAPON_ID or request.range != 650 or request.damage != 70 or _main_ship.to_local(request.origin).distance_to(Vector3(0,1.5,-8.7)) > 0.0001)
+			_main_bad_shot = _main_bad_shot or not bool(result.get("accepted",false)) or request.source_id != 1113 or request.weapon_id != GameFlow.JOVIAN_COMBAT_WEAPON_ID or request.range != 650 or request.damage != 70 or _main_ship.to_local(request.origin).distance_to(Vector3(0,1.5,-8.7)) > 0.0001
+			print("UTOPIA_MAIN_SHOT_DIAGNOSTIC: ",_main_shot_diagnostic(request,result,bad_before)))
 	var identity := _main_player.get_instance_id()
 	var spawn := _main_player.global_position
 	var world := _main_game.world
@@ -796,10 +798,42 @@ func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) 
 	_main_release_inputs()
 	if not _main_check(arrived and _main_game.phase == GameFlow.Phase.FREE_FLIGHT,"ordinary default yaw/pitch/throttle/brake reaches actual destination acquisition endpoint"): return false
 	var shots := _main_shots
+	var projectiles := _main_projectiles
+	var before_status := _main_ship.get_weapon_fire_status()
+	var before_bad := _main_bad_shot
 	Input.action_press(&"fire")
 	await _main_frames(20)
 	Input.action_release(&"fire")
+	print("UTOPIA_SUPPLY_PULSE_DIAGNOSTIC: ",{"shots_before":shots,"shots_after":_main_shots,
+		"projectiles_before":projectiles,"projectiles_after":_main_projectiles,
+		"bad_before":before_bad,"bad_after":_main_bad_shot,"status_before":before_status,
+		"status_after":_main_ship.get_weapon_fire_status(),"telemetry":_main_ship.get_telemetry(),
+		"components":_main_ship.get_component_damage_report()})
 	return _main_check(_main_shots > shots and not _main_bad_shot,"actual usable flight emits only approved source1113 pulse")
+
+
+func _main_shot_diagnostic(request: Variant, result: Dictionary, bad_before: bool) -> Dictionary:
+	var pose := _main_ship.global_transform
+	var expected_local := Vector3(0,1.5,-8.7)
+	var expected_world := pose * expected_local
+	var inverse_local: Vector3 = _main_ship.to_local(request.origin)
+	var left := _main_ship.get("_muzzle_left") as Node3D
+	var right := _main_ship.get("_muzzle_right") as Node3D
+	return {"frame":Engine.get_physics_frames(),"shots":_main_shots,"bad_before":bad_before,"bad_after":_main_bad_shot,
+		"accepted":result.get("accepted",false),"result":result,"request_source_id":request.source_id,
+		"registered_source_id":_main_game.get_combat_authority().get_source_id(_main_ship),
+		"source_entity_id":request.source_entity.get_instance_id(),"actual_ship_id":_main_ship.get_instance_id(),
+		"weapon_id":request.weapon_id,"range":request.range,"damage":request.damage,"sequence":request.sequence,
+		"origin":request.origin,"direction":request.direction,"expected_local":expected_local,
+		"forward_expected_world":expected_world,"forward_error":request.origin-expected_world,
+		"forward_error_length":request.origin.distance_to(expected_world),
+		"inverse_actual_local":inverse_local,"inverse_error":inverse_local-expected_local,
+		"inverse_error_length":inverse_local.distance_to(expected_local),"unchanged_tolerance":0.0001,
+		"captured_ship_transform":pose,"velocity":_main_ship.velocity,
+		"left_muzzle_local":left.transform,"left_muzzle_global":left.global_transform,
+		"right_muzzle_local":right.transform,"right_muzzle_global":right.global_transform,
+		"fire_status":_main_ship.get_weapon_fire_status(),"telemetry":_main_ship.get_telemetry(),
+		"components":_main_ship.get_component_damage_report()}
 
 
 func _main_supply_land(berth: ShipBerth, dock: Transform3D) -> bool:
