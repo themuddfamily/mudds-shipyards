@@ -682,18 +682,18 @@ func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth
 	# this authored root. This is a flight target, never an actor placement.
 	var authored := CinderCargoAccess.RECOMMENDED_CLUSTER_TRANSFORM * CinderCargoAccess.UTOPIA_DOCK_LOCAL
 	if not await _main_supply_fly(authored * Vector3(0,8,0),home,home_dock): return false
-	var cluster := _main_game.world.get_nearby_sector_cluster()
+	var cluster: NearbySectorCluster = _main_game.world.get_nearby_sector_cluster()
 	if not _main_check(is_instance_valid(cluster),"real outbound flight streams actual Cinder cluster"): return false
-	var access := cluster.get_cinder_cargo_access()
-	var terminal := cluster.get_cinder_cargo_destination_terminal()
-	var berth := access.get_berth()
+	var access: CinderCargoAccess = cluster.get_cinder_cargo_access()
+	var terminal: CargoTransferTerminal = cluster.get_cinder_cargo_destination_terminal()
+	var berth: ShipBerth = access.get_berth()
 	var binding := cluster.get_node("ActivityBinding") as NearbySectorActivityBinding
 	var inventory := binding.get_cargo_transfer_authority().audit()
 	_supply_idle_berth_audit = berth.audit()
 	if not _main_supply_legacy_contracts(access): return false
 	if not await _main_supply_land(berth,access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL): return false
-	var lease := berth.get_reservation_token(_main_ship)
-	var generation := access.get_attachment_generation()
+	var lease: StringName = berth.get_reservation_token(_main_ship)
+	var generation: int = access.get_attachment_generation()
 	var foreign: HeroShip = _main_game.get_flyable_ships()[0]
 	if foreign == _main_ship: foreign = _main_game.get_flyable_ships()[1]
 	if not _main_check(not lease.is_empty() and berth.try_reserve(foreign,foreign.get_ship_definition()).is_empty() and not berth.release(_main_ship,&"stale-utopia-lease") and not berth.release(foreign,lease) and berth.get_reservation_token(_main_ship) == lease,"destination keeps one exclusive exact lease; foreign/stale claims refuse"): return false
