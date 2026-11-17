@@ -600,7 +600,7 @@ func _edge_module_by_slot(adjacency: Dictionary) -> Dictionary:
 
 func _module_nodes(world: ShipyardWorld) -> Array[Node]:
 	var result: Array[Node] = []
-	for node_name in ["DynamicGunshipBerth", "AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth"]:
+	for node_name in ["SalyutTransportBerth", "DynamicGunshipBerth", "AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth"]:
 		var module := world.get_node_or_null(NodePath(node_name))
 		if module != null:
 			result.append(module)
