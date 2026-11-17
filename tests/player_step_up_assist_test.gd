@@ -676,9 +676,14 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 			var previous: Vector3 = player.global_position
 			var previous_frame: int = Engine.get_physics_frames()
 			var kept_clear: bool = player.is_on_floor()
+			var initial_floor: bool = kept_clear
+			var initial_world: Vector3 = player.global_position
+			var initial_frame: int = previous_frame
+			var completed_ticks: int = 0
 			Input.action_press(&"move_back")
 			for index in 50:
 				await observer.completed
+				completed_ticks += 1
 				var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
 				query.transform = capsule.global_transform
 				var hits: Array[Dictionary] = player.get_world_3d().direct_space_state.intersect_shape(query)
@@ -698,6 +703,25 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 					break
 				previous = player.global_position
 				previous_frame = Engine.get_physics_frames()
+			var camera_yaw := player.get_node(^"CameraRig/CameraYaw") as Node3D
+			print("ASCENDING_FLOOR_RESULT: ", JSON.stringify({"fixture": fixture,
+				"convex": convex_floor, "initial_floor": initial_floor, "kept_clear": kept_clear,
+				"start_local": start, "end_local": player.position,
+				"start_world": initial_world, "end_world": player.global_position,
+				"local_displacement": player.position - start,
+				"world_displacement": player.global_position - initial_world,
+				"camera_yaw_local_basis": camera_yaw.basis,
+				"camera_yaw_world_basis": camera_yaw.global_basis,
+				"player_world_basis": player.global_basis, "walk_speed": player.walk_speed,
+				"velocity": player.velocity, "on_floor": player.is_on_floor(),
+				"input_vector": Input.get_vector("move_left", "move_right", "move_forward", "move_back"),
+				"input_strengths": {"left": Input.get_action_strength(&"move_left"),
+					"right": Input.get_action_strength(&"move_right"),
+					"forward": Input.get_action_strength(&"move_forward"),
+					"back": Input.get_action_strength(&"move_back")},
+				"initial_frame": initial_frame, "final_frame": Engine.get_physics_frames(),
+				"completed_ticks": completed_ticks, "body_gravity": player.get_gravity(),
+				"effective_gravity": player._get_effective_gravity()}))
 			Input.action_release(&"move_back")
 			_check(kept_clear and player.position.z - start.z > 4.0 \
 				and player.position.y - start.y > 1.3,
