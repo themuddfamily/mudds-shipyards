@@ -649,7 +649,7 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 					Vector3(1.2, 8.0 / 3.0 - 0.08, 8), Vector3(-1.2, 8.0 / 3.0 - 0.08, 8)])
 				collision.shape = convex
 			else:
-				var angle := atan(1.0 / 3.0)
+				var angle: float = atan(1.0 / 3.0)
 				var box := BoxShape3D.new()
 				box.size = Vector3(2.4, 0.08, 8.0 / cos(angle))
 				collision.shape = box
@@ -672,17 +672,17 @@ func _test_grounded_ascending_floor_capsule_clearance() -> void:
 			query.collision_mask = player.collision_mask
 			query.exclude = [player.get_rid()]
 			query.margin = 0.0
-			var start := player.position
-			var previous := player.global_position
-			var previous_frame := Engine.get_physics_frames()
-			var kept_clear := player.is_on_floor()
+			var start: Vector3 = player.position
+			var previous: Vector3 = player.global_position
+			var previous_frame: int = Engine.get_physics_frames()
+			var kept_clear: bool = player.is_on_floor()
 			Input.action_press(&"move_back")
 			for index in 50:
 				await observer.completed
 				var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
 				query.transform = capsule.global_transform
-				var hits := player.get_world_3d().direct_space_state.intersect_shape(query)
-				var tick_clear := player.is_on_floor() and hits.is_empty() \
+				var hits: Array[Dictionary] = player.get_world_3d().direct_space_state.intersect_shape(query)
+				var tick_clear: bool = player.is_on_floor() and hits.is_empty() \
 					and int(motion.frame) == Engine.get_physics_frames() \
 					and Engine.get_physics_frames() == previous_frame + 1 \
 					and motion.start == previous and motion.end == player.global_position \
