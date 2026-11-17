@@ -1251,6 +1251,9 @@ func _run_lifecycle_fixture() -> void:
 	occupied = ship.preflight_reset_for_reuse(home)
 	if not _check(not occupied.accepted and occupied.reason == &"dynamic_occupied" and _lifecycle_snapshot(ship) == before,"unpiloted reserved reset still refuses atomically"): return
 	area.release_reservation(actor)
+	# The fixture owns its outside Player context, as Main recall does in the
+	# ordinary route. Restore that real camera after the synthetic pilot probe.
+	actor.set_camera_active(true)
 	ship.set_canopy_open(false,0.0)
 	var allow := {"current":true}
 	ship.set("lifecycle_reset_guard",func(_pose: Transform3D) -> bool: return bool(allow.current))
