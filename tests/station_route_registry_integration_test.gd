@@ -17,12 +17,13 @@ const HUB_ENDPOINT_ID: StringName = &"station-hub"
 const CONNECTION_SLOT_META: StringName = &"station_connection_slot"
 const APPROACH_ROUTE_ID: StringName = &"approach"
 
-const EXPECTED_MODULE_COUNT := 11
-const EXPECTED_HUB_ENDPOINT_COUNT := 11
-const EXPECTED_CONNECTION_SLOT_COUNT := 11
-const EXPECTED_ROUTE_MARKER_COUNT := 63
+const EXPECTED_MODULE_COUNT := 12
+const EXPECTED_HUB_ENDPOINT_COUNT := 12
+const EXPECTED_CONNECTION_SLOT_COUNT := 12
+const EXPECTED_ROUTE_MARKER_COUNT := 66
 
 const EXPECTED_MODULE_IDS: Array[StringName] = [
+	&"salyut-transport-berth",
 	&"dynamic-gunship-berth",
 	&"predator-detention-berth",
 	&"paradox-cruiser-berth",
@@ -38,6 +39,7 @@ const EXPECTED_MODULE_IDS: Array[StringName] = [
 
 ## slot id -> the single module that must claim it opposite the station hub.
 const EXPECTED_EDGES := {
+	&"hub-salyut-transport-berth": &"salyut-transport-berth",
 	&"hub-dynamic-gunship-berth": &"dynamic-gunship-berth",
 	&"hub-predator-detention-berth": &"predator-detention-berth",
 	&"hub-paradox-cruiser-berth": &"paradox-cruiser-berth",
@@ -52,6 +54,7 @@ const EXPECTED_EDGES := {
 }
 
 const EXPECTED_SLOT_ROUTES := {
+	&"salyut-transport-berth": &"approach",
 	&"dynamic-gunship-berth": &"approach",
 	&"predator-detention-berth": &"approach",
 	&"paradox-cruiser-berth": &"approach",
@@ -159,7 +162,7 @@ func _test_exact_module_roster(world: ShipyardWorld) -> void:
 	_check(int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT, "registry records exactly eight station modules")
 	_check(int(report.get("hub_endpoint_count", -1)) == EXPECTED_HUB_ENDPOINT_COUNT, "world publishes exactly eight station hub endpoints")
 	_check(int(report.get("connection_slot_count", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "exactly seven connection slot ids exist across the station")
-	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all sixty-three production route markers")
+	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all sixty-six production route markers")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var roster_is_exact := modules.size() == EXPECTED_MODULE_IDS.size()
@@ -292,7 +295,7 @@ func _test_hub_endpoints_resolve_to_world_geometry(world: ShipyardWorld) -> void
 # 5. Only the outward approach marker of each module is a connection slot.
 func _test_only_approach_markers_are_connection_slots(world: ShipyardWorld) -> void:
 	var modules := _module_nodes(world)
-	_check(modules.size() == EXPECTED_MODULE_COUNT, "all eleven production module nodes are reachable for marker inspection")
+	_check(modules.size() == EXPECTED_MODULE_COUNT, "all twelve production module nodes are reachable for marker inspection")
 
 	var every_module_tags_only_approach := true
 	var total_route_markers := 0
@@ -345,12 +348,12 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 	var report := world.get_station_route_registry_report()
 	var authority_claims := report.get("authority_claims", {}) as Dictionary
 	_check(
-		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth"},
-		"only the Titan, Predator, Paradox and Dynamic modules declare their own ShipBerth authority"
+		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"salyut_home_berth": &"salyut-transport-berth"},
+		"only the Titan, Predator, Paradox, Dynamic and Salyut modules declare their own ShipBerth authority"
 	)
 
 	var live_berth_ids := world.get_berth_ids()
-	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 4 and live_berth_ids.has(&"dynamic_home_berth") and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
+	var berth_roster_exact := live_berth_ids.size() == EXPECTED_BERTH_IDS.size() + 5 and live_berth_ids.has(&"salyut_home_berth") and live_berth_ids.has(&"dynamic_home_berth") and live_berth_ids.has(&"paradox_home_berth") and live_berth_ids.has(&"predator_home_berth") and live_berth_ids.has(&"titan_home_berth")
 	var berths_unchanged := true
 	for berth_id in EXPECTED_BERTH_IDS:
 		berth_roster_exact = berth_roster_exact and live_berth_ids.has(berth_id)
@@ -358,13 +361,14 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 		berths_unchanged = berths_unchanged \
 			and berth != null \
 			and world.get_berth_transform(berth_id).is_equal_approx(EXPECTED_BERTH_TRANSFORMS[berth_id] as Transform3D)
-	_check(berth_roster_exact, "the world preserves all twelve accepted physical berths and the new Dynamic berth")
+	berth_roster_exact = berth_roster_exact and world.get_berth_transform(&"salyut_home_berth").is_equal_approx(Transform3D(Basis.IDENTITY,Vector3(-80,-0.02,-30)))
+	_check(berth_roster_exact, "the world preserves all thirteen accepted physical berths and the new Salyut berth at its exact dock")
 	_check(berths_unchanged, "all nine authoritative berth identities and transforms are untouched by the route registry")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var modules_claim_nothing := true
 	for module_id: StringName in EXPECTED_MODULE_IDS:
-		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth", &"dynamic-gunship-berth"]:
+		if module_id in [&"titan-transport-berth", &"predator-detention-berth", &"paradox-cruiser-berth", &"dynamic-gunship-berth", &"salyut-transport-berth"]:
 			continue
 		var entry := modules.get(module_id, {}) as Dictionary
 		modules_claim_nothing = modules_claim_nothing \
@@ -489,7 +493,7 @@ func _test_report_is_deeply_detached(world: ShipyardWorld) -> void:
 	)
 	_check(
 		(fresh.get("hub_endpoints", {}) as Dictionary).size() == EXPECTED_HUB_ENDPOINT_COUNT
-		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth"},
+		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"dynamic_home_berth": &"dynamic-gunship-berth", &"salyut_home_berth": &"salyut-transport-berth"},
 		"hub endpoints and authority claims survive caller mutation"
 	)
 	_check(
