@@ -505,7 +505,10 @@ func _audit_animated_geometry() -> bool:
 		var clearance := SphereShape3D.new()
 		clearance.radius = 0.1
 		eye_query.shape = clearance
-		eye_query.transform = eye.global_transform
+		# Query the authoritative physics-world snapshot. Its body translation
+		# trails the current scene pose by one step during this completed tick.
+		var eye_body_snapshot: Transform3D = PhysicsServer3D.body_get_state(_access_ship.get_rid(),PhysicsServer3D.BODY_STATE_TRANSFORM)
+		eye_query.transform = eye_body_snapshot*eye.transform
 		eye_query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
 		eye_query.margin = 0
 		var eye_hits: Array[Dictionary] = _access_ship.get_world_3d().direct_space_state.intersect_shape(eye_query)
