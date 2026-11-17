@@ -1485,6 +1485,23 @@ func _run_main_lifecycle(identity: int, area: ShipBoardingArea, berth: ShipBerth
 	if not _main_check(not _main_ship.commit_reset_for_reuse(receipt).accepted and _main_reset_snapshot(berth) == before,"cancelled stale receipt cannot act on ordinary home craft"): return
 	old_generation = _main_ship.get_component_damage().get_ledger_generation()
 	var reset := _main_ship.reset_for_reuse(dock)
+	print("DYNAMIC_LIFECYCLE_HEALTHY_HOME_RESET_OPERANDS: receipt=",reset," snapshot=",_lifecycle_snapshot(_main_ship)," home=",dock,
+		" generation_before=",old_generation," generation_after=",_main_ship.get_component_damage().get_ledger_generation(),
+		" flags=",{"not_destroyed":not _main_ship.is_destroyed(),"not_piloted":not _main_ship.is_piloted(),
+		"home_position":_main_ship.global_position.distance_to(dock.origin) <= 0.05,"home_basis":_main_ship.global_basis.is_equal_approx(dock.basis),
+		"zero_velocity":_main_ship.velocity == Vector3.ZERO,"full_hull":float(_main_ship.get_telemetry().hull) == _main_ship.maximum_hull,
+		"offline":StringName(_main_ship.get_telemetry().engine_state) == HeroShip.ENGINE_OFFLINE,
+		"nominal_components":_main_ship.get_component_damage().get_worst_integrity() == 1.0,
+		"effects_clear":_main_ship.get_damage_presentation().get_active_component_effect_count() == 0,
+		"shell_visible":(_main_ship.call("get_variant_visual_root") as Node3D).visible,
+		"rig_visible":(_main_ship.get("_visual_root") as Node3D).visible,
+		"canopy_closed":not _main_ship.is_canopy_open(),"access_closed":is_zero_approx(float(_main_ship.get("_access_fraction"))),
+		"body_layer":_main_ship.collision_layer == PhysicsLayers.SHIP_BODY_LAYER,"all_root_shapes_enabled":_lifecycle_shapes_enabled(_main_ship),
+		"ship_camera_not_current":not _main_ship.get_camera().current,"fresh_generation":_main_ship.get_component_damage().get_ledger_generation() > old_generation},
+		" exact_occupied_lease=",_main_game._ship_owns_exact_occupied_berth(_main_ship,&"dynamic_home_berth"),
+		" berth=",berth.get_audit_report()," berth_tokens=",_main_game._berth_tokens," reserved_berth_ids=",_main_game._reserved_berth_ids,
+		" actual_home_token=",berth.get_reservation_token(_main_ship)," player_camera_current=",(_main_player.get_node("%PlayerCamera") as Camera3D).current,
+		" viewport_camera=",root.get_camera_3d().get_path() if root.get_camera_3d() != null else NodePath())
 	if not _main_check(reset.accepted and _lifecycle_healthy(_main_ship,dock) and _main_ship.get_component_damage().get_ledger_generation() > old_generation and _main_game._ship_owns_exact_occupied_berth(_main_ship,&"dynamic_home_berth"),"safe actual healthy ordinary return resets same owned home craft with fresh generation"): return
 	await _main_frames(20)
 	if not await _main_board_from_port(2,identity,area): return
