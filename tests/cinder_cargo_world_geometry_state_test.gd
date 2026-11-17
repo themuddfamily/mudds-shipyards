@@ -19,6 +19,8 @@ func _run() -> void:
 	var binding := cluster.get_node(^"ActivityBinding") as NearbySectorActivityBinding
 	var access := cluster.get_cinder_cargo_access()
 	var terminal := cluster.get_cinder_cargo_destination_terminal()
+	var nosing_ids := _nosing_roster(access)
+	_check(nosing_ids.size() == 18, "original stair boxes retain six exact named visible convex nosings")
 	var fixture := _build_authoritative_activity()
 	var activity := fixture.activity as CargoDeliveryActivity
 	binding.set("_cargo_activity", activity)
@@ -102,9 +104,10 @@ func _run() -> void:
 	_check(
 		_child_ids(cues) == retained_ids
 		and cues.get_child_count() == retained_count
-		and int(access.audit().get("actual_budget", {}).get("collision_shapes", -1)) == 21
+		and int(access.audit().get("actual_budget", {}).get("collision_shapes", -1)) == 27
+		and _nosing_roster(access) == nosing_ids
 		and bool(access.audit().get("budget_exact", false)),
-		"all states retain the exact cue nodes and original physical collision roster"
+		"all states retain the exact cue nodes, original physical boxes and six named nosings"
 	)
 	var presentation := access.get_cargo_presentation_state()
 	_check(
@@ -119,6 +122,31 @@ func _run() -> void:
 	(fixture.authority as Node).queue_free()
 	await process_frame
 	_finish()
+
+
+func _nosing_roster(access: CinderCargoAccess) -> Array[int]:
+	var names: Array[String] = [
+		"ConnectorStep1", "ConnectorStep2", "ConnectorStep3",
+		"TerminalApproachStep1", "TerminalApproachStep2", "TerminalApproachStep3",
+	]
+	var ids: Array[int] = []
+	if access.find_children("NosingCollision", "CollisionShape3D", true, false).size() != 6 \
+		or access.find_children("NosingMesh", "MeshInstance3D", true, false).size() != 6 \
+		or not bool(access.get_static_box_visual_allocation_audit().valid):
+		return ids
+	for body_name in names:
+		var body := access.get_node(NodePath("Structure/"+body_name)) as StaticBody3D
+		var original := body.get_node(^"Collision") as CollisionShape3D
+		var collision := body.get_node_or_null(^"NosingCollision") as CollisionShape3D
+		var view := body.get_node_or_null(^"NosingMesh") as MeshInstance3D
+		if original.shape is not BoxShape3D or original.disabled or collision == null \
+			or collision.disabled or collision.shape is not ConvexPolygonShape3D \
+			or view == null or view.mesh is not ArrayMesh:
+			return []
+		ids.append(original.get_instance_id())
+		ids.append(collision.get_instance_id())
+		ids.append(view.get_instance_id())
+	return ids
 
 
 func _build_authoritative_activity() -> Dictionary:

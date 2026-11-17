@@ -94,6 +94,15 @@ const STAIR_RISE := 0.3
 ## 0.85 / 3 rise stalled continuous movement on the second lip even though a
 ## per-waypoint teleport fixture could mount it.
 const TERMINAL_APPROACH_STEP_RISE := 0.25
+## Visible grip nosings bridge each exposed riser without moving its original
+## flat tread. The connector leaves its .30 m centre sample on the flat;
+## terminal treads leave their .48 m centre sample beyond the .40 m nosing.
+const CONNECTOR_NOSING_RUN := 0.28
+const TERMINAL_NOSING_RUN := 0.40
+const STAIR_NOSING_BODY_NAMES: Array[StringName] = [
+	&"ConnectorStep1", &"ConnectorStep2", &"ConnectorStep3",
+	&"TerminalApproachStep1", &"TerminalApproachStep2", &"TerminalApproachStep3",
+]
 const ROUTE_HALF_WIDTH := 1.2
 ## Match the coarse world-metric plate scale used by the extraction platform
 ## this access module bolts onto, rather than introducing a station-interior
@@ -124,10 +133,10 @@ const WALKING_FLOOR_NAMES: Array[StringName] = [
 const LOCAL_BUDGET := {
 	"ship_berths": 1,
 	"static_bodies": 21,
-	"collision_shapes": 21,
-	"mesh_instances": 13,
+	"collision_shapes": 27,
+	"mesh_instances": 19,
 	"multimesh_instances": 6,
-	"geometry_submissions": 19,
+	"geometry_submissions": 25,
 	"marker_nodes": 9,
 	"label_nodes": 1,
 	"lights": 0,
@@ -1528,7 +1537,7 @@ func _build_structure() -> void:
 	for step_index in 3:
 		var step_number := step_index + 1
 		var step_height := STAIR_RISE * float(step_number)
-		_static_box(
+		var connector_step := _static_box(
 			structure,
 			"ConnectorStep%d" % step_number,
 			Vector3(
@@ -1540,6 +1549,7 @@ func _build_structure() -> void:
 			_materials.grip,
 			true
 		)
+		_add_stair_nosing(connector_step, STAIR_RISE, CONNECTOR_NOSING_RUN, -1.0)
 	_static_horizontal_segment(
 		structure,
 		"RiseCatwalk",
@@ -1595,6 +1605,7 @@ func _build_structure() -> void:
 		approach_step.basis = Basis.looking_at(
 			step_direction.normalized(), Vector3.UP
 		)
+		_add_stair_nosing(approach_step, TERMINAL_APPROACH_STEP_RISE, TERMINAL_NOSING_RUN, 1.0)
 	# Keep the terminal's exact standing center and height. The old square
 	# projected its high lip over Step2, presenting a .35 m wall before Step3.
 	# Align the final 1.2 m landing with the stairs so Step3 precedes that lip.
@@ -1940,6 +1951,57 @@ func _emissive_material(color: Color) -> StandardMaterial3D:
 	material.emission = color
 	material.emission_energy_multiplier = 1.5
 	return material
+
+
+## A triangular prism joins the upper downhill edge to the existing lower
+## tread. Rendering and convex collision use these same six authored points;
+## the original named BoxShape and its flat centre/top remain untouched.
+func _add_stair_nosing(body: StaticBody3D, rise: float, run: float, downhill_sign: float) -> void:
+	var original := (body.get_node(^"Collision") as CollisionShape3D).shape as BoxShape3D
+	var half_width := original.size.x * 0.5
+	var upper_y := original.size.y * 0.5
+	var lower_y := upper_y - rise
+	var edge_z := downhill_sign * original.size.z * 0.5
+	var toe_z := edge_z + downhill_sign * run
+	var points := PackedVector3Array([
+		Vector3(-half_width, upper_y, edge_z), Vector3(half_width, upper_y, edge_z),
+		Vector3(-half_width, lower_y, edge_z), Vector3(half_width, lower_y, edge_z),
+		Vector3(-half_width, lower_y, toe_z), Vector3(half_width, lower_y, toe_z),
+	])
+	var collision := CollisionShape3D.new()
+	collision.name = "NosingCollision"
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	collision.shape = shape
+	body.add_child(collision)
+	var centre := Vector3.ZERO
+	for point in points:
+		centre += point / float(points.size())
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var triangles: Array[Vector3i] = [
+		Vector3i(0, 1, 5), Vector3i(0, 5, 4), Vector3i(2, 4, 5), Vector3i(2, 5, 3),
+		Vector3i(0, 2, 3), Vector3i(0, 3, 1), Vector3i(0, 4, 2), Vector3i(1, 3, 5),
+	]
+	for triangle in triangles:
+		var a := points[triangle.x]
+		var b := points[triangle.y]
+		var c := points[triangle.z]
+		var normal := (b-a).cross(c-a).normalized()
+		if normal.dot((a+b+c)/3.0-centre) < 0.0:
+			normal = -normal
+		# Godot fronts wind clockwise when viewed from outside.
+		var order: Array[Vector3] = [a, c, b] if (b-a).cross(c-a).dot(normal) > 0.0 else [a, b, c]
+		for vertex in order:
+			tool.set_normal(normal)
+			tool.set_uv(Vector2(vertex.x, vertex.z) * PANEL_SURFACE_SCALE)
+			tool.add_vertex(vertex)
+	var view := MeshInstance3D.new()
+	view.name = "NosingMesh"
+	view.mesh = tool.commit()
+	view.material_override = _materials.grip
+	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(view)
 
 
 func _static_box(

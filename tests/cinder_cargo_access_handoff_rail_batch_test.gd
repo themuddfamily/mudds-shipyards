@@ -56,9 +56,11 @@ func _run() -> void:
 	var component_audit := access.audit()
 	_check(
 		bool(component_audit.valid)
-		and int(component_audit.actual_budget.mesh_instances) == 13
+		and int(component_audit.actual_budget.mesh_instances) == 19
 		and int(component_audit.actual_budget.multimesh_instances) == 6
-		and int(component_audit.actual_budget.geometry_submissions) == 19
+		and int(component_audit.actual_budget.geometry_submissions) == 25
+		and int(component_audit.actual_budget.collision_shapes) == 27
+		and _nosing_roster(access).size() == 18
 		and access.get_route_snapshot().size() == 5
 		and access.get_berth() != null
 		and access.find_children("*", "Light3D", true, false).is_empty(),
@@ -73,6 +75,31 @@ func _run() -> void:
 		for failure in _failures:
 			push_error(failure)
 		quit(1)
+
+
+func _nosing_roster(access: CinderCargoAccess) -> Array[int]:
+	var names: Array[String] = [
+		"ConnectorStep1", "ConnectorStep2", "ConnectorStep3",
+		"TerminalApproachStep1", "TerminalApproachStep2", "TerminalApproachStep3",
+	]
+	var ids: Array[int] = []
+	if access.find_children("NosingCollision", "CollisionShape3D", true, false).size() != 6 \
+		or access.find_children("NosingMesh", "MeshInstance3D", true, false).size() != 6 \
+		or not bool(access.get_static_box_visual_allocation_audit().valid):
+		return ids
+	for body_name in names:
+		var body := access.get_node(NodePath("Structure/"+body_name)) as StaticBody3D
+		var original := body.get_node(^"Collision") as CollisionShape3D
+		var collision := body.get_node_or_null(^"NosingCollision") as CollisionShape3D
+		var view := body.get_node_or_null(^"NosingMesh") as MeshInstance3D
+		if original.shape is not BoxShape3D or original.disabled or collision == null \
+			or collision.disabled or collision.shape is not ConvexPolygonShape3D \
+			or view == null or view.mesh is not ArrayMesh:
+			return []
+		ids.append(original.get_instance_id())
+		ids.append(collision.get_instance_id())
+		ids.append(view.get_instance_id())
+	return ids
 
 
 func _check(condition: bool, message: String) -> void:

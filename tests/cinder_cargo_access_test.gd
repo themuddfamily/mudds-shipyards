@@ -118,6 +118,7 @@ func _run() -> void:
 
 	_test_identity_placement_budget_and_authority(access, terminal)
 	_test_walkable_deck_bevel(access)
+	_test_stair_nosings(access)
 	var fit := await _test_jovian_fit_capture_and_sweep(stage, access)
 	var ship := fit.get("ship") as HeroShip
 	var lease_token := StringName(fit.get("lease_token", &""))
@@ -316,6 +317,73 @@ func _test_hauler_physical_access() -> void:
 	stage.queue_free()
 	await process_frame
 	await process_frame
+
+
+func _test_stair_nosings(access: CinderCargoAccess) -> void:
+	var expected_names: Array[String] = [
+		"ConnectorStep1", "ConnectorStep2", "ConnectorStep3",
+		"TerminalApproachStep1", "TerminalApproachStep2", "TerminalApproachStep3",
+	]
+	_check(access.find_children("NosingCollision", "CollisionShape3D", true, false).size() == 6
+		and access.find_children("NosingMesh", "MeshInstance3D", true, false).size() == 6,
+		"exactly six visible collision-backed nosings belong to the original six stair bodies")
+	for body_name in expected_names:
+		var body := access.get_node(NodePath("Structure/"+body_name)) as StaticBody3D
+		var original := body.get_node(^"Collision") as CollisionShape3D
+		var box := original.shape as BoxShape3D
+		var collision := body.get_node_or_null(^"NosingCollision") as CollisionShape3D
+		var view := body.get_node_or_null(^"NosingMesh") as MeshInstance3D
+		var convex := collision.shape as ConvexPolygonShape3D if collision != null else null
+		var mesh := view.mesh as ArrayMesh if view != null else null
+		var valid := convex != null and mesh != null and not collision.disabled \
+			and collision.transform == Transform3D.IDENTITY and view.transform == Transform3D.IDENTITY \
+			and view.material_override == (body.get_node(^"Mesh") as MeshInstance3D).material_override \
+			and mesh.get_surface_count() == 1 and convex.points.size() == 6 and not original.disabled
+		if not valid:
+			_check(false, body_name+" retains its original box plus a matching grip nosing")
+			continue
+		var connector := body_name.begins_with("Connector")
+		var rise := 0.30 if connector else 0.25
+		var run := 0.28 if connector else 0.40
+		var sign_value := -1.0 if connector else 1.0
+		var edge := sign_value*box.size.z*0.5
+		var top := box.size.y*0.5
+		var expected := PackedVector3Array([
+			Vector3(-box.size.x*0.5,top,edge), Vector3(box.size.x*0.5,top,edge),
+			Vector3(-box.size.x*0.5,top-rise,edge), Vector3(box.size.x*0.5,top-rise,edge),
+			Vector3(-box.size.x*0.5,top-rise,edge+sign_value*run),
+			Vector3(box.size.x*0.5,top-rise,edge+sign_value*run),
+		])
+		for point in expected:
+			var matched := false
+			for actual in convex.points:
+				matched = matched or point.is_equal_approx(actual)
+			valid = valid and matched
+		var arrays := mesh.surface_get_arrays(0)
+		var vertices := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var normals := arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
+		var indices := PackedInt32Array()
+		if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
+			indices = arrays[Mesh.ARRAY_INDEX]
+		valid = valid and vertices.size() == 24 and normals.size() == vertices.size() and indices.is_empty()
+		for vertex in vertices:
+			var matched := false
+			for point in expected:
+				matched = matched or vertex.is_equal_approx(point)
+			valid = valid and matched
+		for point in expected:
+			var visible := false
+			for vertex in vertices:
+				visible = visible or vertex.is_equal_approx(point)
+			valid = valid and visible
+		for index in range(0,vertices.size(),3):
+			var a := vertices[index]
+			var b := vertices[index+1]
+			var c := vertices[index+2]
+			valid = valid and (b-a).cross(c-a).dot(normals[index]) < -0.0001
+		var support_normal := Vector3(0,run,sign_value*rise).normalized()
+		valid = valid and support_normal.dot(Vector3.UP) >= cos(deg_to_rad(50.0))
+		_check(valid, body_name+" has exact original-edge/lower-tread geometry, outward mesh faces, matching convex vertices and a walkable slope")
 
 
 func _test_walkable_deck_bevel(access: CinderCargoAccess) -> void:
