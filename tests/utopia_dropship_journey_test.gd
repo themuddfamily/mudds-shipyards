@@ -508,7 +508,25 @@ func _audit_animated_geometry() -> bool:
 		eye_query.transform = eye.global_transform
 		eye_query.collision_mask = PhysicsLayers.WORLD | PhysicsLayers.SHIP
 		eye_query.margin = 0
-		if not _check(eye.position == Vector3(0,2.56,-6.05) and _access_ship.get_world_3d().direct_space_state.intersect_shape(eye_query).is_empty(),"actual fixed seated cockpit eye has physical clearance throughout access and flight"): return false
+		var eye_hits: Array[Dictionary] = _access_ship.get_world_3d().direct_space_state.intersect_shape(eye_query)
+		var exact_eye: bool = eye.position == Vector3(0,2.56,-6.05)
+		if not exact_eye or not eye_hits.is_empty():
+			var hit_details: Array[Dictionary] = []
+			for hit: Dictionary in eye_hits:
+				var collider := hit.get("collider") as CollisionObject3D
+				var shape_index: int = int(hit.get("shape",-1))
+				var detail := {"shape_index":shape_index,"rid":str(hit.get("rid")),"collider_path":str(collider.get_path()) if is_instance_valid(collider) else "missing"}
+				if is_instance_valid(collider) and shape_index >= 0:
+					var owner_id: int = collider.shape_find_owner(shape_index)
+					var shape_owner := collider.shape_owner_get_owner(owner_id) as Node
+					detail["shape_owner_id"] = owner_id
+					detail["shape_owner_path"] = str(shape_owner.get_path()) if is_instance_valid(shape_owner) else "missing"
+				hit_details.append(detail)
+			var actions: Dictionary = {}
+			for action: StringName in [&"move_forward",&"move_back",&"move_left",&"move_right",&"pitch_up",&"pitch_down",&"roll_left",&"roll_right",&"brake",&"sprint_boost"]:
+				actions[action] = {"pressed":Input.is_action_pressed(action),"strength":Input.get_action_strength(action)}
+			print("UTOPIA_COCKPIT_EYE_FAILURE: ",{"exact_eye":exact_eye,"expected_local":Vector3(0,2.56,-6.05),"eye_local":eye.position,"eye_global":eye.global_position,"eye_basis":eye.global_basis,"ship_position":_access_ship.global_position,"ship_basis":_access_ship.global_basis,"ship_euler":_access_ship.global_basis.get_euler(),"velocity":_access_ship.velocity,"physics_frame":Engine.get_physics_frames(),"hits":hit_details,"requested_actions":actions,"actual_command":_access_ship.get_last_ship_command().to_dictionary()})
+		if not _check(exact_eye and eye_hits.is_empty(),"actual fixed seated cockpit eye has physical clearance throughout access and flight"): return false
 	return true
 
 
