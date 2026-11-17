@@ -553,6 +553,7 @@ var _main_claims := 0
 var _main_releases := 0
 var _supply_motion_access: CinderCargoAccess
 var _supply_motion_ticks := 0
+var _supply_idle_berth_audit: Dictionary = {}
 
 class MainCompletedPlayerTick:
 	extends Node
@@ -688,16 +689,20 @@ func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth
 	var berth := access.get_berth()
 	var binding := cluster.get_node("ActivityBinding") as NearbySectorActivityBinding
 	var inventory := binding.get_cargo_transfer_authority().audit()
+	_supply_idle_berth_audit = berth.audit()
+	if not _main_supply_legacy_contracts(access): return false
 	if not await _main_supply_land(berth,access.global_transform*CinderCargoAccess.UTOPIA_DOCK_LOCAL): return false
 	var lease := berth.get_reservation_token(_main_ship)
 	var generation := access.get_attachment_generation()
 	var foreign: HeroShip = _main_game.get_flyable_ships()[0]
 	if foreign == _main_ship: foreign = _main_game.get_flyable_ships()[1]
 	if not _main_check(not lease.is_empty() and berth.try_reserve(foreign,foreign.get_ship_definition()).is_empty() and not berth.release(_main_ship,&"stale-utopia-lease") and not berth.release(foreign,lease) and berth.get_reservation_token(_main_ship) == lease,"destination keeps one exclusive exact lease; foreign/stale claims refuse"): return false
+	if not _main_check(not access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation).accepted,"seated/piloted sealed actor cannot acquire physical terminal identity"): return false
 	if not _main_supply_geometry(access,berth): return false
 	_supply_motion_access = access
 	if not await _main_release_at_home(identity,area): return false
 	if not _main_check(access.validate_terminal_actor(_main_player,_main_ship,generation).accepted and not (_main_ship as UtopiaDropship).is_local_chair_access_supported(),"real nonhome pilot release registers physical actor while home-only chairs refuse"): return false
+	if not _main_check(access.authorize_disembarked_terminal_actor(_main_player,_main_ship,&"stale-utopia-lease",generation).reason == &"stale_berth_lease" and access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation-1).reason == &"stale_attachment_generation" and not access.authorize_disembarked_terminal_actor(foreign,_main_ship,lease,generation).accepted and access.validate_terminal_actor(foreign,_main_ship,generation).reason == &"wrong_terminal_actor" and not binding.authorize_cargo_terminal_actor(_main_player,_main_ship).accepted,"wrong/stale lease, attachment and actor refuse while custody binding grants no Utopia cargo authority"): return false
 	if not _main_supply_geometry(access,berth): return false
 	if not await _main_walk_out(0): return false
 	var route := [Vector3(-32.4,2.9,13.3),Vector3(-29,2.9,13.3),Vector3(-24.3,2.9,13.75),Vector3(-24.3,3.8,17.8),Vector3(-14.15,3.8,18),Vector3(-4,3.8,18),Vector3(-2.4,3.8,16.7),Vector3(-1.6,4.05,16.166667),Vector3(-0.8,4.3,15.633333),CinderCargoAccess.DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL]
@@ -705,6 +710,7 @@ func _main_supply_journey(identity: int, area: ShipBoardingArea, home: ShipBerth
 		if not await _main_walk_to(access.to_global(route[index]),400+index): return false
 	await _main_aim(terminal.global_position)
 	if not _main_check(_main_game.station_interaction_candidate == terminal and terminal.can_interact(_main_player) and access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"same supported actual Player discovers existing terminal through whole physical route"): return false
+	if not _main_check(not access.authorize_disembarked_terminal_actor(_main_player,_main_ship,lease,generation).accepted and access.validate_terminal_actor(_main_player,_main_ship,generation).accepted,"terminal proximity cannot forge a fresh berth-exit handoff or replace the real authorized actor"): return false
 	await _main_tap(&"interact")
 	if not _main_check(StringName(binding.get_last_cargo_terminal_request().get("reason",&"")) == &"cargo_source_unavailable" and binding.get_cargo_transfer_authority().audit() == inventory and binding.get_cargo_reward_handoff_snapshot().is_empty(),"actual terminal E refuses absent Utopia custody; original quantities and payment owners unchanged"): return false
 	for index in range(route.size()-2,-1,-1):
@@ -729,6 +735,9 @@ func _main_supply_fly(target: Vector3, departure: ShipBerth, dock: Transform3D) 
 		await _main_frames(1)
 	_main_release_inputs()
 	if not _main_check(_main_engine_edges.size() == 2 and _main_engine_edges[0].state == HeroShip.ENGINE_STARTING and _main_engine_edges[1].state == HeroShip.ENGINE_ONLINE and is_equal_approx(float(_main_engine_edges[0].remaining),3.45) and (_main_ship.global_position-dock.origin).dot(dock.basis.y) >= 3.99 and departure.get_occupant() == null and departure.get_reservation_owner() == null,"normal timed startup and complete4m lift release current exact departure lease"): return false
+	if departure.get_parent() is CinderCargoAccess:
+		if not _main_supply_legacy_contracts(departure.get_parent() as CinderCargoAccess): return false
+		if not _main_check(departure.audit() == _supply_idle_berth_audit,"departure restores exact original empty shared berth fields and lease state"): return false
 	var arrived := false
 	for frame in 3600:
 		if _failed: return false
@@ -769,6 +778,11 @@ func _main_supply_land(berth: ShipBerth, dock: Transform3D) -> bool:
 	_main_release_inputs()
 	await _main_frames(95)
 	return _main_check(StringName(_main_ship.get_telemetry().engine_state) == HeroShip.ENGINE_OFFLINE,"normal neutral destination input establishes OFFLINE")
+
+
+func _main_supply_legacy_contracts(access: CinderCargoAccess) -> bool:
+	var berth := access.get_berth()
+	return _main_check(berth.get_dock_transform().is_equal_approx(access.global_transform*CinderCargoAccess.BERTH_DOCK_LOCAL) and berth.dock_transform == CinderCargoAccess.BERTH_DOCK_LOCAL and berth.get("hauler_dock_transform") == CinderCargoAccess.HAULER_DOCK_LOCAL and berth.landing_half_extents == CinderCargoAccess.LANDING_HALF_EXTENTS and berth.assist_capture_center == CinderCargoAccess.ASSIST_CAPTURE_CENTER and berth.assist_capture_half_extents == CinderCargoAccess.ASSIST_CAPTURE_HALF_EXTENTS and berth.assist_capture_maximum_speed == CinderCargoAccess.ASSIST_CAPTURE_MAXIMUM_SPEED and berth.departure_lift_height == 0 and berth.get_departure_lift_for(berth.get_dock_transform().origin).is_empty() and berth.get_assist_staging_transform() == berth.get_assist_capture_transform(),"unoccupied shared berth retains exact original Jovian/Hauler dock fields, captures, no lift and default staging")
 
 
 func _main_supply_geometry(access: CinderCargoAccess, berth: ShipBerth) -> bool:
