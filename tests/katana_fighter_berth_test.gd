@@ -24,6 +24,9 @@ const OLD_TRANSFORMS := {
 const ROUTE := [
 	Vector3(8,0,11), Vector3(8,0,13.5), Vector3(35,0,13.5),
 	Vector3(35,0,15.5), Vector3(39,0,15.5), Vector3(47,0,15.5),
+	# Return through the accepted Predator aisle around the Habitat connector
+	# side rail; preserve the frozen node endpoints without crossing that rail.
+	Vector3(39,0,15.5), Vector3(39,0,8.5),
 	Vector3(47,0,8.5), Vector3(47,0,7), Vector3(47,0,-8),
 	Vector3(64,0,-8), Vector3(64,0,-22), Vector3(64,0,-30), Vector3(65.4,0,-28.4),
 ]
