@@ -1141,23 +1141,43 @@ func _main_cinder_full_body_support(collision: CollisionShape3D) -> Dictionary:
 	shape_query.margin = 0
 	shape_query.collision_mask = _main_mask
 	shape_query.exclude = [_main_player.get_rid()]
-	if not _main_player.get_world_3d().direct_space_state.intersect_shape(shape_query,32).is_empty(): return {}
+	var overlaps := _main_player.get_world_3d().direct_space_state.intersect_shape(shape_query,32)
 	var structure := _supply_motion_access.get_node("Structure")
+	var walkable_contacts: Array[Dictionary] = []
+	var rejected_contacts: Array[Dictionary] = []
 	for index in result.get_collision_count():
 		var floor_body := result.get_collider(index) as CollisionObject3D
-		if not is_instance_valid(floor_body) or not floor_body.is_inside_tree() or floor_body.is_queued_for_deletion(): continue
-		var canonical_floor: bool = floor_body is StaticBody3D and floor_body.get_parent() == structure \
-			and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name)
-		if floor_body != _main_ship and not canonical_floor: continue
 		var normal := result.get_collision_normal(index)
-		if not normal.is_finite() or normal.dot(Vector3.UP) < cos(_main_player.floor_max_angle): continue
+		var depth := result.get_collision_depth(index)
 		var local_shape := result.get_collision_local_shape(index)
-		if _main_player.shape_owner_get_owner(_main_player.shape_find_owner(local_shape)) != collision: continue
-		return {"collider":floor_body,"collider_rid":result.get_collider_rid(index),
+		var contact := {"collider":floor_body,"collider_rid":result.get_collider_rid(index),
 			"collider_id":result.get_collider_id(index),"collider_shape":result.get_collider_shape(index),
 			"local_shape":local_shape,"normal":normal,"point":result.get_collision_point(index),
-			"depth":result.get_collision_depth(index),"recovery":result.get_travel(),"frame":Engine.get_physics_frames()}
-	return {}
+			"depth":depth,"recovery":recovery,"frame":Engine.get_physics_frames()}
+		var live_body: bool = is_instance_valid(floor_body) and floor_body.is_inside_tree() and not floor_body.is_queued_for_deletion()
+		var canonical_floor: bool = live_body and floor_body is StaticBody3D and floor_body.get_parent() == structure \
+			and CinderCargoAccess.WALKING_FLOOR_NAMES.has(floor_body.name)
+		var actual_player_shape: bool = _main_player.shape_owner_get_owner(_main_player.shape_find_owner(local_shape)) == collision
+		if live_body and (floor_body == _main_ship or canonical_floor) and actual_player_shape \
+				and normal.is_finite() and normal.dot(Vector3.UP) >= cos(_main_player.floor_max_angle) \
+				and is_finite(depth) and depth >= 0 and depth <= _main_player.safe_margin:
+			walkable_contacts.append(contact)
+		else:
+			rejected_contacts.append(contact)
+	# At the exact cabin stand the full shape also reports its normal floor
+	# contact skin. Reconcile only that same current RID/shape contact; a floor
+	# contact cannot conceal an unmatched, wall, head or deeper overlap.
+	for overlap: Dictionary in overlaps:
+		for rejected: Dictionary in rejected_contacts:
+			if overlap.rid == rejected.collider_rid and int(overlap.shape) == int(rejected.collider_shape): return {}
+		var matched := false
+		for contact: Dictionary in walkable_contacts:
+			if overlap.rid == contact.collider_rid and int(overlap.shape) == int(contact.collider_shape):
+				matched = true
+				break
+		if not matched: return {}
+	return walkable_contacts[0] if not walkable_contacts.is_empty() else {}
+
 
 
 ## Read-only evidence at the unchanged failed centre ray. The server tests the
