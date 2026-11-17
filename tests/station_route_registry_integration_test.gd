@@ -156,10 +156,10 @@ func _test_production_graph_is_valid(world: ShipyardWorld) -> void:
 # 2. The roster is exactly the five production modules, with exact counts.
 func _test_exact_module_roster(world: ShipyardWorld) -> void:
 	var report := world.get_station_route_registry_report()
-	_check(int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT, "registry records exactly eight station modules")
-	_check(int(report.get("hub_endpoint_count", -1)) == EXPECTED_HUB_ENDPOINT_COUNT, "world publishes exactly eight station hub endpoints")
-	_check(int(report.get("connection_slot_count", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "exactly seven connection slot ids exist across the station")
-	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all fifty-four production route markers")
+	_check(int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT, "registry records exactly eleven station modules")
+	_check(int(report.get("hub_endpoint_count", -1)) == EXPECTED_HUB_ENDPOINT_COUNT, "world publishes exactly eleven station hub endpoints")
+	_check(int(report.get("connection_slot_count", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "exactly eleven connection slot ids exist across the station")
+	_check(int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT, "registry accounts for all sixty-three production route markers")
 
 	var modules := report.get("modules", {}) as Dictionary
 	var roster_is_exact := modules.size() == EXPECTED_MODULE_IDS.size()
@@ -193,9 +193,9 @@ func _test_every_module_reaches_the_hub(world: ShipyardWorld) -> void:
 	)
 
 	var edges := adjacency.get("edges", []) as Array
-	_check(edges.size() == EXPECTED_EDGES.size(), "the station graph has exactly seven edges")
+	_check(edges.size() == EXPECTED_EDGES.size(), "the station graph has exactly eleven edges")
 	_check(int(adjacency.get("connected_slots", -1)) == EXPECTED_EDGES.size(), "every connection slot is a connected edge")
-	_check(int(adjacency.get("total_slots", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "the graph spans exactly the seven declared slots")
+	_check(int(adjacency.get("total_slots", -1)) == EXPECTED_CONNECTION_SLOT_COUNT, "the graph spans exactly the eleven declared slots")
 	_check(int(adjacency.get("dangling_slot_count", -1)) == 0, "no station connection slot is dangling")
 	_check(int(adjacency.get("overclaimed_slot_count", -1)) == 0, "no station connection slot is claimed by more than two endpoints")
 	_check(
@@ -214,7 +214,7 @@ func _test_every_module_reaches_the_hub(world: ShipyardWorld) -> void:
 	var every_module_reachable_once := module_edge_counts.size() == EXPECTED_MODULE_IDS.size()
 	for module_id in EXPECTED_MODULE_IDS:
 		every_module_reachable_once = every_module_reachable_once and int(module_edge_counts.get(module_id, 0)) == 1
-	_check(every_module_reachable_once, "all seven modules are reachable from the hub, each through exactly one edge")
+	_check(every_module_reachable_once, "all eleven modules are reachable from the hub, each through exactly one edge")
 
 	var slot_reports := adjacency.get("slots", {}) as Dictionary
 	var every_slot_paired := slot_reports.size() == EXPECTED_CONNECTION_SLOT_COUNT
@@ -233,7 +233,7 @@ func _test_hub_endpoints_resolve_to_world_geometry(world: ShipyardWorld) -> void
 	var report := world.get_station_route_registry_report()
 	var hub_endpoints := report.get("hub_endpoints", {}) as Dictionary
 	var declarations := ShipyardWorld.STATION_HUB_ENDPOINT_DECLARATIONS
-	_check(declarations.size() == EXPECTED_HUB_ENDPOINT_COUNT, "the world declares exactly eight station hub endpoints")
+	_check(declarations.size() == EXPECTED_HUB_ENDPOINT_COUNT, "the world declares exactly eleven station hub endpoints")
 	_check(hub_endpoints.size() == declarations.size(), "every declared hub endpoint is registered")
 
 	var edge_modules := _edge_module_by_slot(report.get("adjacency", {}) as Dictionary)
@@ -292,7 +292,7 @@ func _test_hub_endpoints_resolve_to_world_geometry(world: ShipyardWorld) -> void
 # 5. Only the outward approach marker of each module is a connection slot.
 func _test_only_approach_markers_are_connection_slots(world: ShipyardWorld) -> void:
 	var modules := _module_nodes(world)
-	_check(modules.size() == EXPECTED_MODULE_COUNT, "all eight production module nodes are reachable for marker inspection")
+	_check(modules.size() == EXPECTED_MODULE_COUNT, "all eleven production module nodes are reachable for marker inspection")
 
 	var every_module_tags_only_approach := true
 	var total_route_markers := 0
@@ -310,7 +310,7 @@ func _test_only_approach_markers_are_connection_slots(world: ShipyardWorld) -> v
 			and tagged_routes.size() == 1 \
 			and tagged_routes[0] == (EXPECTED_SLOT_ROUTES.get(module.get_module_id(), &"") as StringName)
 	_check(every_module_tags_only_approach, "each module tags exactly its one reviewed inbound/approach marker as a connection slot")
-	_check(total_route_markers == EXPECTED_ROUTE_MARKER_COUNT, "the live modules expose exactly fifty-four route markers")
+	_check(total_route_markers == EXPECTED_ROUTE_MARKER_COUNT, "the live modules expose exactly sixty-three route markers")
 
 	var every_dead_end_untagged := true
 	var dead_end_count := 0
@@ -345,8 +345,8 @@ func _test_no_gameplay_authority_leak(world: ShipyardWorld) -> void:
 	var report := world.get_station_route_registry_report()
 	var authority_claims := report.get("authority_claims", {}) as Dictionary
 	_check(
-		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth"},
-		"only the Titan, Predator and Paradox modules declare their own ShipBerth authority"
+		authority_claims == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"katana_home_berth": &"katana-fighter-berth"},
+		"only the Titan, Predator, Paradox and Katana modules declare their own ShipBerth authority"
 	)
 
 	var live_berth_ids := world.get_berth_ids()
@@ -489,7 +489,7 @@ func _test_report_is_deeply_detached(world: ShipyardWorld) -> void:
 	)
 	_check(
 		(fresh.get("hub_endpoints", {}) as Dictionary).size() == EXPECTED_HUB_ENDPOINT_COUNT
-		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth"},
+		and (fresh.get("authority_claims", {}) as Dictionary) == {&"titan_home_berth": &"titan-transport-berth", &"predator_home_berth": &"predator-detention-berth", &"paradox_home_berth": &"paradox-cruiser-berth", &"katana_home_berth": &"katana-fighter-berth"},
 		"hub endpoints and authority claims survive caller mutation"
 	)
 	_check(
@@ -550,7 +550,7 @@ func _test_structured_red_on_undeclared_slot(world: ShipyardWorld) -> void:
 		and (red_adjacency.get("dangling_slots", PackedStringArray()) as PackedStringArray).has("hub-aft-junction"),
 		"exactly the unpaired hub slot is listed as dangling"
 	)
-	_check((red_adjacency.get("edges", []) as Array).size() == EXPECTED_EDGES.size() - 1, "the mutated station graph keeps only the seven intact edges")
+	_check((red_adjacency.get("edges", []) as Array).size() == EXPECTED_EDGES.size() - 1, "the mutated station graph keeps only the ten intact edges")
 	_check(
 		int(red.get("module_count", -1)) == EXPECTED_MODULE_COUNT
 		and int(red.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT,
@@ -566,7 +566,7 @@ func _test_structured_red_on_undeclared_slot(world: ShipyardWorld) -> void:
 	)
 	_check(
 		_edge_module_by_slot(restored.get("adjacency", {}) as Dictionary) == EXPECTED_EDGES,
-		"the restored graph reconnects all eight modules to the station hub"
+		"the restored graph reconnects all eleven modules to the station hub"
 	)
 	_check(
 		bool(world.get_station_route_registry_report().get("valid", false)),
@@ -596,7 +596,7 @@ func _edge_module_by_slot(adjacency: Dictionary) -> Dictionary:
 
 func _module_nodes(world: ShipyardWorld) -> Array[Node]:
 	var result: Array[Node] = []
-	for node_name in ["AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth"]:
+	for node_name in ["AftJunctionStack", "FabricationAnnex", "FleetDockComb", "HabitatSpine", "JovianFreightBerth", "ObservationLogisticsSpur", "SalvageTerrace", "TitanTransportBerth", "PredatorDetentionTransportBerth", "ParadoxCruiserBerth", "KatanaFighterBerth"]:
 		var module := world.get_node_or_null(NodePath(node_name))
 		if module != null:
 			result.append(module)
