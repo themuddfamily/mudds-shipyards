@@ -874,6 +874,7 @@ func _ground_host() -> void:
 	if not _require(_player.global_position.distance_to(start)>0.8 and _player.is_on_floor() and not _player.is_seated(),"host really walks and remains a supported playing actor"): return
 	_write("host.ready",{"pid":OS.get_process_id(),"playing":true})
 	for role in ["client","client_b"]:
+		if not await _wait_file(role+".main_ready",60.0): return
 		if not await _wait_file(role+".admitted",30.0): return
 	for role in ["client","client_b"]:
 		if not await _wait_file(role+".opened",120.0): return
