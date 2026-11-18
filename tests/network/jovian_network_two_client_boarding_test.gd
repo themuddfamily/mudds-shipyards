@@ -1004,6 +1004,13 @@ func _ground_client() -> void:
 func _ground_exit_operands() -> Dictionary:
 	var stream: NetworkRemoteCraftPoseStream = _game.get("_network_craft_pose_stream") as NetworkRemoteCraftPoseStream
 	var sample: Dictionary = stream.latest_sample(_craft.get_ship_id()) if stream != null else {}
+	var initial_publication: Dictionary = {"available":false,"reason":"startup publication result field absent on this source"}
+	for property: Dictionary in _game.get_property_list():
+		if property.get("name") == &"_network_katana_initial_landing_result":
+			var retained: Variant = _game.get("_network_katana_initial_landing_result")
+			if retained is Dictionary:
+				initial_publication = (retained as Dictionary).duplicate(true)
+			break
 	var landings: Array = []
 	var sections: Dictionary = _game.network_session.get_authoritative_snapshot().get("sections",{})
 	for landing: Dictionary in sections.get("landing",[]):
@@ -1012,7 +1019,7 @@ func _ground_exit_operands() -> Dictionary:
 	var title: Label = _game.hud.get("_toast_title") as Label
 	var detail: Label = _game.hud.get("_toast_detail") as Label
 	return {"wall":Time.get_unix_time_from_system(),"ticks":Engine.get_physics_frames(),
-		"startup_publication_result":(_game.get("_network_katana_initial_landing_result") as Dictionary).duplicate(true),
+		"startup_publication_result":initial_publication,
 		"operation_sample":sample,"committed_landing_records":landings,
 		"landing_authority_entity":_game.network_session.get_landing_entity(_craft.get_ship_id()),
 		"retained_local_operation":{"landed":bool(_craft.get("_landed")),"docked":bool(_craft.get("_docked_latch")),
