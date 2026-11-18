@@ -844,11 +844,6 @@ func get_validation_errors() -> PackedStringArray:
 		errors.append("module component counts exceed the declared quality budget")
 	var render := get_render_allocation_report()
 	if not bool(render.exact_counts):
-		print("STATION_HABITAT_CONSTRUCTION_ALLOCATION_REJECTION: ", JSON.stringify({
-			"module_path": str(get_path()) if is_inside_tree() else str(name),
-			"module_id": str(MODULE_ID),
-			"render_allocation_report": render,
-		}))
 		errors.append("Habitat render allocations drifted from the frozen component-local roster")
 	if not bool(render.renderer_buffer_matches_authored):
 		errors.append("Habitat hatch-fastener renderer buffer drifted from its authored transforms")
@@ -1190,6 +1185,7 @@ func get_render_allocation_report() -> Dictionary:
 		mesh_resource_ids[mesh_id] = true
 	for material_id in authored.material_resource_ids as PackedInt64Array:
 		material_resource_ids[material_id] = true
+	var material_census := StationSurfaceKit.panel_material_allocation_census(material_resource_ids)
 
 	var expected_buffer := _encode_multimesh_transforms(_hatch_fastener_transforms)
 	var buffer_matches := (
@@ -1667,7 +1663,7 @@ func get_render_allocation_report() -> Dictionary:
 		and drawn_copies == RENDER_DRAWN_COPY_COUNT
 		and submissions == RENDER_GEOMETRY_SUBMISSION_COUNT
 		and mesh_resource_ids.size() == RENDER_UNIQUE_MESH_RESOURCE_COUNT
-		and material_resource_ids.size() == RENDER_UNIQUE_MATERIAL_RESOURCE_COUNT
+		and int(material_census.source_material_resources) == RENDER_UNIQUE_MATERIAL_RESOURCE_COUNT
 		and multimesh_resource_ids.size() == RENDER_UNIQUE_MULTIMESH_RESOURCE_COUNT
 		and _hatch_fastener_transforms.size() == HATCH_FASTENER_COPY_COUNT
 		and _nutrient_tank_band_transforms.size() == NUTRIENT_TANK_BAND_COPY_COUNT
@@ -1695,37 +1691,6 @@ func get_render_allocation_report() -> Dictionary:
 		and _berth_boot_transforms.size() == BERTH_BOOT_COPY_COUNT
 		and berth_boot_authored
 	)
-	if not exact_counts:
-		var diagnostic_canonical_ids := {}
-		var diagnostic_proxy_ids := {}
-		var diagnostic_unresolved_ids := []
-		for diagnostic_raw_id in material_resource_ids:
-			var diagnostic_actual := instance_from_id(int(diagnostic_raw_id)) as Material
-			if diagnostic_actual == null:
-				diagnostic_unresolved_ids.append(diagnostic_raw_id)
-				continue
-			var diagnostic_source := StationSurfaceKit.get_panel_source_material(diagnostic_actual)
-			if diagnostic_source == null:
-				diagnostic_unresolved_ids.append(diagnostic_raw_id)
-				continue
-			var diagnostic_source_id := diagnostic_source.get_instance_id()
-			if not diagnostic_canonical_ids.has(diagnostic_source_id):
-				diagnostic_canonical_ids[diagnostic_source_id] = []
-			(diagnostic_canonical_ids[diagnostic_source_id] as Array).append(diagnostic_raw_id)
-			if diagnostic_actual != diagnostic_source:
-				diagnostic_proxy_ids[diagnostic_raw_id] = true
-		var diagnostic_aliases := {}
-		for diagnostic_source_id in diagnostic_canonical_ids:
-			if (diagnostic_canonical_ids[diagnostic_source_id] as Array).size() > 1:
-				diagnostic_aliases[diagnostic_source_id] = diagnostic_canonical_ids[diagnostic_source_id]
-		print("STATION_HABITAT_CONSTRUCTION_MATERIAL_IDENTITY_REJECTION: ", JSON.stringify({
-			"module_path": str(get_path()) if is_inside_tree() else str(name),
-			"observed_material_id_count": material_resource_ids.size(),
-			"canonical_native_material_id_count": diagnostic_canonical_ids.size(),
-			"distinct_proxy_material_id_count": diagnostic_proxy_ids.size(),
-			"canonical_id_to_multiple_raw_ids": diagnostic_aliases,
-			"unresolved_material_ids": diagnostic_unresolved_ids,
-		}))
 	return {
 		"schema_version": 1,
 		"common_ceiling_light_lens_authored": common_ceiling_light_lens_authored,
@@ -1846,7 +1811,9 @@ func get_render_allocation_report() -> Dictionary:
 			_garden_rack_crown_transforms.duplicate()
 		),
 		"unique_mesh_resources": mesh_resource_ids.size(),
-		"unique_material_resources": material_resource_ids.size(),
+		# Original authored-source budget; actual adapter/retained IDs stay explicit.
+		"unique_material_resources": int(material_census.source_material_resources),
+		"material_identity": material_census,
 		"hatch_fastener_copies": _hatch_fastener_transforms.size(),
 		"renderer_buffer_floats": expected_buffer.size(),
 		"renderer_buffer_matches_authored": buffer_matches,
@@ -4617,52 +4584,8 @@ func _batch_arch_colour_sources(sources: Array[MeshInstance3D]) -> void:
 	var group: Dictionary = {}
 	for candidate: Dictionary in _arch_visual_groups.values():
 		var visual: MultiMeshInstance3D = candidate.batch
-		var diagnostic_same_room := visual.get_parent() == room
-		var diagnostic_same_lod := visual.lod_bias == sources[0].lod_bias
-		var diagnostic_same_layers := visual.layers == sources[0].layers
-		var diagnostic_raw_recipe_match: bool = candidate.recipe == recipe
-		var diagnostic_raw_material_match := visual.material_override == sources[0].material_override
-		var diagnostic_visual_source := StationSurfaceKit.get_panel_source_material(visual.material_override)
-		var diagnostic_input_source := StationSurfaceKit.get_panel_source_material(sources[0].material_override)
-		var diagnostic_canonical_material_match := diagnostic_visual_source != null and diagnostic_visual_source == diagnostic_input_source
-		var diagnostic_canonical_recipe_match: bool = candidate.recipe.size() == recipe.size()
-		var diagnostic_recipe_material_pairs := []
-		if diagnostic_canonical_recipe_match:
-			for diagnostic_index in recipe.size():
-				var diagnostic_left: Array = candidate.recipe[diagnostic_index]
-				var diagnostic_right: Array = recipe[diagnostic_index]
-				var diagnostic_left_material := diagnostic_left[2] as Material
-				var diagnostic_right_material := diagnostic_right[2] as Material
-				var diagnostic_left_source := StationSurfaceKit.get_panel_source_material(diagnostic_left_material)
-				var diagnostic_right_source := StationSurfaceKit.get_panel_source_material(diagnostic_right_material)
-				diagnostic_canonical_recipe_match = diagnostic_canonical_recipe_match \
-					and diagnostic_left[0] == diagnostic_right[0] and diagnostic_left[1] == diagnostic_right[1] \
-					and diagnostic_left[3] == diagnostic_right[3] and diagnostic_left[4] == diagnostic_right[4] \
-					and diagnostic_left_source != null and diagnostic_left_source == diagnostic_right_source
-				diagnostic_recipe_material_pairs.append({
-					"cached_class": diagnostic_left_material.get_class() if diagnostic_left_material != null else "null",
-					"cached_raw_id": diagnostic_left_material.get_instance_id() if diagnostic_left_material != null else 0,
-					"cached_canonical_id": diagnostic_left_source.get_instance_id() if diagnostic_left_source != null else 0,
-					"input_class": diagnostic_right_material.get_class() if diagnostic_right_material != null else "null",
-					"input_raw_id": diagnostic_right_material.get_instance_id() if diagnostic_right_material != null else 0,
-					"input_canonical_id": diagnostic_right_source.get_instance_id() if diagnostic_right_source != null else 0,
-				})
-		if diagnostic_same_room and diagnostic_same_lod and diagnostic_same_layers \
-				and diagnostic_canonical_recipe_match and diagnostic_canonical_material_match \
-				and not (diagnostic_raw_recipe_match and diagnostic_raw_material_match):
-			print("STATION_HABITAT_ARCH_CANONICAL_ONLY_GROUP_MATCH: ", JSON.stringify({
-				"batch_path": str(visual.get_path()),
-				"room_matches": diagnostic_same_room, "lod_matches": diagnostic_same_lod, "layers_match": diagnostic_same_layers,
-				"actual_recipe_matches": diagnostic_raw_recipe_match, "canonical_recipe_matches": diagnostic_canonical_recipe_match,
-				"actual_material_matches": diagnostic_raw_material_match, "canonical_material_matches": diagnostic_canonical_material_match,
-				"batch_material_class": visual.material_override.get_class(), "batch_material_raw_id": visual.material_override.get_instance_id(),
-				"batch_material_canonical_id": diagnostic_visual_source.get_instance_id(),
-				"input_material_class": sources[0].material_override.get_class(), "input_material_raw_id": sources[0].material_override.get_instance_id(),
-				"input_material_canonical_id": diagnostic_input_source.get_instance_id(),
-				"recipe_material_pairs": diagnostic_recipe_material_pairs,
-			}))
 		if visual.get_parent() == room and candidate.recipe == recipe \
-				and visual.material_override == sources[0].material_override \
+				and StationSurfaceKit.panel_material_matches_source(visual.material_override, sources[0].material_override) \
 				and visual.lod_bias == sources[0].lod_bias and visual.layers == sources[0].layers:
 			group = candidate
 			break

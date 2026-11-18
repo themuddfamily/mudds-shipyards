@@ -1056,6 +1056,36 @@ static func get_panel_source_material(material: Material) -> StandardMaterial3D:
 	return null
 
 
+## Preserve the authored native-source budget while exposing adapter overhead.
+## The observed bound-ID union can contain both a source and its proxy; it is
+## not the total retained resource count, since proxies also retain their source.
+## A bad/foreign/unsupported proxy keeps its own ID in the budget identity set.
+static func panel_material_allocation_census(observed_ids: Dictionary) -> Dictionary:
+	var source_ids := {}
+	var proxy_ids := {}
+	var retained_native_ids := {}
+	var retained_ids := observed_ids.duplicate()
+	for observed_id in observed_ids:
+		var actual := instance_from_id(int(observed_id)) as Material
+		var source := get_panel_source_material(actual)
+		if source != null:
+			retained_native_ids[source.get_instance_id()] = true
+			retained_ids[source.get_instance_id()] = true
+		if actual is PanelMaterialType:
+			proxy_ids[observed_id] = true
+		var budget_id := int(observed_id)
+		if source != null and panel_material_matches_source(actual, source):
+			budget_id = source.get_instance_id()
+		source_ids[budget_id] = true
+	return {
+		"source_material_resources": source_ids.size(),
+		"observed_bound_material_id_union": observed_ids.size(),
+		"render_proxy_material_resources": proxy_ids.size(),
+		"retained_native_source_material_resources": retained_native_ids.size(),
+		"retained_material_resource_union": retained_ids.size(),
+	}
+
+
 ## Producer opt-in for the bounded untextured cue family. This changes only
 ## source ownership metadata; native PBR properties and material RIDs stay intact.
 static func declare_untextured_panel_source(material: StandardMaterial3D) -> void:

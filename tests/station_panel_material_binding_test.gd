@@ -58,6 +58,24 @@ func _run() -> void:
 		and KIT.panel_material_matches_source(source, source)
 		and not KIT.panel_material_matches_source(proxy, unrelated),
 		"canonical producer audits require exact source ownership and synchronized live proxy")
+	var observed_material_ids := {source.get_instance_id(): true, proxy.get_instance_id(): true}
+	var material_census := KIT.panel_material_allocation_census({source.get_instance_id(): true})
+	_check(material_census.source_material_resources == 1 and material_census.observed_bound_material_id_union == 1
+		and material_census.render_proxy_material_resources == 0 and material_census.retained_material_resource_union == 1,
+		"native-only census preserves its original allocation identity without adapter overhead")
+	material_census = KIT.panel_material_allocation_census(observed_material_ids)
+	_check(material_census.source_material_resources == 1
+		and material_census.observed_bound_material_id_union == 2
+		and material_census.render_proxy_material_resources == 1
+		and material_census.retained_native_source_material_resources == 1
+		and material_census.retained_material_resource_union == 2,
+		"mixed native/proxy census preserves one authored source and reports both retained materials")
+	material_census = KIT.panel_material_allocation_census({proxy.get_instance_id(): true})
+	_check(material_census.source_material_resources == 1
+		and material_census.observed_bound_material_id_union == 1
+		and material_census.retained_material_resource_union == 2,
+		"observed bound proxy alone still retains its separate native source")
+	_test_habitat_arch_proxy_reuse(source)
 	var references := StationDressingBatch._collect_script_referenced_objects(world)
 	_check(not references.has(first.get_instance_id()) and not references.has(second.get_instance_id()),
 		"renderer slot bookkeeping preserves dressing consolidation eligibility")
@@ -71,10 +89,17 @@ func _run() -> void:
 	_check(not proxy.is_synchronized_to_source(), "audit detects actual uniform tampering before synchronization")
 	_check(not KIT.panel_material_matches_source(proxy, source),
 		"canonical ownership cannot hide tampered shader parameters")
+	_check(KIT.panel_material_allocation_census(observed_material_ids).source_material_resources == 2,
+		"unsynchronized proxy cannot alias its native source in the allocation budget")
 	binding.synchronize()
 	_check(proxy.is_synchronized_to_source(), "synchronization repairs actual uniform value rather than trusting a cache")
 	proxy.set("_source", unrelated)
 	_check(not proxy.is_synchronized_to_source(), "audit detects foreign source identity before synchronization")
+	material_census = KIT.panel_material_allocation_census(observed_material_ids)
+	_check(material_census.source_material_resources == 2
+		and material_census.retained_native_source_material_resources == 2
+		and material_census.retained_material_resource_union == 3,
+		"foreign proxy ownership cannot alias the original source in the allocation budget")
 	proxy.set("_source", source)
 	var exact_shader := proxy.shader
 	proxy.shader = PanelMaterial.PANEL_SHADER
@@ -230,6 +255,8 @@ func _run() -> void:
 	source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_check(not KIT.panel_material_matches_source(proxy, source),
 		"canonical audit rejects unsupported live source before the next synchronization")
+	_check(KIT.panel_material_allocation_census(observed_material_ids).source_material_resources == 2,
+		"unsupported proxy source cannot alias its native material in the allocation budget")
 	binding.synchronize()
 	_check(first.material_override == source and second.material_override == source and surface.get_surface_override_material(0) == null,
 		"unsupported live feature restores exact source slots without approximating or disabling it")
@@ -328,6 +355,43 @@ func _mesh(parent: Node, material: Material) -> MeshInstance3D:
 func _check(condition: bool, message: String) -> void:
 	print("PASS: " if condition else "FAIL: ", message)
 	if not condition: _failed = true
+
+
+func _test_habitat_arch_proxy_reuse(source: StandardMaterial3D) -> void:
+	var fixture := Node3D.new()
+	root.add_child(fixture)
+	var room := Node3D.new()
+	fixture.add_child(room)
+	var binding := KIT.create_panel_material_binding()
+	fixture.add_child(binding)
+	binding.observe_subtree(fixture)
+	# Exercise the actual production grouping function with late native sources
+	# and the synchronous node_added proxy replacement of its first live batch.
+	var habitat := HabitatSpine.new()
+	var stock := BoxMesh.new()
+	var arc_mesh := ArrayMesh.new()
+	arc_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, stock.get_mesh_arrays())
+	for index in 2:
+		var arch := Node3D.new()
+		arch.position.x = float(index) * 3.0
+		room.add_child(arch)
+		var piece := MeshInstance3D.new()
+		piece.mesh = arc_mesh
+		arch.add_child(piece)
+		piece.material_override = source
+		var sources: Array[MeshInstance3D] = [piece]
+		habitat.call("_batch_arch_colour_sources", sources)
+		if index == 0:
+			var first_batches: Array = habitat.get("_arch_visual_batches")
+			_check(first_batches.size() == 1 and first_batches[0].material_override is StationPanelMaterial
+				and first_batches[0].material_override != source,
+				"actual Habitat first arch batch is synchronously replaced by its live proxy")
+	var batches: Array = habitat.get("_arch_visual_batches")
+	_check(batches.size() == 1 and batches[0].multimesh.instance_count == 2
+		and KIT.panel_material_matches_source(batches[0].material_override, source),
+		"actual Habitat grouping reuses the existing proxy batch for an identical native recipe")
+	habitat.free()
+	fixture.free()
 
 
 func _test_actual_mapped_producers() -> void:
