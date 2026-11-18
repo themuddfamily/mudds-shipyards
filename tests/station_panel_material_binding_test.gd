@@ -13,6 +13,10 @@ class ObservedWorld:
 	func _enter_tree() -> void:
 		if is_instance_valid(binding): binding.observe_subtree(self, late_filter)
 
+class SemanticReference:
+	extends Node
+	var kept: WeakRef
+
 class ReadyMesh:
 	extends MeshInstance3D
 	var captured_material_id := 0
@@ -50,8 +54,23 @@ func _run() -> void:
 	_check(KIT.get_panel_source_material(proxy) == source and KIT.get_panel_source_material(source) == source,
 		"live renderer is explicit ShaderMaterial with separate original StandardMaterial source")
 	_check(proxy.is_synchronized_to_source(), "actual renderer code, source identity and parameters match configured recipe")
+	_check(KIT.panel_material_matches_source(proxy, source)
+		and KIT.panel_material_matches_source(source, source)
+		and not KIT.panel_material_matches_source(proxy, unrelated),
+		"canonical producer audits require exact source ownership and synchronized live proxy")
+	var references := StationDressingBatch._collect_script_referenced_objects(world)
+	_check(not references.has(first.get_instance_id()) and not references.has(second.get_instance_id()),
+		"renderer slot bookkeeping preserves dressing consolidation eligibility")
+	var semantic := SemanticReference.new()
+	semantic.kept = weakref(second)
+	world.add_child(semantic)
+	references = StationDressingBatch._collect_script_referenced_objects(world)
+	_check(references.has(second.get_instance_id()) and not references.has(first.get_instance_id()),
+		"real semantic WeakRefs remain protected beside renderer bookkeeping")
 	proxy.set_shader_parameter("panel_roughness", 0.01)
 	_check(not proxy.is_synchronized_to_source(), "audit detects actual uniform tampering before synchronization")
+	_check(not KIT.panel_material_matches_source(proxy, source),
+		"canonical ownership cannot hide tampered shader parameters")
 	binding.synchronize()
 	_check(proxy.is_synchronized_to_source(), "synchronization repairs actual uniform value rather than trusting a cache")
 	proxy.set("_source", unrelated)
@@ -234,6 +253,9 @@ func _run() -> void:
 	audited.mesh = surface_mesh
 	_check(late.get_active_material(0) == source and audited.get_active_material(0) == source,
 		"post-insertion surface assignment starts with exact native source before deferred retry")
+	references = StationDressingBatch._collect_script_referenced_objects(world)
+	_check(not references.has(late.get_instance_id()),
+		"pending renderer discovery preserves dressing consolidation eligibility")
 	await process_frame
 	_check(late.get_active_material(0) == proxy and audited.get_active_material(0) == source
 		and audited.get_surface_override_material(0) == null,

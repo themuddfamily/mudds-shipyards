@@ -1028,6 +1028,17 @@ static func create_panel_material_binding() -> StationPanelMaterialBinding:
 
 ## Explicit source access for consumers that edit a live recipe. Render audits
 ## still inspect the actual ShaderMaterial instead of disguising its class.
+## Audits retain canonical native ownership and verify the live proxy contents.
+static func panel_material_matches_source(actual: Material, source: Material) -> bool:
+	if actual == null or source == null:
+		return false
+	if actual == source:
+		return true
+	return actual is StationPanelMaterial \
+		and actual.get_panel_source_material() == source \
+		and actual.is_synchronized_to_source()
+
+
 static func get_panel_source_material(material: Material) -> StandardMaterial3D:
 	if material is StandardMaterial3D:
 		return material as StandardMaterial3D

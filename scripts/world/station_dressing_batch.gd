@@ -1517,6 +1517,11 @@ static func _visit_script_variables(
 			property_names[script] = declared
 		names = property_names[script]
 	for property_name in names:
+		# Renderer bindings follow presentation consolidation; these caches do not
+		# require the old render nodes to survive. Keep every semantic reference,
+		# including WeakRefs in all other fields and helper types, protected.
+		if value is StationPanelMaterialBinding and property_name in [&"_slots", &"_pending_late_bindings"]:
+			continue
 		# Read even scalar getters: they may update later references. Only object
 		# and container values can lead to held identities; skip leaf recursion.
 		var field: Variant = value.get(property_name)
