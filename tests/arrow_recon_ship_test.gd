@@ -2628,6 +2628,10 @@ func _test_whole_craft_lod() -> void:
 		"every actual modern static renderer participates and every scoped shared dynamic renderer stays outside static selection")
 	var stable_meshes := _whole_craft_lod_resource_ids(arrow)
 	var stable_resource_labels := _whole_craft_lod_resource_labels(arrow)
+	var boarding_area := arrow.get_node("ShipBoardingArea") as ShipBoardingArea
+	var audio_rig := arrow.get_node("ShipAudioRig") as ShipAudioRig
+	_check(_whole_craft_lod_has_one_rig_damage_callback(arrow, audio_rig),
+		"initial Arrow has exactly one damage audio callback targeting its actual retained rig")
 	for epoch in 2:
 		var baseline := _whole_craft_lod_authority(game, arrow, berth)
 		var distances := [0.0, 100.0, 120.0, 121.0, 110.0, 100.0, 99.0]
@@ -2664,8 +2668,28 @@ func _test_whole_craft_lod() -> void:
 		_check(_whole_craft_lod_resource_ids(arrow) == stable_meshes,
 			"LOD switches retain original close/far nodes, meshes, materials and listener identities")
 		if epoch == 0:
+			# This presentation-only RefCounted binding is deliberately retired
+			# and recreated by ShipBoardingArea, unlike the retained node tree.
+			var old_binding := boarding_area.get_audio_binding() as BoardingSeatAudioBinding
+			var old_binding_snapshot := old_binding.get_snapshot()
+			var stale_cues: Array = []
+			old_binding.semantic_boarding_cue_emitted.connect(func(cue: StringName, seat: StringName, intensity: float) -> void: stale_cues.append([cue, seat, intensity]))
+			old_binding.semantic_cue_emitted.connect(func(source: StringName, cue: StringName, intensity: float, position: Vector3) -> void: stale_cues.append([source, cue, intensity, position]))
 			root.remove_child(game)
 			await process_frame
+			var detached_binding_snapshot := old_binding.get_snapshot()
+			stale_cues.clear() # Detach may publish the legitimate final release cue.
+			var stale_result := old_binding.present_event({"event_id": &"seated", "generation": old_binding_snapshot.generation, "sequence": 0, "accepted": true})
+			var retired_binding_valid := bool(old_binding_snapshot.attached) \
+				and not bool(detached_binding_snapshot.attached) \
+				and int(detached_binding_snapshot.generation) == int(old_binding_snapshot.generation) + 1 \
+				and old_binding.get("_area") == null and boarding_area.get_audio_binding() == null \
+				and not boarding_area.is_connected(&"reservation_changed", Callable(old_binding, "_on_reservation_changed")) \
+				and not bool(stale_result.accepted) and stale_result.reason == &"not_attached" \
+				and stale_cues.is_empty() \
+				and old_binding.get_snapshot().emitted_cue_count == detached_binding_snapshot.emitted_cue_count
+			_check(retired_binding_valid,
+				"detached old boarding audio binding is disconnected and rejects stale delivery without cues")
 			root.add_child(game)
 			await process_frame
 			for frame in 12:
@@ -2674,6 +2698,18 @@ func _test_whole_craft_lod() -> void:
 			arrow.set_process(false)
 			camera.make_current()
 			var reentry_resources := _whole_craft_lod_resource_ids(arrow)
+			var new_binding := boarding_area.get_audio_binding() as BoardingSeatAudioBinding
+			var replacement_valid := new_binding != null and new_binding != old_binding \
+				and bool(new_binding.get_snapshot().attached) and new_binding.get("_area") == boarding_area \
+				and new_binding.get_snapshot().seat_id == boarding_area.interaction_id \
+				and new_binding.get_snapshot().authority == {"boarding": false, "seat": false, "lease": false, "controls": false, "audio_cues": true} \
+				and not boarding_area.is_connected(&"reservation_changed", Callable(old_binding, "_on_reservation_changed"))
+			var expected_reentry := _whole_craft_lod_expected_reentry_resources(stable_meshes, stable_resource_labels, boarding_area, old_binding, new_binding)
+			var migration_valid := retired_binding_valid and replacement_valid \
+				and not expected_reentry.is_empty() and reentry_resources == expected_reentry \
+				and _whole_craft_lod_has_one_rig_damage_callback(arrow, audio_rig)
+			_check(migration_valid,
+				"reentry replaces only the retired boarding reservation audio consumer and retains every other resource and rig damage callback")
 			var reentry_operands := {
 				"player": [player.get_instance_id(), game.player.get_instance_id() if is_instance_valid(game.player) else 0],
 				"world": [world.get_instance_id(), game.world.get_instance_id() if is_instance_valid(game.world) else 0],
@@ -2682,13 +2718,15 @@ func _test_whole_craft_lod() -> void:
 				"reservation_owner_is_arrow": berth.get_reservation_owner() == arrow,
 				"source_expected_actual": [1102, game.get_combat_authority().get_source_id(arrow)],
 				"host_seat_claim": game.get_network_host_boarding_seat(),
-				"resources_equal": reentry_resources == stable_meshes}
+				"resources_equal": reentry_resources == expected_reentry,
+				"retired_binding_valid": retired_binding_valid, "replacement_valid": replacement_valid,
+				"rig_callback_valid": _whole_craft_lod_has_one_rig_damage_callback(arrow, audio_rig)}
 			if game.player != player or game.world != world \
 					or world.get_berth_node(arrow.get_home_berth_id()) != berth \
 					or berth.get_occupant() != arrow or berth.get_reservation_owner() != arrow \
 					or game.get_combat_authority().get_source_id(arrow) != 1102 \
 					or not game.get_network_host_boarding_seat().is_empty() \
-					or reentry_resources != stable_meshes:
+					or reentry_resources != expected_reentry or not migration_valid:
 				print("ARROW_LOD_REENTRY_FAILURE_OPERANDS: ", reentry_operands)
 				_whole_craft_lod_print_resource_difference(arrow, stable_meshes, reentry_resources, stable_resource_labels)
 			_check(game.player == player and game.world == world \
@@ -2696,8 +2734,13 @@ func _test_whole_craft_lod() -> void:
 				and berth.get_occupant() == arrow and berth.get_reservation_owner() == arrow \
 				and game.get_combat_authority().get_source_id(arrow) == 1102 \
 				and game.get_network_host_boarding_seat().is_empty() \
-				and _whole_craft_lod_resource_ids(arrow) == stable_meshes,
+				and migration_valid,
 				"retained actual Main re-entry keeps same craft/world/Player/berth/resources with expected source1102 and empty host seat claim")
+			# Only a verified lifecycle migration establishes the next epoch's
+			# raw listener baseline. Every later LOD switch still compares all IDs.
+			if migration_valid:
+				stable_meshes = reentry_resources
+				stable_resource_labels = _whole_craft_lod_resource_labels(arrow)
 	var visual_pose := arrow.get_arrow_visual_root().transform
 	arrow.get_arrow_visual_root().rotation.z = 0.23
 	arrow.call("update_whole_craft_lod", 121.0)
@@ -2793,6 +2836,48 @@ func _test_whole_craft_lod() -> void:
 	game.queue_free()
 	await process_frame
 	await physics_frame
+
+
+func _whole_craft_lod_has_one_rig_damage_callback(arrow: ArrowReconShip, rig: ShipAudioRig) -> bool:
+	var count := 0
+	for connection: Dictionary in arrow.get_signal_connection_list(&"component_damage_changed"):
+		var callback: Callable = connection.callable
+		if callback.get_method() == &"_on_hero_component_damage_changed":
+			if callback != Callable(rig, "_on_hero_component_damage_changed"):
+				return false
+			count += 1
+	return count == 1 and arrow.get_node("ShipAudioRig") == rig and rig.get_parent() == arrow
+
+
+func _whole_craft_lod_expected_reentry_resources(before: Array, labels: Dictionary, area: ShipBoardingArea, old_binding: BoardingSeatAudioBinding, new_binding: BoardingSeatAudioBinding) -> Array:
+	if old_binding == null or new_binding == null:
+		return []
+	var expected := before.duplicate(true)
+	var field: int = (labels[area.get_instance_id()].fields as Array).find("signal_connections:reservation_changed")
+	if field < 0:
+		return []
+	for record: Array in expected:
+		if record[0] != area.get_instance_id():
+			continue
+		var old_connections: Array = record[field]
+		var new_connections := area.get_signal_connection_list(&"reservation_changed")
+		if old_connections.size() != 1 or new_connections.size() != 1:
+			return []
+		var old_callback: Callable = old_connections[0].callable
+		var new_callback: Callable = new_connections[0].callable
+		if old_callback != Callable(old_binding, "_on_reservation_changed") \
+				or new_callback != Callable(new_binding, "_on_reservation_changed") \
+				or not old_callback.get_bound_arguments().is_empty() or not new_callback.get_bound_arguments().is_empty():
+			return []
+		# Replace precisely one Callable. Flags, signal identity, all remaining
+		# fields and the ordering of every snapshot row remain byte-for-byte.
+		var replacement: Dictionary = old_connections[0].duplicate()
+		replacement.callable = new_callback
+		if replacement != new_connections[0]:
+			return []
+		old_connections[0] = replacement
+		return expected
+	return []
 
 
 func _whole_craft_lod_resource_labels(arrow: ArrowReconShip) -> Dictionary:
