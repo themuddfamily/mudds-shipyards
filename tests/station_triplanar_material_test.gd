@@ -113,6 +113,8 @@ func _test_live_station_coverage(
 	var scale_028_count := 0
 	var scale_030_count := 0
 	var exact_recipe := true
+	var renderer_bindings_exact := true
+	var shader_binding_count := 0
 	var forbidden_ship_atlas_count := 0
 	# The streamed nearby sector cluster is absent from the station tree and is
 	# not station stock. Its plate size is not the station's. `uv1_scale` is a physical scale under
@@ -158,11 +160,11 @@ func _test_live_station_coverage(
 	var rail_fasteners := world.find_child("RailFasteners", true, false) as MultiMeshInstance3D
 	var safety_material: StandardMaterial3D = null
 	if safety_bands != null:
-		safety_material = safety_bands.material_override as StandardMaterial3D
+		safety_material = StationSurfaceKit.get_panel_source_material(safety_bands.material_override)
 	_check(
 		safety_material != null
 		and rail_fasteners != null
-		and rail_fasteners.material_override == safety_material
+		and rail_fasteners.material_override == safety_bands.material_override
 		and _texture_path(safety_material.albedo_texture) == ALBEDO_PATH
 		and _texture_path(safety_material.normal_texture) == NORMAL_PATH
 		and _texture_path(safety_material.roughness_texture) == ROUGHNESS_PATH
@@ -188,7 +190,11 @@ func _test_live_station_coverage(
 		if encounter_root != null and encounter_root.is_ancestor_of(mesh_instance):
 			continue
 		for surface_index in mesh_instance.mesh.get_surface_count():
-			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+			var actual_material := mesh_instance.get_active_material(surface_index)
+			if actual_material is StationPanelMaterial:
+				shader_binding_count += 1
+				renderer_bindings_exact = renderer_bindings_exact and (actual_material as StationPanelMaterial).is_synchronized_to_source()
+			var material := StationSurfaceKit.get_panel_source_material(actual_material)
 			if material == null:
 				continue
 			var albedo_path := _texture_path(material.albedo_texture)
@@ -754,14 +760,21 @@ func _test_live_station_coverage(
 	# Aft roof collars and Habitat collar siblings move four ordinary mapped
 	# 0.30 bindings into two batches; restoring the Salvage ring adds one back.
 	# The integrated ordinary roster therefore moves 1546/1258 -> 1543/1255.
+	# Baseline70b030190 independently measures1564/45/243/1276. Accepted
+	# static berth infrastructure added20 mapped0.30 surfaces after807851f91:
+	# Titan2, Paradox2, Predator2, Dynamic6, Utopia4 and Katana4. Aft's
+	# shoulder e8b36255b adds1 more. These are station infrastructure, not
+	# vehicle hulls; source owner census confirms all21 exact registered maps.
+	# Existing module rosters, courier counts and214/134 batches stay fixed.
 	_check(
-		mapped_surface_count == 1543
+		mapped_surface_count == 1564
 		and scale_022_count == 45
 		and scale_028_count == 243
-		and scale_030_count == 1255,
-		"live static station has exactly 1543 ordinary mapped material bindings with all seven couriers dispatched"
+		and scale_030_count == 1276,
+		"live static station has exactly 1564 ordinary mapped material bindings with all seven couriers dispatched"
 	)
 	_check(exact_recipe, "every mapped station surface uses the matched world-triplanar albedo/normal/roughness recipe")
+	_check(shader_binding_count > 0 and renderer_bindings_exact, "actual panel shaders retain their owned source, exact variant and live sampled material values")
 	_check(forbidden_ship_atlas_count == 0, "no live station surface reuses the Arrow or Jovian directional ship atlases")
 	_test_recent_module_material_rosters(world)
 	_test_instanced_station_family(world, cluster_root, vip_root, fleet_root, encounter_root)
@@ -812,7 +825,7 @@ func _test_instanced_station_family(
 		if encounter_root != null and encounter_root.is_ancestor_of(batch):
 			continue
 		batches += 1
-		var material := batch.material_override as StandardMaterial3D
+		var material := StationSurfaceKit.get_panel_source_material(batch.material_override)
 		if material == null or _texture_path(material.albedo_texture) != ALBEDO_PATH:
 			continue
 		mapped += 1
@@ -1041,7 +1054,7 @@ func _material_family_roster(module_root: Node) -> Dictionary:
 			continue
 		for surface_index in instance.mesh.get_surface_count():
 			surfaces += 1
-			var material := instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(instance.get_active_material(surface_index))
 			if material != null and _texture_path(material.albedo_texture) == ALBEDO_PATH:
 				mapped_surfaces += 1
 	var batches := 0
@@ -1051,7 +1064,7 @@ func _material_family_roster(module_root: Node) -> Dictionary:
 		if not batch.is_visible_in_tree() or batch.multimesh == null:
 			continue
 		batches += 1
-		var material := batch.material_override as StandardMaterial3D
+		var material := StationSurfaceKit.get_panel_source_material(batch.material_override)
 		if material != null and _texture_path(material.albedo_texture) == ALBEDO_PATH:
 			mapped_batches += 1
 	return {
@@ -1080,7 +1093,7 @@ func _test_cluster_family(cluster_root: Node) -> void:
 		if mesh_instance.mesh == null:
 			continue
 		for surface_index in mesh_instance.mesh.get_surface_count():
-			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 			if material == null or _texture_path(material.albedo_texture) != ALBEDO_PATH:
 				continue
 			mapped += 1
@@ -1144,7 +1157,7 @@ func _test_four_ship_material_identity(game: GameFlow) -> void:
 					continue
 				for surface_index in mesh_instance.mesh.get_surface_count():
 					hull_witnesses += 1
-					var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+					var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 					correct_recipe = correct_recipe and material != null
 					if material == null:
 						continue
@@ -1186,7 +1199,7 @@ func _test_torrent_zenith_uv0_tangent_handedness(game: GameFlow) -> void:
 			if mesh_instance.mesh == null:
 				continue
 			for surface_index in mesh_instance.mesh.get_surface_count():
-				var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
+				var material := StationSurfaceKit.get_panel_source_material(mesh_instance.get_active_material(surface_index))
 				if material == null or _texture_path(material.albedo_texture) != SHIP_PAINT_PATH:
 					continue
 				# Modern Zenith shells use local triplanar, already checked above.

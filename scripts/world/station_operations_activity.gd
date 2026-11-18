@@ -1581,6 +1581,7 @@ func _capture_built_presentation_contract() -> void:
 					batch.material_override.get_instance_id()
 					if batch.material_override != null else 0
 				),
+				"canonical_material_instance_id": _material_source_instance_id(batch.material_override),
 				"cast_shadow": batch.cast_shadow,
 				"layers": batch.layers,
 			}
@@ -1599,6 +1600,7 @@ func _capture_built_presentation_contract() -> void:
 					mesh_instance.material_override.get_instance_id()
 					if mesh_instance.material_override != null else 0
 				),
+				"canonical_material_instance_id": _material_source_instance_id(mesh_instance.material_override),
 				# FREIGHT-CRATE-001: a renderer whose object is several finishes
 				# at once — a stores tote's moulded shell, dark trim and printed
 				# plate — binds one owned material per surface instead of one
@@ -1607,6 +1609,7 @@ func _capture_built_presentation_contract() -> void:
 				"surface_material_instance_ids": _surface_material_instance_ids(
 					mesh_instance
 				),
+				"surface_canonical_material_instance_ids": _surface_material_instance_ids(mesh_instance, true),
 				"dynamic_material": (
 					_beacon_lenses.has(mesh_instance)
 					or _drone_beacon_lenses.has(mesh_instance)
@@ -1683,12 +1686,25 @@ func _owned_material_instance_ids() -> Dictionary:
 ## empty slot. An empty result therefore means "binds nothing per surface",
 ## which is the ordinary `material_override` shape; a partly filled slot list is
 ## returned as it stands so the caller can reject it.
-func _surface_material_instance_ids(mesh_instance: MeshInstance3D) -> PackedInt64Array:
+func _material_source_instance_id(material: Material) -> int:
+	if material == null:
+		return 0
+	var source := StationSurfaceKit.get_panel_source_material(material)
+	return source.get_instance_id() if source != null else material.get_instance_id()
+
+
+func _render_material_is_owned(material: Material, owned_material_ids: Dictionary) -> bool:
+	if material == null or not owned_material_ids.has(_material_source_instance_id(material)):
+		return false
+	return not material is StationPanelMaterial or (material as StationPanelMaterial).is_synchronized_to_source()
+
+
+func _surface_material_instance_ids(mesh_instance: MeshInstance3D, canonical: bool = false) -> PackedInt64Array:
 	var ids := PackedInt64Array()
 	var bound := false
 	for surface_index in mesh_instance.get_surface_override_material_count():
 		var material := mesh_instance.get_surface_override_material(surface_index)
-		ids.append(material.get_instance_id() if material != null else 0)
+		ids.append(_material_source_instance_id(material) if canonical else (material.get_instance_id() if material != null else 0))
 		bound = bound or material != null
 	return ids if bound else PackedInt64Array()
 
@@ -1714,21 +1730,25 @@ func _mesh_finish_binding_is_live(
 	if recorded_surfaces.is_empty():
 		if (
 			mesh_instance.material_override == null
-			or not owned_material_ids.has(mesh_instance.material_override.get_instance_id())
+			or not _render_material_is_owned(mesh_instance.material_override, owned_material_ids)
 		):
 			return false
 		return (
 			bool(contract.get("dynamic_material", false))
-			or mesh_instance.material_override.get_instance_id()
-				== int(contract.get("material_instance_id", 0))
+			or (
+				mesh_instance.material_override.get_instance_id() == int(contract.get("material_instance_id", 0))
+				and _material_source_instance_id(mesh_instance.material_override) == int(contract.get("canonical_material_instance_id", 0))
+			)
 		)
 	if mesh_instance.material_override != null:
 		return false
 	var live_surfaces := _surface_material_instance_ids(mesh_instance)
 	if live_surfaces != recorded_surfaces:
 		return false
-	for surface_id in live_surfaces:
-		if not owned_material_ids.has(surface_id):
+	if _surface_material_instance_ids(mesh_instance, true) != (contract.get("surface_canonical_material_instance_ids", PackedInt64Array()) as PackedInt64Array):
+		return false
+	for surface_index in live_surfaces.size():
+		if not _render_material_is_owned(mesh_instance.get_surface_override_material(surface_index), owned_material_ids):
 			return false
 	return true
 
@@ -1825,7 +1845,8 @@ func _built_multimesh_contracts_are_live() -> bool:
 			or batch.material_override == null
 			or batch.material_override.get_instance_id()
 				!= int(contract.get("material_instance_id", 0))
-			or not owned_material_ids.has(batch.material_override.get_instance_id())
+			or _material_source_instance_id(batch.material_override) != int(contract.get("canonical_material_instance_id", 0))
+			or not _render_material_is_owned(batch.material_override, owned_material_ids)
 		):
 			return false
 		var live := _batch_transforms(batch)

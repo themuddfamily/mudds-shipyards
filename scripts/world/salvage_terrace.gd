@@ -526,7 +526,7 @@ func get_hazard_dressing_batch_audit() -> Dictionary:
 	var parts: Array = [] if renderer == null else renderer.get_meta("salvage_terrace_hazard_dressing_parts", []) as Array
 	if renderer == null or renderer.mesh == null:
 		errors.append("hazard_dressing_renderer_missing")
-	elif renderer.material_override != _materials.hazard or renderer.transform != Transform3D.IDENTITY:
+	elif not StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials.hazard) or renderer.transform != Transform3D.IDENTITY:
 		errors.append("hazard_dressing_renderer_recipe_drift")
 	if parts.size() != HAZARD_DRESSING_PARTS.size():
 		errors.append("hazard_dressing_part_count_drift")
@@ -770,7 +770,7 @@ func get_four_meter_rail_visual_allocation_audit() -> Dictionary:
 			if (
 				visual.mesh != expected_mesh
 				or not (visual.mesh as BoxMesh).size.is_equal_approx(expected_size)
-				or visual.material_override != _materials.rail
+				or not StationSurfaceKit.panel_material_matches_source(visual.material_override, _materials.rail)
 			):
 				errors.append("four_meter_rail_visual_identity_or_recipe_drift")
 		if collision == null or not (collision.shape is BoxShape3D):
@@ -836,7 +836,7 @@ func get_sloped_rail_visual_allocation_audit() -> Dictionary:
 				mesh_ids[visual.mesh.get_instance_id()] = true
 				if (
 					visual.mesh != expected_mesh
-					or visual.material_override != _materials.rail
+					or not StationSurfaceKit.panel_material_matches_source(visual.material_override, _materials.rail)
 					or visual.visible
 					or not visual.transform.is_equal_approx(Transform3D.IDENTITY)
 				):
@@ -909,7 +909,7 @@ func get_unit_box_batch_mesh_allocation_audit() -> Dictionary:
 			mesh != _unit_box_batch_mesh
 			or not mesh.size.is_equal_approx(Vector3.ONE)
 			or mesh.resource_local_to_scene
-			or batch.material_override != expected_materials[batch_name]
+			or not StationSurfaceKit.panel_material_matches_source(batch.material_override, expected_materials[batch_name])
 		):
 			errors.append("unit_box_batch_identity_or_recipe_drift")
 	if mesh_ids.size() != 1:
@@ -1924,7 +1924,7 @@ func _surface_geometry_matches_contract() -> bool:
 			or not mesh.get_aabb().size.is_equal_approx(contract.size as Vector3)
 			or not mesh_instance.transform.is_equal_approx(Transform3D.IDENTITY)
 			or not shape.size.is_equal_approx(contract.size as Vector3)
-			or mesh_instance.material_override != _materials.deck
+			or not StationSurfaceKit.panel_material_matches_source(mesh_instance.material_override, _materials.deck)
 		):
 			return false
 	return true
@@ -2115,7 +2115,7 @@ func _salvage_work_bay_is_complete() -> bool:
 		or not emissive_batch.mesh.get_aabb().is_equal_approx(
 			AABB(Vector3(-14.2, 3.825, 2.70), Vector3(39.505, 0.9, 2.875))
 		)
-		or emissive_batch.material_override != _materials.emissive
+		or not StationSurfaceKit.panel_material_matches_source(emissive_batch.material_override, _materials.emissive)
 		or not emissive_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 		or int(emissive_batch.get_meta("authored_visible_copy_count", 0)) != 2
 		or emissive_parts.size() != EMISSIVE_DRESSING_PARTS.size()

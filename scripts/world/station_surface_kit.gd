@@ -1,6 +1,9 @@
 class_name StationSurfaceKit
 extends RefCounted
 
+const PanelMaterialType := preload("res://scripts/world/station_panel_material.gd")
+const PanelMaterialBindingType := preload("res://scripts/world/station_panel_material_binding.gd")
+
 ## Shared station surface treatment: chamfered geometry and a quiet, metric
 ## manufactured finish. Panel boundaries come from construction geometry rather
 ## than the same embossed tile stamped onto rails, columns and every deck.
@@ -1010,3 +1013,81 @@ static func _emit_rounded_vertex(
 	tool.set_normal(normal)
 	tool.set_uv(uv)
 	tool.add_vertex(point)
+
+
+## Caller-selected rendering adapter. Creating it does not traverse or mutate a
+## world: the producer installs the child and explicitly binds its renderers.
+static func create_panel_material_binding() -> StationPanelMaterialBinding:
+	var binding := PanelMaterialBindingType.new() as StationPanelMaterialBinding
+	binding.name = "StationPanelMaterialBinding"
+	binding.configure({"albedo": PANEL_ALBEDO_PATH, "normal": PANEL_NORMAL_PATH,
+		"roughness": PANEL_ROUGHNESS_PATH, "orm": PANEL_ORM_PATH,
+		"normal_scale": PANEL_NORMAL_SCALE, "sharpness": PANEL_TRIPLANAR_SHARPNESS})
+	return binding
+
+
+## Explicit source access for consumers that edit a live recipe. Render audits
+## still inspect the actual ShaderMaterial instead of disguising its class.
+## Audits retain canonical native ownership and verify the live proxy contents.
+static var _panel_source_audit_defaults: Dictionary = {}
+
+
+static func panel_material_matches_source(actual: Material, source: Material) -> bool:
+	if actual == null or source == null:
+		return false
+	if actual == source:
+		return true
+	if not actual is StationPanelMaterial or actual.get_panel_source_material() != source:
+		return false
+	if _panel_source_audit_defaults.is_empty():
+		_panel_source_audit_defaults = PanelMaterialType.unsupported_property_defaults()
+	var recipe := {"albedo": PANEL_ALBEDO_PATH, "normal": PANEL_NORMAL_PATH,
+		"roughness": PANEL_ROUGHNESS_PATH, "orm": PANEL_ORM_PATH,
+		"normal_scale": PANEL_NORMAL_SCALE, "sharpness": PANEL_TRIPLANAR_SHARPNESS}
+	return PanelMaterialType.source_is_supported(source as StandardMaterial3D, _panel_source_audit_defaults, recipe) \
+		and actual.is_synchronized_to_source()
+
+
+static func get_panel_source_material(material: Material) -> StandardMaterial3D:
+	if material is StandardMaterial3D:
+		return material as StandardMaterial3D
+	if material is PanelMaterialType:
+		return material.get_panel_source_material()
+	return null
+
+
+## Preserve the authored native-source budget while exposing adapter overhead.
+## The observed bound-ID union can contain both a source and its proxy; it is
+## not the total retained resource count, since proxies also retain their source.
+## A bad/foreign/unsupported proxy keeps its own ID in the budget identity set.
+static func panel_material_allocation_census(observed_ids: Dictionary) -> Dictionary:
+	var source_ids := {}
+	var proxy_ids := {}
+	var retained_native_ids := {}
+	var retained_ids := observed_ids.duplicate()
+	for observed_id in observed_ids:
+		var actual := instance_from_id(int(observed_id)) as Material
+		var source := get_panel_source_material(actual)
+		if source != null:
+			retained_native_ids[source.get_instance_id()] = true
+			retained_ids[source.get_instance_id()] = true
+		if actual is PanelMaterialType:
+			proxy_ids[observed_id] = true
+		var budget_id := int(observed_id)
+		if source != null and panel_material_matches_source(actual, source):
+			budget_id = source.get_instance_id()
+		source_ids[budget_id] = true
+	return {
+		"source_material_resources": source_ids.size(),
+		"observed_bound_material_id_union": observed_ids.size(),
+		"render_proxy_material_resources": proxy_ids.size(),
+		"retained_native_source_material_resources": retained_native_ids.size(),
+		"retained_material_resource_union": retained_ids.size(),
+	}
+
+
+## Producer opt-in for the bounded untextured cue family. This changes only
+## source ownership metadata; native PBR properties and material RIDs stay intact.
+static func declare_untextured_panel_source(material: StandardMaterial3D) -> void:
+	if material != null:
+		material.set_meta(PanelMaterialType.UNTEXTURED_SOURCE_META, true)
