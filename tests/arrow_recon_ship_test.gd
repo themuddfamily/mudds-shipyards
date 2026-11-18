@@ -2505,6 +2505,56 @@ func _test_whole_craft_lod() -> void:
 		orientation_intact = orientation_intact and (b - a).cross(c - a).dot(Vector3.UP) > 0.0
 	_check(boundary_intact and orientation_intact and reduced_indices.size() < 12 * 12 * 6,
 		"evaluated surface reduction removes interior triangles while retaining every exact open-boundary vertex and face orientation")
+	# Every vertex of this closed cube lies on an AABB-extreme face. Blanket
+	# extrema locks prevent any reduction, although face-interior collapses can
+	# preserve every extremal coordinate, sharp edge and corner exactly.
+	var cube := SurfaceTool.new()
+	cube.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		for side in [-1.0, 1.0]:
+			var normal := Vector3.ZERO
+			normal[axis] = side
+			for row in 6:
+				for column in 6:
+					var offsets := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
+					if side < 0.0:
+						offsets.reverse()
+					for offset: Vector2i in offsets:
+						var point := Vector3.ZERO
+						point[axis] = side
+						point[u] = -1.0 + float(row + offset.x) / 3.0
+						point[v] = -1.0 + float(column + offset.y) / 3.0
+						cube.set_normal(normal)
+						cube.set_uv(Vector2(point[u], point[v]))
+						cube.add_vertex(point)
+	cube.index()
+	var cube_source := cube.commit()
+	var cube_probe := ARROW_SCENE.instantiate()
+	var cube_reduced: Mesh = cube_probe.call("_whole_craft_lod_reduce_evaluated_mesh", cube_source, 1.0)
+	cube_probe.free()
+	var cube_arrays := cube_reduced.surface_get_arrays(0)
+	var cube_vertices: PackedVector3Array = cube_arrays[Mesh.ARRAY_VERTEX]
+	var cube_indices: PackedInt32Array = cube_arrays[Mesh.ARRAY_INDEX]
+	var corners_intact := true
+	for x in [-1.0, 1.0]:
+		for y in [-1.0, 1.0]:
+			for z in [-1.0, 1.0]:
+				corners_intact = corners_intact and cube_vertices.has(Vector3(x, y, z))
+	var cube_faces_intact := true
+	for triangle in range(0, cube_indices.size(), 3):
+		var a := cube_vertices[cube_indices[triangle]]
+		var b := cube_vertices[cube_indices[triangle + 1]]
+		var c := cube_vertices[cube_indices[triangle + 2]]
+		var on_extreme_face := false
+		for axis in 3:
+			on_extreme_face = on_extreme_face or (absf(a[axis]) == 1.0 and a[axis] == b[axis] and a[axis] == c[axis])
+		cube_faces_intact = cube_faces_intact and on_extreme_face and (b - a).cross(c - a).dot(a + b + c) > 0.0
+	_check(cube_indices.size() < 6 * 6 * 6 * 6,
+		"closed subdivided extreme faces reduce instead of blanket-locking every vertex")
+	_check(corners_intact and cube_reduced.get_aabb() == cube_source.get_aabb() and cube_faces_intact,
+		"directed extrema collapse preserves exact cube bounds, all corners, face coordinates and outward orientation")
 	var main_scene := load("res://scenes/main.tscn") as PackedScene
 	var game := main_scene.instantiate() as GameFlow
 	root.add_child(game)

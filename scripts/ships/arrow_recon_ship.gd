@@ -5050,7 +5050,7 @@ func _whole_craft_lod_reduce_surface(arrays: Array, tolerance: float) -> Array:
 	if count < 384:
 		return []
 	var state: Dictionary = {"positions": [], "attributes": [], "faces": [], "incident": [],
-		"constraints": [], "planes": [], "locked": [], "versions": [], "features": {},
+		"constraints": [], "planes": [], "locked": [], "extremal_axes": [], "versions": [], "features": {},
 		"feature_neighbors": [], "heap": [], "vertices": vertices, "normals": normals, "uvs": uvs,
 		"tolerance": tolerance}
 	var weld: Dictionary = {}
@@ -5066,6 +5066,7 @@ func _whole_craft_lod_reduce_surface(arrays: Array, tolerance: float) -> Array:
 			state.incident.append({})
 			state.constraints.append({})
 			state.locked.append(false)
+			state.extremal_axes.append(0)
 			state.versions.append(0)
 			state.feature_neighbors.append({})
 		var id: int = weld[point]
@@ -5099,10 +5100,11 @@ func _whole_craft_lod_reduce_surface(arrays: Array, tolerance: float) -> Array:
 	for vertex in state.positions.size():
 		var point: Vector3 = state.positions[vertex]
 		for axis in 3:
-			# Keep silhouette extrema, but a planar surface's constant axis is
-			# not an instruction to freeze every interior vertex.
+			# Preserve extremal coordinates exactly. A vertex on a flat extreme
+			# face may still collapse along that face; a corner must keep all
+			# three coordinates. Constant axes retain their existing policy.
 			if bounds.size[axis] > 0.000001 and (point[axis] == bounds.position[axis] or point[axis] == bounds.end[axis]):
-				state.locked[vertex] = true
+				state.extremal_axes[vertex] |= 1 << axis
 	for edge: Vector2i in edges:
 		var adjacent: Array = edges[edge]
 		if adjacent.size() != 2:
@@ -5191,6 +5193,12 @@ static func _whole_craft_lod_neighbors(state: Dictionary, vertex: int) -> Dictio
 func _whole_craft_lod_can_collapse(state: Dictionary, remove: int, keep: int) -> bool:
 	if state.locked[remove]:
 		return false
+	var removed_position: Vector3 = state.positions[remove]
+	var kept_position: Vector3 = state.positions[keep]
+	for axis in 3:
+		if (int(state.extremal_axes[remove]) & (1 << axis)) != 0 \
+				and removed_position[axis] != kept_position[axis]:
+			return false
 	var edge_faces: Array[int] = []
 	var opposite: Dictionary = {}
 	for face_id: int in state.incident[remove]:
@@ -5303,6 +5311,8 @@ func _whole_craft_lod_collapse(state: Dictionary, remove: int, keep: int) -> voi
 	state.incident[remove].clear()
 	state.constraints[keep].merge(state.constraints[remove])
 	state.constraints[remove].clear()
+	state.extremal_axes[keep] |= int(state.extremal_axes[remove])
+	state.extremal_axes[remove] = 0
 	state.versions[remove] += 1
 	for vertex: int in affected:
 		state.versions[vertex] += 1
