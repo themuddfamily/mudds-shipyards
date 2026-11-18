@@ -934,7 +934,7 @@ func _ground_client() -> void:
 	for point in KATANA_STATION_ROUTE:
 		if not await _ground_walk(point,false): return
 	var area := _craft.get_node("ShipBoardingArea") as ShipBoardingArea
-	var old_generation := _game.get("_transition_generation")
+	var old_generation: int = int(_game.get("_transition_generation"))
 	_game._board_ship(_craft)
 	if not _require(not area.is_reserved() and _game.get("_transition_generation") == old_generation and not _player.is_seated(),"outside sealed direct boarding refuses without reservation or transition"): return
 	var hatch := _craft.get_node("CabinHatchInteraction") as ShipCabinHatch
@@ -955,7 +955,7 @@ func _ground_client() -> void:
 	if not _require(claim.get("role") == &"pilot" and claim.get("seat_id") == &"katana_provisional_pilot"
 		and area.get_reservation_token() == _player and _player.get_instance_id() == _initial_player_id,
 		"actual remote Player holds only current single pilot claim"): return
-	var duplicate_generation := _game.get("_transition_generation")
+	var duplicate_generation: int = int(_game.get("_transition_generation"))
 	_game._board_ship(_craft)
 	if not _require(_game.get("_transition_generation") == duplicate_generation and area.get_reservation_token() == _player,
 		"duplicate actual seated boarding cannot change transition or physical reservation"): return
