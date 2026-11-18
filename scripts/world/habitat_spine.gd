@@ -1695,6 +1695,37 @@ func get_render_allocation_report() -> Dictionary:
 		and _berth_boot_transforms.size() == BERTH_BOOT_COPY_COUNT
 		and berth_boot_authored
 	)
+	if not exact_counts:
+		var diagnostic_canonical_ids := {}
+		var diagnostic_proxy_ids := {}
+		var diagnostic_unresolved_ids := []
+		for diagnostic_raw_id in material_resource_ids:
+			var diagnostic_actual := instance_from_id(int(diagnostic_raw_id)) as Material
+			if diagnostic_actual == null:
+				diagnostic_unresolved_ids.append(diagnostic_raw_id)
+				continue
+			var diagnostic_source := StationSurfaceKit.get_panel_source_material(diagnostic_actual)
+			if diagnostic_source == null:
+				diagnostic_unresolved_ids.append(diagnostic_raw_id)
+				continue
+			var diagnostic_source_id := diagnostic_source.get_instance_id()
+			if not diagnostic_canonical_ids.has(diagnostic_source_id):
+				diagnostic_canonical_ids[diagnostic_source_id] = []
+			(diagnostic_canonical_ids[diagnostic_source_id] as Array).append(diagnostic_raw_id)
+			if diagnostic_actual != diagnostic_source:
+				diagnostic_proxy_ids[diagnostic_raw_id] = true
+		var diagnostic_aliases := {}
+		for diagnostic_source_id in diagnostic_canonical_ids:
+			if (diagnostic_canonical_ids[diagnostic_source_id] as Array).size() > 1:
+				diagnostic_aliases[diagnostic_source_id] = diagnostic_canonical_ids[diagnostic_source_id]
+		print("STATION_HABITAT_CONSTRUCTION_MATERIAL_IDENTITY_REJECTION: ", JSON.stringify({
+			"module_path": str(get_path()) if is_inside_tree() else str(name),
+			"observed_material_id_count": material_resource_ids.size(),
+			"canonical_native_material_id_count": diagnostic_canonical_ids.size(),
+			"distinct_proxy_material_id_count": diagnostic_proxy_ids.size(),
+			"canonical_id_to_multiple_raw_ids": diagnostic_aliases,
+			"unresolved_material_ids": diagnostic_unresolved_ids,
+		}))
 	return {
 		"schema_version": 1,
 		"common_ceiling_light_lens_authored": common_ceiling_light_lens_authored,

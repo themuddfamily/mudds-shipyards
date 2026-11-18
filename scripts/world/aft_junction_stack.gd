@@ -1529,6 +1529,36 @@ func get_pod_corner_collar_visual_allocation_audit() -> Dictionary:
 		or drawn_copies + atlas_displays.size() != AUTHORED_DISPLAY_COPY_COUNT
 	):
 		errors.append("pod_corner_collar_component_allocation_census_drift")
+		var diagnostic_canonical_ids := {}
+		var diagnostic_proxy_ids := {}
+		var diagnostic_unresolved_ids := []
+		for diagnostic_raw_id in material_resource_ids:
+			var diagnostic_actual := instance_from_id(int(diagnostic_raw_id)) as Material
+			if diagnostic_actual == null:
+				diagnostic_unresolved_ids.append(diagnostic_raw_id)
+				continue
+			var diagnostic_source := StationSurfaceKit.get_panel_source_material(diagnostic_actual)
+			if diagnostic_source == null:
+				diagnostic_unresolved_ids.append(diagnostic_raw_id)
+				continue
+			var diagnostic_source_id := diagnostic_source.get_instance_id()
+			if not diagnostic_canonical_ids.has(diagnostic_source_id):
+				diagnostic_canonical_ids[diagnostic_source_id] = []
+			(diagnostic_canonical_ids[diagnostic_source_id] as Array).append(diagnostic_raw_id)
+			if diagnostic_actual != diagnostic_source:
+				diagnostic_proxy_ids[diagnostic_raw_id] = true
+		var diagnostic_aliases := {}
+		for diagnostic_source_id in diagnostic_canonical_ids:
+			if (diagnostic_canonical_ids[diagnostic_source_id] as Array).size() > 1:
+				diagnostic_aliases[diagnostic_source_id] = diagnostic_canonical_ids[diagnostic_source_id]
+		print("STATION_AFT_CONSTRUCTION_MATERIAL_IDENTITY_REJECTION: ", JSON.stringify({
+			"module_path": str(get_path()) if is_inside_tree() else str(name),
+			"observed_material_id_count": material_resource_ids.size(),
+			"canonical_native_material_id_count": diagnostic_canonical_ids.size(),
+			"distinct_proxy_material_id_count": diagnostic_proxy_ids.size(),
+			"canonical_id_to_multiple_raw_ids": diagnostic_aliases,
+			"unresolved_material_ids": diagnostic_unresolved_ids,
+		}))
 
 	var legacy := {
 		"descendant_nodes": BASELINE_RENDER_DESCENDANT_NODE_COUNT,
