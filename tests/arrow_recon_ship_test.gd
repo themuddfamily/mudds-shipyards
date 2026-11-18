@@ -2627,6 +2627,7 @@ func _test_whole_craft_lod() -> void:
 	_check(complete_membership and owned.size() > 25,
 		"every actual modern static renderer participates and every scoped shared dynamic renderer stays outside static selection")
 	var stable_meshes := _whole_craft_lod_resource_ids(arrow)
+	var stable_resource_labels := _whole_craft_lod_resource_labels(arrow)
 	for epoch in 2:
 		var baseline := _whole_craft_lod_authority(game, arrow, berth)
 		var distances := [0.0, 100.0, 120.0, 121.0, 110.0, 100.0, 99.0]
@@ -2672,6 +2673,24 @@ func _test_whole_craft_lod() -> void:
 			arrow.set_physics_process(false)
 			arrow.set_process(false)
 			camera.make_current()
+			var reentry_resources := _whole_craft_lod_resource_ids(arrow)
+			var reentry_operands := {
+				"player": [player.get_instance_id(), game.player.get_instance_id() if is_instance_valid(game.player) else 0],
+				"world": [world.get_instance_id(), game.world.get_instance_id() if is_instance_valid(game.world) else 0],
+				"berth": [berth.get_instance_id(), world.get_berth_node(arrow.get_home_berth_id()).get_instance_id() if is_instance_valid(world.get_berth_node(arrow.get_home_berth_id())) else 0],
+				"occupant_is_arrow": berth.get_occupant() == arrow,
+				"reservation_owner_is_arrow": berth.get_reservation_owner() == arrow,
+				"source_expected_actual": [1102, game.get_combat_authority().get_source_id(arrow)],
+				"host_seat_claim": game.get_network_host_boarding_seat(),
+				"resources_equal": reentry_resources == stable_meshes}
+			if game.player != player or game.world != world \
+					or world.get_berth_node(arrow.get_home_berth_id()) != berth \
+					or berth.get_occupant() != arrow or berth.get_reservation_owner() != arrow \
+					or game.get_combat_authority().get_source_id(arrow) != 1102 \
+					or not game.get_network_host_boarding_seat().is_empty() \
+					or reentry_resources != stable_meshes:
+				print("ARROW_LOD_REENTRY_FAILURE_OPERANDS: ", reentry_operands)
+				_whole_craft_lod_print_resource_difference(arrow, stable_meshes, reentry_resources, stable_resource_labels)
 			_check(game.player == player and game.world == world \
 				and world.get_berth_node(arrow.get_home_berth_id()) == berth \
 				and berth.get_occupant() == arrow and berth.get_reservation_owner() == arrow \
@@ -2774,6 +2793,72 @@ func _test_whole_craft_lod() -> void:
 	game.queue_free()
 	await process_frame
 	await physics_frame
+
+
+func _whole_craft_lod_resource_labels(arrow: ArrowReconShip) -> Dictionary:
+	var result: Dictionary = {}
+	var nodes := arrow.find_children("*", "", true, false)
+	nodes.append(arrow)
+	for node in nodes:
+		var fields: Array = ["node_id", "child_count"]
+		if node is MeshInstance3D:
+			fields.append("mesh_id")
+			if node.mesh != null:
+				for surface in node.mesh.get_surface_count():
+					fields.append("active_material_id_%d" % surface)
+		if node is MultiMeshInstance3D:
+			fields.append_array(["multimesh_id", "multimesh_mesh_id"])
+		for description in node.get_signal_list():
+			fields.append("signal_connections:%s" % description.name)
+		result[node.get_instance_id()] = {"path": str(arrow.get_path_to(node)), "class": node.get_class(), "fields": fields}
+	return result
+
+
+func _whole_craft_lod_print_resource_difference(arrow: ArrowReconShip, before: Array, after: Array, before_labels: Dictionary) -> void:
+	var expected: Dictionary = {}
+	var actual: Dictionary = {}
+	for record: Array in before:
+		expected[record[0]] = record
+	for record: Array in after:
+		actual[record[0]] = record
+	var after_labels := _whole_craft_lod_resource_labels(arrow)
+	if expected.keys() != actual.keys():
+		print("ARROW_LOD_REENTRY_RESOURCE_NODE_ORDER_DIFFERENCE: ", {"before": expected.keys(), "after": actual.keys()})
+	var all_ids := expected.duplicate()
+	all_ids.merge(actual)
+	for id: int in all_ids:
+		var old_record: Array = expected.get(id, [])
+		var new_record: Array = actual.get(id, [])
+		if old_record == new_record:
+			continue
+		var old_label: Dictionary = before_labels.get(id, {})
+		var new_label: Dictionary = after_labels.get(id, {})
+		print("ARROW_LOD_REENTRY_RESOURCE_NODE_DIFFERENCE: ", {"id": id, "before_path": old_label.get("path", "ABSENT"), "after_path": new_label.get("path", "ABSENT"), "before_class": old_label.get("class", "ABSENT"), "after_class": new_label.get("class", "ABSENT")})
+		for field in maxi(old_record.size(), new_record.size()):
+			var old_value: Variant = old_record[field] if field < old_record.size() else "ABSENT"
+			var new_value: Variant = new_record[field] if field < new_record.size() else "ABSENT"
+			if old_value != new_value:
+				print("ARROW_LOD_REENTRY_RESOURCE_FIELD_DIFFERENCE: ", {"id": id, "field_index": field,
+					"before_field": (old_label.get("fields", []) as Array)[field] if field < (old_label.get("fields", []) as Array).size() else "ABSENT",
+					"after_field": (new_label.get("fields", []) as Array)[field] if field < (new_label.get("fields", []) as Array).size() else "ABSENT",
+					"before": old_value, "after": new_value,
+					"before_connections": _whole_craft_lod_connection_labels(old_value),
+					"after_connections": _whole_craft_lod_connection_labels(new_value)})
+
+
+func _whole_craft_lod_connection_labels(value: Variant) -> Array:
+	var result: Array = []
+	if not value is Array:
+		return result
+	for connection: Variant in value:
+		if not connection is Dictionary or not connection.get("callable") is Callable:
+			continue
+		var callback: Callable = connection.callable
+		var target: Object = callback.get_object()
+		result.append({"target_id": callback.get_object_id(), "method": callback.get_method(),
+			"target_path": str((target as Node).get_path()) if target is Node and (target as Node).is_inside_tree() else "NOT_IN_TREE",
+			"flags": connection.get("flags"), "bound_arguments": callback.get_bound_arguments()})
+	return result
 
 
 func _whole_craft_lod_resource_ids(arrow: ArrowReconShip) -> Array:
