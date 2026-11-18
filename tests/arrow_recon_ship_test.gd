@@ -36,6 +36,10 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if "--whole-craft-lod-only" in OS.get_cmdline_user_args():
+		await _test_whole_craft_lod()
+		_finish()
+		return
 	_test_root = Node3D.new()
 	_test_root.name = "ArrowReconShipTestRoot"
 	root.add_child(_test_root)
@@ -72,6 +76,7 @@ func _run() -> void:
 	_test_collision_boarding_and_cameras(arrow)
 	await _test_engine_weapon_and_lifecycle(arrow)
 	await _test_cleanup(arrow)
+	await _test_whole_craft_lod()
 	_finish()
 
 
@@ -2457,3 +2462,450 @@ func _sample_access_motion(ship: ArrowReconShip, player: PlayerController,
 			for hit in player.get_world_3d().direct_space_state.intersect_shape(body_query, 32):
 				hits[str(hit.collider.name) + "/" + bone_name] = str(ship.to_local(player.global_position))
 	return {"frames": frames, "capsule_frames": capsule_frames, "hits": hits}
+
+
+func _test_whole_craft_lod() -> void:
+	# This is deliberately dynamic so the identical focused test can be copied
+	# to the old runtime and fail once for the absent production capability.
+	var probe := ARROW_SCENE.instantiate()
+	var implemented := probe.has_method("get_whole_craft_lod_snapshot") \
+		and probe.has_method("update_whole_craft_lod")
+	probe.free()
+	_check(implemented, "Arrow complete whole-craft LOD production capability exists")
+	if not implemented:
+		return
+	# A real evaluated triangle surface verifies the reducer's open-boundary
+	# and orientation contract independently of the whole-craft census.
+	var patch := SurfaceTool.new()
+	patch.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for z in 12:
+		for x in 12:
+			for offset: Vector2i in [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+				var point := Vector3(float(x + offset.x) / 12.0, 0.0, float(z + offset.y) / 12.0)
+				patch.set_normal(Vector3.UP)
+				patch.set_uv(Vector2(point.x, point.z))
+				patch.add_vertex(point)
+	patch.index()
+	var reduction_probe := ARROW_SCENE.instantiate()
+	var reduced: Mesh = reduction_probe.call("_whole_craft_lod_reduce_evaluated_mesh", patch.commit(), 1.0)
+	reduction_probe.free()
+	var reduced_arrays := reduced.surface_get_arrays(0)
+	var reduced_vertices: PackedVector3Array = reduced_arrays[Mesh.ARRAY_VERTEX]
+	var reduced_indices: PackedInt32Array = reduced_arrays[Mesh.ARRAY_INDEX]
+	var boundary_intact := true
+	for step in 13:
+		var along := float(step) / 12.0
+		for point: Vector3 in [Vector3(along, 0, 0), Vector3(along, 0, 1), Vector3(0, 0, along), Vector3(1, 0, along)]:
+			boundary_intact = boundary_intact and reduced_vertices.has(point)
+	var orientation_intact := true
+	for triangle in range(0, reduced_indices.size(), 3):
+		var a := reduced_vertices[reduced_indices[triangle]]
+		var b := reduced_vertices[reduced_indices[triangle + 1]]
+		var c := reduced_vertices[reduced_indices[triangle + 2]]
+		orientation_intact = orientation_intact and (b - a).cross(c - a).dot(Vector3.UP) > 0.0
+	_check(boundary_intact and orientation_intact and reduced_indices.size() < 12 * 12 * 6,
+		"evaluated surface reduction removes interior triangles while retaining every exact open-boundary vertex and face orientation")
+	# Every vertex of this closed cube lies on an AABB-extreme face. Blanket
+	# extrema locks prevent any reduction, although face-interior collapses can
+	# preserve every extremal coordinate, sharp edge and corner exactly.
+	var cube := SurfaceTool.new()
+	cube.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		for side in [-1.0, 1.0]:
+			var normal := Vector3.ZERO
+			normal[axis] = side
+			for row in 6:
+				for column in 6:
+					var offsets := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
+					if side < 0.0:
+						offsets.reverse()
+					for offset: Vector2i in offsets:
+						var point := Vector3.ZERO
+						point[axis] = side
+						point[u] = -1.0 + float(row + offset.x) / 3.0
+						point[v] = -1.0 + float(column + offset.y) / 3.0
+						cube.set_normal(normal)
+						cube.set_uv(Vector2(point[u], point[v]))
+						cube.add_vertex(point)
+	cube.index()
+	var cube_source := cube.commit()
+	var cube_probe := ARROW_SCENE.instantiate()
+	var cube_reduced: Mesh = cube_probe.call("_whole_craft_lod_reduce_evaluated_mesh", cube_source, 1.0)
+	cube_probe.free()
+	var cube_arrays := cube_reduced.surface_get_arrays(0)
+	var cube_vertices: PackedVector3Array = cube_arrays[Mesh.ARRAY_VERTEX]
+	var cube_indices: PackedInt32Array = cube_arrays[Mesh.ARRAY_INDEX]
+	var corners_intact := true
+	for x in [-1.0, 1.0]:
+		for y in [-1.0, 1.0]:
+			for z in [-1.0, 1.0]:
+				corners_intact = corners_intact and cube_vertices.has(Vector3(x, y, z))
+	var cube_faces_intact := true
+	for triangle in range(0, cube_indices.size(), 3):
+		var a := cube_vertices[cube_indices[triangle]]
+		var b := cube_vertices[cube_indices[triangle + 1]]
+		var c := cube_vertices[cube_indices[triangle + 2]]
+		var on_extreme_face := false
+		for axis in 3:
+			on_extreme_face = on_extreme_face or (absf(a[axis]) == 1.0 and a[axis] == b[axis] and a[axis] == c[axis])
+		cube_faces_intact = cube_faces_intact and on_extreme_face and (b - a).cross(c - a).dot(a + b + c) > 0.0
+	_check(cube_indices.size() < 6 * 6 * 6 * 6,
+		"closed subdivided extreme faces reduce instead of blanket-locking every vertex")
+	_check(corners_intact and cube_reduced.get_aabb() == cube_source.get_aabb() and cube_faces_intact,
+		"directed extrema collapse preserves exact cube bounds, all corners, face coordinates and outward orientation")
+	var main_scene := load("res://scenes/main.tscn") as PackedScene
+	var game := main_scene.instantiate() as GameFlow
+	root.add_child(game)
+	await process_frame
+	for frame in 12:
+		await physics_frame
+	var arrow := game.get_node("ArrowReconShip") as ArrowReconShip
+	var player := game.player as PlayerController
+	var world := game.world as ShipyardWorld
+	var berth := world.get_berth_node(arrow.get_home_berth_id()) as ShipBerth
+	_check(berth != null and berth.get_occupant() == arrow \
+		and berth.get_reservation_owner() == arrow \
+		and str(arrow.get_telemetry().engine_state) == "OFFLINE" \
+		and arrow.get_pending_damage_presentation_count() == 0 \
+		and arrow.get_component_damage().get_failed_component_count() == 0,
+		"whole-craft source fixture is healthy settled OFFLINE Arrow in its real occupied Main berth")
+	arrow.set_physics_process(false)
+	arrow.set_process(false)
+	var camera := Camera3D.new()
+	camera.name = "ArrowLODSourceCamera"
+	game.add_child(camera)
+	camera.position = arrow.global_position + Vector3(0, 0, 20)
+	camera.make_current()
+	arrow.call("update_whole_craft_lod", 0.0)
+	var initial: Dictionary = arrow.call("get_whole_craft_lod_snapshot")
+	print("ARROW_WHOLE_CRAFT_LOD_CENSUS: ", initial)
+	_check(int(initial.far_triangles) * 4 <= int(initial.close_triangles) \
+		and int(initial.far_submissions) <= int(initial.close_submissions) \
+		and int(initial.far_triangles) > 0,
+		"actual complete far static solid surfaces cost at most25% of close triangles and no more submissions")
+	var owned := arrow.get("_whole_craft_lod_static") as Array
+	# Count the actual initial-close solid renderers independently of the
+	# snapshot's frozen visibility bookkeeping, including real MultiMesh copies.
+	var actual_close_triangles := 0
+	var actual_close_submissions := 0
+	for geometry: GeometryInstance3D in owned:
+		if not geometry.is_visible_in_tree() \
+				or geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		var mesh: Mesh
+		var copies := 1
+		if geometry is MeshInstance3D:
+			mesh = (geometry as MeshInstance3D).mesh
+		elif geometry is MultiMeshInstance3D:
+			var multi := (geometry as MultiMeshInstance3D).multimesh
+			if multi != null:
+				mesh = multi.mesh
+				copies = multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+		if mesh == null:
+			continue
+		actual_close_submissions += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var count: int = indices.size() if indices is PackedInt32Array and not indices.is_empty() else vertices.size()
+			actual_close_triangles += int(count / 3) * copies
+	_check(int(initial.close_triangles) == actual_close_triangles \
+		and int(initial.close_submissions) == actual_close_submissions,
+		"close census exactly matches actual initially visible solid renderer surfaces and copies")
+	var mast_stem := arrow.get_arrow_visual_root().get_node("ReconSensorMast/MastStem") as MeshInstance3D
+	_check(owned.has(mast_stem) and not mast_stem.visible and not mast_stem.is_visible_in_tree(),
+		"original hidden MastStem remains a static member without contributing visible close geometry")
+	var far_renderer := arrow.get_node("ArrowFarExterior/CompleteStaticExterior") as MeshInstance3D
+	var complete_membership := true
+	for geometry in arrow.get_arrow_visual_root().find_children("*", "GeometryInstance3D", true, false):
+		if geometry is MeshInstance3D or geometry is MultiMeshInstance3D:
+			complete_membership = complete_membership \
+				and (owned.has(geometry) != bool(arrow.call("_whole_craft_lod_is_shared", geometry)))
+	_check(complete_membership and owned.size() > 25,
+		"every actual modern static renderer participates and every scoped shared dynamic renderer stays outside static selection")
+	var stable_meshes := _whole_craft_lod_resource_ids(arrow)
+	var stable_resource_labels := _whole_craft_lod_resource_labels(arrow)
+	for epoch in 2:
+		var baseline := _whole_craft_lod_authority(game, arrow, berth)
+		var distances := [0.0, 100.0, 120.0, 121.0, 110.0, 100.0, 99.0]
+		var bands := ["close", "close", "close", "far", "far", "far", "close"]
+		for index in distances.size():
+			arrow.call("update_whole_craft_lod", distances[index])
+			var state: Dictionary = arrow.call("get_whole_craft_lod_snapshot")
+			var actual_close_visible := 0
+			for geometry: GeometryInstance3D in owned:
+				if geometry.is_visible_in_tree():
+					actual_close_visible += 1
+			_check(far_renderer.mesh != null and far_renderer.mesh.get_surface_count() > 0
+				and far_renderer.is_visible_in_tree() == (bands[index] == "far")
+				and actual_close_visible == (0 if bands[index] == "far" else int(initial.close_expected)),
+				"literal retained close/far renderers independently match selected band")
+			_check(_whole_craft_lod_resource_ids(arrow) == stable_meshes,
+				"every observed LOD switch retains mesh/material/node/listener identities")
+			_check(str(state.selected) == bands[index] and int(state.complete_active_count) == 1 \
+				and (int(state.close_visible) == 0 if bands[index] == "far" else int(state.close_visible) == int(state.close_expected)),
+				"epoch%d distance%s selects exactly one complete static exterior (%s)" % [epoch, distances[index], bands[index]])
+			_check(_whole_craft_lod_authority(game, arrow, berth) == baseline,
+				"LOD switch retains exact quiet actual Main/Player/collision/seat/berth/component/weapon authority within epoch%d" % epoch)
+		for invalid in [-1.0, INF, -INF, NAN]:
+			arrow.call("update_whole_craft_lod", invalid)
+			_check(str((arrow.call("get_whole_craft_lod_snapshot") as Dictionary).selected) == "close" \
+				and _whole_craft_lod_authority(game, arrow, berth) == baseline,
+				"negative/nonfinite supplied distance retains close and authority")
+		arrow.call("update_whole_craft_lod", 121.0)
+		for invalid in [-1.0, INF, -INF, NAN, 100.0, 120.0]:
+			arrow.call("update_whole_craft_lod", invalid)
+			_check(str((arrow.call("get_whole_craft_lod_snapshot") as Dictionary).selected) == "far",
+				"negative/nonfinite and exact boundary supplied distance retains far")
+		arrow.call("update_whole_craft_lod", 0.0)
+		_check(_whole_craft_lod_resource_ids(arrow) == stable_meshes,
+			"LOD switches retain original close/far nodes, meshes, materials and listener identities")
+		if epoch == 0:
+			root.remove_child(game)
+			await process_frame
+			root.add_child(game)
+			await process_frame
+			for frame in 12:
+				await physics_frame
+			arrow.set_physics_process(false)
+			arrow.set_process(false)
+			camera.make_current()
+			var reentry_resources := _whole_craft_lod_resource_ids(arrow)
+			var reentry_operands := {
+				"player": [player.get_instance_id(), game.player.get_instance_id() if is_instance_valid(game.player) else 0],
+				"world": [world.get_instance_id(), game.world.get_instance_id() if is_instance_valid(game.world) else 0],
+				"berth": [berth.get_instance_id(), world.get_berth_node(arrow.get_home_berth_id()).get_instance_id() if is_instance_valid(world.get_berth_node(arrow.get_home_berth_id())) else 0],
+				"occupant_is_arrow": berth.get_occupant() == arrow,
+				"reservation_owner_is_arrow": berth.get_reservation_owner() == arrow,
+				"source_expected_actual": [1102, game.get_combat_authority().get_source_id(arrow)],
+				"host_seat_claim": game.get_network_host_boarding_seat(),
+				"resources_equal": reentry_resources == stable_meshes}
+			if game.player != player or game.world != world \
+					or world.get_berth_node(arrow.get_home_berth_id()) != berth \
+					or berth.get_occupant() != arrow or berth.get_reservation_owner() != arrow \
+					or game.get_combat_authority().get_source_id(arrow) != 1102 \
+					or not game.get_network_host_boarding_seat().is_empty() \
+					or reentry_resources != stable_meshes:
+				print("ARROW_LOD_REENTRY_FAILURE_OPERANDS: ", reentry_operands)
+				_whole_craft_lod_print_resource_difference(arrow, stable_meshes, reentry_resources, stable_resource_labels)
+			_check(game.player == player and game.world == world \
+				and world.get_berth_node(arrow.get_home_berth_id()) == berth \
+				and berth.get_occupant() == arrow and berth.get_reservation_owner() == arrow \
+				and game.get_combat_authority().get_source_id(arrow) == 1102 \
+				and game.get_network_host_boarding_seat().is_empty() \
+				and _whole_craft_lod_resource_ids(arrow) == stable_meshes,
+				"retained actual Main re-entry keeps same craft/world/Player/berth/resources with expected source1102 and empty host seat claim")
+	var visual_pose := arrow.get_arrow_visual_root().transform
+	arrow.get_arrow_visual_root().rotation.z = 0.23
+	arrow.call("update_whole_craft_lod", 121.0)
+	_check((arrow.get_node("ArrowFarExterior") as Node3D).transform.is_equal_approx(arrow.get_arrow_visual_root().transform),
+		"far complete exterior follows retained close-root bank transform")
+	arrow.get_arrow_visual_root().transform = visual_pose
+	# Actual current-camera observation, not the craft's cached preferred rig.
+	camera.global_position = arrow.get_arrow_visual_root().global_position + Vector3(0, 0, 121)
+	arrow.call("_update_whole_craft_lod_from_camera")
+	var state: Dictionary = arrow.call("get_whole_craft_lod_snapshot")
+	_check(str(state.selected) == "far" and int(state.camera_id) == camera.get_instance_id() \
+		and is_equal_approx(float(state.camera_distance), 121.0),
+		"actual unrelated current camera at121m selects far; cached craft camera does not force close")
+	var cockpit := arrow.get("_cockpit_camera") as Camera3D
+	cockpit.make_current()
+	arrow.call("update_whole_craft_lod", 1000.0)
+	state = arrow.call("get_whole_craft_lod_snapshot")
+	_check(str(state.selected) == "close" and bool(state.force_close),
+		"exact actual Arrow CockpitCamera forces close even with far supplied distance")
+	camera.make_current()
+	arrow.call("update_whole_craft_lod", 121.0)
+	_check(str((arrow.call("get_whole_craft_lod_snapshot") as Dictionary).selected) == "far",
+		"ending cockpit override returns to actual distance hysteresis")
+	var canopy := arrow.get_arrow_visual_root().get_node("CanopyHinge") as Node3D
+	var pods := arrow.get_escape_pods()
+	var sweep := arrow.get_sensor_mast()
+	var collar := arrow.get_arrow_visual_root().get_node("EngineCollar") as MeshInstance3D
+	arrow.set_canopy_open(true, 0.0)
+	_check(canopy.is_visible_in_tree() and pods[0].is_visible_in_tree() \
+		and pods[1].is_visible_in_tree() and sweep.is_visible_in_tree() and collar.is_visible_in_tree() \
+		and not (pods[0].get_node("PodPressureShell") as MeshInstance3D).is_visible_in_tree() \
+		and not (pods[1].get_node("PodPressureShell") as MeshInstance3D).is_visible_in_tree(),
+		"far selection preserves open canopy, both pod modules, sensor and damage collar; static pod close skins switch with the exterior")
+	arrow.set_canopy_open(false, 0.0)
+	# Exercise the real existing canopy/boarding/disembark chain in production
+	# Main. Teleport here is disclosed source setup, never ordinary-route proof.
+	game.canopy_motion_time = 0.05
+	game.boarding_motion_time = 0.10
+	game.disembarking_motion_time = 0.10
+	game.start_shift()
+	player.get_camera().make_current()
+	player.teleport_to(Transform3D(Basis.IDENTITY, arrow.get_boarding_position() + Vector3.UP * 0.05))
+	for frame in 12:
+		await physics_frame
+		await process_frame
+		if game.boarding_candidate == arrow:
+			break
+	game.call("_board_ship", arrow)
+	var boarding_seen := false
+	for frame in 120:
+		if game.phase == GameFlow.Phase.BOARDING and bool(game.get("_transition_busy")):
+			if not boarding_seen:
+				camera.make_current()
+				arrow.call("update_whole_craft_lod", 1000.0)
+				var unrelated: Dictionary = arrow.call("get_whole_craft_lod_snapshot")
+				_check(str(unrelated.selected) == "far" and not bool(unrelated.force_close),
+					"unrelated actual camera does not inherit current Player's boarding override")
+				player.get_camera().make_current()
+			boarding_seen = true
+			arrow.call("update_whole_craft_lod", 1000.0)
+			state = arrow.call("get_whole_craft_lod_snapshot")
+			_check(str(state.selected) == "close" and bool(state.force_close),
+				"real current Main/Player Arrow boarding transition forces close")
+		if game.phase == GameFlow.Phase.START_ENGINES:
+			break
+		await physics_frame
+		await process_frame
+	_check(boarding_seen and player.is_seated_at(arrow.get_pilot_seat_anchor()),
+		"real existing Arrow boarding completed with same current Player at exact pilot seat")
+	if player.is_seated_at(arrow.get_pilot_seat_anchor()):
+		game.call("_try_exit_ship")
+	var exit_seen := false
+	for frame in 120:
+		if game.phase == GameFlow.Phase.DISEMBARKING and bool(game.get("_transition_busy")):
+			exit_seen = true
+			arrow.call("update_whole_craft_lod", 1000.0)
+			state = arrow.call("get_whole_craft_lod_snapshot")
+			_check(str(state.selected) == "close" and bool(state.force_close),
+				"real current Main/Player Arrow disembark transition forces close")
+		if exit_seen and not bool(game.get("_transition_busy")):
+			break
+		await physics_frame
+		await process_frame
+	_check(exit_seen and not player.is_seated(), "real existing Arrow disembark completed")
+	camera.make_current()
+	arrow.call("update_whole_craft_lod", 121.0)
+	_check(str((arrow.call("get_whole_craft_lod_snapshot") as Dictionary).selected) == "far",
+		"completed real transition leaves no cached boarding close override")
+	arrow.get_arrow_visual_root().hide()
+	_check(not bool((arrow.call("get_whole_craft_lod_snapshot") as Dictionary).far_visible),
+		"inherited whole-visual hiding immediately hides far exterior")
+	arrow.get_arrow_visual_root().show()
+	game.queue_free()
+	await process_frame
+	await physics_frame
+
+
+func _whole_craft_lod_resource_labels(arrow: ArrowReconShip) -> Dictionary:
+	var result: Dictionary = {}
+	var nodes := arrow.find_children("*", "", true, false)
+	nodes.append(arrow)
+	for node in nodes:
+		var fields: Array = ["node_id", "child_count"]
+		if node is MeshInstance3D:
+			fields.append("mesh_id")
+			if node.mesh != null:
+				for surface in node.mesh.get_surface_count():
+					fields.append("active_material_id_%d" % surface)
+		if node is MultiMeshInstance3D:
+			fields.append_array(["multimesh_id", "multimesh_mesh_id"])
+		for description in node.get_signal_list():
+			fields.append("signal_connections:%s" % description.name)
+		result[node.get_instance_id()] = {"path": str(arrow.get_path_to(node)), "class": node.get_class(), "fields": fields}
+	return result
+
+
+func _whole_craft_lod_print_resource_difference(arrow: ArrowReconShip, before: Array, after: Array, before_labels: Dictionary) -> void:
+	var expected: Dictionary = {}
+	var actual: Dictionary = {}
+	for record: Array in before:
+		expected[record[0]] = record
+	for record: Array in after:
+		actual[record[0]] = record
+	var after_labels := _whole_craft_lod_resource_labels(arrow)
+	if expected.keys() != actual.keys():
+		print("ARROW_LOD_REENTRY_RESOURCE_NODE_ORDER_DIFFERENCE: ", {"before": expected.keys(), "after": actual.keys()})
+	var all_ids := expected.duplicate()
+	all_ids.merge(actual)
+	for id: int in all_ids:
+		var old_record: Array = expected.get(id, [])
+		var new_record: Array = actual.get(id, [])
+		if old_record == new_record:
+			continue
+		var old_label: Dictionary = before_labels.get(id, {})
+		var new_label: Dictionary = after_labels.get(id, {})
+		print("ARROW_LOD_REENTRY_RESOURCE_NODE_DIFFERENCE: ", {"id": id, "before_path": old_label.get("path", "ABSENT"), "after_path": new_label.get("path", "ABSENT"), "before_class": old_label.get("class", "ABSENT"), "after_class": new_label.get("class", "ABSENT")})
+		for field in maxi(old_record.size(), new_record.size()):
+			var old_value: Variant = old_record[field] if field < old_record.size() else "ABSENT"
+			var new_value: Variant = new_record[field] if field < new_record.size() else "ABSENT"
+			if old_value != new_value:
+				print("ARROW_LOD_REENTRY_RESOURCE_FIELD_DIFFERENCE: ", {"id": id, "field_index": field,
+					"before_field": (old_label.get("fields", []) as Array)[field] if field < (old_label.get("fields", []) as Array).size() else "ABSENT",
+					"after_field": (new_label.get("fields", []) as Array)[field] if field < (new_label.get("fields", []) as Array).size() else "ABSENT",
+					"before": old_value, "after": new_value,
+					"before_connections": _whole_craft_lod_connection_labels(old_value),
+					"after_connections": _whole_craft_lod_connection_labels(new_value)})
+
+
+func _whole_craft_lod_connection_labels(value: Variant) -> Array:
+	var result: Array = []
+	if not value is Array:
+		return result
+	for connection: Variant in value:
+		if not connection is Dictionary or not connection.get("callable") is Callable:
+			continue
+		var callback: Callable = connection.callable
+		var target: Object = callback.get_object()
+		result.append({"target_id": callback.get_object_id(), "method": callback.get_method(),
+			"target_path": str((target as Node).get_path()) if target is Node and (target as Node).is_inside_tree() else "NOT_IN_TREE",
+			"flags": connection.get("flags"), "bound_arguments": callback.get_bound_arguments()})
+	return result
+
+
+func _whole_craft_lod_resource_ids(arrow: ArrowReconShip) -> Array:
+	var result: Array = []
+	var nodes := arrow.find_children("*", "", true, false)
+	nodes.append(arrow)
+	for node in nodes:
+		var record: Array = [node.get_instance_id(), node.get_child_count()]
+		if node is MeshInstance3D:
+			var renderer := node as MeshInstance3D
+			record.append(renderer.mesh.get_instance_id() if renderer.mesh != null else 0)
+			if renderer.mesh != null:
+				for surface in renderer.mesh.get_surface_count():
+					var material := renderer.get_active_material(surface)
+					record.append(material.get_instance_id() if material != null else 0)
+		if node is MultiMeshInstance3D:
+			var multi := (node as MultiMeshInstance3D).multimesh
+			record.append(multi.get_instance_id() if multi != null else 0)
+			record.append(multi.mesh.get_instance_id() if multi != null and multi.mesh != null else 0)
+		for description in node.get_signal_list():
+			record.append(node.get_signal_connection_list(description.name))
+		result.append(record)
+	return result
+
+
+func _whole_craft_lod_authority(game: GameFlow, arrow: ArrowReconShip, berth: ShipBerth) -> Dictionary:
+	var collisions: Array = []
+	for node in arrow.find_children("*", "CollisionShape3D", true, false):
+		var shape := node as CollisionShape3D
+		collisions.append([shape.get_instance_id(), shape.shape.get_instance_id(), shape.disabled, shape.transform])
+	var area := arrow.get_node("ShipBoardingArea") as ShipBoardingArea
+	var source := arrow.get_command_source()
+	var authority := game.get_combat_authority()
+	var player_shape := game.player.get_node("PlayerCollision") as CollisionShape3D
+	return {"main": game.get_instance_id(), "world": game.world.get_instance_id(),
+		"player": game.player.get_instance_id(), "player_shape": [player_shape.shape.get_instance_id(),
+			player_shape.disabled, player_shape.transform, game.player.collision_layer, game.player.collision_mask],
+		"ship": arrow.get_instance_id(), "definition": arrow.get_ship_definition().get_instance_id(),
+		"rid": arrow.get_rid(), "layer": arrow.collision_layer, "mask": arrow.collision_mask,
+		"transform": arrow.transform, "collisions": collisions,
+		"seat": [arrow.get_pilot_seat_anchor().get_instance_id(), arrow.get_pilot_seat_anchor().transform],
+		"boarding": arrow.get_boarding_entry_transform(), "exit": arrow.get_exit_transform(),
+		"area": [area.get_instance_id(), area.get_reservation_token(), area.is_available()],
+		"host_seat": game.get_network_host_boarding_seat(),
+		"berth": [berth.get_instance_id(), berth.get_occupant(), berth.get_reservation_owner(),
+			berth.get_reserved_ship_id(), berth.get_reservation_token(arrow), (game.world as ShipyardWorld).get_berth_ids()],
+		"component": arrow.get_component_damage().get_ledger_snapshot(),
+		"source": [source.get_instance_id(), source.get_stream_id()],
+		"weapon": [authority.get_source_id(arrow), authority.get_weapon_profile(arrow, &"arrow_precision_recon_emitter"),
+			authority.get_last_submitted_sequence(arrow)]}

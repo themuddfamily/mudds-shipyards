@@ -8,6 +8,9 @@ const ARROW_SCENE := preload("res://scenes/ships/arrow_recon_ship.tscn")
 const OUTPUT_DIR := "res://artifacts/arrow_recon_crown"
 const CAPTURE_RESOLUTION := Vector2i(1600, 900)
 const SHIP_TARGET := Vector3(0.0, 1.25, 0.15)
+var _output_dir := OUTPUT_DIR
+var _lod_deadline_msec := 0
+
 
 
 func _init() -> void:
@@ -15,6 +18,9 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if "--whole-craft-lod" in OS.get_cmdline_user_args():
+		await _run_whole_craft_lod()
+		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUTPUT_DIR))
 	root.size = CAPTURE_RESOLUTION
 	root.content_scale_size = Vector2i.ZERO
@@ -32,6 +38,7 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	arrow.set_physics_process(false)
+	arrow.set_process(false)
 
 	var camera := Camera3D.new()
 	camera.name = "ReviewCamera"
@@ -104,7 +111,7 @@ func _save_frame(file_name: String) -> bool:
 	if image == null or image.is_empty():
 		push_error("Arrow crown capture returned an empty image: %s" % file_name)
 		return false
-	var output_path := "%s/%s" % [OUTPUT_DIR, file_name]
+	var output_path := "%s/%s" % [_output_dir, file_name]
 	var result := image.save_png(ProjectSettings.globalize_path(output_path))
 	if result != OK:
 		push_error("Unable to save Arrow crown capture %s: %s" % [
@@ -113,3 +120,62 @@ func _save_frame(file_name: String) -> bool:
 		return false
 	print("CAPTURED: %s" % output_path)
 	return true
+
+
+func _process(_delta: float) -> bool:
+	if _lod_deadline_msec > 0 and Time.get_ticks_msec() > _lod_deadline_msec:
+		push_error("Arrow whole-craft LOD capture exceeded its90s internal bound")
+		quit(1)
+	return false
+
+
+func _run_whole_craft_lod() -> void:
+	_lod_deadline_msec = Time.get_ticks_msec() + 90_000
+	_output_dir = "res://artifacts/arrow_recon_crown/whole_craft_lod"
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--output="):
+			_output_dir = argument.trim_prefix("--output=")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_output_dir))
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	root.use_taa = true
+	root.msaa_3d = Viewport.MSAA_2X
+	var world := Node3D.new()
+	world.name = "ArrowWholeCraftLODStagedCaptureWorld"
+	root.add_child(world)
+	_install_environment(world)
+	var arrow := ARROW_SCENE.instantiate() as ArrowReconShip
+	world.add_child(arrow)
+	await process_frame
+	await physics_frame
+	arrow.set_physics_process(false)
+	arrow.set_process(false)
+	var camera := Camera3D.new()
+	camera.name = "ReviewCamera"
+	camera.near = 0.05
+	camera.far = 180.0
+	camera.fov = 54.0
+	world.add_child(camera)
+	camera.make_current()
+	# Identical existing chase/flank compositions. Distance injection deliberately
+	# stages close/far at one view; these frames do not claim ordinary traversal.
+	var views := [Vector3(9.0, 7.0, 23.0), Vector3(22.0, 5.8, 6.2)]
+	for view in views.size():
+		camera.position = views[view]
+		camera.look_at(SHIP_TARGET if view == 0 else Vector3(0.0, 1.65, 0.65), Vector3.UP)
+		for stage in ["close", "far", "return_close", "open_close", "open_far"]:
+			arrow.set_canopy_open(stage.begins_with("open"), 0.0)
+			arrow.call("update_whole_craft_lod", 121.0 if stage in ["far", "open_far"] else 0.0)
+			await _settle(2)
+			var state: Dictionary = arrow.call("get_whole_craft_lod_snapshot")
+			if int(state.complete_active_count) != 1:
+				push_error("Arrow staged capture lost its complete static exterior")
+				quit(1)
+				return
+			print("ARROW_WHOLE_CRAFT_LOD_CAPTURE_STATE: ", JSON.stringify({"view": view,
+				"stage": stage, "state": state, "ordinary_traversal": "NOT_RUN"}))
+			if not _save_frame("%02d_%s.png" % [view + 1, stage]):
+				quit(1)
+				return
+	print("ARROW_WHOLE_CRAFT_LOD_CAPTURE_OK: ", _output_dir)
+	quit(0)
