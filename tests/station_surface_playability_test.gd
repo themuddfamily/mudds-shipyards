@@ -1125,6 +1125,10 @@ func _is_declared_observation_titan_rail_join(
 	if post_batch == null or post_batch.multimesh == null or post_batch.multimesh.mesh == null \
 			or not post_batch.transform.is_equal_approx(Transform3D.IDENTITY) \
 			or not post_batch.multimesh.mesh.get_aabb().size.is_equal_approx(Vector3.ONE):
+		print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "post_batch",
+			"pair_index": pair_index, "batch": str(post_batch),
+			"transform": str(post_batch.transform) if post_batch != null else "missing",
+			"mesh_bounds": str(post_batch.multimesh.mesh.get_aabb()) if post_batch != null and post_batch.multimesh != null and post_batch.multimesh.mesh != null else "missing"}))
 		return false
 	var posts: Array[Transform3D] = []
 	for post_index in post_batch.multimesh.instance_count:
@@ -1146,9 +1150,15 @@ func _is_declared_observation_titan_rail_join(
 				or not shape.size.is_equal_approx(Vector3(1.8, 1.24, 0.16)) \
 				or not target.transform.is_equal_approx(Transform3D(Basis.IDENTITY, Vector3(-sign_value * 1.52, 0.62, 21.2))) \
 				or not target_shape.size.is_equal_approx(Vector3(0.16, 1.24, 1.6)):
+			print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "rail_recipe", "pair_index": pair_index, "rail_index": index,
+				"rail_transform": str(rail.transform) if rail != null else "missing", "rail_shape": str(shape.size) if shape != null else "missing",
+				"target_transform": str(target.transform) if target != null else "missing", "target_shape": str(target_shape.size) if target_shape != null else "missing",
+				"rail_collision_transform": str(rail_collision.transform) if rail_collision != null else "missing",
+				"target_collision_transform": str(target_collision.transform) if target_collision != null else "missing"}))
 			return false
 		var inner_edge := rail.position.x - sign_value * shape.size.x * 0.5
 		if not is_equal_approx(inner_edge, sign_value * 1.30):
+			print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "inner_edge", "pair_index": pair_index, "rail_index": index, "actual": inner_edge, "expected": sign_value * 1.30}))
 			return false
 		inner_edges.append(inner_edge)
 		var endpoint_post_found := false
@@ -1158,9 +1168,20 @@ func _is_declared_observation_titan_rail_join(
 					and post.basis.is_equal_approx(Basis.from_scale(Vector3(0.12, 1.24, 0.12))):
 				endpoint_post_found = true
 		if not endpoint_post_found:
+			var expected_post := Vector3(sign_value * 1.30, 0.62, 39.62)
+			var nearest_post := Transform3D.IDENTITY
+			var nearest_distance := INF
+			for post in posts:
+				if post.origin.distance_to(expected_post) < nearest_distance:
+					nearest_distance = post.origin.distance_to(expected_post)
+					nearest_post = post
+			print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "actual_endpoint_post", "pair_index": pair_index, "rail_index": index,
+				"post_count": posts.size(), "expected_position": str(expected_post), "actual_nearest_position": str(nearest_post.origin),
+				"actual_nearest_basis": str(nearest_post.basis), "expected_basis": str(Basis.from_scale(Vector3(0.12, 1.24, 0.12))), "nearest_distance": nearest_distance}))
 			return false
 	if not is_equal_approx(float(inner_edges[1]) - float(inner_edges[0]), 2.60) \
 			or not is_equal_approx(float(inner_edges[1]) - float(inner_edges[0]) - 0.12, 2.48):
+		print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "opening_widths", "pair_index": pair_index, "inner_edges": inner_edges}))
 		return false
 	# Derive the 0.16 x 1.24 x 0.16 m corner lap with the same world-coordinate
 	# float operations as live collision, preserving existing comparison semantics.
@@ -1174,7 +1195,10 @@ func _is_declared_observation_titan_rail_join(
 	var expected_target := (titan.global_transform \
 		* Transform3D(Basis.IDENTITY, Vector3(-sign_value * 1.52, 0.62, 21.2)) \
 		* AABB(-target_size * 0.5, target_size)).abs()
-	return overlap.is_equal_approx(_aabb_overlap_depth(expected_rail, expected_target))
+	var expected_overlap := _aabb_overlap_depth(expected_rail, expected_target)
+	if not overlap.is_equal_approx(expected_overlap):
+		print("OBSERVATION_TITAN_JOIN_PREDICATE: ", JSON.stringify({"predicate": "corner_lap", "pair_index": pair_index, "actual": str(overlap), "expected": str(expected_overlap)}))
+	return overlap.is_equal_approx(expected_overlap)
 
 
 func _collision_body_box(body: StaticBody3D) -> AABB:
