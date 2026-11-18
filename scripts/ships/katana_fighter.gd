@@ -126,6 +126,10 @@ func request_engine_start() -> void:
 
 
 func _set_canopy_open_fraction(open_fraction: float) -> void:
+	# Replica collision and logical access consume the same current host facts.
+	# An explicitly owned local embodiment animation keeps its existing token.
+	if _network_damage_presentation_enabled and _network_canopy_motion_owner == 0 and not _network_operation_state.is_empty():
+		_canopy_open = bool(_network_operation_state.get("canopy_open",false))
 	super._set_canopy_open_fraction(open_fraction)
 	_access_fraction = clampf(open_fraction, 0.0, 1.0)
 	for leaf in _access_leaves:

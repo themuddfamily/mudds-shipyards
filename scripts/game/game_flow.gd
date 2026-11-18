@@ -802,6 +802,7 @@ var _network_host_boarding_refused_seat: StringName = &""
 ## Crafts a remote peer is flying from the host's ledger pilot seat, by ship id:
 ## {peer_id, craft, source}. Server-only; see `_bind_network_remote_pilot()`.
 var _network_remote_pilots: Dictionary = {}
+var _network_katana_ground_access: Dictionary = {}
 ## Client-only: the helm stream this peer sends while it holds a ledger pilot
 ## seat ({ship_id, sequence, ticks}); empty when it is not flying over the wire.
 var _network_remote_helm: Dictionary = {}
@@ -7641,6 +7642,7 @@ func _on_network_session_started(mode: StringName) -> void:
 	if mode == &"server":
 		if is_instance_valid(network_session):
 			network_session.set_boarding_departure_guard(_network_boarding_departure_status)
+			network_session.set_boarding_access_handler(_authorize_katana_ground_access)
 			network_session.set_boarding_result_finalizer(_finalize_network_boarding_result)
 		_ensure_network_remote_body_simulation()
 		# Every craft with a walkable interior is boardable through the hatch
@@ -7652,8 +7654,10 @@ func _on_network_session_started(mode: StringName) -> void:
 		_network_host_boarding_refused_seat = &""
 		for fleet_ship in ships:
 			if is_instance_valid(fleet_ship) and not fleet_ship.is_destroyed() \
-					and fleet_ship.supports_in_flight_cabin_access():
+					and (fleet_ship.supports_in_flight_cabin_access() or fleet_ship.get_ship_id() == &"katana_provisional"):
 				_ensure_network_boarding_ship_registered(fleet_ship)
+				if fleet_ship.get_ship_id() == &"katana_provisional" and _katana_ground_home_is_current(fleet_ship):
+					_publish_network_landing_state(fleet_ship,&"landed")
 			# Every production craft has an ownership record from the first
 			# tick, unowned until a pilot grant claims it.
 			_register_network_ship_ownership(fleet_ship)
@@ -7724,6 +7728,7 @@ func _on_network_session_stopped(reason: StringName) -> void:
 	# Every remote helm goes with the session: the craft falls back to its own
 	# local input source, unpiloted, exactly as a disembark leaves it.
 	_release_all_network_remote_pilots(reason)
+	_network_katana_ground_access.clear()
 	# Network landing identities and handoffs belong to this stopped adapter,
 	# including crafts whose assist already aborted. Physical ShipBerth
 	# occupancy remains with its owner for solo play or a fresh session.
@@ -8575,6 +8580,9 @@ func _lan_discovery_capacity() -> Dictionary:
 func _connect_flyable_ship_signals(candidate: HeroShip) -> void:
 	if not is_instance_valid(candidate):
 		return
+	if candidate.get_ship_id() == &"katana_provisional":
+		var hatch := candidate.get_node_or_null("CabinHatchInteraction") as ShipCabinHatch
+		if hatch != null: hatch.network_interaction = _interact_katana_ground_hatch.bind(candidate)
 	_connect_signal_once(
 		candidate,
 		&"engine_state_changed",
@@ -11734,6 +11742,13 @@ func _try_network_client_pilot_exit() -> void:
 ## also needs the physical craft's already-held support; a cabin swap does not
 ## leave the hull and continues through its existing owner unchanged.
 func _network_boarding_departure_status(peer_id: int, request: Dictionary) -> StringName:
+	if request.get("ship_id") == &"katana_provisional" and request.get("action") in [NetworkBoardingIntentType.ACTION_BOARD,NetworkBoardingIntentType.ACTION_BOARD_ANY,NetworkBoardingIntentType.ACTION_SWAP]:
+		var katana := _find_flyable_ship_by_id(&"katana_provisional")
+		if int(_network_katana_ground_access.get("peer_id",0)) != peer_id:
+			return &"ground_access_owned"
+		if request.get("role") != &"pilot" or not _katana_ground_home_is_current(katana) \
+				or _network_katana_ground_access.get("phase") != &"open" or not katana.is_boardable():
+			return &"ground_access_not_ready"
 	var avatar := StringName(request.get("avatar_id", &""))
 	var action := StringName(request.get("action", &""))
 	var shared_arrival := get_network_planetary_journey_snapshot()
@@ -12717,6 +12732,9 @@ func _reconcile_network_host_boarding_seat() -> void:
 ## Writes the host player's claim on `craft`'s pilot seat into the ledger. Not a
 ## network session host: nothing to claim, and the caller proceeds as offline.
 func _claim_network_host_pilot_seat(craft: HeroShip) -> Dictionary:
+	if is_instance_valid(craft) and craft.get_ship_id() == &"katana_provisional" \
+			and int(_network_katana_ground_access.get("peer_id",0)) > 1:
+		return {"accepted":false,"status":&"seat_occupied"}
 	if _network_session_mode != &"server" or not is_instance_valid(network_session) \
 			or not network_session.is_server():
 		return {"accepted": true, "status": &"no_host_ledger"}
@@ -14481,6 +14499,9 @@ func _on_network_boarding_intent_result(result: Dictionary) -> void:
 			# The seat is the helm: the host flies this craft from the peer's
 			# validated commands from now until the ledger lets the seat go.
 			_bind_network_remote_pilot(peer_id, ship_id)
+			if ship_id == &"katana_provisional":
+				_network_katana_ground_access["phase"] = &"seated"
+				_find_flyable_ship_by_id(ship_id).set_canopy_open(false,canopy_motion_time)
 			return
 		var craft := _find_flyable_ship_by_id(ship_id)
 		if not is_instance_valid(craft):
@@ -14547,6 +14568,9 @@ func _on_network_boarding_intent_result(result: Dictionary) -> void:
 		_network_hatch_audit["last_hatch_status"] = &"seat_swapped"
 		return
 	if status == &"disembarked" and pilot_seat:
+		if ship_id == &"katana_provisional" and int(_network_katana_ground_access.get("peer_id",0)) == peer_id:
+			_network_katana_ground_access["phase"] = &"exit"
+			_find_flyable_ship_by_id(ship_id).set_canopy_open(true,canopy_motion_time)
 		if _network_remote_pilots.has(ship_id) and int(
 				(_network_remote_pilots[ship_id] as Dictionary).get("peer_id", 0)) == peer_id:
 			_unbind_network_remote_pilot(ship_id, &"pilot_disembarked")
@@ -15022,6 +15046,9 @@ func _confirm_network_client_boarding(answer: Dictionary = {}) -> void:
 	# `board_any` whose preferred berth was held is seated in another.
 	if not String(answer.get("seat_id", "")).is_empty():
 		seat_id = StringName(answer.get("seat_id"))
+	if action in [NetworkBoardingIntentType.ACTION_ACCESS_OPEN,NetworkBoardingIntentType.ACTION_ACCESS_CLOSE]:
+		_network_client_boarding_audit["last_status"] = answer.get("status",&"access_confirmed")
+		return
 	if action == NetworkBoardingIntentType.ACTION_DISEMBARK:
 		if request.has("ember_journey_epoch"):
 			_present_network_client_ember_passenger_departure(craft, area, int(request.ember_journey_epoch))
@@ -15311,6 +15338,11 @@ func _release_network_client_boarding_presentation(
 	_network_client_boarding_claim = {}
 	_network_client_boarding_audit["claimed_seat_id"] = &""
 	unbind_network_remote_body()
+	if was_pilot and is_instance_valid(craft) and craft.get_ship_id() == &"katana_provisional":
+		_network_remote_helm = {}
+		_publish_network_crew_role_status()
+		_katana_confirmed_inside_exit(craft,area)
+		return
 	if was_pilot:
 		# Confirmation is the departure boundary. Do not re-enter prediction's
 		# engine/landed/berth gates after the authority has released the seat.
@@ -28366,3 +28398,94 @@ func _grounded_local_crew_stand_is_supported(craft: HeroShip) -> bool:
 	var collider := hit.get("collider") as Node
 	return is_instance_valid(collider) and (collider == craft or craft.is_ancestor_of(collider)) \
 		and (hit.get("normal", Vector3.ZERO) as Vector3).normalized().dot(up) >= cos(player.floor_max_angle)
+
+
+## Katana ground access uses the existing authenticated boarding stream. This
+## owner holds access after seat release until that pilot's outside close ack.
+func _katana_ground_home_is_current(craft: HeroShip) -> bool:
+	if not is_instance_valid(craft) or craft.get_ship_id() != &"katana_provisional" or craft not in ships \
+			or craft.is_destroyed() or craft.get_home_berth_id() != &"katana_home_berth" \
+			or not is_instance_valid(world) or not craft.is_inside_tree() or craft.is_queued_for_deletion(): return false
+	var berth := world.get_berth_node(&"katana_home_berth") as ShipBerth
+	return berth != null and _ship_owns_exact_occupied_berth(craft,&"katana_home_berth") \
+		and berth.can_accept(craft.get_ship_definition(),craft) \
+		and HeroShip._landing_transforms_match(craft.global_transform,berth.get_dock_transform()) \
+		and berth.contains_oriented_bounds(craft.global_transform,craft.call("get_reset_collision_bounds")) \
+		and bool(craft.call("is_access_supported"))
+
+
+func _interact_katana_ground_hatch(actor: Node,open: bool,craft: HeroShip) -> bool:
+	if actor != player: return false
+	if _network_client_boarding_is_live():
+		var seats: Array[StringName] = [StringName("katana_provisional_pilot")]
+		return bool(_begin_network_client_boarding_request(craft,null,
+			NetworkBoardingIntentType.ACTION_ACCESS_OPEN if open else NetworkBoardingIntentType.ACTION_ACCESS_CLOSE,
+			NetworkBoardingIntentType.ROLE_PILOT,seats).get("accepted",false))
+	if _network_session_mode == &"server" and is_instance_valid(network_session) and network_session.is_server():
+		return bool(_authorize_katana_ground_access(1,{"ship_id":&"katana_provisional","role":&"pilot",
+			"action":NetworkBoardingIntentType.ACTION_ACCESS_OPEN if open else NetworkBoardingIntentType.ACTION_ACCESS_CLOSE}).get("accepted",false))
+	craft.set_canopy_open(open,ShipCabinHatch.MOTION_SECONDS)
+	return true
+
+
+func _authorize_katana_ground_access(peer_id: int,request: Dictionary) -> Dictionary:
+	var refused := {"accepted":false,"status":&"ground_access_unavailable"}
+	if _network_session_mode != &"server" or not is_instance_valid(network_session) or not network_session.is_server() \
+			or request.get("ship_id") != &"katana_provisional" or request.get("role") != &"pilot": return refused
+	var craft := _find_flyable_ship_by_id(&"katana_provisional")
+	if not _katana_ground_home_is_current(craft) or bool(craft.call("is_access_motion_active")): return refused
+	var owner := int(_network_katana_ground_access.get("peer_id",0))
+	if owner != 0 and owner != peer_id: return {"accepted":false,"status":&"ground_access_owned"}
+	for occupancy: Dictionary in network_session.get_boarding_snapshot().get("occupancies",[]):
+		if occupancy.get("ship_id") == &"katana_provisional":
+			return {"accepted":false,"status":&"ground_pilot_occupied"}
+	if craft.is_piloted(): return refused
+	var open: bool = request.get("action") == NetworkBoardingIntentType.ACTION_ACCESS_OPEN
+	if not open and owner != peer_id: return {"accepted":false,"status":&"ground_access_not_owned"}
+	if open and owner != 0: return {"accepted":false,"status":&"ground_access_already_open"}
+	craft.set_canopy_open(open,ShipCabinHatch.MOTION_SECONDS)
+	if open: _network_katana_ground_access = {"peer_id":peer_id,"phase":&"open"}
+	else: _network_katana_ground_access.clear()
+	return {"accepted":true,"status":&"access_opened" if open else &"access_closed","ship_id":&"katana_provisional"}
+
+
+func _katana_confirmed_inside_exit(craft: HeroShip,area: ShipBoardingArea) -> void:
+	if not is_instance_valid(area) or area.get_reservation_token() != player \
+			or not player.is_seated_at(craft.get_pilot_seat_anchor()): return
+	_transition_busy = true
+	var generation := _begin_transition_generation()
+	phase = Phase.DISEMBARKING
+	var deadline := Time.get_ticks_msec()+8000
+	while Time.get_ticks_msec()<deadline:
+		var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
+		var operation: Dictionary = sample.get("operation_presentation",{})
+		if not bool(sample.get("destroyed",true)) and operation.get("engine") == HeroShip.ENGINE_OFFLINE \
+				and bool(operation.get("landed",false)) and bool(operation.get("docked",false)) \
+				and bool(operation.get("canopy_open",false)) and float(operation.get("canopy",0))>0.999 \
+				and craft.is_canopy_open() and craft.has_clear_landed_pilot_stand(player): break
+		await get_tree().physics_frame
+	if Time.get_ticks_msec()>=deadline or not _is_transition_current(generation,craft,Phase.DISEMBARKING):
+		_transition_busy = false
+		_recall_pilot_to_deck()
+		phase = Phase.APPROACH_SHIP
+		return
+	if not player.begin_disembark(craft.get_exit_transform(),disembarking_motion_time,craft):
+		_transition_busy = false
+		return
+	craft.set_piloted(false)
+	craft.get_camera().current = false
+	player.set_camera_active(true)
+	await player.disembarking_completed
+	if not _is_transition_current(generation,craft,Phase.DISEMBARKING): return
+	_piloting = false
+	player.set_control_enabled(true)
+	area.release_reservation(player)
+	_boarding_area = null
+	_clear_boarding_confirmation_reservation()
+	_reboard_blocked_ship = craft
+	phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+	hud.set_mode("on-foot")
+	hud.clear_hero_component_ship()
+	hud.set_objective("Walk down the port ramp and close the outside hatch before the next pilot boards")
+	audio.set_on_foot(true)
+	_transition_busy = false

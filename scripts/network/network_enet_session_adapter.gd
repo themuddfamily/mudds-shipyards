@@ -1015,6 +1015,11 @@ func get_boarding_snapshot() -> Dictionary:
 	return _boarding.get_snapshot()
 
 
+## The authority validates the existing envelope before this physical owner runs.
+func set_boarding_access_handler(handler: Callable) -> void:
+	_boarding.set_access_handler(handler)
+
+
 func set_boarding_departure_guard(guard: Callable) -> void:
 	_boarding_departure_guard = guard
 

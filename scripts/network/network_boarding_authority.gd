@@ -31,6 +31,7 @@ var _seats: Dictionary = {}
 var _occupancies: Dictionary = {}
 var _last_sequence_by_avatar: Dictionary = {}
 var _last_result: Dictionary = {}
+var _access_handler: Callable
 
 
 func _init(
@@ -153,6 +154,15 @@ func accept_intent(source_peer_id: int, wire: Dictionary) -> Dictionary:
 	var seat_status := _validate_seat_generation(seat, intent)
 	if not seat_status.is_empty():
 		return _remember(_result(false, seat_status))
+	if intent.get_action() in [Intent.ACTION_ACCESS_OPEN,Intent.ACTION_ACCESS_CLOSE]:
+		if _occupancies.has(avatar_key):
+			return _remember(_result(false,&"access_requires_on_foot"))
+		if intent.get_role() != Intent.ROLE_PILOT or not _access_handler.is_valid():
+			return _remember(_result(false,&"access_unavailable"))
+		var access: Variant = _access_handler.call(source_peer_id,intent.to_dictionary())
+		if not access is Dictionary:
+			return _remember(_result(false,&"access_unavailable"))
+		return _remember((access as Dictionary).duplicate(true))
 	match intent.get_action():
 		Intent.ACTION_BOARD:
 			return _remember(_board(intent, seat, avatar_key))
@@ -161,6 +171,10 @@ func accept_intent(source_peer_id: int, wire: Dictionary) -> Dictionary:
 		Intent.ACTION_SWAP:
 			return _remember(_swap(intent, seat, avatar_key))
 	return _remember(_disembark(intent, seat, avatar_key))
+
+
+func set_access_handler(handler: Callable) -> void:
+	_access_handler = handler
 
 
 func get_server_tick() -> int:
