@@ -1097,6 +1097,8 @@ func _production_ship_root_shape_roster_matches(ships: Array[HeroShip]) -> bool:
 			if collision.get_parent() == ship and not collision.disabled and collision.shape != null:
 				count += 1
 		live_counts[StringName(ship.name)] = count
+	if live_counts != PRODUCTION_SHIP_ROOT_SHAPE_COUNTS:
+		print("PRODUCTION_SHIP_ROOT_SHAPE_ROSTER_RECONCILIATION: ", JSON.stringify(live_counts))
 	return live_counts == PRODUCTION_SHIP_ROOT_SHAPE_COUNTS
 
 
