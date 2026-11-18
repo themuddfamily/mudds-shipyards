@@ -619,6 +619,7 @@ func _test_observation_logistics_siting(world: ShipyardWorld, ships: Array[HeroS
 	for candidate in spur.find_children("*", "StaticBody3D", true, false):
 		owned_bodies.append(candidate as StaticBody3D)
 	var intrusions := PackedStringArray()
+	var declared_titan_joins := 0
 	for raw_other in world.find_children("*", "StaticBody3D", true, false):
 		var other := raw_other as StaticBody3D
 		if connector.is_ancestor_of(other) or spur.is_ancestor_of(other) or annex.is_ancestor_of(other):
@@ -629,9 +630,21 @@ func _test_observation_logistics_siting(world: ShipyardWorld, ships: Array[HeroS
 		for owned in owned_bodies:
 			var overlap := _aabb_overlap_depth(_collision_body_box(owned), other_box)
 			if overlap.x > 0.002 and overlap.y > 0.002 and overlap.z > 0.002:
+				if _is_declared_observation_titan_rail_join(world, spur, owned, other, overlap):
+					declared_titan_joins += 1
+					continue
 				intrusions.append("%s <> %s depth=%s" % [owned.get_path(), other.get_path(), overlap])
 	intrusions.sort()
 	print("OBSERVATION_GEOMETRY_INTRUSIONS: ", intrusions)
+	_check(declared_titan_joins == 2, "Observation retains exactly two declared Titan rail corner joins and its 2.60 m collision / 2.48 m visible opening")
+	var gate_one := spur.get_node_or_null(^"Structure/SafetyRails/TitanGateRail01") as StaticBody3D
+	var gate_two := spur.get_node_or_null(^"Structure/SafetyRails/TitanGateRail02") as StaticBody3D
+	var titan_port := world.get_node_or_null(^"TitanTransportBerth/ConnectorSidePort21_2") as StaticBody3D
+	var titan_starboard := world.get_node_or_null(^"TitanTransportBerth/ConnectorSideStarboard21_2") as StaticBody3D
+	_check(not _is_declared_observation_titan_rail_join(world, spur, gate_one, titan_port, Vector3(0.16, 1.24, 0.16))
+		and not _is_declared_observation_titan_rail_join(world, spur, gate_two, titan_starboard, Vector3(0.16, 1.24, 0.16))
+		and not _is_declared_observation_titan_rail_join(world, spur, deck, titan_starboard, Vector3(0.16, 1.24, 0.16)),
+		"declared Titan join classifier refuses cross-paired rails and unrelated live bodies")
 	_check(intrusions.is_empty(), "Observation collision has no positive-volume intersection with unrelated station geometry")
 
 	var observation_boxes: Array[AABB] = []
@@ -1085,6 +1098,80 @@ func _production_ship_root_shape_roster_matches(ships: Array[HeroShip]) -> bool:
 				count += 1
 		live_counts[StringName(ship.name)] = count
 	return live_counts == PRODUCTION_SHIP_ROOT_SHAPE_COUNTS
+
+
+func _is_declared_observation_titan_rail_join(
+	world: ShipyardWorld, spur: ObservationLogisticsSpur,
+	owned: StaticBody3D, other: StaticBody3D, overlap: Vector3
+) -> bool:
+	var far_return := spur.get_node_or_null(^"FarReturn") as Marker3D
+	var titan := world.get_node_or_null(^"TitanTransportBerth") as Node3D
+	if far_return == null or titan == null \
+			or StringName(far_return.get_meta("connects_station_module", &"")) != &"titan-transport-berth" \
+			or StringName(far_return.get_meta("connection_status", &"")) != &"supported_titan_extension":
+		return false
+	var rails: Array[StaticBody3D] = [
+		spur.get_node_or_null(^"Structure/SafetyRails/TitanGateRail01") as StaticBody3D,
+		spur.get_node_or_null(^"Structure/SafetyRails/TitanGateRail02") as StaticBody3D,
+	]
+	var targets: Array[StaticBody3D] = [
+		titan.get_node_or_null(^"ConnectorSideStarboard21_2") as StaticBody3D,
+		titan.get_node_or_null(^"ConnectorSidePort21_2") as StaticBody3D,
+	]
+	var pair_index := rails.find(owned)
+	if owned == null or other == null or pair_index < 0 or targets[pair_index] != other:
+		return false
+	var post_batch := spur.get_node_or_null(^"Structure/SafetyRails/VisibleRailPosts") as MultiMeshInstance3D
+	if post_batch == null or post_batch.multimesh == null or post_batch.multimesh.mesh == null \
+			or not post_batch.multimesh.mesh.get_aabb().size.is_equal_approx(Vector3.ONE):
+		return false
+	var posts: Array = post_batch.get_meta("authored_instance_transforms", [])
+	var inner_edges := []
+	for index in 2:
+		var sign_value := -1.0 if index == 0 else 1.0
+		var rail := rails[index]
+		var shape := _body_box_shape(rail)
+		var target := targets[index]
+		var target_shape := _body_box_shape(target)
+		var rail_collision := rail.get_node_or_null(^"CollisionShape3D") as CollisionShape3D if rail != null else null
+		var target_collision := target.get_node_or_null(^"CollisionShape3D") as CollisionShape3D if target != null else null
+		if rail == null or shape == null or target == null or target_shape == null \
+				or rail_collision == null or target_collision == null \
+				or not rail_collision.transform.is_equal_approx(Transform3D.IDENTITY) \
+				or not target_collision.transform.is_equal_approx(Transform3D.IDENTITY) \
+				or not rail.transform.is_equal_approx(Transform3D(Basis.IDENTITY, Vector3(sign_value * 2.2, 0.62, 39.62))) \
+				or not shape.size.is_equal_approx(Vector3(1.8, 1.24, 0.16)) \
+				or not target.transform.is_equal_approx(Transform3D(Basis.IDENTITY, Vector3(-sign_value * 1.52, 0.62, 21.2))) \
+				or not target_shape.size.is_equal_approx(Vector3(0.16, 1.24, 1.6)):
+			return false
+		var inner_edge := rail.position.x - sign_value * shape.size.x * 0.5
+		if not is_equal_approx(inner_edge, sign_value * 1.30):
+			return false
+		inner_edges.append(inner_edge)
+		var endpoint_post_found := false
+		for post_value in posts:
+			var post := post_value as Transform3D
+			if post.origin.is_equal_approx(Vector3(sign_value * 1.30, 0.62, 39.62)) \
+					and post.basis.is_equal_approx(Basis.from_scale(Vector3(0.12, 1.24, 0.12))):
+				endpoint_post_found = true
+		if not endpoint_post_found:
+			return false
+	if not is_equal_approx(float(inner_edges[1]) - float(inner_edges[0]), 2.60) \
+			or not is_equal_approx(float(inner_edges[1]) - float(inner_edges[0]) - 0.12, 2.48):
+		return false
+	# Derive the 0.16 x 1.24 x 0.16 m corner lap with the same world-coordinate
+	# float operations as live collision, preserving existing comparison semantics.
+	var sign_value := -1.0 if pair_index == 0 else 1.0
+	var rail_size := Vector3(1.8, 1.24, 0.16)
+	var target_size := Vector3(0.16, 1.24, 1.6)
+	var safety := rails[pair_index].get_parent() as Node3D
+	var expected_rail := (safety.global_transform \
+		* Transform3D(Basis.IDENTITY, Vector3(sign_value * 2.2, 0.62, 39.62)) \
+		* AABB(-rail_size * 0.5, rail_size)).abs()
+	var expected_target := (titan.global_transform \
+		* Transform3D(Basis.IDENTITY, Vector3(-sign_value * 1.52, 0.62, 21.2)) \
+		* AABB(-target_size * 0.5, target_size)).abs()
+	return overlap.is_equal_approx(_aabb_overlap_depth(expected_rail, expected_target))
 
 
 func _collision_body_box(body: StaticBody3D) -> AABB:
