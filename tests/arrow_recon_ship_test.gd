@@ -2474,6 +2474,37 @@ func _test_whole_craft_lod() -> void:
 	_check(implemented, "Arrow complete whole-craft LOD production capability exists")
 	if not implemented:
 		return
+	# A real evaluated triangle surface verifies the reducer's open-boundary
+	# and orientation contract independently of the whole-craft census.
+	var patch := SurfaceTool.new()
+	patch.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for z in 12:
+		for x in 12:
+			for offset: Vector2i in [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+				var point := Vector3(float(x + offset.x) / 12.0, 0.0, float(z + offset.y) / 12.0)
+				patch.set_normal(Vector3.UP)
+				patch.set_uv(Vector2(point.x, point.z))
+				patch.add_vertex(point)
+	patch.index()
+	var reduction_probe := ARROW_SCENE.instantiate()
+	var reduced: Mesh = reduction_probe.call("_whole_craft_lod_reduce_evaluated_mesh", patch.commit(), 1.0)
+	reduction_probe.free()
+	var reduced_arrays := reduced.surface_get_arrays(0)
+	var reduced_vertices: PackedVector3Array = reduced_arrays[Mesh.ARRAY_VERTEX]
+	var reduced_indices: PackedInt32Array = reduced_arrays[Mesh.ARRAY_INDEX]
+	var boundary_intact := true
+	for step in 13:
+		var along := float(step) / 12.0
+		for point: Vector3 in [Vector3(along, 0, 0), Vector3(along, 0, 1), Vector3(0, 0, along), Vector3(1, 0, along)]:
+			boundary_intact = boundary_intact and reduced_vertices.has(point)
+	var orientation_intact := true
+	for triangle in range(0, reduced_indices.size(), 3):
+		var a := reduced_vertices[reduced_indices[triangle]]
+		var b := reduced_vertices[reduced_indices[triangle + 1]]
+		var c := reduced_vertices[reduced_indices[triangle + 2]]
+		orientation_intact = orientation_intact and (b - a).cross(c - a).dot(Vector3.UP) > 0.0
+	_check(boundary_intact and orientation_intact and reduced_indices.size() < 12 * 12 * 6,
+		"evaluated surface reduction removes interior triangles while retaining every exact open-boundary vertex and face orientation")
 	var main_scene := load("res://scenes/main.tscn") as PackedScene
 	var game := main_scene.instantiate() as GameFlow
 	root.add_child(game)
