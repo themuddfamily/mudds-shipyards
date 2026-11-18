@@ -1040,7 +1040,7 @@ func _ground_check_initial_home_dock() -> bool:
 	var entity := _game.network_session.get_landing_entity(_craft.get_ship_id())
 	if not _require(bool(initial.get("accepted",false)) and initial.get("status") == &"landing_snapshot_published"
 		and entity.get("state") == &"landed" and bool(_craft.get("_docked_latch"))
-		and _game._katana_ground_home_is_current(_craft) and not token.is_empty(),
+		and bool(_game.call(&"_katana_ground_home_is_current",_craft)) and not token.is_empty(),
 		"actual occupied supported Katana home initializes committed landing and operation dock latch"): return false
 	var before := _ground_home_dock_state(home)
 	var wrong_token: Dictionary = _craft.call(&"confirm_initial_home_dock",home,StringName(str(token)+":foreign"))
