@@ -760,12 +760,18 @@ func _test_live_station_coverage(
 	# Aft roof collars and Habitat collar siblings move four ordinary mapped
 	# 0.30 bindings into two batches; restoring the Salvage ring adds one back.
 	# The integrated ordinary roster therefore moves 1546/1258 -> 1543/1255.
+	# Baseline70b030190 independently measures1564/45/243/1276. Accepted
+	# static berth infrastructure added20 mapped0.30 surfaces after807851f91:
+	# Titan2, Paradox2, Predator2, Dynamic6, Utopia4 and Katana4. Aft's
+	# shoulder e8b36255b adds1 more. These are station infrastructure, not
+	# vehicle hulls; source owner census confirms all21 exact registered maps.
+	# Existing module rosters, courier counts and214/134 batches stay fixed.
 	_check(
-		mapped_surface_count == 1543
+		mapped_surface_count == 1564
 		and scale_022_count == 45
 		and scale_028_count == 243
-		and scale_030_count == 1255,
-		"live static station has exactly 1543 ordinary mapped material bindings with all seven couriers dispatched"
+		and scale_030_count == 1276,
+		"live static station has exactly 1564 ordinary mapped material bindings with all seven couriers dispatched"
 	)
 	_check(exact_recipe, "every mapped station surface uses the matched world-triplanar albedo/normal/roughness recipe")
 	_check(shader_binding_count > 0 and renderer_bindings_exact, "actual panel shaders retain their owned source, exact variant and live sampled material values")
