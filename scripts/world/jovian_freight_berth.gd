@@ -832,7 +832,7 @@ func get_apron_diagonal_batch_contract() -> Dictionary:
 		and multi.visible_instance_count in [-1, APRON_DIAGONAL_COPY_COUNT]
 		and multi.mesh != null
 		and multi.mesh.get_aabb().size.is_equal_approx(APRON_DIAGONAL_SIZE)
-		and _apron_diagonal_batch.material_override == _materials.get("orange")
+		and StationSurfaceKit.panel_material_matches_source(_apron_diagonal_batch.material_override, _materials.get("orange"))
 		and _apron_diagonal_batch.layers == 1
 		and _apron_diagonal_batch.cast_shadow \
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -907,7 +907,7 @@ func get_catwalk_ladder_rung_batch_contract() -> Dictionary:
 			and not rung.visible
 			and rung.mesh != null
 			and rung.mesh.get_aabb().size.is_equal_approx(CATWALK_LADDER_RUNG_SIZE)
-			and rung.material_override == _materials.get("ceramic")
+			and StationSurfaceKit.panel_material_matches_source(rung.material_override, _materials.get("ceramic"))
 			and rung.get_child_count() == 0
 			and rung.get_script() == null
 			and rung.get_groups().is_empty()
@@ -924,7 +924,7 @@ func get_catwalk_ladder_rung_batch_contract() -> Dictionary:
 		and _catwalk_ladder_rung_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 			CATWALK_LADDER_RUNG_SIZE
 		)
-		and _catwalk_ladder_rung_batch.material_override == _materials.get("ceramic")
+		and StationSurfaceKit.panel_material_matches_source(_catwalk_ladder_rung_batch.material_override, _materials.get("ceramic"))
 		and authored.size() == CATWALK_LADDER_RUNG_COPY_COUNT
 		and _catwalk_ladder_rung_batch.get_child_count() == 0
 		and _catwalk_ladder_rung_batch.get_script() == null
@@ -1005,7 +1005,7 @@ func get_trolley_wheel_batch_contract() -> Dictionary:
 			TROLLEY_WHEEL_HEIGHT,
 			TROLLEY_WHEEL_RADIUS * 2.0
 		))
-		and _trolley_wheel_batch.material_override == _materials.get("rubber")
+		and StationSurfaceKit.panel_material_matches_source(_trolley_wheel_batch.material_override, _materials.get("rubber"))
 		and _trolley_wheel_batch.visible
 		and _trolley_wheel_batch.layers == 1
 		and _trolley_wheel_batch.cast_shadow \
@@ -1082,7 +1082,7 @@ func get_cabinet_indicator_batch_contract() -> Dictionary:
 			and not anchor.visible \
 			and anchor.mesh != null \
 			and anchor.mesh.get_aabb().size.is_equal_approx(CABINET_INDICATOR_SIZE) \
-			and anchor.material_override == _materials.get("cyan_dim") \
+			and StationSurfaceKit.panel_material_matches_source(anchor.material_override, _materials.get("cyan_dim")) \
 			and anchor.get_child_count() == 0 \
 			and anchor.get_script() == null \
 			and anchor.get_groups().is_empty()
@@ -1110,7 +1110,7 @@ func get_cabinet_indicator_batch_contract() -> Dictionary:
 		and multi.visible_instance_count in [-1, CABINET_INDICATOR_COPY_COUNT]
 		and multi.mesh != null
 		and multi.mesh.get_aabb().size.is_equal_approx(CABINET_INDICATOR_SIZE)
-		and _cabinet_indicator_batch.material_override == _materials.get("cyan_dim")
+		and StationSurfaceKit.panel_material_matches_source(_cabinet_indicator_batch.material_override, _materials.get("cyan_dim"))
 		and _cabinet_indicator_batch.visible
 		and _cabinet_indicator_batch.layers == 1
 		and _cabinet_indicator_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1190,7 +1190,7 @@ func get_portal_chevron_batch_contract() -> Dictionary:
 		and multi.visible_instance_count in [-1, PORTAL_CHEVRON_COPY_COUNT]
 		and multi.mesh != null
 		and multi.mesh.get_aabb().size.is_equal_approx(PORTAL_CHEVRON_SIZE)
-		and _portal_chevron_batch.material_override == _materials.get("orange_glow")
+		and StationSurfaceKit.panel_material_matches_source(_portal_chevron_batch.material_override, _materials.get("orange_glow"))
 		and _portal_chevron_batch.layers == 1
 		and _portal_chevron_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _portal_chevron_batch.get_child_count() == 0
@@ -1276,7 +1276,7 @@ func get_staging_hatch_batch_contract() -> Dictionary:
 		and multi.visible_instance_count in [-1, STAGING_HATCH_COPY_COUNT]
 		and multi.mesh != null
 		and multi.mesh.get_aabb().size.is_equal_approx(STAGING_HATCH_SIZE)
-		and _staging_hatch_batch.material_override == _materials.get("orange_glow")
+		and StationSurfaceKit.panel_material_matches_source(_staging_hatch_batch.material_override, _materials.get("orange_glow"))
 		and _staging_hatch_batch.layers == 1
 		and _staging_hatch_batch.cast_shadow \
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1364,7 +1364,7 @@ func get_catwalk_ladder_hoop_visual_allocation_audit() -> Dictionary:
 			and anchor.layers == 1
 			and anchor.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and anchor.mesh == _catwalk_ladder_hoop_mesh
-			and anchor.material_override == _materials.get("steel_blue")
+			and StationSurfaceKit.panel_material_matches_source(anchor.material_override, _materials.get("steel_blue"))
 			and anchor.get_child_count() == 0
 			and anchor.get_script() == null
 			and anchor.get_groups().is_empty()
@@ -1396,7 +1396,7 @@ func get_catwalk_ladder_hoop_visual_allocation_audit() -> Dictionary:
 		and multi.instance_count == CATWALK_LADDER_HOOP_COPY_COUNT
 		and multi.visible_instance_count in [-1, CATWALK_LADDER_HOOP_COPY_COUNT]
 		and multi.mesh == _catwalk_ladder_hoop_mesh
-		and _catwalk_ladder_hoop_batch.material_override == _materials.get("steel_blue")
+		and StationSurfaceKit.panel_material_matches_source(_catwalk_ladder_hoop_batch.material_override, _materials.get("steel_blue"))
 		and _catwalk_ladder_hoop_batch.visible
 		and _catwalk_ladder_hoop_batch.layers == 1
 		and _catwalk_ladder_hoop_batch.cast_shadow
@@ -1572,7 +1572,7 @@ func get_lashing_ring_visual_allocation_audit() -> Dictionary:
 			errors.append("lashing_ring_visual_transform_or_visibility_drift:%s" % String(ring_path))
 		if ring.mesh != _lashing_ring_mesh:
 			errors.append("lashing_ring_mesh_identity_not_shared:%s" % String(ring_path))
-		if ring.material_override != _materials.get("ceramic"):
+		if not StationSurfaceKit.panel_material_matches_source(ring.material_override, _materials.get("ceramic")):
 			errors.append("lashing_ring_material_identity_drift:%s" % String(ring_path))
 		if StringName(ring.get_meta(TorusGeometryBudget.PROFILE_META, &"")) \
 				!= TorusGeometryBudget.PROFILE_FREIGHT_RECESSED_LASHING_RING \
@@ -1611,7 +1611,7 @@ func get_lashing_ring_visual_allocation_audit() -> Dictionary:
 		and batch.multimesh != null
 		and batch.multimesh.mesh == _lashing_ring_mesh
 		and batch.multimesh.instance_count == LASHING_RING_COPY_COUNT
-		and batch.material_override == _materials.get("ceramic")
+		and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("ceramic"))
 		and batch.layers == 1
 		and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and batch.get_child_count() == 0

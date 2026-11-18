@@ -674,7 +674,7 @@ static func audit_pod_mesh_roster(candidates: Array[Node]) -> Dictionary:
 				errors.append("courier '%s' %s does not reference the session-shared pod mesh" % [agent.get_agent_id(), pod_name])
 			if not pod.position.is_equal_approx(expected_position) or not pod.basis.is_equal_approx(Basis.IDENTITY):
 				errors.append("courier '%s' %s transform diverged from the authored pod placement" % [agent.get_agent_id(), pod_name])
-			if pod.material_override != agent._materials.get("graphite"):
+			if not StationSurfaceKit.panel_material_matches_source(pod.material_override, agent._materials.get("graphite")):
 				errors.append("courier '%s' %s no longer keeps its graphite material override" % [agent.get_agent_id(), pod_name])
 	var mesh_shared := pod_copy_count > 0 and mesh_ids.size() == 1 and mesh_ids.has(_shared_pod_mesh.get_instance_id() if _shared_pod_mesh != null else 0)
 	if not mesh_shared:
@@ -933,7 +933,7 @@ func _agent_lens_material_matches_clock() -> bool:
 	var expected_lens: Material = (
 		_materials["cyan_lit"] if _status_lens_should_be_lit(_elapsed) else _materials["cyan_dim"]
 	)
-	return _status_lens.material_override == expected_lens
+	return StationSurfaceKit.panel_material_matches_source(_status_lens.material_override, expected_lens)
 
 
 # --- envelope -----------------------------------------------------------------

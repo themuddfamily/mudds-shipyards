@@ -567,7 +567,7 @@ func _append_route_handoff_errors(errors: PackedStringArray) -> void:
 		or handoff.mesh.get_surface_count() != 1
 		or _mesh_triangle_count(handoff.mesh) != ROUTE_HANDOFF_TRIANGLE_COUNT
 		or not handoff.mesh.get_aabb().is_equal_approx(ROUTE_HANDOFF_BOUNDS)
-		or handoff.material_override != get_runtime_material(&"GuidanceCyan")
+		or not StationSurfaceKit.panel_material_matches_source(handoff.material_override, get_runtime_material(&"GuidanceCyan"))
 		or handoff.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		or StringName(handoff.get_meta(&"central_berth_route_handoff", &""))
 			!= ROUTE_HANDOFF_FAMILY_ID
@@ -629,7 +629,7 @@ func _append_mesh_integrity_errors(mesh_instance: MeshInstance3D, path: String, 
 		or _mesh_content_hash(mesh_instance.mesh) != str(expected.get("content_hash", ""))
 	):
 		errors.append("imported_mesh_topology_drift:%s" % path)
-	if role.is_empty() or mesh_instance.material_override != _runtime_materials.get(role):
+	if role.is_empty() or not StationSurfaceKit.panel_material_matches_source(mesh_instance.material_override, _runtime_materials.get(role)):
 		errors.append("imported_mesh_material_membership_drift:%s" % path)
 	if (
 		mesh_instance.visible != bool(expected.get("visible", true))

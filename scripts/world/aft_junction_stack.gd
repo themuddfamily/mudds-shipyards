@@ -1160,7 +1160,7 @@ func get_ceiling_luminaire_lens_batch_audit() -> Dictionary:
 				anchors.append(child as Marker3D)
 			elif child is MeshInstance3D:
 				var housing_candidate := child as MeshInstance3D
-				if housing_candidate.material_override == _materials.get("hull_dark") \
+				if StationSurfaceKit.panel_material_matches_source(housing_candidate.material_override, _materials.get("hull_dark")) \
 						and housing_candidate.mesh != null \
 						and housing_candidate.mesh.get_aabb().size.is_equal_approx(Vector3(2.15, 0.11, 0.44)):
 					housings.append(housing_candidate)
@@ -1213,7 +1213,7 @@ func get_ceiling_luminaire_lens_batch_audit() -> Dictionary:
 				or not batch.visible \
 				or batch.layers != 1 \
 				or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-				or batch.material_override != _materials.get("worklight") \
+				or not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("worklight")) \
 				or batch.material_overlay != null \
 				or not is_zero_approx(batch.transparency):
 			errors.append("ceiling_luminaire_lens_render_state_drift")
@@ -1304,7 +1304,7 @@ func get_approach_edge_collar_batch_audit() -> Dictionary:
 			_transformed_mesh_bounds(expected_mesh.get_aabb(), expected)
 		):
 			errors.append("approach_edge_collar_culling_bounds_drift")
-		if batch.material_override != _materials.get("brass") \
+		if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("brass")) \
 				or not batch.transform.is_equal_approx(Transform3D.IDENTITY) \
 				or not batch.visible or batch.layers != 1 \
 				or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
@@ -1444,7 +1444,7 @@ func get_pod_corner_collar_visual_allocation_audit() -> Dictionary:
 		if instance.mesh != _pod_corner_collar_mesh:
 			errors.append("pod_corner_collar_mesh_identity_not_shared")
 		if (
-			instance.material_override != _materials.get("brass")
+			not StationSurfaceKit.panel_material_matches_source(instance.material_override, _materials.get("brass"))
 			or not instance.rotation_degrees.is_equal_approx(Vector3(90.0, 0.0, 0.0))
 			or instance.scale != Vector3.ONE
 			or not instance.visible
@@ -1632,7 +1632,7 @@ func get_roof_vent_collar_visual_allocation_audit() -> Dictionary:
 			or not multimesh.custom_aabb.is_equal_approx(
 				_transformed_mesh_bounds(_roof_vent_collar_mesh.get_aabb(), expected_transforms)
 			) \
-			or batch.material_override != _materials.get("mid_grey") \
+			or not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("mid_grey")) \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
 			or batch.layers != 1 \
 			or not batch.visible \
@@ -1730,7 +1730,7 @@ func get_spine_clamp_visual_allocation_audit() -> Dictionary:
 			material_ids[instance.material_override.get_instance_id()] = true
 		if instance.mesh != _spine_clamp_mesh:
 			errors.append("spine_clamp_mesh_identity_not_shared")
-		if instance.material_override != _materials.get("copper"):
+		if not StationSurfaceKit.panel_material_matches_source(instance.material_override, _materials.get("copper")):
 			errors.append("spine_clamp_material_identity_drift")
 		var family_index := family_nodes.size() - 1
 		if family_index >= SPINE_CLAMP_POSITIONS.size() \
@@ -1919,7 +1919,7 @@ func get_rack_cable_tray_clamp_visual_allocation_audit() -> Dictionary:
 			material_ids[instance.material_override.get_instance_id()] = true
 		if instance.mesh != _rack_cable_tray_clamp_mesh:
 			errors.append("rack_cable_tray_clamp_mesh_identity_not_shared")
-		if instance.material_override != _materials.get("brass"):
+		if not StationSurfaceKit.panel_material_matches_source(instance.material_override, _materials.get("brass")):
 			errors.append("rack_cable_tray_clamp_material_identity_drift")
 		var family_index := family_nodes.size() - 1
 		if family_index >= RACK_CABLE_TRAY_CLAMP_POSITIONS.size() \
@@ -2121,7 +2121,7 @@ func get_cabinet_fastener_batch_audit() -> Dictionary:
 			_transformed_mesh_bounds(expected_mesh.get_aabb(), expected)
 		):
 			errors.append("cabinet_fastener_culling_bounds_drift")
-		if batch.material_override != _materials.get("brass") \
+		if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("brass")) \
 				or not batch.transform.is_equal_approx(Transform3D.IDENTITY) \
 				or not batch.visible or batch.layers != 1 \
 				or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
@@ -2223,7 +2223,7 @@ func get_console_shock_collar_visual_allocation_audit() -> Dictionary:
 			errors.append("console_shock_collar_culling_bounds_drift")
 		if mesh != _console_shock_collar_mesh:
 			errors.append("console_shock_collar_mesh_identity_not_shared")
-		if batch.material_override != _materials.get("rubber"):
+		if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("rubber")):
 			errors.append("console_shock_collar_material_identity_drift")
 		if batch.transform != Transform3D.IDENTITY or not batch.visible \
 				or batch.layers != 1 \
@@ -2335,7 +2335,7 @@ func get_console_shock_collar_visual_allocation_audit() -> Dictionary:
 			_console_shock_collar_mesh.ring_segments
 		) if _console_shock_collar_mesh != null else Vector2i.ZERO,
 		"normalised": normalised,
-		"material_identity_preserved": batch != null and batch.material_override == _materials.get("rubber"),
+		"material_identity_preserved": batch != null and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("rubber")),
 		"collision_authority_count": 0,
 		"semantic_authority_count": semantic_authority_count,
 		"batched": true,
@@ -2380,7 +2380,7 @@ func get_pedestal_bearing_visual_allocation_audit() -> Dictionary:
 			material_ids[instance.material_override.get_instance_id()] = true
 		if instance.mesh != _pedestal_bearing_mesh:
 			errors.append("pedestal_bearing_mesh_identity_not_shared")
-		if instance.material_override != _materials.get("copper"):
+		if not StationSurfaceKit.panel_material_matches_source(instance.material_override, _materials.get("copper")):
 			errors.append("pedestal_bearing_material_identity_drift")
 		if not instance.position.is_equal_approx(PEDESTAL_BEARING_LOCAL_POSITION) \
 				or not instance.rotation_degrees.is_equal_approx(Vector3.ZERO) \
@@ -2609,7 +2609,7 @@ func get_exterior_pipe_clamp_visual_allocation_audit() -> Dictionary:
 		if clamp.mesh != _exterior_pipe_clamp_mesh:
 			errors.append("exterior_pipe_clamp_mesh_identity_not_shared")
 		if index >= EXTERIOR_PIPE_CLAMP_POSITIONS.size() \
-				or clamp.material_override != _materials.get("graphite") \
+				or not StationSurfaceKit.panel_material_matches_source(clamp.material_override, _materials.get("graphite")) \
 				or not clamp.position.is_equal_approx(EXTERIOR_PIPE_CLAMP_POSITIONS[index] as Vector3) \
 				or not clamp.rotation_degrees.is_equal_approx(Vector3(90.0, 0.0, 0.0)) \
 				or clamp.scale != Vector3.ONE \
@@ -2693,7 +2693,7 @@ func get_conduit_collar_visual_allocation_audit() -> Dictionary:
 			material_ids[instance.material_override.get_instance_id()] = true
 		if instance.mesh != _conduit_collar_mesh:
 			errors.append("conduit_collar_mesh_identity_not_shared")
-		if instance.material_override != _materials.get("brass"):
+		if not StationSurfaceKit.panel_material_matches_source(instance.material_override, _materials.get("brass")):
 			errors.append("conduit_collar_material_identity_drift")
 		var family_index := family_nodes.size() - 1
 		if family_index >= CONDUIT_COLLAR_POSITIONS.size() \
@@ -2921,7 +2921,7 @@ func get_rack_card_batch_audit() -> Dictionary:
 				or batch.layers != 1 \
 				or batch.cast_shadow \
 					!= GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-				or batch.material_override != _materials.get("panel_light") \
+				or not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("panel_light")) \
 				or batch.material_overlay != null \
 				or not is_zero_approx(batch.transparency):
 			errors.append("rack_card_render_state_drift")
@@ -3035,7 +3035,7 @@ func get_vip_facade_column_trim_batch_audit() -> Dictionary:
 			or not batch.visible \
 			or batch.layers != 1 \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-			or batch.material_override != _materials.get("brass") \
+			or not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("brass")) \
 			or batch.material_overlay != null \
 			or not is_zero_approx(batch.transparency):
 			errors.append("vip_facade_column_trim_render_state_drift")
@@ -3125,7 +3125,7 @@ func get_vip_facade_column_trim_batch_audit() -> Dictionary:
 			mesh.rings, mesh.ring_segments
 		) if mesh != null else Vector2i.ZERO,
 		"material_identity_preserved": (
-			batch != null and batch.material_override == _materials.get("brass")
+			batch != null and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("brass"))
 		),
 		"collision_authority_added": false,
 		"interaction_authority_added": false,

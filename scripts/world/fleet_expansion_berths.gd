@@ -1017,7 +1017,7 @@ func get_access_circulation_audit() -> Dictionary:
 					or post_mesh == null \
 					or not post_mesh.get_aabb().size.is_equal_approx(UNDERFRAME_SUPPORT_SIZE) \
 					or post_batch.multimesh.instance_count != UNDERFRAME_SUPPORT_TRANSFORMS.size() \
-					or post_batch.material_override != _service_materials["access_support"] \
+					or not StationSurfaceKit.panel_material_matches_source(post_batch.material_override, _service_materials["access_support"]) \
 					or post_batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 					or not bool(post_batch.get_meta(&"visual_detail_only", false)) \
 					or post_batch.get_meta(&"authored_instance_transforms", []) != UNDERFRAME_SUPPORT_TRANSFORMS:
@@ -1090,7 +1090,7 @@ func get_access_wayfinding_audit() -> Dictionary:
 		var bounds := route_mesh.mesh.get_aabb()
 		var budget_bounds := AABB(Vector3(-20.5, -0.001, -23.25), Vector3(51.5, 0.1, 58.25))
 		if route_mesh.mesh.get_surface_count() != 1 \
-				or route_mesh.material_override != _service_materials["access_support"] \
+				or not StationSurfaceKit.panel_material_matches_source(route_mesh.material_override, _service_materials["access_support"]) \
 				or not budget_bounds.encloses(bounds):
 			errors.append("route edge treatment geometry or material drift")
 		if int(route_mesh.get_meta(&"batched_box_count", -1)) != EXPECTED_WAYFINDING_BOXES \
@@ -1203,7 +1203,7 @@ func _batch_matches_recipe(batch: MultiMeshInstance3D, recipe: Dictionary) -> bo
 	# single `material_override` to compare; `_freight_shell_matches` has already
 	# checked all four against the pad's own roster.
 	var material_bound: bool = batch.material_override == null if freight_shell \
-		else batch.material_override == _service_materials[recipe["material"] as String]
+		else StationSurfaceKit.panel_material_matches_source(batch.material_override, _service_materials[recipe["material"] as String])
 	return material_bound \
 		and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 		and bool(batch.get_meta(&"visual_detail_only", false))

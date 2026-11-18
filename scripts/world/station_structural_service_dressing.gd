@@ -479,7 +479,7 @@ func get_radiator_vent_batch_audit() -> Dictionary:
 		):
 			errors.append("radiator_vent_culling_bounds_drift")
 	if is_instance_valid(_radiator_vent_batch) and (
-		_radiator_vent_batch.material_override != _materials.get("frame_edge")
+		not StationSurfaceKit.panel_material_matches_source(_radiator_vent_batch.material_override, _materials.get("frame_edge"))
 		or _radiator_vent_batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		or _radiator_vent_batch.layers != 1
 		or not _radiator_vent_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -550,7 +550,7 @@ func get_cross_brace_batch_audit() -> Dictionary:
 		):
 			errors.append("cross_brace_culling_bounds_drift")
 	if is_instance_valid(_cross_brace_batch) and (
-		_cross_brace_batch.material_override != _materials.get("brace")
+		not StationSurfaceKit.panel_material_matches_source(_cross_brace_batch.material_override, _materials.get("brace"))
 		or _cross_brace_batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		or _cross_brace_batch.layers != 1
 		or not _cross_brace_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -614,7 +614,7 @@ func get_keel_post_batch_audit() -> Dictionary:
 		):
 			errors.append("keel_post_culling_bounds_drift")
 	if is_instance_valid(_keel_post_batch) and (
-		_keel_post_batch.material_override != _materials.get("frame_edge")
+		not StationSurfaceKit.panel_material_matches_source(_keel_post_batch.material_override, _materials.get("frame_edge"))
 		or _keel_post_batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		or _keel_post_batch.layers != 1
 		or not _keel_post_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -676,7 +676,7 @@ func get_conduit_clamp_batch_audit() -> Dictionary:
 		):
 			errors.append("conduit_clamp_culling_bounds_drift")
 	if is_instance_valid(_conduit_clamp_batch) and (
-		_conduit_clamp_batch.material_override != _materials.get("frame_edge")
+		not StationSurfaceKit.panel_material_matches_source(_conduit_clamp_batch.material_override, _materials.get("frame_edge"))
 		or _conduit_clamp_batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		or _conduit_clamp_batch.layers != 1
 		or not _conduit_clamp_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -871,7 +871,11 @@ func _conduit_manifold_renderer_is_valid() -> bool:
 	]
 	for surface_index in material_keys.size():
 		if _conduit_manifold_renderer.mesh.surface_get_material(surface_index) \
-				!= _materials.get(material_keys[surface_index]):
+				!= _materials.get(material_keys[surface_index]) \
+				or not StationSurfaceKit.panel_material_matches_source(
+					_conduit_manifold_renderer.get_active_material(surface_index),
+					_materials.get(material_keys[surface_index])
+				):
 			return false
 	return (
 		_service_detail_root.find_children(
@@ -1316,6 +1320,14 @@ func _visibility_contract_matches_lifecycle() -> bool:
 
 
 func _capture_built_presentation_contract() -> void:
+	# Final material assignment happens after node_added. Bind the intended
+	# renderer before freezing its exact identity; later audits keep that ID.
+	var ancestor := get_parent()
+	while ancestor != null and not ancestor.has_method("bind_station_panel_renderer"):
+		ancestor = ancestor.get_parent()
+	if ancestor != null:
+		for renderer in find_children("*", "GeometryInstance3D", true, false):
+			ancestor.call("bind_station_panel_renderer", renderer)
 	_built_node_instance_ids.clear()
 	_built_node_transforms.clear()
 	_built_mesh_contracts.clear()
@@ -1336,6 +1348,7 @@ func _capture_built_presentation_contract() -> void:
 				"mesh_class": mesh_instance.mesh.get_class() if mesh_instance.mesh != null else "",
 				"mesh_aabb": mesh_instance.mesh.get_aabb() if mesh_instance.mesh != null else AABB(),
 				"mesh_storage": _resource_storage_fingerprint(mesh_instance.mesh),
+				"canonical_material": _canonical_render_source(mesh_instance.material_override),
 				"material_instance_id": (
 					mesh_instance.material_override.get_instance_id()
 					if mesh_instance.material_override != null else 0
@@ -1424,6 +1437,9 @@ func _built_mesh_contracts_are_live() -> bool:
 					mesh_instance.material_override == null
 					or mesh_instance.material_override.get_instance_id()
 						!= int(contract.get("material_instance_id", 0))
+					or not StationSurfaceKit.panel_material_matches_source(
+						mesh_instance.material_override, contract.get("canonical_material") as Material
+					)
 				)
 			)
 			or mesh_instance.cast_shadow != int(contract.get("cast_shadow", -1))
@@ -1442,6 +1458,11 @@ func _built_mesh_contracts_are_live() -> bool:
 		):
 			return false
 	return _materials_match_build_contract() and _task_light_matches_build_contract()
+
+
+func _canonical_render_source(material: Material) -> Material:
+	var source := StationSurfaceKit.get_panel_source_material(material)
+	return source if source != null else material
 
 
 func _standard_material_contract(material: StandardMaterial3D) -> Dictionary:
@@ -1608,7 +1629,7 @@ func _count_runtime_resources(node: Node, counts: Dictionary, material_ids: Dict
 			material_ids[material.get_instance_id()] = true
 		elif mesh_instance.mesh != null:
 			for surface_index in mesh_instance.mesh.get_surface_count():
-				var surface_material := mesh_instance.mesh.surface_get_material(surface_index)
+				var surface_material := mesh_instance.get_active_material(surface_index)
 				if surface_material != null:
 					material_ids[surface_material.get_instance_id()] = true
 	if node is MultiMeshInstance3D:

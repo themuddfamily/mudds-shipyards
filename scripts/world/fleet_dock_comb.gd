@@ -627,7 +627,7 @@ func get_render_batch_contract() -> Dictionary:
 			and support_multi.visible_instance_count == -1
 			and support_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.55, 2.5, 0.55))
 			and support_multi.mesh.get_surface_count() == 1
-			and _slab_support_batch.material_override == _materials.get("frame")
+			and StationSurfaceKit.panel_material_matches_source(_slab_support_batch.material_override, _materials.get("frame"))
 			and _slab_support_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _slab_support_batch.layers == 1
 			and _slab_support_batch.get_child_count() == 0
@@ -653,7 +653,7 @@ func get_render_batch_contract() -> Dictionary:
 			and rung_cue_multi.visible_instance_count == -1
 			and rung_cue_multi.mesh.get_aabb().size.is_equal_approx(Vector3(6.7, 0.06, 0.1))
 			and rung_cue_multi.mesh.get_surface_count() == 1
-			and _rung_edge_cue_batch.material_override == _materials.get("amber")
+			and StationSurfaceKit.panel_material_matches_source(_rung_edge_cue_batch.material_override, _materials.get("amber"))
 			and _rung_edge_cue_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _rung_edge_cue_batch.layers == 1
 			and _rung_edge_cue_batch.get_child_count() == 0
@@ -679,7 +679,7 @@ func get_render_batch_contract() -> Dictionary:
 			and cleat_pad_multi.visible_instance_count == -1
 			and cleat_pad_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.66, 0.05, 0.66))
 			and cleat_pad_multi.mesh.get_surface_count() == 1
-			and _mooring_cleat_pad_batch.material_override == _materials.get("grip")
+			and StationSurfaceKit.panel_material_matches_source(_mooring_cleat_pad_batch.material_override, _materials.get("grip"))
 			and _mooring_cleat_pad_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _mooring_cleat_pad_batch.layers == 1
 			and _mooring_cleat_pad_batch.get_child_count() == 0
@@ -704,7 +704,7 @@ func get_render_batch_contract() -> Dictionary:
 			and bollard_multi.visible_instance_count == -1
 			and bollard_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.4, 0.17, 0.4))
 			and bollard_multi.mesh.get_surface_count() == 1
-			and _mooring_cleat_bollard_batch.material_override == _materials.get("underframe")
+			and StationSurfaceKit.panel_material_matches_source(_mooring_cleat_bollard_batch.material_override, _materials.get("underframe"))
 			and _mooring_cleat_bollard_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _mooring_cleat_bollard_batch.layers == 1
 			and _mooring_cleat_bollard_batch.get_child_count() == 0
@@ -730,7 +730,7 @@ func get_render_batch_contract() -> Dictionary:
 			and route_light_multi.visible_instance_count == -1
 			and route_light_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.22, 0.05, 1.25))
 			and route_light_multi.mesh.get_surface_count() == 1
-			and _trunk_route_light_batch.material_override == _materials.get("cyan")
+			and StationSurfaceKit.panel_material_matches_source(_trunk_route_light_batch.material_override, _materials.get("cyan"))
 			and _trunk_route_light_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _trunk_route_light_batch.layers == 1
 			and _trunk_route_light_batch.get_child_count() == 0
@@ -755,7 +755,7 @@ func get_render_batch_contract() -> Dictionary:
 			and mast_cap_multi.visible_instance_count == -1
 			and mast_cap_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.86, 0.22, 0.86))
 			and mast_cap_multi.mesh.get_surface_count() == 1
-			and _dock_mast_cap_batch.material_override == _materials.get("frame")
+			and StationSurfaceKit.panel_material_matches_source(_dock_mast_cap_batch.material_override, _materials.get("frame"))
 			and _dock_mast_cap_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _dock_mast_cap_batch.layers == 1
 			and _dock_mast_cap_batch.get_child_count() == 0
@@ -780,7 +780,7 @@ func get_render_batch_contract() -> Dictionary:
 			and service_mast_multi.visible_instance_count == -1
 			and service_mast_multi.mesh.get_aabb().size.is_equal_approx(Vector3(0.52, 4.2, 0.52))
 			and service_mast_multi.mesh.get_surface_count() == 1
-			and _dock_service_mast_batch.material_override == _materials.get("deck_light")
+			and StationSurfaceKit.panel_material_matches_source(_dock_service_mast_batch.material_override, _materials.get("deck_light"))
 			and _dock_service_mast_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _dock_service_mast_batch.layers == 1
 			and _dock_service_mast_batch.get_child_count() == 0
@@ -805,7 +805,7 @@ func get_render_batch_contract() -> Dictionary:
 			and service_bracket_multi.visible_instance_count == -1
 			and service_bracket_multi.mesh.get_aabb().size.is_equal_approx(Vector3(2.6, 0.34, 0.90))
 			and service_bracket_multi.mesh.get_surface_count() == 1
-			and _dock_service_bracket_batch.material_override == _materials.get("frame")
+			and StationSurfaceKit.panel_material_matches_source(_dock_service_bracket_batch.material_override, _materials.get("frame"))
 			and _dock_service_bracket_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _dock_service_bracket_batch.layers == 1
 			and _dock_service_bracket_batch.get_child_count() == 0
@@ -838,7 +838,7 @@ func get_render_batch_contract() -> Dictionary:
 				Vector3(DOCK_STATUS_STRIPE_LENGTH, 0.03, DOCK_STATUS_STRIPE_WIDTH)
 			)
 			and cross_multi.mesh.get_surface_count() == 1
-			and _dock_cross_stripe_batch.material_override == _materials.get("cyan")
+			and StationSurfaceKit.panel_material_matches_source(_dock_cross_stripe_batch.material_override, _materials.get("cyan"))
 			and _dock_cross_stripe_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _dock_cross_stripe_batch.layers == 1
 			and _dock_cross_stripe_batch.get_child_count() == 0
@@ -859,7 +859,7 @@ func get_render_batch_contract() -> Dictionary:
 				Vector3(DOCK_STATUS_STRIPE_WIDTH, 0.03, DOCK_STATUS_STRIPE_LENGTH)
 			)
 			and long_multi.mesh.get_surface_count() == 1
-			and _dock_long_stripe_batch.material_override == _materials.get("cyan")
+			and StationSurfaceKit.panel_material_matches_source(_dock_long_stripe_batch.material_override, _materials.get("cyan"))
 			and _dock_long_stripe_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _dock_long_stripe_batch.layers == 1
 			and _dock_long_stripe_batch.get_child_count() == 0

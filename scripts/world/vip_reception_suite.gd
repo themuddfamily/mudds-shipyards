@@ -405,7 +405,7 @@ func get_servery_stool_foot_ring_allocation_audit() -> Dictionary:
 			errors.append("servery_stool_foot_ring_mesh_identity_not_shared:%s" % String(path))
 		if ring.position != Vector3(0.0, 0.26, 0.0) \
 				or ring.rotation_degrees != Vector3.ZERO \
-				or ring.material_override != _materials.get("bronze"):
+				or not StationSurfaceKit.panel_material_matches_source(ring.material_override, _materials.get("bronze")):
 			errors.append("servery_stool_foot_ring_renderer_drift:%s" % String(path))
 		var stool := ring.get_parent() as Node3D
 		if stool != null \
@@ -776,7 +776,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _banquette_cushion_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(1.02, 0.14, 0.74)
 			)
-			and _banquette_cushion_batch.material_override == _materials.get("upholstery")
+			and StationSurfaceKit.panel_material_matches_source(_banquette_cushion_batch.material_override, _materials.get("upholstery"))
 			and _banquette_cushion_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _banquette_cushion_batch.layers == 1
 			and _banquette_cushion_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -827,7 +827,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _outboard_mullion_fillet_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.07, 3.35, 0.05)
 			)
-			and _outboard_mullion_fillet_batch.material_override == _materials.get("bronze")
+			and StationSurfaceKit.panel_material_matches_source(_outboard_mullion_fillet_batch.material_override, _materials.get("bronze"))
 			and _outboard_mullion_fillet_batch.cast_shadow
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			and _outboard_mullion_fillet_batch.layers == 1
@@ -862,7 +862,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _outboard_mullion_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.22, 3.35, 0.42)
 			)
-			and _outboard_mullion_batch.material_override == _materials.get("pearl_deep")
+			and StationSurfaceKit.panel_material_matches_source(_outboard_mullion_batch.material_override, _materials.get("pearl_deep"))
 			and _outboard_mullion_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _outboard_mullion_batch.layers == 1
@@ -888,7 +888,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _clerestory_mullion_batch.multimesh.visible_instance_count == -1
 			and _clerestory_mullion_batch.multimesh.mesh.get_surface_count() == 1
 			and _clerestory_mullion_batch.multimesh.mesh.get_aabb().size.is_equal_approx(Vector3(0.42, 0.9, 0.2))
-			and _clerestory_mullion_batch.material_override == _materials.get("pearl_deep")
+			and StationSurfaceKit.panel_material_matches_source(_clerestory_mullion_batch.material_override, _materials.get("pearl_deep"))
 			and _clerestory_mullion_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _clerestory_mullion_batch.layers == 1
 			and _clerestory_mullion_batch.transform.is_equal_approx(Transform3D.IDENTITY)
@@ -920,7 +920,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _armchair_arm_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.09, 0.16, 0.56)
 			)
-			and _armchair_arm_batch.material_override == _materials.get("upholstery_dark")
+			and StationSurfaceKit.panel_material_matches_source(_armchair_arm_batch.material_override, _materials.get("upholstery_dark"))
 			and _armchair_arm_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _armchair_arm_batch.layers == 1
@@ -955,7 +955,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _port_shell_rib_head_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.14, 0.8, 0.34)
 			)
-			and _port_shell_rib_head_batch.material_override == _materials.get("pearl_deep")
+			and StationSurfaceKit.panel_material_matches_source(_port_shell_rib_head_batch.material_override, _materials.get("pearl_deep"))
 			and _port_shell_rib_head_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _port_shell_rib_head_batch.layers == 1
@@ -990,7 +990,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _perimeter_downlight_housing_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.32, 0.12, 0.32)
 			)
-			and _perimeter_downlight_housing_batch.material_override == _materials.get("bronze")
+			and StationSurfaceKit.panel_material_matches_source(_perimeter_downlight_housing_batch.material_override, _materials.get("bronze"))
 			and _perimeter_downlight_housing_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			and _perimeter_downlight_housing_batch.layers == 1
@@ -1024,7 +1024,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _perimeter_downlight_lens_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.24, 0.03, 0.24)
 			)
-			and _perimeter_downlight_lens_batch.material_override == _materials.get("cove_lens")
+			and StationSurfaceKit.panel_material_matches_source(_perimeter_downlight_lens_batch.material_override, _materials.get("cove_lens"))
 			and _perimeter_downlight_lens_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			and _perimeter_downlight_lens_batch.layers == 1
@@ -1061,7 +1061,7 @@ func get_render_batch_contract() -> Dictionary:
 			and _port_pilaster_fillet_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 				Vector3(0.03, 2.86, 0.1)
 			)
-			and _port_pilaster_fillet_batch.material_override == _materials.get("bronze")
+			and StationSurfaceKit.panel_material_matches_source(_port_pilaster_fillet_batch.material_override, _materials.get("bronze"))
 			and _port_pilaster_fillet_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			and _port_pilaster_fillet_batch.layers == 1
@@ -1090,7 +1090,7 @@ func get_render_batch_contract() -> Dictionary:
 			_keel_web_batch.multimesh.instance_count == KEEL_WEB_COPY_COUNT
 			and _keel_web_batch.multimesh.visible_instance_count == -1
 			and _keel_web_batch.multimesh.mesh.get_surface_count() == 1
-			and _keel_web_batch.material_override == _materials.get("bronze_panel")
+			and StationSurfaceKit.panel_material_matches_source(_keel_web_batch.material_override, _materials.get("bronze_panel"))
 			and _keel_web_batch.cast_shadow \
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _keel_web_batch.layers == 1
