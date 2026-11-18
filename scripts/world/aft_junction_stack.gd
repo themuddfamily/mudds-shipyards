@@ -3250,6 +3250,10 @@ func _create_materials() -> void:
 	# nothing but their albedo. They are now paired with warm practicals (see
 	# `_fixture_practical`), and a cue that throws light has to look like it is on.
 	_materials["gold"] = _material(Color("d0a350"), 0.54, 0.3, Color("8f5f20"), 0.62)
+	# Only these station-owned status sources opt into the equivalent scalar
+	# renderer. Identical unmarked ship/activity materials remain native.
+	StationSurfaceKit.declare_untextured_panel_source(_materials["cyan"] as StandardMaterial3D)
+	StationSurfaceKit.declare_untextured_panel_source(_materials["gold"] as StandardMaterial3D)
 	# Non-emissive structural twin of `gold`. `gold` carries a faint emission and
 	# is the module's *cue* colour: route arc tiles, cabinet status, control lamps
 	# and signage. It was also carrying the physical brass furniture — handrails,
