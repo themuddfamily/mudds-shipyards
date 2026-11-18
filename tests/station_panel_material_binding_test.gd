@@ -2,6 +2,8 @@ extends SceneTree
 
 const KIT := preload("res://scripts/world/station_surface_kit.gd")
 const PanelMaterial := preload("res://scripts/world/station_panel_material.gd")
+const AFT_SCENE := preload("res://scenes/world/modules/aft_junction_stack.tscn")
+const COMB_SCENE := preload("res://scenes/world/modules/fleet_dock_comb.tscn")
 var _failed := false
 
 class ObservedWorld:
@@ -109,6 +111,97 @@ func _run() -> void:
 		and deck_proxy.get_shader_parameter("panel_ao_light_affect") == deck.ao_light_affect
 		and is_equal_approx(deck.ao_light_affect, 0.35),
 		"walked finish keeps scalar metalness, full AO family and clearcoat response")
+	var scalar_source := StandardMaterial3D.new()
+	scalar_source.albedo_color = Color("55dce2")
+	scalar_source.metallic = 0.12
+	scalar_source.roughness = 0.34
+	scalar_source.clearcoat_enabled = true
+	scalar_source.clearcoat = 0.18
+	scalar_source.clearcoat_roughness = 0.48
+	scalar_source.emission_enabled = true
+	scalar_source.emission = Color("3acbd3")
+	scalar_source.emission_energy_multiplier = 1.45
+	var scalar_mesh := _mesh(world, scalar_source)
+	_check(binding.bind_renderer(scalar_mesh) == 0 and scalar_mesh.material_override == scalar_source,
+		"identical unmarked scalar material stays native outside producer-owned opt-in")
+	KIT.declare_untextured_panel_source(scalar_source)
+	_check(binding.bind_renderer(scalar_mesh) == 1, "actual captured cyan CabinetStatus recipe binds scalar family")
+	var scalar_proxy := scalar_mesh.material_override as StationPanelMaterial
+	_check(scalar_proxy != null and scalar_proxy.shader != proxy.shader
+		and "NORMAL_MAP" not in scalar_proxy.shader.code and "TANGENT" not in scalar_proxy.shader.code
+		and "vertex()" not in scalar_proxy.shader.code and "texture(" not in scalar_proxy.shader.code
+		and "source_color" in scalar_proxy.shader.code and scalar_proxy.is_synchronized_to_source(),
+		"distinct scalar shader removes only constant default texture reads and preserves geometric normals")
+	_check(scalar_proxy.get_shader_parameter("panel_albedo") == scalar_source.albedo_color
+		and scalar_proxy.get_shader_parameter("panel_metallic") == scalar_source.metallic
+		and scalar_proxy.get_shader_parameter("panel_specular") == scalar_source.metallic_specular
+		and scalar_proxy.get_shader_parameter("panel_roughness") == scalar_source.roughness
+		and scalar_proxy.get_shader_parameter("panel_clearcoat") == scalar_source.clearcoat
+		and scalar_proxy.get_shader_parameter("panel_clearcoat_roughness") == scalar_source.clearcoat_roughness
+		and scalar_proxy.get_shader_parameter("panel_emission") == scalar_source.emission
+		and scalar_proxy.get_shader_parameter("panel_emission_energy") == scalar_source.emission_energy_multiplier,
+		"scalar family retains every CabinetStatus PBR, source color and emission-energy value")
+	_check(PanelMaterial.shader_variant_key(scalar_source) != PanelMaterial.shader_variant_key(deck),
+		"family cache separates untextured and triplanar sources with identical sampler settings")
+	var scalar_shader := scalar_proxy.shader
+	scalar_source.albedo_color = Color("d0a350")
+	scalar_source.metallic = 0.54
+	scalar_source.metallic_specular = 0.37
+	scalar_source.roughness = 0.30
+	scalar_source.emission = Color("8f5f20")
+	scalar_source.emission_energy_multiplier = 0.62
+	scalar_source.clearcoat = 0.23
+	scalar_source.clearcoat_roughness = 0.41
+	scalar_source.render_priority = 2
+	await process_frame
+	await process_frame
+	_check(scalar_proxy.shader == scalar_shader and scalar_proxy.is_synchronized_to_source()
+		and scalar_proxy.get_shader_parameter("panel_albedo") == scalar_source.albedo_color
+		and scalar_proxy.get_shader_parameter("panel_metallic") == scalar_source.metallic
+		and scalar_proxy.get_shader_parameter("panel_specular") == scalar_source.metallic_specular
+		and scalar_proxy.get_shader_parameter("panel_roughness") == scalar_source.roughness
+		and scalar_proxy.get_shader_parameter("panel_emission") == scalar_source.emission
+		and scalar_proxy.get_shader_parameter("panel_emission_energy") == scalar_source.emission_energy_multiplier
+		and scalar_proxy.get_shader_parameter("panel_clearcoat") == scalar_source.clearcoat
+		and scalar_proxy.get_shader_parameter("panel_clearcoat_roughness") == scalar_source.clearcoat_roughness
+		and scalar_proxy.render_priority == 2,
+		"scalar edits including gold cue values synchronize without replacing shader or source identities")
+	scalar_proxy.set_shader_parameter("panel_metallic", 0.0)
+	_check(not scalar_proxy.is_synchronized_to_source(), "scalar audit inspects actual renderer parameters")
+	binding.synchronize()
+	_check(scalar_proxy.is_synchronized_to_source(), "scalar uniform tampering is repaired")
+	scalar_source.remove_meta(PanelMaterial.UNTEXTURED_SOURCE_META)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_source, "revoked producer opt-in restores exact native source")
+	KIT.declare_untextured_panel_source(scalar_source)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_proxy, "restored producer opt-in reuses same scalar renderer")
+	# Even an inactive feature's explicit texture makes the scalar contract unsupported.
+	scalar_source.set_texture(BaseMaterial3D.TEXTURE_RIM, source.albedo_texture)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_source, "any explicit texture restores exact native scalar source")
+	scalar_source.set_texture(BaseMaterial3D.TEXTURE_RIM, null)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_proxy, "removing unsupported texture restores same scalar proxy")
+	scalar_source.normal_enabled = true
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_source, "scalar normal mapping remains on its native renderer")
+	scalar_source.normal_enabled = false
+	scalar_source.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_source, "unsupported emission operator remains native")
+	scalar_source.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+	var physical_setting := "rendering/lights_and_shadows/use_physical_light_units"
+	var previous_physical: Variant = ProjectSettings.get_setting(physical_setting, false)
+	ProjectSettings.set_setting(physical_setting, true)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_source and first.material_override == source,
+		"physical-light-unit projects retain native emission energy for both families")
+	ProjectSettings.set_setting(physical_setting, previous_physical)
+	binding.synchronize()
+	_check(scalar_mesh.material_override == scalar_proxy and scalar_proxy.shader == scalar_shader,
+		"restored supported native settings recover exact scalar proxy and shader")
+
 	source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	binding.synchronize()
 	_check(first.material_override == source and second.material_override == source and surface.get_surface_override_material(0) == null,
@@ -148,6 +241,7 @@ func _run() -> void:
 		and first.material_override != proxy and KIT.get_panel_source_material(first.material_override) == replacement
 		and second.material_override == proxy,
 		"explicit door restyling replaces existing slot with exact new source association without stale-key refusal")
+	var retained_scalar_id := scalar_proxy.get_instance_id()
 	var retained_proxy_id := proxy.get_instance_id()
 	var retained_shader := proxy.shader
 	var retained_count: int = binding.get_snapshot().source_count
@@ -156,12 +250,21 @@ func _run() -> void:
 	_check(not binding.get_snapshot().frame_connected and not binding.get_snapshot().tree_connected
 		and binding.get_snapshot().source_count == retained_count and second.material_override == proxy,
 		"temporary real tree detach disconnects callbacks but retains configured sources and exact renderer proxies")
+	_check(scalar_mesh.material_override == scalar_proxy and scalar_proxy.shader == scalar_shader,
+		"detached scalar renderer retains exact source association and shader")
+	var old_scalar_energy: float = scalar_proxy.get_shader_parameter("panel_emission_energy")
+	scalar_source.emission_energy_multiplier += 0.2
 	var old_offset: Vector3 = proxy.get_shader_parameter("panel_uv_offset")
 	source.uv1_offset += Vector3.ONE
 	await process_frame
 	_check(proxy.get_shader_parameter("panel_uv_offset") == old_offset, "detached binding receives no stale frame callback")
+	_check(scalar_proxy.get_shader_parameter("panel_emission_energy") == old_scalar_energy,
+		"detached scalar renderer receives no stale synchronization")
 	root.add_child(world)
 	await process_frame
+	_check(scalar_mesh.material_override == scalar_proxy and scalar_proxy.get_instance_id() == retained_scalar_id
+		and scalar_proxy.shader == scalar_shader and scalar_proxy.is_synchronized_to_source(),
+		"scalar reentry synchronizes same exact source, proxy and shader identities")
 	_check(binding.get_snapshot().frame_connected and binding.get_snapshot().tree_connected
 		and second.material_override == proxy and proxy.get_instance_id() == retained_proxy_id and proxy.shader == retained_shader
 		and proxy.get_shader_parameter("panel_uv_offset") == source.uv1_offset,
@@ -170,14 +273,18 @@ func _run() -> void:
 
 	var weak_proxy: WeakRef = weakref(proxy)
 	proxy = null
+	var weak_scalar_proxy: WeakRef = weakref(scalar_proxy)
+	scalar_proxy = null
 	binding.queue_free()
 	await process_frame
 	await process_frame
 	_check(first.material_override == replacement and surface.get_surface_override_material(0) == null
-		and deck_mesh.material_override == deck and early.material_override == source and weak_proxy.get_ref() == null,
+		and deck_mesh.material_override == deck and early.material_override == source and weak_proxy.get_ref() == null
+		and scalar_mesh.material_override == scalar_source and weak_scalar_proxy.get_ref() == null,
 		"binding exit disconnects frame callback, restores owned originals and releases cached proxy")
 	world.queue_free()
 	await process_frame
+	await _test_actual_mapped_producers()
 	if not _failed: print("STATION_PANEL_MATERIAL_BINDING_TEST_PASS")
 	quit(1 if _failed else 0)
 
@@ -191,3 +298,42 @@ func _mesh(parent: Node, material: Material) -> MeshInstance3D:
 func _check(condition: bool, message: String) -> void:
 	print("PASS: " if condition else "FAIL: ", message)
 	if not condition: _failed = true
+
+
+func _test_actual_mapped_producers() -> void:
+	# Build the actual owner scenes rather than a second full Main session.
+	var fixture := Node3D.new()
+	root.add_child(fixture)
+	var aft := AFT_SCENE.instantiate() as AftJunctionStack
+	var comb := COMB_SCENE.instantiate() as FleetDockComb
+	fixture.add_child(aft)
+	fixture.add_child(comb)
+	var binding := KIT.create_panel_material_binding()
+	fixture.add_child(binding)
+	binding.bind_tree(fixture)
+	for spec in [
+		[aft, ^"Structure/UpperOpenDeck/UpperFloor/Mesh", PanelMaterial.FAMILY_PANEL, "AftUpperFloor"],
+		[aft, ^"Structure/OperationsRoom/OperationsFloor/Mesh", PanelMaterial.FAMILY_PANEL, "OperationsFloor"],
+		[comb, ^"GeneratedComb/WalkableSurfaces/Trunk/Mesh", PanelMaterial.FAMILY_PANEL, "CombTrunk"],
+		[aft, ^"Structure/OperationsRoom/ServiceWall/CabinetStatus", PanelMaterial.FAMILY_UNTEXTURED, "CabinetStatus"],
+	]:
+		var renderer := (spec[0] as Node).get_node_or_null(spec[1]) as MeshInstance3D
+		_check(renderer != null, "actual mapped producer exists: %s" % spec[3])
+		if renderer == null:
+			continue
+		var actual := renderer.material_override as StationPanelMaterial
+		var source := KIT.get_panel_source_material(renderer.material_override)
+		_check(actual != null and source != null and actual.is_synchronized_to_source()
+			and PanelMaterial.source_family(source, binding.get("_recipe")) == spec[2],
+			"actual mapped %s uses intended synchronized renderer family" % spec[3])
+	var aft_materials: Dictionary = aft.get("_materials")
+	for key in ["cyan", "gold"]:
+		var source := aft_materials[key] as StandardMaterial3D
+		var actual := binding.get_render_material(source) as StationPanelMaterial
+		_check(actual != null and actual.is_synchronized_to_source()
+			and actual.get_shader_parameter("panel_emission") == source.emission
+			and actual.get_shader_parameter("panel_emission_energy") == source.emission_energy_multiplier
+			and actual.shader.code == PanelMaterial.UNTEXTURED_SHADER.code,
+			"actual Aft %s cue retains exact untextured emission and clearcoat source" % key)
+	fixture.queue_free()
+	await process_frame

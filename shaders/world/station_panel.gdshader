@@ -19,9 +19,9 @@ uniform bool panel_emission_enabled = false;
 uniform vec4 panel_emission : source_color = vec4(0.0);
 uniform float panel_emission_energy = 1.0;
 uniform sampler2D panel_albedo_texture : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D panel_normal_texture : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D panel_normal_texture : hint_roughness_normal, filter_linear_mipmap, repeat_enable;
 // Roughness has its own mipmapped import; ORM deliberately has no mipmaps.
-uniform sampler2D panel_roughness_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D panel_roughness_texture : hint_roughness_r, filter_linear_mipmap, repeat_enable;
 uniform sampler2D panel_orm_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 varying vec3 panel_weights;

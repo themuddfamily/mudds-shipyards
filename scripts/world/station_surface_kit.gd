@@ -1034,3 +1034,10 @@ static func get_panel_source_material(material: Material) -> StandardMaterial3D:
 	if material is PanelMaterialType:
 		return material.get_panel_source_material()
 	return null
+
+
+## Producer opt-in for the bounded untextured cue family. This changes only
+## source ownership metadata; native PBR properties and material RIDs stay intact.
+static func declare_untextured_panel_source(material: StandardMaterial3D) -> void:
+	if material != null:
+		material.set_meta(PanelMaterialType.UNTEXTURED_SOURCE_META, true)
