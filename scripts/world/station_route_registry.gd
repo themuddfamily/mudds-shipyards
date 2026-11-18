@@ -140,6 +140,12 @@ func _register_hub_endpoint(raw_endpoint: Variant) -> void:
 
 func _register_module(module: Node) -> void:
 	var contract := _contract_builder.validate_contract(module)
+	if not bool(contract.get("valid", false)):
+		print("STATION_MODULE_CONSTRUCTION_REJECTION: ", JSON.stringify({
+			"module_path": str(module.get_path()),
+			"module_id": str(contract.get("module_id", StringName(""))),
+			"validation_report": contract,
+		}))
 	var module_id := contract.get("module_id", StringName("")) as StringName
 	if contract.get("valid", false) == false:
 		_errors.append(
