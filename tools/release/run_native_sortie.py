@@ -5056,6 +5056,9 @@ class ArrowReturnReusePilot(Pilot):
 
     def __init__(self):
         super().__init__()
+        self.whole_craft_lod = {'observations': 0, 'selected': [], 'transitions': [],
+                                'minimum_distance': None, 'maximum_distance': None,
+                                'ordinary_transition_qualification': 'NOT_RUN'}
         self.initial = self.observed_previous = self.last_state = None
         self.receipts, self.visited, self.trips, self.native_edges = {}, [], [], []
         self.walked = self.excursion = 0
@@ -5193,6 +5196,21 @@ class ArrowReturnReusePilot(Pilot):
         self.last_state = s
         require(s.get('mode') == 'arrow-return-reuse' and s.get('actors_current'),
                 'current ordinary Arrow observer actors')
+        lod = s.get('whole_craft_lod')
+        if isinstance(lod, dict):
+            # Observation only: do not drive the actor/camera or change this
+            # accepted journey merely to manufacture threshold crossings.
+            summary = self.whole_craft_lod
+            summary['observations'] += 1
+            distance = lod.get('distance')
+            if isinstance(distance, (int, float)) and math.isfinite(distance) and distance >= 0:
+                for key, reducer in (('minimum_distance', min), ('maximum_distance', max)):
+                    summary[key] = distance if summary[key] is None else reducer(summary[key], distance)
+            selected = lod.get('selected')
+            if selected not in summary['selected']:
+                summary['selected'].append(selected)
+            if not summary['transitions'] or summary['transitions'][-1]['selected'] != selected:
+                summary['transitions'].append(dict(lod))
         self.frame = s['frame']
         if self.initial is None:
             require(s['phase'] == 'INTRO' and not s['paused'] and not s['guided_complete']
@@ -5498,6 +5516,7 @@ class ArrowReturnReusePilot(Pilot):
                        'native_interact_edges': self.native_edges, 'phases': self.phases,
                        'physics_observations': self.observations, 'normal_ui_exit': True,
                        'weapon': self.weapon, 'weapon_hit_qualification': 'ARROW_DRONE_01_24_DAMAGE',
+                       'whole_craft_lod_observation': self.whole_craft_lod,
                        'weapons_damage_recovery_crosscraft_acceptance': 'NOT_RUN'}
         return self.result
 
