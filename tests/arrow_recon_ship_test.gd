@@ -2680,7 +2680,7 @@ func _test_whole_craft_lod() -> void:
 			var detached_binding_snapshot := old_binding.get_snapshot()
 			stale_cues.clear() # Detach may publish the legitimate final release cue.
 			var stale_result := old_binding.present_event({"event_id": &"seated", "generation": old_binding_snapshot.generation, "sequence": 0, "accepted": true})
-			var retired_binding_valid := bool(old_binding_snapshot.attached) \
+			var retired_binding_valid: bool = bool(old_binding_snapshot.attached) \
 				and not bool(detached_binding_snapshot.attached) \
 				and int(detached_binding_snapshot.generation) == int(old_binding_snapshot.generation) + 1 \
 				and old_binding.get("_area") == null and boarding_area.get_audio_binding() == null \
@@ -2699,13 +2699,13 @@ func _test_whole_craft_lod() -> void:
 			camera.make_current()
 			var reentry_resources := _whole_craft_lod_resource_ids(arrow)
 			var new_binding := boarding_area.get_audio_binding() as BoardingSeatAudioBinding
-			var replacement_valid := new_binding != null and new_binding != old_binding \
+			var replacement_valid: bool = new_binding != null and new_binding != old_binding \
 				and bool(new_binding.get_snapshot().attached) and new_binding.get("_area") == boarding_area \
 				and new_binding.get_snapshot().seat_id == boarding_area.interaction_id \
 				and new_binding.get_snapshot().authority == {"boarding": false, "seat": false, "lease": false, "controls": false, "audio_cues": true} \
 				and not boarding_area.is_connected(&"reservation_changed", Callable(old_binding, "_on_reservation_changed"))
 			var expected_reentry := _whole_craft_lod_expected_reentry_resources(stable_meshes, stable_resource_labels, boarding_area, old_binding, new_binding)
-			var migration_valid := retired_binding_valid and replacement_valid \
+			var migration_valid: bool = retired_binding_valid and replacement_valid \
 				and not expected_reentry.is_empty() and reentry_resources == expected_reentry \
 				and _whole_craft_lod_has_one_rig_damage_callback(arrow, audio_rig)
 			_check(migration_valid,
