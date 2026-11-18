@@ -4906,7 +4906,10 @@ func get_whole_craft_lod_snapshot() -> Dictionary:
 			close_expected += 1
 			if geometry.is_visible_in_tree():
 				close_visible += 1
-		if geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+		# Hidden original fittings remain switch members, but never contributed
+		# solid close geometry and must not inflate the cost denominator.
+		if not _whole_craft_lod_close_visibility[index] \
+				or geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
 			continue
 		var mesh: Mesh
 		var copies := 1

@@ -2505,6 +2505,38 @@ func _test_whole_craft_lod() -> void:
 		and int(initial.far_triangles) > 0,
 		"actual complete far static solid surfaces cost at most25% of close triangles and no more submissions")
 	var owned := arrow.get("_whole_craft_lod_static") as Array
+	# Count the actual initial-close solid renderers independently of the
+	# snapshot's frozen visibility bookkeeping, including real MultiMesh copies.
+	var actual_close_triangles := 0
+	var actual_close_submissions := 0
+	for geometry: GeometryInstance3D in owned:
+		if not geometry.is_visible_in_tree() \
+				or geometry.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		var mesh: Mesh
+		var copies := 1
+		if geometry is MeshInstance3D:
+			mesh = (geometry as MeshInstance3D).mesh
+		elif geometry is MultiMeshInstance3D:
+			var multi := (geometry as MultiMeshInstance3D).multimesh
+			if multi != null:
+				mesh = multi.mesh
+				copies = multi.instance_count if multi.visible_instance_count < 0 else multi.visible_instance_count
+		if mesh == null:
+			continue
+		actual_close_submissions += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var count: int = indices.size() if indices is PackedInt32Array and not indices.is_empty() else vertices.size()
+			actual_close_triangles += int(count / 3) * copies
+	_check(int(initial.close_triangles) == actual_close_triangles \
+		and int(initial.close_submissions) == actual_close_submissions,
+		"close census exactly matches actual initially visible solid renderer surfaces and copies")
+	var mast_stem := arrow.get_arrow_visual_root().get_node("ReconSensorMast/MastStem") as MeshInstance3D
+	_check(owned.has(mast_stem) and not mast_stem.visible and not mast_stem.is_visible_in_tree(),
+		"original hidden MastStem remains a static member without contributing visible close geometry")
 	var far_renderer := arrow.get_node("ArrowFarExterior/CompleteStaticExterior") as MeshInstance3D
 	var complete_membership := true
 	for geometry in arrow.get_arrow_visual_root().find_children("*", "GeometryInstance3D", true, false):
