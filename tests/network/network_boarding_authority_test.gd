@@ -135,22 +135,22 @@ func _check(condition: bool, description: String) -> void:
 
 
 func _test_ordered_access_actions() -> void:
-	var authority := Authority.new(99)
+	var authority: Authority = Authority.new(99)
 	_register_standard(authority)
 	var calls: Array[Dictionary] = []
 	authority.set_access_handler(func(peer: int,request: Dictionary) -> Dictionary:
 		calls.append({"peer":peer,"request":request.duplicate(true)})
 		return {"accepted":true,"status":&"access_opened"})
-	var before := authority.get_snapshot().occupancies
-	var access := _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,1,Intent.ACTION_ACCESS_OPEN)
+	var before: Array = authority.get_snapshot().occupancies
+	var access: Dictionary = _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,1,Intent.ACTION_ACCESS_OPEN)
 	_check(authority.accept_intent(8,access).status == &"spoofed_peer" and calls.is_empty(),"access callback never sees unauthenticated identity")
-	var stale := access.duplicate(true)
+	var stale: Dictionary = access.duplicate(true)
 	stale.ship_generation = 3
 	_check(not authority.accept_intent(7,stale).accepted and calls.is_empty(),"access callback never sees stale ship generation")
 	_check(authority.accept_intent(7,access).accepted and calls.size() == 1 and authority.get_snapshot().occupancies == before,
 		"ordered access callback cannot create a pilot or passenger occupancy")
 	_check(authority.accept_intent(7,access).status == &"stale_sequence" and calls.size() == 1,"duplicate access is refused before physical callback")
-	var close := _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,2,Intent.ACTION_ACCESS_CLOSE)
+	var close: Dictionary = _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,2,Intent.ACTION_ACCESS_CLOSE)
 	_check(authority.accept_intent(7,close).accepted and calls.size() == 2 and authority.get_snapshot().occupancies == before,
 		"current close uses same ordered identity stream without granting a seat")
 	authority.accept_intent(7,_wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,3,Intent.ACTION_BOARD))
