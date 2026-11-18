@@ -94,7 +94,10 @@ func _run() -> void:
 	_game.configure_runtime_settings_persistence(store)
 	root.add_child(_game)
 	await _ticks(4)
-	_craft = _game.get_node("KatanaFighter") as HeroShip if _katana_ground else _game.get_node("JovianLightFreighter") as JovianLightFreighter
+	if _katana_ground:
+		_craft = _game.get_node("KatanaFighter") as HeroShip
+	else:
+		_craft = _game.get_node("JovianLightFreighter") as JovianLightFreighter
 	_player = _game.get_node("Player") as PlayerController
 	_initial_player_id = _player.get_instance_id()
 	_write(_role + ".main_ready", {"pid": OS.get_process_id(), "player_id": str(_initial_player_id)})
