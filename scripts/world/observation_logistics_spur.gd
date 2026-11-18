@@ -575,7 +575,7 @@ func get_visual_resource_contract() -> Dictionary:
 			lens_identities_exact
 			and lens_mesh == _observation_lens_mesh
 			and lens_mesh.size.is_equal_approx(OBSERVATION_LENS_SIZE)
-			and lens_batch.material_override == _materials.get("cyan")
+			and StationSurfaceKit.panel_material_matches_source(lens_batch.material_override, _materials.get("cyan"))
 			and lens_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and lens_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and lens_batch.layers == 1
@@ -641,7 +641,7 @@ func get_visual_resource_contract() -> Dictionary:
 			and console_mesh.get_aabb().is_equal_approx(AABB(
 				-OBSERVATION_CONSOLE_SIZE * 0.5, OBSERVATION_CONSOLE_SIZE
 			))
-			and console_batch.material_override == _materials.get("shell")
+			and StationSurfaceKit.panel_material_matches_source(console_batch.material_override, _materials.get("shell"))
 			and console_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and console_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and console_batch.layers == 1
@@ -721,7 +721,7 @@ func get_visual_resource_contract() -> Dictionary:
 			practical_cyan_mesh == _practical_lens_mesh
 			and practical_cyan_mesh != null
 			and practical_cyan_mesh.size.is_equal_approx(PRACTICAL_LENS_SIZE)
-			and practical_cyan_lens_batch.material_override == _materials.get("practical_cyan")
+			and StationSurfaceKit.panel_material_matches_source(practical_cyan_lens_batch.material_override, _materials.get("practical_cyan"))
 			and practical_cyan_lens_batch.multimesh.instance_count == PRACTICAL_CYAN_LENS_COPY_COUNT
 			and practical_cyan_lens_batch.multimesh.visible_instance_count == PRACTICAL_CYAN_LENS_COPY_COUNT
 			and practical_cyan_lens_batch.multimesh.buffer == _encode_multimesh_transforms(expected_practical_cyan_transforms)
@@ -746,7 +746,7 @@ func get_visual_resource_contract() -> Dictionary:
 			practical_white_mesh == _practical_lens_mesh
 			and practical_white_mesh != null
 			and practical_white_mesh.size.is_equal_approx(PRACTICAL_LENS_SIZE)
-			and practical_white_lens_batch.material_override == _materials.get("practical_white")
+			and StationSurfaceKit.panel_material_matches_source(practical_white_lens_batch.material_override, _materials.get("practical_white"))
 			and practical_white_lens_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and practical_white_lens_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and practical_white_lens_batch.layers == 1
@@ -839,7 +839,7 @@ func get_visual_resource_contract() -> Dictionary:
 			batch_mesh == _logistics_case_mesh
 			and batch_mesh != null
 			and batch_mesh.size.is_equal_approx(LOGISTICS_CASE_SIZE)
-			and logistics_case_batch.material_override == _materials.get("cargo")
+			and StationSurfaceKit.panel_material_matches_source(logistics_case_batch.material_override, _materials.get("cargo"))
 			and logistics_case_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and logistics_case_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and logistics_case_batch.layers == 1
@@ -903,7 +903,7 @@ func get_visual_resource_contract() -> Dictionary:
 			pallet_batch_mesh == _logistics_pallet_mesh
 			and pallet_batch_mesh != null
 			and pallet_batch_mesh.size.is_equal_approx(LOGISTICS_PALLET_SIZE)
-			and logistics_pallet_batch.material_override == _materials.get("rail")
+			and StationSurfaceKit.panel_material_matches_source(logistics_pallet_batch.material_override, _materials.get("rail"))
 			and logistics_pallet_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and logistics_pallet_batch.cast_shadow
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -977,7 +977,7 @@ func get_visual_resource_contract() -> Dictionary:
 			light_mast_identities_exact
 			and mast_mesh != null
 			and mast_mesh.size.is_equal_approx(LIGHT_MAST_SIZE)
-			and light_mast_batch.material_override == _materials.get("rail")
+			and StationSurfaceKit.panel_material_matches_source(light_mast_batch.material_override, _materials.get("rail"))
 			and light_mast_batch.multimesh.instance_count == LIGHT_MAST_COPY_COUNT
 			and authored_mast_transforms.size() == LIGHT_MAST_COPY_COUNT
 			and bool(light_mast_batch.get_meta("visual_detail_only", false))
@@ -1069,7 +1069,7 @@ func get_visual_resource_contract() -> Dictionary:
 		and canopy_frame_mesh == _scaled_visual_box_mesh
 		and canopy_frame_mesh != null
 		and canopy_frame_mesh.size.is_equal_approx(Vector3.ONE)
-		and canopy_frame_batch.material_override == _materials.get("rail")
+		and StationSurfaceKit.panel_material_matches_source(canopy_frame_batch.material_override, _materials.get("rail"))
 		and canopy_frame_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 		and canopy_frame_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and canopy_frame_batch.layers == 1
@@ -1107,7 +1107,7 @@ func get_visual_resource_contract() -> Dictionary:
 			and route_tick_batch != null
 			and route_tick_batch_mesh == _route_tick_mesh
 			and route_tick_batch_mesh.size.is_equal_approx(ROUTE_CROWN_FIN_SIZE)
-			and route_tick_batch.material_override == route_tick_materials[batch_index]
+			and StationSurfaceKit.panel_material_matches_source(route_tick_batch.material_override, route_tick_materials[batch_index])
 			and route_tick_batch.multimesh.instance_count == expected_route_tick_copies[batch_index]
 			and bool(route_tick_batch.get_meta("visual_detail_only", false))
 		)
@@ -1150,7 +1150,7 @@ func get_visual_resource_contract() -> Dictionary:
 			and portal_batch != null
 			and portal_mesh == _scaled_visual_box_mesh
 			and portal_mesh.size.is_equal_approx(Vector3.ONE)
-			and portal_batch.material_override == portal_frame_materials[batch_index]
+			and StationSurfaceKit.panel_material_matches_source(portal_batch.material_override, portal_frame_materials[batch_index])
 			and portal_batch.transform.is_equal_approx(Transform3D.IDENTITY)
 			and portal_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and portal_batch.layers == 1
@@ -1193,7 +1193,7 @@ func get_visual_resource_contract() -> Dictionary:
 			and walkable_mesh.get_aabb().is_equal_approx(AABB(
 				-(spec.size as Vector3) * 0.5, spec.size as Vector3
 			))
-			and renderer.material_override == _materials.get("deck")
+			and StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials.get("deck"))
 			and renderer.transform.is_equal_approx(Transform3D.IDENTITY)
 			and renderer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and renderer.layers == 1

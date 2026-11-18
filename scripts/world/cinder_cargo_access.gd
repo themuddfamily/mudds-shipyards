@@ -845,10 +845,10 @@ func get_route_cue_visual_allocation_audit() -> Dictionary:
 			if not mesh.size.is_equal_approx(ROUTE_CUE_SIZE) \
 				or mesh.material != null or mesh.get_surface_count() != 1:
 				errors.append("route_cue_mesh_recipe_drift_%s" % String(spec.name))
-		var material := batch.material_override as StandardMaterial3D
-		if material != null:
-			material_resource_ids[material.get_instance_id()] = true
-		if material == null or material != spec.material \
+		var material := StationSurfaceKit.get_panel_source_material(batch.material_override)
+		if batch.material_override != null:
+			material_resource_ids[batch.material_override.get_instance_id()] = true
+		if material == null or not StationSurfaceKit.panel_material_matches_source(batch.material_override, spec.material) \
 			or not _matches_route_cue_material_recipe(material, spec.color as Color):
 			errors.append("route_cue_material_recipe_drift_%s" % String(spec.name))
 		var batch_authored := batch.get_meta("authored_instance_transforms", []) as Array
@@ -1047,7 +1047,7 @@ func get_terminal_approach_support_visual_audit() -> Dictionary:
 	if mesh == null or not mesh.size.is_equal_approx(TERMINAL_APPROACH_SUPPORT_SIZE) \
 			or mesh.material != null or mesh.get_surface_count() != 1:
 		errors.append("terminal_approach_support_mesh_recipe_drift")
-	if batch.material_override != _materials.service \
+	if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.service) \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 			or batch.material_overlay != null or batch.layers != 1 \
 			or not is_zero_approx(batch.extra_cull_margin) \
@@ -1112,7 +1112,7 @@ func get_rise_rail_visual_audit() -> Dictionary:
 	if mesh == null or not mesh.size.is_equal_approx(RISE_RAIL_SIZE) \
 			or mesh.material != null or mesh.get_surface_count() != 1:
 		errors.append("rise_rail_mesh_recipe_drift")
-	if batch.material_override != _materials.frame \
+	if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.frame) \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 			or batch.material_overlay != null or batch.layers != 1 \
 			or not is_zero_approx(batch.extra_cull_margin) \
@@ -1172,7 +1172,7 @@ func get_cross_rail_visual_audit() -> Dictionary:
 	if mesh == null or not mesh.size.is_equal_approx(CROSS_RAIL_SIZE) \
 			or mesh.material != null or mesh.get_surface_count() != 1:
 		errors.append("cross_rail_mesh_recipe_drift")
-	if batch.material_override != _materials.frame \
+	if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.frame) \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 			or batch.material_overlay != null or batch.layers != 1 \
 			or not is_zero_approx(batch.extra_cull_margin) \
@@ -1234,7 +1234,7 @@ func get_handoff_rail_visual_audit() -> Dictionary:
 	if mesh == null or not mesh.size.is_equal_approx(expected_size) \
 			or mesh.material != null or mesh.get_surface_count() != 1:
 		errors.append("handoff_rail_mesh_recipe_drift")
-	if batch.material_override != _materials.frame \
+	if not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.frame) \
 			or batch.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 			or batch.material_overlay != null or batch.layers != 1 \
 			or not is_zero_approx(batch.extra_cull_margin) \
@@ -1792,8 +1792,8 @@ func get_route_identity_visual_audit() -> Dictionary:
 		"family_id": &"cargo_route_identity_fascia",
 		"copy_count": ROUTE_IDENTITY_COPY_COUNT,
 		"incremental_renderer_submissions": 0,
-		"material_reused": cyan.material_override == _materials.cue \
-			and hazard.material_override == _materials.hazard,
+		"material_reused": StationSurfaceKit.panel_material_matches_source(cyan.material_override, _materials.cue) \
+			and StationSurfaceKit.panel_material_matches_source(hazard.material_override, _materials.hazard),
 		"collision_nodes": get_node(^"VisualRouteCues").find_children(
 			"*", "CollisionObject3D", true, false
 		).size(),

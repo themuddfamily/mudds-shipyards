@@ -66,7 +66,7 @@ static func build(
 		for surface_index in source.mesh.get_surface_count():
 			if source.mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
 				return null
-			var candidate := source.get_active_material(surface_index) as StandardMaterial3D
+			var candidate := StationSurfaceKit.get_panel_source_material(source.get_active_material(surface_index))
 			if candidate == null or candidate.next_pass != null \
 					or candidate.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
 					or candidate.billboard_mode != BaseMaterial3D.BILLBOARD_DISABLED \

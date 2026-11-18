@@ -658,7 +658,7 @@ func get_observation_chair_material_audit() -> Dictionary:
 			or visual.mesh.get_surface_count() != COMMON_CHAIR_MATERIAL_KEYS.size():
 			errors.append("observation chair renderer scope drift")
 			continue
-		if back_mesh == null or back_mesh.material_override != backrest_material:
+		if back_mesh == null or not StationSurfaceKit.panel_material_matches_source(back_mesh.material_override, backrest_material):
 			errors.append("observation backrest material scope drift")
 		else:
 			backrest_count += 1
@@ -696,15 +696,15 @@ func get_observation_chair_material_audit() -> Dictionary:
 					correct = false
 			if not correct:
 				errors.append("observation chair collider roster drift")
-		if visual.get_active_material(3) != fabric_material:
+		if not StationSurfaceKit.panel_material_matches_source(visual.get_active_material(3), fabric_material):
 			errors.append("observation seat material hierarchy drift")
 		var arm_pads := StationDressingBatch.find_authored_child_pieces(chair, "ArmPad*")
 		if arm_pads.size() != 2:
 			errors.append("observation arm pad roster drift")
-		if visual.get_active_material(4) != dark_material:
+		if not StationSurfaceKit.panel_material_matches_source(visual.get_active_material(4), dark_material):
 			errors.append("observation arm material hierarchy drift")
 		for surface_index in COMMON_CHAIR_MATERIAL_KEYS.size():
-			if visual.get_active_material(surface_index) != _materials[COMMON_CHAIR_MATERIAL_KEYS[surface_index]]:
+			if not StationSurfaceKit.panel_material_matches_source(visual.get_active_material(surface_index), _materials[COMMON_CHAIR_MATERIAL_KEYS[surface_index]]):
 				errors.append("observation chair material binding drift")
 		if visual.transform != Transform3D.IDENTITY or not visual.visible \
 			or visual.layers != 1 or visual.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
@@ -1202,7 +1202,7 @@ func get_render_allocation_report() -> Dictionary:
 				_transformed_mesh_bounds(multi.mesh.get_aabb(), _hatch_fastener_transforms)
 			)
 		mesh_matches = multi.mesh == _hatch_fastener_mesh
-		material_matches = _hatch_fastener_batch.material_override == _materials.get("brass")
+		material_matches = StationSurfaceKit.panel_material_matches_source(_hatch_fastener_batch.material_override, _materials.get("brass"))
 
 	var nutrient_expected_buffer := _encode_multimesh_transforms(
 		_nutrient_tank_band_transforms
@@ -1255,7 +1255,7 @@ func get_render_allocation_report() -> Dictionary:
 				and nutrient_mesh_metadata.has(TorusGeometryBudget.AUTHORED_META)
 			)
 		nutrient_material_matches = (
-			_nutrient_tank_band_batch.material_override == _materials.get("copper")
+			StationSurfaceKit.panel_material_matches_source(_nutrient_tank_band_batch.material_override, _materials.get("copper"))
 		)
 		nutrient_renderer_state_matches = (
 			nutrient_multi.instance_count == NUTRIENT_TANK_BAND_COPY_COUNT
@@ -1328,7 +1328,7 @@ func get_render_allocation_report() -> Dictionary:
 				and valve_mesh_metadata.size() == 1
 				and valve_mesh_metadata.has(TorusGeometryBudget.AUTHORED_META)
 			)
-		valve_material_matches = _nutrient_valve_batch.material_override == _materials.get("red")
+		valve_material_matches = StationSurfaceKit.panel_material_matches_source(_nutrient_valve_batch.material_override, _materials.get("red"))
 		valve_renderer_state_matches = (
 			valve_multi.instance_count == NUTRIENT_VALVE_COPY_COUNT
 			and valve_multi.visible_instance_count == -1
@@ -1378,7 +1378,7 @@ func get_render_allocation_report() -> Dictionary:
 				_garden_rack_crown_transforms
 			)
 		)
-		and _garden_rack_crown_batch.material_override == _materials.get("structural")
+		and StationSurfaceKit.panel_material_matches_source(_garden_rack_crown_batch.material_override, _materials.get("structural"))
 		and _garden_rack_crown_batch.cast_shadow
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _garden_rack_crown_batch.layers == 1
@@ -1411,8 +1411,7 @@ func get_render_allocation_report() -> Dictionary:
 					_common_ceiling_light_body_transforms
 				)
 			)
-			and _common_ceiling_light_body_batch.material_override
-				== _materials.get("graphite")
+			and StationSurfaceKit.panel_material_matches_source(_common_ceiling_light_body_batch.material_override, _materials.get("graphite"))
 			and _common_ceiling_light_body_batch.cast_shadow
 				== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			and _common_ceiling_light_body_batch.layers == 1
@@ -1432,7 +1431,7 @@ func get_render_allocation_report() -> Dictionary:
 		and _corridor_deck_seam_batch.multimesh.mesh.get_aabb().size.is_equal_approx(
 			Vector3(4.2, 0.02, 0.045)
 		)
-		and _corridor_deck_seam_batch.material_override == _materials.get("teal_dim")
+		and StationSurfaceKit.panel_material_matches_source(_corridor_deck_seam_batch.material_override, _materials.get("teal_dim"))
 		and (_corridor_deck_seam_batch.get_meta("authored_instance_transforms", []) as Array).size()
 			== CORRIDOR_DECK_SEAM_COPY_COUNT
 		and _corridor_deck_seam_batch.get_child_count() == 0
@@ -1456,7 +1455,7 @@ func get_render_allocation_report() -> Dictionary:
 				_galley_door_pull_transforms
 			)
 		)
-		and _galley_door_pull_batch.material_override == _materials.get("brass")
+		and StationSurfaceKit.panel_material_matches_source(_galley_door_pull_batch.material_override, _materials.get("brass"))
 		and _galley_door_pull_batch.cast_shadow
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _galley_door_pull_batch.layers == 1
@@ -1482,7 +1481,7 @@ func get_render_allocation_report() -> Dictionary:
 				_galley_mug_batch.multimesh.mesh.get_aabb(), _galley_mug_transforms
 			)
 		)
-		and _galley_mug_batch.material_override == _materials.get("plastic_pale")
+		and StationSurfaceKit.panel_material_matches_source(_galley_mug_batch.material_override, _materials.get("plastic_pale"))
 		and _galley_mug_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _galley_mug_batch.layers == 1
 		and _galley_mug_batch.visible
@@ -1510,7 +1509,7 @@ func get_render_allocation_report() -> Dictionary:
 				_potting_pull_batch.multimesh.mesh.get_aabb(), _potting_pull_transforms
 			)
 		)
-		and _potting_pull_batch.material_override == _materials.get("brass")
+		and StationSurfaceKit.panel_material_matches_source(_potting_pull_batch.material_override, _materials.get("brass"))
 		and _potting_pull_batch.cast_shadow
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _potting_pull_batch.layers == 1
@@ -1538,7 +1537,7 @@ func get_render_allocation_report() -> Dictionary:
 				_mess_bench_leg_batch.multimesh.mesh.get_aabb(), _mess_bench_leg_transforms
 			)
 		)
-		and _mess_bench_leg_batch.material_override == _materials.get("structural")
+		and StationSurfaceKit.panel_material_matches_source(_mess_bench_leg_batch.material_override, _materials.get("structural"))
 		and _mess_bench_leg_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _mess_bench_leg_batch.layers == 1
 		and _mess_bench_leg_batch.get_child_count() == 0
@@ -1568,7 +1567,7 @@ func get_render_allocation_report() -> Dictionary:
 				_mess_trestle_foot_transforms
 			)
 		)
-		and _mess_trestle_foot_batch.material_override == _materials.get("graphite")
+		and StationSurfaceKit.panel_material_matches_source(_mess_trestle_foot_batch.material_override, _materials.get("graphite"))
 		and _mess_trestle_foot_batch.cast_shadow
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _mess_trestle_foot_batch.layers == 1
@@ -1596,7 +1595,7 @@ func get_render_allocation_report() -> Dictionary:
 				_mess_mug_batch.multimesh.mesh.get_aabb(), _mess_mug_transforms
 			)
 		)
-		and _mess_mug_batch.material_override == _materials.get("plastic_pale")
+		and StationSurfaceKit.panel_material_matches_source(_mess_mug_batch.material_override, _materials.get("plastic_pale"))
 		and _mess_mug_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _mess_mug_batch.layers == 1
 		and _mess_mug_batch.get_child_count() == 0
@@ -1621,7 +1620,7 @@ func get_render_allocation_report() -> Dictionary:
 				_berth_boot_batch.multimesh.mesh.get_aabb(), _berth_boot_transforms
 			)
 		)
-		and _berth_boot_batch.material_override == _materials.get("leather")
+		and StationSurfaceKit.panel_material_matches_source(_berth_boot_batch.material_override, _materials.get("leather"))
 		and _berth_boot_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _berth_boot_batch.layers == 1
 		and _berth_boot_batch.get_child_count() == 0
@@ -1644,7 +1643,7 @@ func get_render_allocation_report() -> Dictionary:
 				_common_ceiling_light_lens_batch.multimesh.mesh.get_aabb(), _common_ceiling_light_lens_transforms
 			)
 		)
-		and _common_ceiling_light_lens_batch.material_override == _materials.get("warm_light")
+		and StationSurfaceKit.panel_material_matches_source(_common_ceiling_light_lens_batch.material_override, _materials.get("warm_light"))
 		and _common_ceiling_light_lens_batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _common_ceiling_light_lens_batch.layers == 1
 		and _common_ceiling_light_lens_batch.lod_bias == 1.0
@@ -1969,7 +1968,7 @@ func _inspect_garden_bench_leg_batching() -> Dictionary:
 			or batch.multimesh.instance_count != expected_transforms.size()
 			or (batch.get_meta("authored_instance_transforms", []) as Array)
 				!= expected_transforms
-			or batch.material_override != _materials.get("structural")
+			or not StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials.get("structural"))
 			or not bool(batch.get_meta("visual_detail_only", false))
 			or batch.get_script() != null
 			or batch.get_child_count() != 0
@@ -2032,7 +2031,7 @@ func _inspect_garden_column_collar_mesh_sharing() -> Dictionary:
 		errors.append("garden-column collar landmark transform drift")
 	elif not landmark.visible \
 			or landmark.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-			or landmark.material_override != _materials.get("copper") \
+			or not StationSurfaceKit.panel_material_matches_source(landmark.material_override, _materials.get("copper")) \
 			or landmark.material_overlay != null \
 			or landmark.layers != 1 \
 			or not is_zero_approx(landmark.transparency):
@@ -2059,7 +2058,7 @@ func _inspect_garden_column_collar_mesh_sharing() -> Dictionary:
 		and batch_multi.custom_aabb.is_equal_approx(
 			_transformed_mesh_bounds(_garden_column_collar_mesh.get_aabb(), batch_transforms)
 		)
-		and _garden_column_collar_batch.material_override == _materials.get("copper")
+		and StationSurfaceKit.panel_material_matches_source(_garden_column_collar_batch.material_override, _materials.get("copper"))
 		and _garden_column_collar_batch.cast_shadow
 			== GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and _garden_column_collar_batch.layers == 1
@@ -2176,7 +2175,7 @@ func _inspect_pipe_collar_mesh_sharing() -> Dictionary:
 			submissions += mesh.get_surface_count()
 			if mesh != _pipe_collar_mesh:
 				errors.append("pipe collar shared-mesh identity drift")
-			if collar.material_override != _materials.get("graphite") \
+			if not StationSurfaceKit.panel_material_matches_source(collar.material_override, _materials.get("graphite")) \
 					or collar.rotation_degrees != Vector3(90, 0, 0) \
 					or not bool(collar.get_meta("station_service_detail", false)) \
 					or collar.get_child_count() != 0:

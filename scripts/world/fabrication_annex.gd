@@ -977,7 +977,7 @@ func get_floor_render_optimization_contract() -> Dictionary:
 		and mesh.get_surface_count() == 1
 		and vertex_count == NON_WORK_BAY_SURFACE_DEFINITIONS.size() * 324
 		and mesh.get_aabb().is_equal_approx(AABB(Vector3(-14.0, -0.4, 0.0), Vector3(28.0, 0.4, 20.0)))
-		and renderer.material_override == _materials[&"deck"]
+		and StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials[&"deck"])
 		and renderer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(renderer.visibility_range_begin)
 		and is_zero_approx(renderer.visibility_range_end)
@@ -1077,7 +1077,7 @@ func get_work_bay_surface_render_optimization_contract() -> Dictionary:
 		and batch.multimesh.mesh == StationSurfaceKit.rounded_box_mesh_cached(
 			WORK_BAY_SURFACE_SIZE, _mesh_cache
 		)
-		and batch.material_override == _materials[&"deck"]
+		and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials[&"deck"])
 		and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(batch.visibility_range_begin)
 		and is_zero_approx(batch.visibility_range_end)
@@ -1145,7 +1145,7 @@ func get_overhead_structure_render_optimization_contract() -> Dictionary:
 		and mesh != null
 		and mesh.get_surface_count() == 1
 		and vertex_count == OVERHEAD_STRUCTURE_DEFINITIONS.size() * 324
-		and renderer.material_override == _materials[&"structure"]
+		and StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials[&"structure"])
 		and renderer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(renderer.visibility_range_begin)
 		and is_zero_approx(renderer.visibility_range_end)
@@ -1216,7 +1216,7 @@ func get_ceiling_portal_render_optimization_contract() -> Dictionary:
 		and mesh.get_aabb().is_equal_approx(
 			AABB(Vector3(-13.7, 3.875, 4.26), Vector3(27.4, 1.735, 15.44))
 		)
-		and renderer.material_override == _materials[&"ceiling"]
+		and StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials[&"ceiling"])
 		and renderer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(renderer.visibility_range_begin)
 		and is_zero_approx(renderer.visibility_range_end)
@@ -1292,7 +1292,7 @@ func get_roof_column_render_optimization_contract() -> Dictionary:
 		and batch.multimesh != null
 		and batch.multimesh.instance_count == ROOF_COLUMN_POSITIONS.size()
 		and batch.multimesh.mesh != null
-		and batch.material_override == _materials[&"structure"]
+		and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials[&"structure"])
 	)
 	return {
 		"valid": batch_exact and transforms_exact and collision_exact,
@@ -1373,7 +1373,7 @@ func get_fabricator_base_render_optimization_contract() -> Dictionary:
 		and batch.multimesh != null
 		and batch.multimesh.instance_count == FABRICATOR_BASE_POSITIONS.size()
 		and batch.multimesh.mesh == StationSurfaceKit.rounded_box_mesh_cached(FABRICATOR_BASE_SIZE, _mesh_cache)
-		and batch.material_override == _materials[&"machine"]
+		and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials[&"machine"])
 		and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(batch.visibility_range_begin)
 		and is_zero_approx(batch.visibility_range_end)
@@ -1448,7 +1448,7 @@ func get_work_bench_render_optimization_contract() -> Dictionary:
 		and batch.multimesh != null
 		and batch.multimesh.instance_count == WORK_BENCH_POSITIONS.size()
 		and batch.multimesh.mesh == StationSurfaceKit.rounded_box_mesh_cached(WORK_BENCH_SIZE, _mesh_cache)
-		and batch.material_override == _materials[&"structure"]
+		and StationSurfaceKit.panel_material_matches_source(batch.material_override, _materials[&"structure"])
 		and batch.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(batch.visibility_range_begin)
 		and is_zero_approx(batch.visibility_range_end)
@@ -1511,7 +1511,7 @@ func get_guardrail_render_optimization_contract() -> Dictionary:
 		and mesh != null
 		and mesh.get_surface_count() == 1
 		and vertex_count == expected_part_count * 324
-		and renderer.material_override == _materials[&"rail"]
+		and StationSurfaceKit.panel_material_matches_source(renderer.material_override, _materials[&"rail"])
 		and renderer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		and is_zero_approx(renderer.visibility_range_begin)
 		and is_zero_approx(renderer.visibility_range_end)

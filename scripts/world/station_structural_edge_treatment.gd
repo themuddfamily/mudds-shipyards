@@ -118,7 +118,9 @@ static func accepts(mesh_instance: MeshInstance3D) -> bool:
 		return false
 	if (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() != ROLLED_BOX_VERTEX_COUNT:
 		return false
-	var material := mesh_instance.material_override as BaseMaterial3D
+	var material: BaseMaterial3D = StationSurfaceKit.get_panel_source_material(mesh_instance.material_override)
+	if material == null:
+		material = mesh_instance.material_override as BaseMaterial3D
 	if material == null:
 		return false
 	if material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or material.emission_enabled:
@@ -150,7 +152,7 @@ static func apply(world: Node3D, cache: Dictionary) -> Dictionary:
 				errors.append("aabb_drift:%s" % world.get_path_to(mesh_instance))
 				continue
 			mesh_instance.mesh = treated
-			var material := mesh_instance.material_override as StandardMaterial3D
+			var material := StationSurfaceKit.get_panel_source_material(mesh_instance.material_override)
 			pieces.append({
 				"path": world.get_path_to(mesh_instance),
 				"size": authored_size,
