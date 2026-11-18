@@ -13,6 +13,8 @@ const STATION_APPROACH := [
 	Vector3(-53.0, 0.38, 33.5), Vector3(-53.0, 0.38, 40.0),
 	Vector3(-42.0, 0.38, 40.0),
 ]
+var _katana_ground := false
+var _ground_initial: Dictionary = {}
 var _walking_identity: Dictionary = {}
 var _initial_player_id := 0
 var _initial_peer_id := 0
@@ -33,6 +35,7 @@ func _peer_profile() -> Dictionary:
 
 func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringArray:
 	var args := super._peer_arguments(role, display)
+	if _katana_ground: args.append("--katana-ground-handoff")
 	if _dedicated_headless_authority and role == "host":
 		args.append("--dedicated-headless-authority")
 	return args
@@ -41,11 +44,24 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 func _print_peer_success() -> void:
 	# Inherited caller invokes this only after every actual OS exit is zero and
 	# every recorded actor PID is absent. No peer prints this suite marker.
+	if _katana_ground:
+		print("KATANA_NETWORK_GROUND_HANDOFF_OK checks=%d" % _checks)
+		return
 	print("JOVIAN_NETWORK_TWO_CLIENT_BOARDING_OK checks=%d" % _checks)
 
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	_katana_ground = "--katana-ground-handoff" in args
+	args.erase("--katana-ground-handoff")
+	var package_index := args.find("--package-under-test")
+	if package_index >= 0 and package_index+1 < args.size():
+		_package_under_test = args[package_index+1]
+		args.remove_at(package_index+1)
+		args.remove_at(package_index)
+	if not _package_under_test.is_empty():
+		if not _require(FileAccess.file_exists("res://project.binary"),"Actor loads requested actual package"): return
+		print("PASSENGER_PACKAGE_LOADED: pid=",OS.get_process_id()," package=",_package_under_test)
 	_dedicated_headless_authority = "--dedicated-headless-authority" in args
 	args.erase("--dedicated-headless-authority")
 	if _dedicated_headless_authority:
@@ -78,13 +94,17 @@ func _run() -> void:
 	_game.configure_runtime_settings_persistence(store)
 	root.add_child(_game)
 	await _ticks(4)
-	_craft = _game.get_node("JovianLightFreighter") as JovianLightFreighter
+	_craft = _game.get_node("KatanaFighter") as HeroShip if _katana_ground else _game.get_node("JovianLightFreighter") as JovianLightFreighter
 	_player = _game.get_node("Player") as PlayerController
 	_initial_player_id = _player.get_instance_id()
 	_write(_role + ".main_ready", {"pid": OS.get_process_id(), "player_id": str(_initial_player_id)})
 	if _require(_game.hud is GameHUD and _game.phase == GameFlow.Phase.INTRO,
 		"actual fresh Main starts at ordinary intro with its real HUD and player"):
-		if _role == "host":
+		if _katana_ground:
+			_ground_initial = _ground_neighbors()
+			if _role == "host": await _ground_host()
+			else: await _ground_client()
+		elif _role == "host":
 			await _host()
 		else:
 			await _client()
@@ -823,3 +843,232 @@ func _wait_file(name: String, seconds: float) -> bool:
 		return _require(FileAccess.file_exists(_directory.path_join(name)), "actual owned OS exit receipt: " + name)
 	return await _boundary(func(): return FileAccess.file_exists(_directory.path_join(name)), seconds,
 		"peer boundary arrives: " + name)
+
+
+const KATANA_STATION_ROUTE := [Vector3(8,0,11),Vector3(8,0,13.5),Vector3(35,0,13.5),
+	Vector3(35,0,15.5),Vector3(39,0,15.5),Vector3(47,0,15.5),Vector3(39,0,15.5),
+	Vector3(39,0,8.5),Vector3(47,0,8.5),Vector3(47,0,7),Vector3(47,0,-8),
+	Vector3(64,0,-8),Vector3(64,0,-22),Vector3(64,0,-30),Vector3(65.4,0,-28.4)]
+
+
+func _ground_host() -> void:
+	if not await _button("IntroBeginShiftButton"): return
+	if not await _boundary(func(): return _player.is_on_floor() and _player.is_control_enabled(),8.0,"playing host begins normal supported shift"): return
+	if not _require(_game.host_network_session(_port).accepted,"playing host opens real production session"): return
+	# This first new assertion uses only accepted-base APIs. Exact old source
+	# must expose its real missing Katana ship/seat, never a missing new API.
+	var snapshot := _game.network_session.get_boarding_snapshot()
+	var registered := false
+	var pilot_count := 0
+	var other_seats := 0
+	for ship in snapshot.get("ships",[]):
+		if ship.get("ship_id") == &"katana_provisional": registered = true
+	for seat in snapshot.get("seats",[]):
+		if seat.get("ship_id") == &"katana_provisional":
+			if seat.get("role") == &"pilot" and seat.get("seat_id") == &"katana_provisional_pilot": pilot_count += 1
+			else: other_seats += 1
+	print("KATANA_NETWORK_REGISTRATION_CONTROL: actual_snapshot=",snapshot," registered=",registered," pilot_count=",pilot_count," other_seats=",other_seats)
+	if not _require(registered and pilot_count == 1 and other_seats == 0,"actual playing server registers exactly Katana and its sole pilot seat before any new API"): return
+	var start := _player.global_position
+	if not await _ground_walk(start+Vector3(1,0,0),false): return
+	if not _require(_player.global_position.distance_to(start)>0.8 and _player.is_on_floor() and not _player.is_seated(),"host really walks and remains a supported playing actor"): return
+	_write("host.ready",{"pid":OS.get_process_id(),"playing":true})
+	for role in ["client","client_b"]:
+		if not await _wait_file(role+".admitted",30.0): return
+	for role in ["client","client_b"]:
+		if not await _wait_file(role+".opened",120.0): return
+		if not await _boundary(func(): return _ground_canopy(true),8.0,"host sees actual opened Katana canopy and collision fraction"): return
+		var peer := int(_read(role+".admitted").peer_id)
+		var access: Dictionary = _game.get("_network_katana_ground_access")
+		if not _require(int(access.get("peer_id",0)) == peer and _ground_pilot_count() == 0,"open access has one owner without granting any seat"): return
+		if not await _wait_file(("client_b" if role == "client" else "client")+"."+role+".observed_open",8.0): return
+		_write("host."+role+".open",{})
+		if not await _wait_file(role+".seated",20.0): return
+		if not await _boundary(func(): return _ground_canopy(false) and _ground_pilot_count() == 1,8.0,"host sees exact single pilot and sealed actual hull"): return
+		if not _require(_ground_pilot_peer() == peer and not _player.is_seated() and not _game.get("_piloting") and _player.is_on_floor(),"current remote pilot owns ledger while host stays supported on foot"): return
+		if not await _wait_file(("client_b" if role == "client" else "client")+"."+role+".observed_sealed",8.0): return
+		_write("host."+role+".seated",{})
+		if not await _wait_file(role+".inside_exit",20.0): return
+		if not await _boundary(func(): return _ground_canopy(true) and _ground_pilot_count() == 0,8.0,"confirmed inside exit opens host ramp and clears exactly one seat"): return
+		access = _game.get("_network_katana_ground_access")
+		var before := _game.network_session.get_boarding_snapshot()
+		var refused := _game._claim_network_host_pilot_seat(_craft)
+		if not _require(int(access.get("peer_id",0)) == peer and access.get("phase") == &"exit"
+			and not bool(refused.get("accepted",false)) and _game.network_session.get_boarding_snapshot() == before,
+			"post-exit access owner prevents playing host from stealing the helm"): return
+		if not await _wait_file(("client_b" if role == "client" else "client")+"."+role+".observed_exit",8.0): return
+		_write("host."+role+".inside_exit",{})
+		if not await _wait_file(role+".closed",30.0): return
+		if not await _boundary(func(): return _ground_canopy(false),8.0,"outside close reaches actual host sealed state"): return
+		if not _require((_game.get("_network_katana_ground_access") as Dictionary).is_empty() and _ground_pilot_count() == 0,"outside close retires only ground access ownership"): return
+		if not await _wait_file(("client_b" if role == "client" else "client")+"."+role+".observed_closed",8.0): return
+		_write("host."+role+".complete",{})
+	if not _require(_ground_neighbors() == _ground_initial,"ground handoff preserves all fourteen other craft and exact homes"): return
+	_write("host.ground_complete",{"pid":OS.get_process_id(),"playing":true})
+	for role in ["client","client_b"]:
+		if not await _wait_file(role+".ground_complete",12.0): return
+	_write("host.release",{})
+
+
+func _ground_client() -> void:
+	if not await _wait_file("host.ready",30.0): return
+	if not await _button("IntroServerBrowserButton"): return
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	(_game.hud.get("_server_browser_player_name") as LineEdit).text = "Katana "+_role
+	if not await _button("ServerBrowserManualJoinButton") or not await _boundary(_authenticated,20.0,"real remote Main authenticates through ordinary browser"): return
+	_initial_peer_id = _game.network_session.multiplayer.get_unique_id()
+	var admitted: Dictionary = (_game.network_session.get_server_offer().get("admission",{}) as Dictionary).get("peer",{})
+	_initial_peer_generation = int(admitted.get("peer_generation",0))
+	_write(_role+".admitted",{"pid":OS.get_process_id(),"peer_id":_initial_peer_id,"peer_generation":_initial_peer_generation})
+	if not await _button("ServerBrowserBackButton") or not await _button("IntroBeginShiftButton"): return
+	if not await _boundary(func(): return _player.is_on_floor() and _player.is_control_enabled(),8.0,"remote starts supported ordinary station walking"): return
+	if _role == "client_b":
+		if not await _ground_observe_stage("client","opened","open",true,120.0): return
+		if not await _ground_observe_stage("client","seated","sealed",false,30.0): return
+		if not await _ground_observe_stage("client","inside_exit","exit",true,30.0): return
+		if not await _ground_foreign_access_refusal(): return
+		_write("client_b.foreign_refused",{})
+		if not await _ground_observe_stage("client","closed","closed",false,30.0): return
+		if not await _wait_file("host.client.complete",8.0): return
+	for point in KATANA_STATION_ROUTE:
+		if not await _ground_walk(point,false): return
+	var area := _craft.get_node("ShipBoardingArea") as ShipBoardingArea
+	var old_generation := _game.get("_transition_generation")
+	_game._board_ship(_craft)
+	if not _require(not area.is_reserved() and _game.get("_transition_generation") == old_generation and not _player.is_seated(),"outside sealed direct boarding refuses without reservation or transition"): return
+	var hatch := _craft.get_node("CabinHatchInteraction") as ShipCabinHatch
+	await _look(hatch.global_position)
+	if not _require(_game.station_interaction_candidate == hatch,"normal remote look discovers actual reachable Katana hatch"): return
+	await _press(&"interact")
+	if not await _boundary(func(): return _ground_canopy(true) and (_game.get("_network_client_boarding_request") as Dictionary).is_empty(),8.0,"host-confirmed access opens logical and physical replica hull"): return
+	if not await _ground_duplicate_open_refusal(): return
+	_write(_role+".opened",{"peer":_initial_peer_id})
+	if not await _wait_file("host."+_role+".open",8.0): return
+	for point in [Vector3(-6.6,0,0),Vector3(-0.9,0.6,0)]:
+		if not await _ground_walk(_craft.to_global(point),true): return
+	await _look(_craft.get_pilot_seat_anchor().global_position)
+	await _press(&"interact")
+	if not await _boundary(func(): return _player.is_seated_at(_craft.get_pilot_seat_anchor()) and _game.get("_piloting")
+		and not _game.get("_transition_busy") and _ground_canopy(false),8.0,"normal Interact seats same actual remote pilot and host seals canopy"): return
+	var claim: Dictionary = _game.get("_network_client_boarding_claim")
+	if not _require(claim.get("role") == &"pilot" and claim.get("seat_id") == &"katana_provisional_pilot"
+		and area.get_reservation_token() == _player and _player.get_instance_id() == _initial_player_id,
+		"actual remote Player holds only current single pilot claim"): return
+	var duplicate_generation := _game.get("_transition_generation")
+	_game._board_ship(_craft)
+	if not _require(_game.get("_transition_generation") == duplicate_generation and area.get_reservation_token() == _player,
+		"duplicate actual seated boarding cannot change transition or physical reservation"): return
+	_write(_role+".seated",{"peer":_initial_peer_id})
+	if not await _wait_file("host."+_role+".seated",8.0): return
+	await _press(&"interact")
+	if not await _boundary(func(): return not _player.is_seated() and not _game.get("_transition_busy") and not _game.get("_piloting")
+		and _player.is_on_floor() and _player.is_control_enabled() and not area.is_reserved() and _ground_canopy(true),8.0,
+		"host-confirmed grounded exit restores same supported inside Player and releases actual seat"): return
+	if not _require(_craft.to_local(_player.global_position).distance_to(Vector3(-0.9,0.6,0))<0.05
+		and (_player.get_node("%PlayerCamera") as Camera3D).current and not _craft.get_camera().current,
+		"inside release retains exact stand and restores Player camera without exterior teleport"): return
+	_write(_role+".inside_exit",{"peer":_initial_peer_id})
+	if not await _wait_file("host."+_role+".inside_exit",8.0): return
+	if _role == "client" and not await _wait_file("client_b.foreign_refused",15.0): return
+	for point in [Vector3(-6.6,0,0),Vector3(-8,0,0),Vector3(-8,0,1.6),Vector3(-6.6,0,1.6)]:
+		if not await _ground_walk(_craft.to_global(point),true): return
+	await _look(hatch.global_position)
+	if not _require(_game.station_interaction_candidate == hatch,"same outside Player reaches actual close control after full ramp walk"): return
+	await _press(&"interact")
+	if not await _boundary(func(): return _ground_canopy(false) and (_game.get("_network_client_boarding_request") as Dictionary).is_empty(),8.0,"outside close is host acknowledged and physically sealed"): return
+	_write(_role+".closed",{})
+	if not await _wait_file("host."+_role+".complete",8.0): return
+	if _role == "client":
+		if not await _ground_observe_stage("client_b","opened","open",true,120.0): return
+		if not await _ground_observe_stage("client_b","seated","sealed",false,30.0): return
+		if not await _ground_observe_stage("client_b","inside_exit","exit",true,30.0): return
+		if not await _ground_observe_stage("client_b","closed","closed",false,30.0): return
+	if not await _wait_file("host.ground_complete",120.0): return
+	if not _require(_ground_neighbors() == _ground_initial and _player.is_on_floor() and not _player.is_seated(),"both full ground pilots finish supported with all fourteen other craft preserved"): return
+	_write(_role+".ground_complete",{"pid":OS.get_process_id(),"player_id":str(_player.get_instance_id())})
+	await _wait_file("host.release",12.0)
+
+
+func _ground_foreign_access_refusal() -> bool:
+	var pose := _player.global_transform
+	var before: Dictionary = _game.get("_network_client_boarding_claim")
+	var seats: Array[StringName] = [&"katana_provisional_pilot"]
+	var asked: Dictionary = _game.call("_begin_network_client_boarding_request",_craft,null,&"access_close",&"pilot",seats)
+	if not _require(bool(asked.get("accepted",false)),"foreign negative request enters existing authenticated boarding transport"): return false
+	if not await _boundary(func(): return (_game.get("_network_client_boarding_request") as Dictionary).is_empty(),8.0,"foreign access receives authoritative refusal"): return false
+	var audit: Dictionary = _game.get("_network_client_boarding_audit")
+	return _require(audit.get("last_status") == &"ground_access_owned" and _player.global_transform == pose
+		and (_game.get("_network_client_boarding_claim") as Dictionary) == before and _ground_canopy(true),
+		"other peer cannot close or steal retained post-exit access and remains unmoved on foot")
+
+
+func _ground_canopy(open: bool) -> bool:
+	return _craft.is_canopy_open() == open and absf(float(_craft.get("_access_fraction"))-(1.0 if open else 0.0))<0.001
+
+
+func _ground_pilot_count() -> int:
+	var count := 0
+	for occupancy in _game.network_session.get_boarding_snapshot().get("occupancies",[]):
+		if occupancy.get("ship_id") == &"katana_provisional": count += 1
+	return count
+
+
+func _ground_pilot_peer() -> int:
+	for occupancy in _game.network_session.get_boarding_snapshot().get("occupancies",[]):
+		if occupancy.get("ship_id") == &"katana_provisional": return int(occupancy.get("peer_id",0))
+	return 0
+
+
+func _ground_neighbors() -> Dictionary:
+	var result := {}
+	for craft: HeroShip in _game.get_flyable_ships():
+		if craft == _craft: continue
+		var berth := _game.world.get_berth_node(craft.get_home_berth_id()) as ShipBerth
+		result[craft.get_ship_id()] = {"pose":craft.global_transform,"source":_game.get_combat_authority().get_source_id(craft),
+			"settings":[craft.mouse_sensitivity,craft.invert_mouse_y,craft.get_camera().fov,craft.maximum_chase_camera_rotation_lag_degrees],
+			"berth_pose":berth.get_dock_transform(),"owner":berth.get_reservation_owner(),"occupant":berth.get_occupant(),
+			"token":berth.get_reservation_token(craft),"center":berth.landing_volume_center}
+	return result
+
+
+func _ground_walk(target: Vector3,ramp: bool) -> bool:
+	var reached := false
+	for frame in (400 if ramp else 900):
+		if _aborted(): return false
+		var offset := target-_player.global_position
+		offset.y = 0
+		if absf(offset.x)<(0.005 if ramp else 0.02): offset.x = 0
+		if absf(offset.z)<(0.005 if ramp else 0.02): offset.z = 0
+		if offset.length()<=(0.01 if ramp else 0.035):
+			reached = true
+			break
+		var direction := (_player.get_node("%CameraYaw") as Node3D).global_basis.inverse()*offset.normalized()
+		_release_walk()
+		var strength := (0.23 if offset.length()<0.12 else 0.35 if offset.length()<0.7 else 1.0) if ramp else (0.4 if offset.length()<0.8 else 1.0)
+		_action(&"move_right" if direction.x>0 else &"move_left",true,absf(direction.x)*strength)
+		_action(&"move_back" if direction.z>0 else &"move_forward",true,absf(direction.z)*strength)
+		await _ticks(1)
+	_release_walk()
+	await _ticks(12)
+	print("KATANA_NETWORK_GROUND_WALK: role=",_role," target=",target," actual=",_player.global_position," reached=",reached)
+	return _require(reached and _player.is_on_floor() and _player.get_instance_id() == _initial_player_id,
+		"same actual Player continuously walks supported station or ramp endpoint")
+
+
+func _ground_observe_stage(role: String,marker: String,label: String,open: bool,seconds: float) -> bool:
+	if not await _wait_file(role+"."+marker,seconds): return false
+	if not await _boundary(func(): return _ground_canopy(open),8.0,"third real peer observes exact host canopy state "+role+" "+label): return false
+	_write(_role+"."+role+".observed_"+label,{"open":_craft.is_canopy_open(),"fraction":_craft.get("_access_fraction")})
+	return true
+
+
+func _ground_duplicate_open_refusal() -> bool:
+	var pose := _player.global_transform
+	var seats: Array[StringName] = [&"katana_provisional_pilot"]
+	var asked: Dictionary = _game.call("_begin_network_client_boarding_request",_craft,null,&"access_open",&"pilot",seats)
+	if not _require(bool(asked.get("accepted",false)),"duplicate open enters authenticated ordered access stream"): return false
+	if not await _boundary(func(): return (_game.get("_network_client_boarding_request") as Dictionary).is_empty(),8.0,"duplicate access receives actual refusal"): return false
+	return _require((_game.get("_network_client_boarding_audit") as Dictionary).get("last_status") == &"ground_access_already_open"
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() and _ground_canopy(true)
+		and _player.global_transform == pose,"duplicate open cannot steal access, close canopy, create a claim or move actor")
