@@ -844,6 +844,11 @@ func get_validation_errors() -> PackedStringArray:
 		errors.append("module component counts exceed the declared quality budget")
 	var render := get_render_allocation_report()
 	if not bool(render.exact_counts):
+		print("STATION_HABITAT_CONSTRUCTION_ALLOCATION_REJECTION: ", JSON.stringify({
+			"module_path": str(get_path()) if is_inside_tree() else str(name),
+			"module_id": str(MODULE_ID),
+			"render_allocation_report": render,
+		}))
 		errors.append("Habitat render allocations drifted from the frozen component-local roster")
 	if not bool(render.renderer_buffer_matches_authored):
 		errors.append("Habitat hatch-fastener renderer buffer drifted from its authored transforms")
