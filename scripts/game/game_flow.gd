@@ -16195,8 +16195,18 @@ func _publish_network_landing_state(ship_to_publish: HeroShip, state: StringName
 	var entity_id := ship_to_publish.get_ship_id()
 	var entity_generation := int(_network_landing_entities.get(entity_id, 0))
 	if entity_generation <= 0:
+		var initial_state: StringName = &"flying"
+		if entity_id == &"katana_provisional" and state == &"landed":
+			if not _katana_ground_home_is_current(ship_to_publish):
+				return {"accepted":false,"status":&"initial_home_dock_unavailable"}
+			var home := world.get_berth_node(&"katana_home_berth") as ShipBerth
+			var token := StringName(_berth_tokens.get(ship_to_publish.get_instance_id(),&""))
+			var dock: Dictionary = ship_to_publish.call(&"confirm_initial_home_dock",home,token)
+			if not bool(dock.get("accepted",false)):
+				return dock
+			initial_state = &"landed"
 		entity_generation = 1
-		var registered := network_session.register_landing_entity(1, entity_id, entity_generation)
+		var registered := network_session.register_landing_entity(1, entity_id, entity_generation,initial_state)
 		if not bool(registered.get("accepted", false)) and registered.get("status") != &"duplicate_entity":
 			return registered
 		_network_landing_entities[entity_id] = entity_generation

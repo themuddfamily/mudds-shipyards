@@ -875,6 +875,7 @@ func _ground_host() -> void:
 	print("KATANA_NETWORK_REGISTRATION_CONTROL: actual_snapshot=",snapshot," registered=",registered," pilot_count=",pilot_count," other_seats=",other_seats)
 	if not _require(registered and pilot_count == 1 and other_seats == 0,"actual playing server registers exactly Katana and its sole pilot seat before any new API"): return
 	_write("host.initial_home_landing",_ground_exit_operands())
+	if not _ground_check_initial_home_dock(): return
 	var start := _player.global_position
 	if not await _ground_walk(start+Vector3(1,0,0),false): return
 	if not _require(_player.global_position.distance_to(start)>0.8 and _player.is_on_floor() and not _player.is_seated(),"host really walks and remains a supported playing actor"): return
@@ -1029,6 +1030,36 @@ func _ground_exit_operands() -> Dictionary:
 		"transition_busy":bool(_game.get("_transition_busy")),
 		"toast_title":title.text if title != null else "",
 		"toast_detail":detail.text if detail != null else ""}
+
+
+func _ground_check_initial_home_dock() -> bool:
+	var home := _game.world.get_berth_node(&"katana_home_berth") as ShipBerth
+	var foreign_home := _game.world.get_berth_node(_game.ship.get_home_berth_id()) as ShipBerth
+	var token := home.get_reservation_token(_craft)
+	var initial: Dictionary = _game.get("_network_katana_initial_landing_result")
+	var entity := _game.network_session.get_landing_entity(_craft.get_ship_id())
+	if not _require(bool(initial.get("accepted",false)) and initial.get("status") == &"landing_snapshot_published"
+		and entity.get("state") == &"landed" and bool(_craft.get("_docked_latch"))
+		and _game._katana_ground_home_is_current(_craft) and not token.is_empty(),
+		"actual occupied supported Katana home initializes committed landing and operation dock latch"): return false
+	var before := _ground_home_dock_state(home)
+	var wrong_token: Dictionary = _craft.call(&"confirm_initial_home_dock",home,StringName(str(token)+":foreign"))
+	if not _require(not bool(wrong_token.get("accepted",false)) and _ground_home_dock_state(home) == before,
+		"wrong initial-home token refuses atomically without changing craft contract or occupied lease"): return false
+	var wrong_home: Dictionary = _craft.call(&"confirm_initial_home_dock",foreign_home,token)
+	return _require(is_instance_valid(foreign_home) and foreign_home != home
+		and not bool(wrong_home.get("accepted",false)) and _ground_home_dock_state(home) == before,
+		"actual foreign home refuses atomically without changing craft contract or occupied lease")
+
+
+func _ground_home_dock_state(home: ShipBerth) -> Dictionary:
+	return {"transform":_craft.global_transform,"velocity":_craft.velocity,
+		"landed":_craft.get("_landed"),"docked":_craft.get("_docked_latch"),
+		"engine":_craft.get("_engine_state"),"piloted":_craft.is_piloted(),
+		"landing_contract":_craft.get_landing_contract_report(),
+		"home_owner":home.get_reservation_owner().get_instance_id(),
+		"home_occupant":home.get_occupant().get_instance_id(),"home_token":home.get_reservation_token(_craft),
+		"boarding":_game.network_session.get_boarding_snapshot(),"neighbors":_ground_neighbors()}
 
 
 func _ground_foreign_access_refusal() -> bool:

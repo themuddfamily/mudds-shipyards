@@ -109,6 +109,29 @@ func is_access_supported() -> bool:
 	return not _destroyed and not _landing_active and _landed and velocity.length() < 0.01 and _engine_state == ENGINE_OFFLINE and _has_deck_support()
 
 
+## Adopt only the already occupied initial home. This is a dock latch, not a
+## completed landing: the live berth keeps its token and no landing contract,
+## transform, velocity or cabin is created here.
+func confirm_initial_home_dock(berth: ShipBerth, token: StringName) -> Dictionary:
+	var refused := {"accepted":false,"status":&"initial_home_dock_unavailable"}
+	if not is_inside_tree() or is_queued_for_deletion() or _piloted or _remote_piloted \
+			or get_ship_id() != &"katana_provisional" or get_home_berth_id() != &"katana_home_berth" \
+			or not is_instance_valid(berth) or not berth.is_inside_tree() or berth.is_queued_for_deletion() \
+			or berth.get_berth_id() != get_home_berth_id() or token.is_empty() \
+			or berth.get_occupant() != self or not berth.has_valid_lease(self,token,get_ship_id()) \
+			or not berth.can_accept(get_ship_definition(),self) \
+			or not _landing_transforms_match(global_transform,berth.get_dock_transform()) \
+			or is_access_motion_active() or not is_access_supported():
+		return refused
+	var collision := get_landing_collision_report()
+	if not bool(collision.get("valid",false)) \
+			or not berth.contains_oriented_bounds(global_transform,collision.get("local_bounds",AABB())):
+		return refused
+	_docked_latch = true
+	return {"accepted":true,"status":&"initial_home_dock_confirmed",
+		"berth_id":berth.get_berth_id(),"berth_instance_id":berth.get_instance_id()}
+
+
 func is_boardable() -> bool:
 	return super.is_boardable() and is_access_supported() and _access_fraction > 0.999 and not is_access_motion_active()
 
