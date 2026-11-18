@@ -193,14 +193,20 @@ func _run() -> void:
 	scalar_source.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
 	var physical_setting := "rendering/lights_and_shadows/use_physical_light_units"
 	var previous_physical: Variant = ProjectSettings.get_setting(physical_setting, false)
+	var physical_panel_shader := proxy.shader
 	ProjectSettings.set_setting(physical_setting, true)
 	binding.synchronize()
-	_check(scalar_mesh.material_override == scalar_source and first.material_override == source,
-		"physical-light-unit projects retain native emission energy for both families")
+	_check(scalar_mesh.material_override == scalar_source and first.material_override == source
+		and second.material_override == source and surface.get_surface_override_material(0) == null
+		and surface.get_active_material(0) == source,
+		"physical-light-unit projects restore exact native override and surface slots for both families")
 	ProjectSettings.set_setting(physical_setting, previous_physical)
 	binding.synchronize()
-	_check(scalar_mesh.material_override == scalar_proxy and scalar_proxy.shader == scalar_shader,
-		"restored supported native settings recover exact scalar proxy and shader")
+	_check(scalar_mesh.material_override == scalar_proxy and scalar_proxy.shader == scalar_shader
+		and first.material_override == proxy and second.material_override == proxy
+		and surface.get_active_material(0) == proxy and proxy.shader == physical_panel_shader
+		and proxy.is_synchronized_to_source() and scalar_proxy.is_synchronized_to_source(),
+		"restored native settings recover same exact source proxies and shaders for both families")
 
 	source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	binding.synchronize()
