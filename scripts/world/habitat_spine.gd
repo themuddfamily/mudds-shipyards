@@ -4617,6 +4617,50 @@ func _batch_arch_colour_sources(sources: Array[MeshInstance3D]) -> void:
 	var group: Dictionary = {}
 	for candidate: Dictionary in _arch_visual_groups.values():
 		var visual: MultiMeshInstance3D = candidate.batch
+		var diagnostic_same_room := visual.get_parent() == room
+		var diagnostic_same_lod := visual.lod_bias == sources[0].lod_bias
+		var diagnostic_same_layers := visual.layers == sources[0].layers
+		var diagnostic_raw_recipe_match: bool = candidate.recipe == recipe
+		var diagnostic_raw_material_match := visual.material_override == sources[0].material_override
+		var diagnostic_visual_source := StationSurfaceKit.get_panel_source_material(visual.material_override)
+		var diagnostic_input_source := StationSurfaceKit.get_panel_source_material(sources[0].material_override)
+		var diagnostic_canonical_material_match := diagnostic_visual_source != null and diagnostic_visual_source == diagnostic_input_source
+		var diagnostic_canonical_recipe_match: bool = candidate.recipe.size() == recipe.size()
+		var diagnostic_recipe_material_pairs := []
+		if diagnostic_canonical_recipe_match:
+			for diagnostic_index in recipe.size():
+				var diagnostic_left: Array = candidate.recipe[diagnostic_index]
+				var diagnostic_right: Array = recipe[diagnostic_index]
+				var diagnostic_left_material := diagnostic_left[2] as Material
+				var diagnostic_right_material := diagnostic_right[2] as Material
+				var diagnostic_left_source := StationSurfaceKit.get_panel_source_material(diagnostic_left_material)
+				var diagnostic_right_source := StationSurfaceKit.get_panel_source_material(diagnostic_right_material)
+				diagnostic_canonical_recipe_match = diagnostic_canonical_recipe_match \
+					and diagnostic_left[0] == diagnostic_right[0] and diagnostic_left[1] == diagnostic_right[1] \
+					and diagnostic_left[3] == diagnostic_right[3] and diagnostic_left[4] == diagnostic_right[4] \
+					and diagnostic_left_source != null and diagnostic_left_source == diagnostic_right_source
+				diagnostic_recipe_material_pairs.append({
+					"cached_class": diagnostic_left_material.get_class() if diagnostic_left_material != null else "null",
+					"cached_raw_id": diagnostic_left_material.get_instance_id() if diagnostic_left_material != null else 0,
+					"cached_canonical_id": diagnostic_left_source.get_instance_id() if diagnostic_left_source != null else 0,
+					"input_class": diagnostic_right_material.get_class() if diagnostic_right_material != null else "null",
+					"input_raw_id": diagnostic_right_material.get_instance_id() if diagnostic_right_material != null else 0,
+					"input_canonical_id": diagnostic_right_source.get_instance_id() if diagnostic_right_source != null else 0,
+				})
+		if diagnostic_same_room and diagnostic_same_lod and diagnostic_same_layers \
+				and diagnostic_canonical_recipe_match and diagnostic_canonical_material_match \
+				and not (diagnostic_raw_recipe_match and diagnostic_raw_material_match):
+			print("STATION_HABITAT_ARCH_CANONICAL_ONLY_GROUP_MATCH: ", JSON.stringify({
+				"batch_path": str(visual.get_path()),
+				"room_matches": diagnostic_same_room, "lod_matches": diagnostic_same_lod, "layers_match": diagnostic_same_layers,
+				"actual_recipe_matches": diagnostic_raw_recipe_match, "canonical_recipe_matches": diagnostic_canonical_recipe_match,
+				"actual_material_matches": diagnostic_raw_material_match, "canonical_material_matches": diagnostic_canonical_material_match,
+				"batch_material_class": visual.material_override.get_class(), "batch_material_raw_id": visual.material_override.get_instance_id(),
+				"batch_material_canonical_id": diagnostic_visual_source.get_instance_id(),
+				"input_material_class": sources[0].material_override.get_class(), "input_material_raw_id": sources[0].material_override.get_instance_id(),
+				"input_material_canonical_id": diagnostic_input_source.get_instance_id(),
+				"recipe_material_pairs": diagnostic_recipe_material_pairs,
+			}))
 		if visual.get_parent() == room and candidate.recipe == recipe \
 				and visual.material_override == sources[0].material_override \
 				and visual.lod_bias == sources[0].lod_bias and visual.layers == sources[0].layers:
