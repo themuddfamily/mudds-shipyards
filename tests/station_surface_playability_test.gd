@@ -1123,9 +1123,12 @@ func _is_declared_observation_titan_rail_join(
 		return false
 	var post_batch := spur.get_node_or_null(^"Structure/SafetyRails/VisibleRailPosts") as MultiMeshInstance3D
 	if post_batch == null or post_batch.multimesh == null or post_batch.multimesh.mesh == null \
+			or not post_batch.transform.is_equal_approx(Transform3D.IDENTITY) \
 			or not post_batch.multimesh.mesh.get_aabb().size.is_equal_approx(Vector3.ONE):
 		return false
-	var posts: Array = post_batch.get_meta("authored_instance_transforms", [])
+	var posts: Array[Transform3D] = []
+	for post_index in post_batch.multimesh.instance_count:
+		posts.append(post_batch.multimesh.get_instance_transform(post_index))
 	var inner_edges := []
 	for index in 2:
 		var sign_value := -1.0 if index == 0 else 1.0
