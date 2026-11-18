@@ -4794,6 +4794,14 @@ func _build_whole_craft_far_exterior() -> void:
 			continue
 		_whole_craft_lod_source_paths.append(String(_arrow_visual.get_path_to(node)))
 		var mesh := _whole_craft_lod_reduced_mesh(node, source)
+		if "--whole-craft-lod-contributors" in OS.get_cmdline_user_args():
+			var recipe: Dictionary = _whole_craft_lod_recipes.get(node.get_instance_id(), {})
+			print("ARROW_WHOLE_CRAFT_LOD_CONTRIBUTOR: ", JSON.stringify({
+				"path": String(_arrow_visual.get_path_to(node)),
+				"source_class": source.get_class(), "recipe_kind": str(recipe.get("kind", &"")),
+				"final_geometry": _whole_craft_lod_final_geometry.has(node.get_instance_id()),
+				"copies": placements.size(), "source_triangles": _whole_craft_lod_mesh_triangles(source),
+				"reduced_triangles": _whole_craft_lod_mesh_triangles(mesh)}))
 		for surface in mesh.get_surface_count():
 			var material := geometry.material_override
 			if material == null and node is MeshInstance3D:
