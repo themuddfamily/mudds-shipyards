@@ -228,6 +228,8 @@ func _run() -> void:
 		"restored native settings recover same exact source proxies and shaders for both families")
 
 	source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_check(not KIT.panel_material_matches_source(proxy, source),
+		"canonical audit rejects unsupported live source before the next synchronization")
 	binding.synchronize()
 	_check(first.material_override == source and second.material_override == source and surface.get_surface_override_material(0) == null,
 		"unsupported live feature restores exact source slots without approximating or disabling it")
