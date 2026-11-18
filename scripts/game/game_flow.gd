@@ -803,6 +803,7 @@ var _network_host_boarding_refused_seat: StringName = &""
 ## {peer_id, craft, source}. Server-only; see `_bind_network_remote_pilot()`.
 var _network_remote_pilots: Dictionary = {}
 var _network_katana_ground_access: Dictionary = {}
+var _network_katana_initial_landing_result: Dictionary = {}
 ## Client-only: the helm stream this peer sends while it holds a ledger pilot
 ## seat ({ship_id, sequence, ticks}); empty when it is not flying over the wire.
 var _network_remote_helm: Dictionary = {}
@@ -7652,12 +7653,13 @@ func _on_network_session_started(mode: StringName) -> void:
 		_network_boarding_entities.clear()
 		_network_host_boarding_seat = {}
 		_network_host_boarding_refused_seat = &""
+		_network_katana_initial_landing_result.clear()
 		for fleet_ship in ships:
 			if is_instance_valid(fleet_ship) and not fleet_ship.is_destroyed() \
 					and (fleet_ship.supports_in_flight_cabin_access() or fleet_ship.get_ship_id() == &"katana_provisional"):
 				_ensure_network_boarding_ship_registered(fleet_ship)
 				if fleet_ship.get_ship_id() == &"katana_provisional" and _katana_ground_home_is_current(fleet_ship):
-					_publish_network_landing_state(fleet_ship,&"landed")
+					_network_katana_initial_landing_result = _publish_network_landing_state(fleet_ship,&"landed").duplicate(true)
 			# Every production craft has an ownership record from the first
 			# tick, unowned until a pilot grant claims it.
 			_register_network_ship_ownership(fleet_ship)

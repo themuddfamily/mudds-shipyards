@@ -661,6 +661,8 @@ func _failure_snapshot(description: String) -> Dictionary:
 	# In particular, get_local_input_source()/get_command_source() ensure a
 	# producer, and get_pilot_seat_anchor() can build the ship: never call them.
 	snapshot["local_pilot"] = _local_pilot_failure_state()
+	if _katana_ground:
+		snapshot["ground_exit_operands"] = _ground_exit_operands()
 	if _role == "host":
 		snapshot["host_pilot"] = _host_pilot_failure_state()
 	return snapshot
@@ -872,6 +874,7 @@ func _ground_host() -> void:
 			else: other_seats += 1
 	print("KATANA_NETWORK_REGISTRATION_CONTROL: actual_snapshot=",snapshot," registered=",registered," pilot_count=",pilot_count," other_seats=",other_seats)
 	if not _require(registered and pilot_count == 1 and other_seats == 0,"actual playing server registers exactly Katana and its sole pilot seat before any new API"): return
+	_write("host.initial_home_landing",_ground_exit_operands())
 	var start := _player.global_position
 	if not await _ground_walk(start+Vector3(1,0,0),false): return
 	if not _require(_player.global_position.distance_to(start)>0.8 and _player.is_on_floor() and not _player.is_seated(),"host really walks and remains a supported playing actor"): return
@@ -965,7 +968,9 @@ func _ground_client() -> void:
 		"duplicate actual seated boarding cannot change transition or physical reservation"): return
 	_write(_role+".seated",{"peer":_initial_peer_id})
 	if not await _wait_file("host."+_role+".seated",8.0): return
+	_write(_role+".before_inside_exit",_ground_exit_operands())
 	await _press(&"interact")
+	_write(_role+".after_inside_exit_interact",_ground_exit_operands())
 	if not await _boundary(func(): return (not _player.is_seated() and not _game.get("_transition_busy") and not _game.get("_piloting")
 		and _player.is_on_floor() and _player.is_control_enabled() and not area.is_reserved() and _ground_canopy(true)),8.0,
 		"host-confirmed grounded exit restores same supported inside Player and releases actual seat"): return
@@ -992,6 +997,31 @@ func _ground_client() -> void:
 	if not _require(_ground_neighbors() == _ground_initial and _player.is_on_floor() and not _player.is_seated(),"both full ground pilots finish supported with all fourteen other craft preserved"): return
 	_write(_role+".ground_complete",{"pid":OS.get_process_id(),"player_id":str(_player.get_instance_id())})
 	await _wait_file("host.release",12.0)
+
+
+## Reads only retained publication, replica and HUD facts around ordinary exit.
+## No publication is retried and no operation sample or authority is injected.
+func _ground_exit_operands() -> Dictionary:
+	var stream: NetworkRemoteCraftPoseStream = _game.get("_network_craft_pose_stream") as NetworkRemoteCraftPoseStream
+	var sample: Dictionary = stream.latest_sample(_craft.get_ship_id()) if stream != null else {}
+	var landings: Array = []
+	var sections: Dictionary = _game.network_session.get_authoritative_snapshot().get("sections",{})
+	for landing: Dictionary in sections.get("landing",[]):
+		if StringName(landing.get("entity_id",&"")) == _craft.get_ship_id():
+			landings.append(landing.duplicate(true))
+	var title: Label = _game.hud.get("_toast_title") as Label
+	var detail: Label = _game.hud.get("_toast_detail") as Label
+	return {"wall":Time.get_unix_time_from_system(),"ticks":Engine.get_physics_frames(),
+		"startup_publication_result":(_game.get("_network_katana_initial_landing_result") as Dictionary).duplicate(true),
+		"operation_sample":sample,"committed_landing_records":landings,
+		"landing_authority_entity":_game.network_session.get_landing_entity(_craft.get_ship_id()),
+		"retained_local_operation":{"landed":bool(_craft.get("_landed")),"docked":bool(_craft.get("_docked_latch")),
+			"engine":_craft.get("_engine_state"),"landing":bool(_craft.get("_landing_active"))},
+		"boarding_audit":_game.get_network_client_boarding_audit(),
+		"seated":_player.is_seated(),"piloting":bool(_game.get("_piloting")),
+		"transition_busy":bool(_game.get("_transition_busy")),
+		"toast_title":title.text if title != null else "",
+		"toast_detail":detail.text if detail != null else ""}
 
 
 func _ground_foreign_access_refusal() -> bool:
