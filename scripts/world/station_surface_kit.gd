@@ -1,6 +1,9 @@
 class_name StationSurfaceKit
 extends RefCounted
 
+const PanelMaterialType := preload("res://scripts/world/station_panel_material.gd")
+const PanelMaterialBindingType := preload("res://scripts/world/station_panel_material_binding.gd")
+
 ## Shared station surface treatment: chamfered geometry and a quiet, metric
 ## manufactured finish. Panel boundaries come from construction geometry rather
 ## than the same embossed tile stamped onto rails, columns and every deck.
@@ -1010,3 +1013,24 @@ static func _emit_rounded_vertex(
 	tool.set_normal(normal)
 	tool.set_uv(uv)
 	tool.add_vertex(point)
+
+
+## Caller-selected rendering adapter. Creating it does not traverse or mutate a
+## world: the producer installs the child and explicitly binds its renderers.
+static func create_panel_material_binding() -> StationPanelMaterialBinding:
+	var binding := PanelMaterialBindingType.new() as StationPanelMaterialBinding
+	binding.name = "StationPanelMaterialBinding"
+	binding.configure({"albedo": PANEL_ALBEDO_PATH, "normal": PANEL_NORMAL_PATH,
+		"roughness": PANEL_ROUGHNESS_PATH, "orm": PANEL_ORM_PATH,
+		"normal_scale": PANEL_NORMAL_SCALE, "sharpness": PANEL_TRIPLANAR_SHARPNESS})
+	return binding
+
+
+## Explicit source access for consumers that edit a live recipe. Render audits
+## still inspect the actual ShaderMaterial instead of disguising its class.
+static func get_panel_source_material(material: Material) -> StandardMaterial3D:
+	if material is StandardMaterial3D:
+		return material as StandardMaterial3D
+	if material is PanelMaterialType:
+		return material.get_panel_source_material()
+	return null
