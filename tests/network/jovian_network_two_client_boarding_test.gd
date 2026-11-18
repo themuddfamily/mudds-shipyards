@@ -949,8 +949,8 @@ func _ground_client() -> void:
 		if not await _ground_walk(_craft.to_global(point),true): return
 	await _look(_craft.get_pilot_seat_anchor().global_position)
 	await _press(&"interact")
-	if not await _boundary(func(): return _player.is_seated_at(_craft.get_pilot_seat_anchor()) and _game.get("_piloting")
-		and not _game.get("_transition_busy") and _ground_canopy(false),8.0,"normal Interact seats same actual remote pilot and host seals canopy"): return
+	if not await _boundary(func(): return (_player.is_seated_at(_craft.get_pilot_seat_anchor()) and _game.get("_piloting")
+		and not _game.get("_transition_busy") and _ground_canopy(false)),8.0,"normal Interact seats same actual remote pilot and host seals canopy"): return
 	var claim: Dictionary = _game.get("_network_client_boarding_claim")
 	if not _require(claim.get("role") == &"pilot" and claim.get("seat_id") == &"katana_provisional_pilot"
 		and area.get_reservation_token() == _player and _player.get_instance_id() == _initial_player_id,
@@ -962,8 +962,8 @@ func _ground_client() -> void:
 	_write(_role+".seated",{"peer":_initial_peer_id})
 	if not await _wait_file("host."+_role+".seated",8.0): return
 	await _press(&"interact")
-	if not await _boundary(func(): return not _player.is_seated() and not _game.get("_transition_busy") and not _game.get("_piloting")
-		and _player.is_on_floor() and _player.is_control_enabled() and not area.is_reserved() and _ground_canopy(true),8.0,
+	if not await _boundary(func(): return (not _player.is_seated() and not _game.get("_transition_busy") and not _game.get("_piloting")
+		and _player.is_on_floor() and _player.is_control_enabled() and not area.is_reserved() and _ground_canopy(true)),8.0,
 		"host-confirmed grounded exit restores same supported inside Player and releases actual seat"): return
 	if not _require(_craft.to_local(_player.global_position).distance_to(Vector3(-0.9,0.6,0))<0.05
 		and (_player.get_node("%PlayerCamera") as Camera3D).current and not _craft.get_camera().current,
