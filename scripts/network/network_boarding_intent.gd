@@ -22,7 +22,11 @@ const ACTION_BOARD_ANY: StringName = &"board_any"
 ## one ledger transaction: the old seat is released and the new one claimed
 ## together, or nothing changes at all.
 const ACTION_SWAP: StringName = &"swap"
-const ACTIONS := [ACTION_BOARD, ACTION_DISEMBARK, ACTION_BOARD_ANY, ACTION_SWAP]
+## Ground access uses the same authenticated, ordered identity envelope.
+## These actions never grant a seat or change occupancy.
+const ACTION_ACCESS_OPEN: StringName = &"access_open"
+const ACTION_ACCESS_CLOSE: StringName = &"access_close"
+const ACTIONS := [ACTION_BOARD, ACTION_DISEMBARK, ACTION_BOARD_ANY, ACTION_SWAP, ACTION_ACCESS_OPEN, ACTION_ACCESS_CLOSE]
 
 const ROLE_PILOT: StringName = &"pilot"
 const ROLE_GUNNER: StringName = &"gunner"

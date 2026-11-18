@@ -7,6 +7,7 @@ const MOTION_SECONDS := 0.35
 const MAX_REACH := 2.5
 var _ship: HeroShip
 var _motion_remaining := 0.0
+var network_interaction: Callable
 
 
 static func install(hatch_root: Node3D, ship: HeroShip, local_position: Vector3) -> ShipCabinHatch:
@@ -62,6 +63,8 @@ func interact(actor: Node = null) -> bool:
 		origin = actor.call("get_interaction_origin") as Vector3
 	if origin.distance_to(global_position) > MAX_REACH:
 		return false
+	if network_interaction.is_valid():
+		return bool(network_interaction.call(actor,not _ship.is_canopy_open()))
 	_motion_remaining = MOTION_SECONDS
 	_ship.set_canopy_open(not _ship.is_canopy_open(), MOTION_SECONDS)
 	_sync_availability()

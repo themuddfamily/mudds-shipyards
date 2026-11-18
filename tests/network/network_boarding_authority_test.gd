@@ -19,6 +19,7 @@ func _run() -> void:
 	_test_intent_schema_and_registration()
 	_test_atomic_occupancy_and_generations()
 	_test_disembark_disconnect_and_detachment()
+	_test_ordered_access_actions()
 	if _failures.is_empty():
 		print("OK: network boarding occupancy authority (%d assertions)" % _assertions)
 		quit(0)
@@ -131,3 +132,27 @@ func _check(condition: bool, description: String) -> void:
 	_assertions += 1
 	if not condition:
 		_failures.append("FAIL: " + description)
+
+
+func _test_ordered_access_actions() -> void:
+	var authority: Authority = Authority.new(99)
+	_register_standard(authority)
+	var calls: Array[Dictionary] = []
+	authority.set_access_handler(func(peer: int,request: Dictionary) -> Dictionary:
+		calls.append({"peer":peer,"request":request.duplicate(true)})
+		return {"accepted":true,"status":&"access_opened"})
+	var before: Array = authority.get_snapshot().occupancies
+	var access: Dictionary = _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,1,Intent.ACTION_ACCESS_OPEN)
+	_check(authority.accept_intent(8,access).status == &"spoofed_peer" and calls.is_empty(),"access callback never sees unauthenticated identity")
+	var stale: Dictionary = access.duplicate(true)
+	stale.ship_generation = 3
+	_check(not authority.accept_intent(7,stale).accepted and calls.is_empty(),"access callback never sees stale ship generation")
+	_check(authority.accept_intent(7,access).accepted and calls.size() == 1 and authority.get_snapshot().occupancies == before,
+		"ordered access callback cannot create a pilot or passenger occupancy")
+	_check(authority.accept_intent(7,access).status == &"stale_sequence" and calls.size() == 1,"duplicate access is refused before physical callback")
+	var close: Dictionary = _wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,2,Intent.ACTION_ACCESS_CLOSE)
+	_check(authority.accept_intent(7,close).accepted and calls.size() == 2 and authority.get_snapshot().occupancies == before,
+		"current close uses same ordered identity stream without granting a seat")
+	authority.accept_intent(7,_wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,3,Intent.ACTION_BOARD))
+	_check(authority.accept_intent(7,_wire(7,&"walker",&"jovian_pilot",3,Intent.ROLE_PILOT,4,Intent.ACTION_ACCESS_OPEN)).status == &"access_requires_on_foot"
+		and calls.size() == 2,"seated avatar cannot use on-foot access action to bypass its current seat")
