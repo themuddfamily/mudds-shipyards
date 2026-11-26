@@ -120,18 +120,78 @@ static func apply(mesh: TextMesh, em_metres := REFERENCE_EM_METRES) -> TextMesh:
 	# a strict ceiling (the Cinder legend otherwise grows 2.8 mm before scale).
 	# Only that rounding excess is removed; node scale and placement stay owned
 	# by the builder, and already-budgeted tree sweeps remain no-ops.
-	var authored := mesh.duplicate() as TextMesh
-	authored.font_size = AUTHORED_FONT_SIZE
-	authored.pixel_size = em / float(AUTHORED_FONT_SIZE)
-	authored.depth = DEPTH
-	var authored_width := authored.get_aabb().size.x
-	mesh.font_size = FONT_SIZE
-	mesh.pixel_size = em / float(FONT_SIZE)
-	mesh.depth = DEPTH
-	var budgeted_width := mesh.get_aabb().size.x
+	#
+	# Both widths are measured on two long-lived probe meshes rather than on a
+	# fresh duplicate and on `mesh` itself. A `TextMesh` re-triangulates every
+	# glyph contour whenever its font size or pixel size changes, and that
+	# triangulation is ~97% of a rebuild; a probe that only ever changes its
+	# text keeps its glyph cache, so each new sign costs it a layout pass instead
+	# of a full tessellation. The probes carry the sign's own layout properties
+	# and the same font size, pixel size and depth the duplicate carried, so the
+	# two widths — and therefore the pixel size written below — are bit-for-bit
+	# what the direct measurement produced. `mesh` then receives its final
+	# settings once, instead of being rebuilt at an intermediate pixel size.
+	var authored_width := _probe_width(mesh, 0, em / float(AUTHORED_FONT_SIZE))
+	var budgeted_width := _probe_width(mesh, 1, em / float(FONT_SIZE))
+	# Read back from the probe: the value as a `TextMesh` stores it.
+	var pixel_size := _probes[1].pixel_size
 	if authored_width > 0.0 and budgeted_width > authored_width:
-		mesh.pixel_size *= authored_width / budgeted_width
+		pixel_size *= authored_width / budgeted_width
+	# Depth first: on a mesh the renderer already consumed every setter rebuilds
+	# immediately, and a depth change alone keeps the glyph cache.
+	mesh.depth = DEPTH
+	mesh.font_size = FONT_SIZE
+	if mesh.pixel_size != pixel_size:
+		mesh.pixel_size = pixel_size
 	return mesh
+
+
+## Layout properties that decide a glyph block's width. `text` is last so a
+## probe that needs several changes lays the final text out once.
+const _PROBE_LAYOUT_PROPERTIES: Array[StringName] = [
+	&"font",
+	&"horizontal_alignment",
+	&"vertical_alignment",
+	&"uppercase",
+	&"line_spacing",
+	&"autowrap_mode",
+	&"justification_flags",
+	&"width",
+	&"curve_step",
+	&"offset",
+	&"text_direction",
+	&"language",
+	&"structured_text_bidi_override",
+	&"structured_text_bidi_override_options",
+	&"text",
+]
+const _PROBE_FONT_SIZES: Array[int] = [AUTHORED_FONT_SIZE, FONT_SIZE]
+
+## `[authored, budgeted]` measuring meshes and the pixel size each was last
+## asked for. Never handed out, never bound to a renderer.
+static var _probes: Array[TextMesh] = [null, null]
+static var _probe_requested_pixel_size: Array[float] = [-1.0, -1.0]
+
+
+## Glyph block width of `mesh`'s text at one probe's font size and `pixel_size`.
+static func _probe_width(mesh: TextMesh, probe_index: int, pixel_size: float) -> float:
+	var probe := _probes[probe_index]
+	if probe == null:
+		probe = TextMesh.new()
+		probe.font_size = _PROBE_FONT_SIZES[probe_index]
+		probe.depth = DEPTH
+		_probes[probe_index] = probe
+		_probe_requested_pixel_size[probe_index] = -1.0
+	# Every setter on an already-built `TextMesh` rebuilds it at once, and the
+	# size setters also drop its glyph cache, so only real changes are written.
+	if _probe_requested_pixel_size[probe_index] != pixel_size:
+		probe.pixel_size = pixel_size
+		_probe_requested_pixel_size[probe_index] = pixel_size
+	for property in _PROBE_LAYOUT_PROPERTIES:
+		var value: Variant = mesh.get(property)
+		if probe.get(property) != value:
+			probe.set(property, value)
+	return probe.get_aabb().size.x
 
 
 ## Applies the budget to every `TextMesh` under `node`, including itself.
