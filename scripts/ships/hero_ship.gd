@@ -6731,6 +6731,8 @@ func replace_variant_visual_root(new_root: Node3D) -> bool:
 		return false
 	var previous_visual := _visual_root
 	_visual_root = new_root
+	# A replacement visual may carry weapon lenses the retired one did not.
+	_weapon_emitter_idle_search_frame = -1
 	# Inherited Torrent plume references may belong to a queued replacement root.
 	# A variant animates its own engines; the base must never dereference freed nodes.
 	_engine_glows.clear()
@@ -8852,6 +8854,8 @@ func get_weapon_component_presentation_profile() -> Dictionary:
 
 
 func get_weapon_component_emitter_snapshot() -> Dictionary:
+	# An explicit reading always searches now, whatever the idle rescan interval.
+	_weapon_emitter_idle_search_frame = -1
 	_ensure_weapon_component_emitters()
 	var emitters: Array[Dictionary] = []
 	for emitter in _weapon_component_emitters:
@@ -8901,20 +8905,31 @@ func _sync_weapon_component_presentation() -> void:
 		var base_scale := _weapon_component_original_scales.get(
 			instance_id, Vector3.ONE
 		) as Vector3
-		emitter.scale = base_scale * geometry_multiplier
-		emitter.material_overlay = (
+		# This runs every tick for every craft and almost always restates the
+		# values the emitter already holds. Each is compared against the live
+		# node, so anything that disturbed it is still corrected this tick, and
+		# an undisturbed lens stops re-submitting its transform, overlay and
+		# transparency to the renderer sixty times a second.
+		var target_scale := base_scale * geometry_multiplier
+		if emitter.scale != target_scale:
+			emitter.scale = target_scale
+		var target_overlay: Material = (
 			overlay
 			if overlay != null
 			else _weapon_component_original_overlays.get(instance_id) as Material
 		)
+		if emitter.material_overlay != target_overlay:
+			emitter.material_overlay = target_overlay
 		var base_transparency := float(
 			_weapon_component_original_transparency.get(instance_id, 0.0)
 		)
-		emitter.transparency = clampf(
+		var target_transparency := clampf(
 			base_transparency + (1.0 - intensity_multiplier) * 0.75,
 			0.0,
 			1.0
 		)
+		if emitter.transparency != target_transparency:
+			emitter.transparency = target_transparency
 		var visible := bool(_weapon_component_original_visibility.get(instance_id, true))
 		if stage == &"critical":
 			visible = visible and index % 2 == 0
@@ -8934,6 +8949,15 @@ func _uses_weapon_component_fallback_emitters() -> bool:
 	return true
 
 
+## Ticks between searches of a craft that has no weapon emitter pair to find:
+## a quarter of a second at the 60 Hz physics rate.
+const WEAPON_EMITTER_IDLE_RESCAN_FRAMES := 15
+
+## Physics frame of the last search that found no emitter pair on a craft with no
+## fallback cue; negative when the next call must search.
+var _weapon_emitter_idle_search_frame := -1
+
+
 func _ensure_weapon_component_emitters() -> void:
 	# Component configuration can emit during HeroShip._ready(), before variant
 	# visuals have finished registering their authored lenses. Defer discovery
@@ -8948,6 +8972,15 @@ func _ensure_weapon_component_emitters() -> void:
 	if retained.size() >= 2:
 		_weapon_component_emitters = retained
 		return
+	# A craft with no idle lenses and no fallback cue used to walk its whole
+	# visual tree here every tick and find nothing (27 microseconds each on the
+	# Cinder hauler and bomber). It still looks again, so a lens fitted later is
+	# adopted, but at most every `WEAPON_EMITTER_IDLE_RESCAN_FRAMES` ticks.
+	if _weapon_emitter_idle_search_frame >= 0 \
+			and Engine.get_physics_frames() - _weapon_emitter_idle_search_frame \
+				< WEAPON_EMITTER_IDLE_RESCAN_FRAMES:
+		return
+	_weapon_emitter_idle_search_frame = -1
 	_weapon_component_emitters.clear()
 	var visual := get_variant_visual_root()
 	var all_lenses: Array[MeshInstance3D] = []
@@ -8961,6 +8994,7 @@ func _ensure_weapon_component_emitters() -> void:
 			_weapon_component_emitters.append(lens)
 	if _weapon_component_emitters.size() < 2:
 		if not _uses_weapon_component_fallback_emitters():
+			_weapon_emitter_idle_search_frame = Engine.get_physics_frames()
 			return
 		_weapon_component_emitters.clear()
 		var reusable_mesh := all_lenses[0].mesh if not all_lenses.is_empty() else null
