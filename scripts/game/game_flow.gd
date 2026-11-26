@@ -4580,11 +4580,50 @@ func _apply_command_line_recovery_args(args: PackedStringArray) -> Dictionary:
 
 
 func _record_session_startup_completed() -> Dictionary:
-	var startup := _record_session_diagnostic_observation(
-		SessionDiagnosticRecordType.LifecycleObservation.STARTUP_COMPLETED
+	if _session_diagnostics_record == null \
+			or _session_diagnostics_retry_remaining_seconds > 0.0:
+		var deferred_startup := _record_session_diagnostic_observation(
+			SessionDiagnosticRecordType.LifecycleObservation.STARTUP_COMPLETED
+		)
+		if bool(deferred_startup.get("accepted", false)):
+			_observe_session_diagnostic_runtime_mode()
+		return deferred_startup
+	# Startup completion and the initial mode handoff are recorded in the same
+	# synchronous step, so the ring is committed once with both observations
+	# instead of twice in a row; each commit is a full verified, synced publish.
+	var recorded := _session_diagnostics_record.record_lifecycle_observation(
+		SessionDiagnosticRecordType.LifecycleObservation.STARTUP_COMPLETED,
+		_session_diagnostics_session_id,
+		_session_diagnostics_physics_tick,
+		_session_diagnostics_elapsed_physics_seconds,
+		SessionDiagnosticRecordType.RuntimeMode.STATION,
 	)
-	if bool(startup.get("accepted", false)):
-		_observe_session_diagnostic_runtime_mode()
+	if not bool(recorded.get("accepted", false)):
+		return {
+			"accepted": false,
+			"reason": &"observation_rejected",
+			"record_status": recorded.duplicate(true),
+		}.duplicate(true)
+	_session_diagnostics_persist_pending = true
+	var handoff := _observe_session_diagnostic_runtime_mode()
+	var handoff_committed := handoff.has("persist_status")
+	var persisted: Dictionary = (
+		handoff.get("persist_status", {}) as Dictionary
+		if handoff_committed
+		else _persist_session_diagnostics_ring()
+	)
+	var startup := {
+		"accepted": bool(persisted.get("accepted", false)),
+		"reason": (
+			&"observation_persisted"
+			if bool(persisted.get("accepted", false))
+			else &"observation_persist_failed"
+		),
+		"record_status": recorded.duplicate(true),
+		"persist_status": persisted.duplicate(true),
+	}.duplicate(true)
+	if not handoff_committed:
+		_session_diagnostics_last_status = startup.duplicate(true)
 	return startup
 
 
