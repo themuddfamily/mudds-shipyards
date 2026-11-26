@@ -33,6 +33,8 @@ func _run() -> void:
 	var far_crate := _box(world, "FarCrate", Vector3(160.0, 1.0, 100.0), Vector3.ONE, opaque)
 	var mirrored := _box(world, "Mirrored", Vector3(100.0, 1.0, 103.0), Vector3.ONE, opaque)
 	mirrored.scale = Vector3(-1.0, 1.0, 1.0)
+	var envelope := _box(world, "ShadowEnvelope", Vector3(102.0, 1.0, 103.0), Vector3.ONE, opaque)
+	envelope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	var hidden := _box(world, "Hidden", Vector3(100.0, 1.0, 106.0), Vector3.ONE, opaque)
 	hidden.visible = false
 	var body := CharacterBody3D.new()
@@ -61,6 +63,8 @@ func _run() -> void:
 		"casters merge per 12 m cell and per culling mode: %d chunks, %d instances" % [
 			int(report.shadow_chunks), int(report.shadow_chunk_instances)])
 	_check(int(report.never_lit_sources) == 1, "a caster wholly inside a never-lit volume joins no merge")
+	_check(envelope.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
+		"an existing shadows-only envelope is left to cast for itself, so it can never be drawn")
 	var untouched := true
 	for node: MeshInstance3D in [crate, bracket, panel, window, lens, far_crate, mirrored, hull, sealed]:
 		untouched = untouched and node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON

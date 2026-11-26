@@ -348,8 +348,11 @@ func _consider_source(source: MeshInstance3D, station_inverse: Transform3D) -> v
 func _shadow_surfaces(source: MeshInstance3D, local: Transform3D) -> PackedInt32Array:
 	var surfaces := PackedInt32Array()
 	var mesh := source.mesh
+	# A SHADOWS_ONLY renderer is already one merged draw, and switching its
+	# casting off at the server would make it visible.
 	if mesh == null or source.skin != null or source.layers == 0 or not is_zero_approx(source.transparency) \
 			or source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
+			or source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 			or local.basis.determinant() <= 0.0 or source.get_blend_shape_count() != 0:
 		return surfaces
 	# Lettering is re-set in place by live boards, so text keeps its own shadow.
@@ -405,6 +408,7 @@ func _source_is_unchanged(index: int, station_inverse: Transform3D) -> bool:
 	var source := instance_from_id(_source_ids[index]) as MeshInstance3D
 	return source != null and source.is_inside_tree() and source.is_visible_in_tree() \
 		and source.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
+		and source.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 		and source.mesh != null and source.mesh.get_instance_id() == _source_meshes[index] \
 		and (station_inverse * source.global_transform).is_equal_approx(_source_transforms[index])
 
