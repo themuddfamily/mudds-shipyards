@@ -231,3 +231,58 @@ Actual direct and archive headless startup pass in 9.373 and 9.281 seconds, each
 The single cold rendered package startup uses authenticated private Xvfb, explicit X11/Forward+/Vulkan, lavapipe and Dummy audio. It reaches `Shipyard ready` at 287.418 seconds, then hits the original 300-second watchdog without menu readiness. This **fails rendered startup acceptance**; forced termination cannot qualify orderly reflection cleanup. The missing later `Opening title menu` marker narrows investigation to texture cleanup, loading-screen updates and the intervening process-frame await. It does not establish a shader or gameplay defect. No longer deadline, unchanged retry, graphics downgrade or publication is accepted.
 
 Post-run source/index, the new 607-file cache, installed-engine/template/preset and staged/published artifact guards pass, and all recorded owned actors close. Failure receipt: `linux-export-a753ab0/native-qualification/linux-qualification.json` under the private engine cache (SHA256 `c15ec3cb030fb73c7e7e052a416589d23e64ee0e4185f919216138e7c888fed0`). Independent installation receipt SHA256: `489dd9d82af4ce26b9245cf632781f0e5600be5ef63968cadab891e2b582884f`. The package stays staged; published `3362f6f09` checkpoints remain unchanged. Rendered package acceptance, native GPU/Windows and human review remain open.
+
+
+## Reconstructing a missing editor on a data volume — 2026-10-25
+
+The previously recorded editor/build receipt is absent in the current environment;
+its historical validation is retained, not treated as a live binary. The existing
+builder now accepts `--cache-root` for reflection modes as well as RPC mode. A
+canonical absolute owned non-symlink directory can place source/objects/private
+profiles on a volume with room for compilation. The default remains unchanged;
+RPC still requires its explicit root and separate platform directory. No HOME
+replacement, global editor/template install, new patch or quality change.
+
+```sh
+python3 tools/release/build_godot_reflection_fix.py --build --jobs 4 --timeout 3600   --cache-root /srv/mudds-work/combat-reflection-capture-20261025/toolchain-build
+```
+
+The explicit-cache capability in `342ace33a` passes the existing 27 focused tests
+(0.503 s supervised). The actual editor build exits 0 in 2,203.899 s, including
+2,171.643 s SCons and the headless/Dummy version check. Archive, wheel, guarded
+patch, patched target and editor-only options match the pinned contract. The
+177,083,960-byte editor SHA256 is
+`7b46e60fa1d4ddc979d35698a96d6cb16f79d03019ee5c84aaf24c98434c5f7d`.
+It reports `4.7.1.stable.mudds_reflection_atlas_a2917e5_guarded.a13da4feb`.
+The compiler emits the optional missing-msgfmt/.po fallback warning; no compiler
+failure occurs. Host compiler binaries remain unpinned, so the historical binary
+hash is not required to match. Independent receipt review GO.
+
+ONE unchanged `capture_combat_visuals.gd` run uses its original 300 s limit,
+Forward+/Vulkan/2560x1440, private authenticated Xvfb, explicit x11/Dummy and pinned
+lavapipe. It **fails exit 124 after 300.846699 s**, zero images and zero completion
+markers. Last checkpoint: Main instantiation. Code next attaches Main, settles
+render frames, awaits physics and reconfigures the viewport before the next
+logged check. The log cannot distinguish where time was spent or establish a
+shader/gameplay cause. The only matched diagnostic is the supervisor timeout.
+Forced termination does not qualify reflection shutdown, prove the RID warning
+resolved, or permit pixel inspection. No retry, longer cap or quality downgrade.
+Reopening requires an identified startup/render-delay cause, actionable correction
+and independent/cumulative review. The old seven-frame evidence/warning remains.
+
+Before/after source/index/cache match; capture cache has 651 entries unchanged.
+Driver manifest and actual Vulkan library hashes also match. All three detached
+owners are terminal and absent, with 2/10,548/5 observed descendant identities
+absent for focused checks/build/capture. The accepted build capability is separate
+from the failed capture; default editor and Linux template pins remain unchanged.
+No default engine/template is installed or checkpoint regenerated.
+
+The reusable editor, original receipt/build log and qualification limits are
+intentionally retained in
+`/srv/mudds-work/toolchains/godot-4.7.1-reflection-atlas-7b46e60/` (`godot`).
+Original receipt paths describe the build location, subsequently removed.
+Raw logs, frozen source/cache records, commands and results are byte-verified in
+`/srv/mudds-work/combat-reflection-capture-20261025/records.tar.gz`;
+source/object/private-profile scratch is removed. [Closeout](history/ROADMAP_DELIVERIES.md#reflection-editor-cache-and-combat-stop-20261025).
+Published stock checkpoints, native GPU/Windows/human and full combined-source
+acceptance do not inherit a custom-editor build result.

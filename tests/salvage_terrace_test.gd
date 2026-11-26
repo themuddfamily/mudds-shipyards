@@ -67,11 +67,387 @@ class InspectionFilesystem extends UserDataFilesystem:
 
 
 func _init() -> void:
-	if OS.get_cmdline_user_args().has("--capture") \
+	if OS.get_cmdline_user_args().has("--walk-salvage-revisit"):
+		call_deferred("_run_walk_salvage_access", false, true)
+	elif OS.get_cmdline_user_args().has("--walk-salvage-inspect"):
+		call_deferred("_run_walk_salvage_access", true)
+	elif OS.get_cmdline_user_args().has("--walk-salvage-access"):
+		call_deferred("_run_walk_salvage_access")
+	elif OS.get_cmdline_user_args().has("--capture") \
 			or OS.get_cmdline_user_args().has("--capture-close"):
 		call_deferred("_capture_forward_plus")
 	else:
 		call_deferred("_run")
+
+
+## Ordinary access stays unchanged; inspection and fresh-process reading are
+## explicit extensions without craft, relocation or persistence fixtures.
+func _run_walk_salvage_access(inspect: bool = false, revisit: bool = false) -> void:
+	var marker := "WALK_SALVAGE_INSPECT_TEST" if inspect else "WALK_SALVAGE_ACCESS_TEST"
+	if revisit:
+		marker = "WALK_SALVAGE_REVISIT_TEST"
+	# Independent abort retains the original 300-second test budget, including
+	# setup and cleanup; each walking waypoint keeps its existing 240-frame cap.
+	create_timer(300.0).timeout.connect(func() -> void:
+		_release_salvage_access_inputs()
+		push_error("%s_FAILED: 300-second test budget exhausted" % marker)
+		quit(1)
+	)
+	if revisit:
+		# Read the actual writer profile before even creating a new Main owner.
+		var disk := _load_salvage_inspect_disk()
+		var expected := {"inspected": INSPECTION.COMPONENT_IDS.duplicate(), "manifest_published": true}
+		if disk == null or not _salvage_access_check(disk.get_loaded_source() == &"primary"
+				and disk.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == expected,
+				"reader process starts from the writer's real primary published salvage slot"):
+			_release_salvage_access_inputs()
+			print("%s_FAILED: " % marker, "; ".join(_failures))
+			quit(1)
+			return
+		print("WALK_SALVAGE_REVISIT_INITIAL_DURABLE: ", {
+			"path": SETTINGS_ADAPTER.DEFAULT_STORE_PATH, "source": disk.get_loaded_source(),
+			"generation": disk.get_generation(), "commit": disk.get_commit_metadata(),
+			"slot": disk.get_snapshot()[INSPECTION.PERSISTENCE_SLOT], "before_main": true})
+	var game := MAIN_SCENE.instantiate() as GameFlow
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	await _test_walk_salvage_access(game, inspect, revisit)
+	_release_salvage_access_inputs()
+	game.queue_free()
+	await process_frame
+	await physics_frame
+	await process_frame
+	_release_salvage_access_inputs()
+	if _failures.is_empty():
+		print("%s_OK: %d assertions" % [marker, _assertions])
+		quit(0)
+	else:
+		print("%s_FAILED: " % marker, "; ".join(_failures))
+		quit(1)
+
+
+func _test_walk_salvage_access(game: GameFlow, inspect: bool = false, revisit: bool = false) -> void:
+	var player := game.player as PlayerController
+	var annex := game.world.get_node_or_null(^"FabricationAnnex") as Node3D
+	var terrace := game.world.get_node_or_null(^"SalvageTerrace") as SalvageTerrace
+	var station := game.world.get_node_or_null(^"SalvageInspectionStation") as SalvageInspectionStation
+	if not _salvage_access_check(player != null and annex != null and terrace != null and station != null,
+			"fresh Main owns its normal Player, Annex, Salvage Terrace and inspection station"):
+		return
+	var retained_spawn := player.global_position
+	var initial_snapshot := station.get_snapshot()
+	if revisit:
+		var report := game.get_runtime_settings_persistence_report()
+		if not _salvage_access_check(bool(initial_snapshot.persistence_ready)
+				and initial_snapshot.inspected == INSPECTION.COMPONENT_IDS
+				and bool(initial_snapshot.manifest_requested) and bool(initial_snapshot.manifest_published)
+				and not bool(initial_snapshot.save_pending)
+				and not bool(initial_snapshot.inventory_authority) and not bool(initial_snapshot.reward_authority)
+				and not bool(report.injected_authority) and report.identity_scope == &"process_lifetime",
+				"fresh normal Main restores all three observations and published manifest without authority or pending save"):
+			return
+	if not _salvage_access_check(Vector2(retained_spawn.x, retained_spawn.z).distance_to(
+			Vector2(-8.5, 11.0)) <= 0.20,
+			"selected access route retains the normal hub spawn before movement"):
+		return
+	root.grab_focus()
+	var begin := InputEventAction.new()
+	begin.action = &"interact"
+	begin.pressed = true
+	Input.parse_input_event(begin)
+	await physics_frame
+	var begin_release := InputEventAction.new()
+	begin_release.action = &"interact"
+	Input.parse_input_event(begin_release)
+	for _frame in 60:
+		if game.phase == GameFlow.Phase.APPROACH_SHIP \
+				and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			break
+		await physics_frame
+		await process_frame
+	if not _salvage_access_check(_salvage_access_player_current(game, player)
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,
+			"ordinary production intro Interact starts the retained normal Player"):
+		return
+	if revisit:
+		var recovered_position := player.global_position
+		var expected_exit := game.ship.get_exit_transform().origin
+		print("WALK_SALVAGE_REVISIT_RECOVERED_EXIT: ", {"retained_spawn": retained_spawn,
+			"actual_postintro": recovered_position, "expected_exit": expected_exit,
+			"phase": game.phase, "mouse_mode": Input.mouse_mode, "floor": player.is_on_floor(),
+			"recovery_hud": game.get_session_diagnostics_snapshot().get("recovery_hud", {})})
+		if not _salvage_access_check(_salvage_access_player_current(game, player) and player.is_on_floor()
+				and Vector2(recovered_position.x, recovered_position.z).distance_to(
+					Vector2(expected_exit.x, expected_exit.z)) <= 0.20,
+				"ordinary loaded-profile intro resumes the same supported Player at the authored Torrent exit"):
+			return
+		# Recovery starts at the physical exit; walk back before the retained route.
+		if not await _walk_salvage_access_to(game, player, retained_spawn,
+				"recovered exit to retained hub spawn", 0):
+			return
+	# Literal accepted WALK-ANNEX prefix through the Annex connector apron.
+	# These goals set horizontal destinations only; physics determines height.
+	var goals: Array[Vector3] = [
+		Vector3(0.0, 0.0, 15.5), Vector3(0.0, 0.0, 12.5),
+		Vector3(6.0, 0.0, 12.5), Vector3(6.0, 0.0, 13.5),
+		Vector3(20.0, 0.0, 13.5), Vector3(34.8, 0.0, 13.5),
+		Vector3(34.8, 0.0, 15.5), Vector3(43.0, 0.0, 15.5),
+		Vector3(43.0, 0.0, 21.0), Vector3(43.0, 0.0, 24.8),
+		Vector3(48.1, 0.0, 24.8), Vector3(48.1, 0.0, 29.1),
+		Vector3(48.1, 0.0, 28.0), Vector3(50.0, 0.0, 28.0),
+		Vector3(68.5, 0.0, 28.0), Vector3(68.5, 0.0, 38.0),
+		Vector3(72.0, 0.0, 38.0),
+		annex.to_global(Vector3(0.0, 0.15, 4.8)),
+		annex.to_global(Vector3(0.0, 0.15, 9.5)),
+		annex.to_global(Vector3(0.0, 0.15, 18.5)),
+		# Cross inside the rear columns and rail, then retain the original side target.
+		annex.to_global(Vector3(0.0, 0.15, 17.5)),
+		annex.to_global(Vector3(-12.5, 0.15, 17.5)),
+		annex.to_global(Vector3(-12.5, 0.15, 18.5)),
+		annex.to_global(Vector3(-12.5, 0.15, 12.0)),
+		annex.to_global(Vector3(-14.0, 0.15, 12.0)),
+		terrace.get_route_marker(&"connector").global_position,
+		terrace.to_global(Vector3(0.0, 0.0, 7.0)),
+		terrace.to_global(Vector3(-8.0, 0.0, 7.0)),
+		terrace.to_global(Vector3(-16.0, 0.0, 7.0)),
+	]
+	for index in goals.size():
+		if not await _walk_salvage_access_to(game, player, goals[index], "outbound", index):
+			return
+	if not _salvage_access_check(station.get_snapshot() == initial_snapshot,
+			"supported inspection-row arrival leaves all inspection and manifest state unchanged"):
+		return
+	var published_slot: Dictionary = {}
+	if inspect:
+		if not await _walk_salvage_inspect(game, player, terrace, station):
+			return
+		published_slot = {"inspected": INSPECTION.COMPONENT_IDS.duplicate(), "manifest_published": true}
+	elif revisit:
+		if not await _walk_salvage_revisit(game, player, terrace, station):
+			return
+		published_slot = {"inspected": INSPECTION.COMPONENT_IDS.duplicate(), "manifest_published": true}
+	for index in range(goals.size() - 1, -1, -1):
+		if not await _walk_salvage_access_to(game, player, goals[index], "return", index):
+			return
+	if not await _walk_salvage_access_to(game, player, retained_spawn, "retained hub spawn", 0):
+		return
+	if inspect or revisit:
+		var returned_store := _load_salvage_inspect_disk()
+		if returned_store == null:
+			return
+		_salvage_access_check(returned_store.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == published_slot
+			and station.get_snapshot().inspected == INSPECTION.COMPONENT_IDS
+			and bool(station.get_snapshot().manifest_published)
+			and not bool(station.get_snapshot().save_pending)
+			and not bool(station.get_snapshot().inventory_authority)
+			and not bool(station.get_snapshot().reward_authority),
+			"published salvage slot remains durable through every reverse waypoint and retained hub spawn")
+	else:
+		_salvage_access_check(station.get_snapshot() == initial_snapshot,
+			"complete ordinary access round trip leaves all inspection and manifest state unchanged")
+
+
+func _walk_salvage_revisit(game: GameFlow, player: PlayerController,
+		terrace: SalvageTerrace, station: SalvageInspectionStation) -> bool:
+	var expected := {"inspected": INSPECTION.COMPONENT_IDS.duplicate(), "manifest_published": true}
+	var stand_x := [-16.0, -14.4, -12.8, -9.5]
+	for index in 4:
+		var target_id := INSPECTION.CONSOLE_ID if index == 3 else StringName(INSPECTION.COMPONENT_IDS[index])
+		if not await _walk_salvage_access_to(game, player,
+				terrace.to_global(Vector3(stand_x[index], 0.0, 7.0)), "revisit stand", index):
+			return false
+		var target := station.get_interactable(target_id)
+		if not _salvage_access_check(target != null, "restored %s interaction target exists" % target_id):
+			return false
+		var readout := "MANIFEST PUBLISHED" if index == 3 else str(INSPECTION.COMPONENT_RESULTS[index])
+		if not _salvage_access_check(station.get_readout_text(target_id).contains(readout),
+				"physically revisited %s presents its restored authored result" % target_id):
+			return false
+		_look_salvage_access_towards(player, target.global_position)
+		var before := _load_salvage_inspect_disk()
+		if before == null:
+			return false
+		var dispatched: bool = await _main_inspection_interact(game, target_id)
+		var after := _load_salvage_inspect_disk()
+		if after == null:
+			return false
+		var snapshot := station.get_snapshot()
+		if not _salvage_access_check(dispatched and _salvage_access_player_current(game, player)
+				and player.is_on_floor() and before.get_loaded_source() == &"primary"
+				and after.get_loaded_source() == &"primary"
+				and before.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == expected
+				and after.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == expected
+				and after.get_generation() == before.get_generation()
+				and after.get_snapshot() == before.get_snapshot()
+				and snapshot.inspected == INSPECTION.COMPONENT_IDS
+				and bool(snapshot.persistence_ready) and bool(snapshot.manifest_requested)
+				and bool(snapshot.manifest_published) and not bool(snapshot.save_pending)
+				and not bool(snapshot.inventory_authority) and not bool(snapshot.reward_authority)
+				and station.get_readout_text(target_id).contains(readout),
+				"ordinary repeat %s preserves the restored grade, full disk payload and generation" % target_id):
+			print("WALK_SALVAGE_REVISIT_BOUNDARY: ", {"target": target_id,
+				"dispatched": dispatched, "snapshot": snapshot,
+				"before_generation": before.get_generation(), "after_generation": after.get_generation(),
+				"actual_slot": after.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT),
+				"payload_unchanged": after.get_snapshot() == before.get_snapshot()})
+			return false
+	return true
+
+
+## This selector uses the real default profile and production dispatch throughout.
+## Independent read-only stores inspect disk; no store or scene is reconfigured.
+func _walk_salvage_inspect(game: GameFlow, player: PlayerController,
+		terrace: SalvageTerrace, station: SalvageInspectionStation) -> bool:
+	var initial := station.get_snapshot()
+	var disk := _load_salvage_inspect_disk()
+	if disk == null:
+		return false
+	var report := game.get_runtime_settings_persistence_report()
+	if not _salvage_access_check(bool(initial.persistence_ready) and initial.inspected.is_empty()
+			and not bool(initial.manifest_requested) and not bool(initial.manifest_published)
+			and not bool(initial.save_pending)
+			and (disk.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT, {}) as Dictionary).is_empty()
+			and not bool(report.injected_authority) and report.identity_scope == &"process_lifetime",
+			"normal Main has genuine default disk persistence and a fresh uninspected salvage slot"):
+		return false
+	var stand_x := [-16.0, -14.4, -12.8, -9.5]
+	var expected_ids: Array[String] = []
+	for index in 4:
+		var target_id := INSPECTION.CONSOLE_ID if index == 3 else StringName(INSPECTION.COMPONENT_IDS[index])
+		if not await _walk_salvage_access_to(game, player,
+				terrace.to_global(Vector3(stand_x[index], 0.0, 7.0)), "inspection stand", index):
+			return false
+		var target := station.get_interactable(target_id)
+		if not _salvage_access_check(target != null, "authored %s interaction target exists" % target_id):
+			return false
+		_look_salvage_access_towards(player, target.global_position)
+		disk = _load_salvage_inspect_disk()
+		if disk == null:
+			return false
+		var unrelated_before := disk.get_snapshot()
+		unrelated_before.erase(INSPECTION.PERSISTENCE_SLOT)
+		var dispatched: bool = await _main_inspection_interact(game, target_id)
+		if index < 3:
+			expected_ids.append(INSPECTION.COMPONENT_IDS[index])
+		var expected := {"inspected": expected_ids.duplicate(), "manifest_published": index == 3}
+		var snapshot := station.get_snapshot()
+		disk = _load_salvage_inspect_disk()
+		if disk == null:
+			return false
+		var unrelated_after := disk.get_snapshot()
+		unrelated_after.erase(INSPECTION.PERSISTENCE_SLOT)
+		if not _salvage_access_check(dispatched and _salvage_access_player_current(game, player)
+				and player.is_on_floor() and snapshot.inspected == expected_ids
+				and bool(snapshot.manifest_requested) == (index == 3)
+				and bool(snapshot.manifest_published) == (index == 3)
+				and not bool(snapshot.save_pending) and bool(snapshot.persistence_ready)
+				and not bool(snapshot.inventory_authority) and not bool(snapshot.reward_authority)
+				and disk.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == expected
+				and unrelated_after == unrelated_before,
+				"ordinary %s input records exactly the earned inspection/publication on real disk" % target_id):
+			print("WALK_SALVAGE_INSPECT_BOUNDARY: ", {"target": target_id,
+				"dispatched": dispatched, "snapshot": snapshot, "expected_slot": expected,
+				"actual_slot": disk.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT),
+				"unrelated_payload_unchanged": unrelated_after == unrelated_before})
+			return false
+		if index < 3:
+			if not _salvage_access_check(station.get_readout_text(target_id).contains(INSPECTION.COMPONENT_RESULTS[index]),
+					"%s reports its authored inspection grade" % target_id):
+				return false
+	var generation := disk.get_generation()
+	var published_payload := disk.get_snapshot()
+	var published: Dictionary = disk.get_snapshot()[INSPECTION.PERSISTENCE_SLOT]
+	var repeated: bool = await _main_inspection_interact(game, INSPECTION.CONSOLE_ID)
+	var repeated_disk := _load_salvage_inspect_disk()
+	return _salvage_access_check(repeated and repeated_disk != null
+		and repeated_disk.get_generation() == generation
+		and repeated_disk.get_snapshot().get(INSPECTION.PERSISTENCE_SLOT) == published
+		and repeated_disk.get_snapshot() == published_payload
+		and station.get_readout_text(INSPECTION.CONSOLE_ID).contains("MANIFEST PUBLISHED"),
+		"immediate repeated published-console input creates no disk transaction or slot change")
+
+
+func _load_salvage_inspect_disk() -> UserDataStore:
+	var disk := USER_STORE.new(SETTINGS_ADAPTER.DEFAULT_STORE_PATH)
+	var loaded := disk.load_read_only()
+	if not _salvage_access_check(bool(loaded.get("accepted", false))
+			and disk.get_loaded_source() in [&"primary", &"empty"],
+			"independent default UserDataStore reads current primary/empty disk without recovery"):
+		print("WALK_SALVAGE_INSPECT_DISK: ", loaded)
+		return null
+	return disk
+
+
+func _walk_salvage_access_to(game: GameFlow, player: PlayerController,
+		destination: Vector3, leg: String, index: int) -> bool:
+	var reached := false
+	var current := _salvage_access_player_current(game, player)
+	if current:
+		Input.action_press(&"move_forward")
+		for _frame in 240:
+			if not _salvage_access_player_current(game, player):
+				current = false
+				break
+			_look_salvage_access_towards(player, destination)
+			await physics_frame
+			await process_frame
+			var offset := destination - player.global_position
+			offset.y = 0.0
+			if offset.length() <= 0.20:
+				reached = true
+				break
+	Input.action_release(&"move_forward")
+	for _frame in 4:
+		await physics_frame
+		current = _salvage_access_player_current(game, player) and current
+	var valid := reached and current and player.is_on_floor()
+	if not valid:
+		var collisions: Array[String] = []
+		for collision_index in player.get_slide_collision_count():
+			var collider := player.get_slide_collision(collision_index).get_collider() as Node
+			if is_instance_valid(collider):
+				collisions.append(str(collider.get_path()))
+		print("WALK_SALVAGE_ACCESS_BOUNDARY: ", {"leg": leg, "index": index,
+			"target": destination, "actual": player.global_position,
+			"floor": player.is_on_floor(), "velocity": player.velocity,
+			"current_player": current, "phase": game.phase, "collisions": collisions})
+	return _salvage_access_check(valid,
+		"%s waypoint %d target=%s actual=%s retains the same supported on-foot Player"
+		% [leg, index, destination, player.global_position])
+
+
+func _salvage_access_player_current(game: GameFlow, player: PlayerController) -> bool:
+	return is_instance_valid(game) and game.is_inside_tree() and not game.is_queued_for_deletion() \
+		and game.player == player and is_instance_valid(player) and player.is_inside_tree() \
+		and not player.is_queued_for_deletion() and player.is_control_enabled() \
+		and not player.is_seated() and game.phase == GameFlow.Phase.APPROACH_SHIP
+
+
+func _look_salvage_access_towards(player: PlayerController, destination: Vector3) -> void:
+	var direction := destination - player.global_position
+	direction.y = 0.0
+	if direction.is_zero_approx():
+		return
+	var camera_yaw := player.get_node(^"%CameraYaw") as Node3D
+	var turn := (-camera_yaw.global_basis.z).signed_angle_to(direction.normalized(), Vector3.UP)
+	var mouse := InputEventMouseMotion.new()
+	mouse.relative = Vector2(-turn / player.mouse_sensitivity, 0.0)
+	root.push_input(mouse)
+
+
+func _salvage_access_check(condition: bool, description: String) -> bool:
+	_check(condition, description)
+	return condition
+
+
+func _release_salvage_access_inputs() -> void:
+	for action in InputMap.get_actions():
+		Input.action_release(action)
+	var release := InputEventAction.new()
+	release.action = &"interact"
+	Input.parse_input_event(release)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _run() -> void:

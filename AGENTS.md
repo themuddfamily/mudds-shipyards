@@ -1,5 +1,133 @@
 # Agent collaboration policy
 
+## Owner-authorized unfinished-task allowance reset — 2026-11-18
+
+- Latest owner renewal: **2026-11-18 19:40:26 UTC**. The owner reset every
+  task still unfinished at this renewal to **0 used** against its last positive
+  approved correction limit, or **one** if none was recorded. Include active,
+  parked, failed, blocked and gated tasks; exclude completed tasks. Apply once
+  per unfinished task or shared family, not once per branch, retry or split.
+  Earlier usage remains historical. Preserve failures, archives, actual elapsed
+  costs, dependencies, causal reopening conditions and acceptance gates. Active
+  deadlines and original test/journey caps remain unchanged; resumed parked
+  work requires a fresh bounded all-in window. This does not approve the pending
+  Katana120→180second wait change. Completed Torrent boarding-time, pilot-budget
+  and collision-footprint deliveries are excluded. Record this renewal
+  separately on each selected unfinished task card before consuming it.
+
+- Earlier owner renewal: **2026-11-18 17:44:42 UTC**. Reset every task still
+  unfinished at this renewal to **0 used** against its last positive approved
+  correction limit, or **one** if none was recorded. Include active, parked,
+  failed, blocked and gated tasks; exclude completed tasks. Apply once per
+  unfinished task or shared task family, not once per branch, retry or split.
+  Preserve earlier usage, failures, archives, actual elapsed costs, dependencies,
+  causal reopening conditions and acceptance gates. Active deadlines and original
+  test/journey caps remain unchanged. Resumed parked work needs a fresh bounded
+  all-in window. This does not approve the pending Katana120→180second wait change.
+  The active station shader task receives **0/1 used**; its16:00:18-renewal
+  **1/1** remains historical. Completed pilot-budget delivery is excluded;
+  any unfinished shared normalized-role family receives this renewal once,
+  without rewriting the completed member's recorded1/1 usage.
+
+- Earlier owner renewal: **2026-11-18 16:00:18 UTC**. Reset every task unfinished at
+  this renewal to **0 used** against its last positive approved correction limit,
+  or **one** if none was recorded. Active, parked, failed, blocked and gated
+  tasks are included; completed tasks are excluded. Apply once per unfinished
+  task. Earlier counts remain historical. Preserve failures, source archives,
+  elapsed costs, acceptance and causal gates, active deadlines and original
+  test/journey caps. Branch changes, retries and task splits do not replenish
+  this renewal. Resumed parked work still requires a fresh bounded all-in window.
+  This resets correction allowances only; it does not approve the pending
+  Katana completion-wait change from120 to180seconds.
+
+- Earlier owner renewal: **2026-11-18 13:57:23 UTC**. Reset every task still
+  unfinished at this renewal to **0 used** against its last positive approved
+  correction limit, or **one** if none was recorded. Active, parked, failed,
+  blocked and gated tasks are included; completed tasks are excluded. Apply once
+  per unfinished task. Preserve historical counts, failures, archives, elapsed
+  costs, acceptance and causal gates, active deadlines and original test/journey
+  caps. Branch changes, retries and task splits do not replenish this renewal.
+  This supplies authorization previously required solely for an exhausted
+  allowance; resumed parked work still needs a fresh bounded all-in window.
+
+- Earlier owner renewal: **2026-11-18 11:53:45 UTC**. The owner explicitly reset
+  every task still unfinished to **0 used** against its last positive approved
+  correction limit, or **one** if none was recorded. This includes active,
+  parked, failed, blocked and gated tasks; completed tasks are excluded. Apply
+  once per unfinished task. Preserve historical counts, failures, archives,
+  elapsed costs, acceptance gates, active deadlines and original test/journey
+  caps. Branch changes, retries and task splits do not replenish this renewal.
+
+- Earlier renewal: **2026-11-18 08:57:09 UTC**. The owner explicitly reset
+  every task still unfinished to **0 used** against its last positive approved
+  correction limit, or **one** if none was recorded. Active, parked, failed,
+  blocked and gated tasks are included; completed tasks are excluded. Apply once
+  per unfinished task. Preserve historical counts, failures, archives, elapsed
+  costs, acceptance checks and causal gates. Active deadlines and original
+  test/journey caps remain unchanged.
+
+- Earlier renewal: **2026-11-18 05:27:05 UTC**. The owner explicitly reset
+  every unfinished task again. Its effective correction count is **0 used**
+  against its last positive approved limit, or **one** if none was recorded.
+  This includes active, parked, failed, blocked and gated tasks. Completed tasks
+  are excluded. Apply this renewal once per unfinished task; preserve prior
+  counts, failures, archives, actual costs, acceptance checks and causal gates.
+  Existing active deadlines and original test/journey caps are unchanged.
+
+- Earlier renewal: **2026-11-18 03:44:02 UTC**. Reset every task still
+  unfinished at this renewal to **0 used**, including allowances consumed since
+  earlier resets. This supersedes earlier current-used counts, not
+  their historical records. Apply this renewal once per unfinished task.
+- The owner reset correction allowances for every unfinished task, including
+  parked, failed, blocked and gated tasks. Each receives a fresh used count of
+  zero and its last positive approved correction limit, or one if none was
+  recorded. Completed tasks are excluded. This reset applies once per task;
+  changing branches, retrying or splitting work does not replenish it again.
+- This instruction supplies the authorization previously required solely for
+  an exhausted allowance. Select resumed work into a fresh bounded all-in window
+  under the existing roadmap budget rules; historical expired deadlines do not
+  require another permission question. Original test and journey caps stay fixed.
+- Preserve prior failures, source archives, actual elapsed cost and historical
+  allowance counts. Record the renewed allowance separately on the selected
+  task card. Do not rewrite old closeouts or claim a failed task passed.
+- Actual causal reopening conditions, dependencies, missing product decisions,
+  hardware inputs and acceptance gates remain binding. The reset does not make
+  every unfinished task ready or authorize blind retries.
+
+- Earlier renewal: **2026-11-18 01:39:01 UTC**. Arrow complete-static LOD
+  and the active station-panel shader task subsequently consumed **1/1** each;
+  those counts remain historical. Both are unfinished and receive **0/1 used**
+  at the 03:44:02 renewal. Shared fleet audio re-entry repair completed before
+  this renewal and is excluded. All existing causal and acceptance gates remain.
+
+- Earlier renewal: **2026-11-17 23:37:41 UTC**. Arrow complete-static LOD
+  subsequently consumed **1/1** and remains unfinished; its current allowance
+  was **0/1** at the latest reset. It subsequently consumed **1/1** for the
+  directed-extrema correction. The shared audio/re-entry cause was resolved;
+  Arrow now remains parked at its original110s no-image rendered-capture
+  timeout after all five source suites pass. That **1/1** count is historical under the latest renewal.
+  Prior failures, actual costs and the current causal reopening conditions
+  remain binding. Completed Cinder Loadmaster receipt
+  captions and Zenith modern-airframe LOD are excluded from the latest reset.
+
+- Earlier renewal: **2026-11-17 21:35:22 UTC**. Utopia card7 subsequently
+  consumed **1/1** before the latest reset; that count remains historical.
+  Dynamic cold recovery card9 and Cinder Light role-choice completed before
+  the latest reset and are excluded.
+
+- Earlier renewal: **2026-11-17 18:58:40 UTC**. Counts consumed under that
+  renewal remain historical. At21:35:22, then-unfinished Utopia card7 and Cinder
+  Light role-choice received **0/1 used**; completed Dynamic lifecycle card8 was
+  excluded. Dynamic cold recovery card9 and Light role-choice later delivered
+  with **1/1 used** each; completion does not grant another reset.
+
+- Earlier renewal: **2026-11-17 16:53:33 UTC**. Its consumed counts remain
+  historical; the subsequent 18:58:40 renewal included then-parked Dynamic
+  lifecycle card8.
+
+- Earlier renewal: **2026-11-17 05:12:56 UTC**. Its consumed counts remain
+  historical; the latest renewal also covers tasks unfinished after that reset.
+
 ## Automated test audio
 
 - Every automated Godot invocation must include `--audio-driver Dummy`, including
@@ -73,6 +201,23 @@ coverage.
   demonstrated.
 - Prefer implementation and direct validation over multiple overlapping audits.
   One concrete implementer plus one bounded reviewer is normally enough.
+
+## Completed branch cleanup
+
+- Integrate accepted work into `main` and push it regularly. At task closure,
+  delete its local and remote branch once its tip is contained in pushed `main`
+  (or its accepted changes are verified integrated under different commits) and
+  its owned worktree/process cleanup is complete.
+- Before deleting, check current remote tips and registered worktree ownership;
+  protect concurrent updates with exact expected commit IDs.
+- Preserve unmerged failed, parked or unfinished work until its unique changes
+  are accounted for. Do not merge an unaccepted candidate merely to delete it.
+- Remove redundant attempt refs when their entire history remains reachable
+  through a retained successor. Preserve completed diagnostic-only source in a
+  verified archive before deleting its branch; do not merge instrumentation into
+  production merely to make its branch deletable.
+- Report retained exceptions explicitly. Branch cleanup is part of completion,
+  not a separate future housekeeping task.
 
 ## Production progress and evidence policy
 

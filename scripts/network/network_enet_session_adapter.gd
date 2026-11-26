@@ -57,6 +57,7 @@ signal damage_respawn_result(result: Dictionary)
 signal moving_interior_result(result: Dictionary)
 signal ship_ownership_result(result: Dictionary)
 signal seat_occupancy_result(result: Dictionary)
+signal navigator_request_result_received(packet: Dictionary)
 signal engineer_intent_requested(peer_id: int, payload: Dictionary)
 signal engineer_snapshot_received(snapshot: Dictionary)
 signal gunner_intent_requested(peer_id: int, payload: Dictionary)
@@ -172,6 +173,7 @@ const DAMAGE_COMPONENT_BOOL_FIELDS := [
 const REPAIR_PRESENTATION_STATES := [&"started", &"progress", &"completed", &"aborted"]
 
 var _peer: ENetMultiplayerPeer
+var _native_peer_links: Dictionary = {}
 var _lifecycle
 var _transport
 var _movement
@@ -341,9 +343,15 @@ var _next_join_intent_sequence := 1
 var _last_join_intent_sequence := 0
 var _handshake_protocol_version := NETWORK_PROTOCOL_VERSION
 var _handshake_package_generation := NETWORK_BUILD_VERSION
+## The live join has no authoritative generations until a validated offer.
+## Pin its clock to the native peer instead of using the detached handshake API.
+var _pending_join_peer: ENetMultiplayerPeer
+var _pending_join_deadline_milliseconds := 0
 
 
 func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process(false)
 	_lifecycle = LifecycleAdapter.new(AUTHORITY_PEER_ID)
 	_transport = TransportSecurity.new(AUTHORITY_PEER_ID)
 	_movement = MovementAuthority.new(AUTHORITY_PEER_ID)
@@ -382,9 +390,38 @@ func _init() -> void:
 	_last_result = {"accepted": false, "status": &"uninitialized"}
 
 
+func _process(_delta: float) -> void:
+	_expire_pending_join_if_due()
+
+
+func _exit_tree() -> void:
+	_retire_pending_join()
+
+
+func _retire_pending_join() -> void:
+	_pending_join_peer = null
+	_pending_join_deadline_milliseconds = 0
+	set_process(false)
+
+
+func _expire_pending_join_if_due() -> bool:
+	if _pending_join_peer == null:
+		return false
+	if not _configured or _is_server or _peer != _pending_join_peer:
+		_retire_pending_join()
+		return false
+	if Time.get_ticks_msec() < _pending_join_deadline_milliseconds:
+		return false
+	# Retire before shutdown can notify callers and synchronously start a retry.
+	_retire_pending_join()
+	shutdown(&"connection_timeout")
+	return true
+
+
 func host(port: int = DEFAULT_PORT, max_clients: int = DEFAULT_MAX_CLIENTS) -> Dictionary:
 	if _configured:
 		return _remember(_result(false, &"already_started"))
+	_retire_pending_join()
 	_peer = ENetMultiplayerPeer.new()
 	var status := _peer.create_server(maxi(1, port), maxi(1, max_clients))
 	if status != OK:
@@ -405,6 +442,7 @@ func host(port: int = DEFAULT_PORT, max_clients: int = DEFAULT_MAX_CLIENTS) -> D
 func join(address: String = "127.0.0.1", port: int = DEFAULT_PORT) -> Dictionary:
 	if _configured:
 		return _remember(_result(false, &"already_started"))
+	_retire_pending_join()
 	var endpoint := EndpointValidator.normalize_direct_connect_endpoint(address, port)
 	if not bool(endpoint.get("accepted", false)):
 		return _remember(_result(
@@ -419,6 +457,7 @@ func join(address: String = "127.0.0.1", port: int = DEFAULT_PORT) -> Dictionary
 	if status != OK:
 		_peer = null
 		return _remember(_result(false, &"connect_failed", {"error": status}))
+	var started_at := Time.get_ticks_msec()
 	_is_server = false
 	_session_max_clients = 0
 	_configure_multiplayer()
@@ -426,6 +465,9 @@ func join(address: String = "127.0.0.1", port: int = DEFAULT_PORT) -> Dictionary
 	_reset_handshake_deadline()
 	_next_join_intent_sequence = 1
 	_last_join_intent_sequence = 0
+	_pending_join_peer = _peer
+	_pending_join_deadline_milliseconds = started_at + HANDSHAKE_DEFAULT_TIMEOUT_MILLISECONDS
+	set_process(true)
 	session_started.emit(&"client")
 	_bound_port = normalized_port
 	return _remember(_result(true, &"client_started", {"address": normalized_address, "port": _bound_port}))
@@ -461,6 +503,7 @@ func cancel_direct_connect() -> Dictionary:
 
 
 func shutdown(reason: StringName = &"requested") -> Dictionary:
+	_retire_pending_join()
 	_boarding_departure_guard = Callable()
 	_boarding_result_finalizer = Callable()
 	if not _configured:
@@ -540,6 +583,7 @@ func shutdown(reason: StringName = &"requested") -> Dictionary:
 	_configured = false
 	_is_server = false
 	_peer_generations.clear()
+	_native_peer_links.clear()
 	_migration_captured_peers.clear()
 	_peer_admission_epoch += 1
 	_seat_moving_relationships.clear()
@@ -1185,6 +1229,11 @@ func publish_projectile_snapshot(
 	var coalesced := 0
 	for peer_variant in target_peers:
 		var peer_id := int(peer_variant)
+		# Native disconnect can precede logical admission cleanup. Skip before
+		# budget rollover can flush pending packets or consume delivery work.
+		# Detached adapters retain their existing budget-simulation path.
+		if _peer != null and not _native_recipient_is_connected(peer_id):
+			continue
 		var published: Dictionary = _projectile_published_generations.get(peer_id, {}) as Dictionary
 		var projectile_id := StringName(projectile.get("projectile_id", &""))
 		var transition := terminal or (initial_transition and (
@@ -2308,17 +2357,31 @@ func _send_moving_interior_release_packet(peer_id: int, packet: Dictionary) -> v
 	if _moving_interior_transport_hook.is_null():
 		# Simultaneous departures can reset a native link before its queued
 		# disconnect callback removes the corresponding admission record.
-		if _peer == null or not multiplayer.get_peers().has(peer_id):
-			return
-		var link := _peer.get_peer(peer_id)
-		if link == null or link.get_state() != ENetPacketPeer.STATE_CONNECTED:
+		if not _native_recipient_is_connected(peer_id):
 			return
 		_broadcast_moving_interior_release.rpc_id(peer_id, packet)
 	else:
 		_moving_interior_transport_hook.call(peer_id, packet.duplicate(true))
 
 
+## Admission cleanup can lag native ENet disconnection by a poll. Never send
+## to that retired channel; the logical disconnect owner still retires claims.
+func _native_recipient_is_connected(peer_id: int) -> bool:
+	if _peer == null or not multiplayer.get_peers().has(peer_id):
+		return false
+	# get_peer() itself logs an error after a force-close removes its native
+	# mapping. The connection callback retained this exact link while valid.
+	var link := _native_peer_links.get(peer_id) as ENetPacketPeer
+	return link != null and link.get_state() == ENetPacketPeer.STATE_CONNECTED
+
+
 func _send_moving_interior_packet(peer_id: int, packet: Dictionary) -> void:
+	# Test transport hooks retain their existing relationship-delivery path.
+	# Resync always uses native RPC. Skip before consuming pending work or a
+	# recipient revision: nothing was delivered on a disconnected transport.
+	if (not packet.has("relationship") or _moving_interior_transport_hook.is_null()) \
+			and not _native_recipient_is_connected(peer_id):
+		return
 	var wire := packet.duplicate(true)
 	if wire.has("relationship"):
 		var revision := int(_moving_recipient_revisions.get(peer_id, 0)) + 1
@@ -2494,8 +2557,8 @@ func get_owned_ship(ship_id: StringName) -> Dictionary:
 func send_engineer_intent(payload: Dictionary) -> Dictionary:
 	if is_server() or not _configured:
 		return _result(false, &"client_required")
-	_receive_engineer_intent.rpc_id(AUTHORITY_PEER_ID, _make_secure_rpc_packet(&"engineer", payload))
-	return _result(true, &"queued")
+	var queued: Error = rpc_id(AUTHORITY_PEER_ID, &"_receive_engineer_intent", _make_secure_rpc_packet(&"engineer", payload))
+	return _result(queued == OK, &"queued" if queued == OK else &"queue_failed")
 
 
 func publish_planetary_journey_state(state: Dictionary, reliable: bool = false, recipient: int = 0) -> Dictionary:
@@ -2561,6 +2624,8 @@ func _consume_planetary_journey_state(packet: Dictionary) -> void:
 func publish_engineer_snapshot(peer_id: int, snapshot: Dictionary) -> Dictionary:
 	if not is_server() or not _peer_generations.has(peer_id):
 		return _result(false, &"peer_not_admitted")
+	if not _native_recipient_is_connected(peer_id):
+		return _result(false, &"peer_not_connected")
 	var packet := snapshot.duplicate(true)
 	packet["recipient_peer_id"] = peer_id
 	packet["peer_generation"] = int(_peer_generations[peer_id])
@@ -2614,6 +2679,8 @@ func send_gunner_intent(payload: Dictionary) -> Dictionary:
 func publish_gunner_snapshot(peer_id: int, snapshot: Dictionary) -> Dictionary:
 	if not is_server() or not _peer_generations.has(peer_id):
 		return _result(false, &"peer_not_admitted")
+	if not _native_recipient_is_connected(peer_id):
+		return _result(false, &"peer_not_connected")
 	var packet := snapshot.duplicate(true)
 	packet["recipient_peer_id"] = peer_id
 	packet["peer_generation"] = int(_peer_generations[peer_id])
@@ -2660,6 +2727,8 @@ func _broadcast_gunner_snapshot(packet: Dictionary) -> void:
 func publish_passenger_snapshot(peer_id: int, snapshot: Dictionary) -> Dictionary:
 	if not is_server() or not _peer_generations.has(peer_id):
 		return _result(false, &"peer_not_admitted")
+	if not _native_recipient_is_connected(peer_id):
+		return _result(false, &"peer_not_connected")
 	var packet := snapshot.duplicate(true)
 	packet["recipient_peer_id"] = peer_id
 	packet["peer_generation"] = int(_peer_generations[peer_id])
@@ -2689,6 +2758,33 @@ func _broadcast_passenger_snapshot(packet: Dictionary) -> void:
 	_passenger_snapshot_revision = int(packet.revision)
 	_passenger_replica_snapshot = packet.duplicate(true)
 	_note_boarding_server_tick_heard(int(packet.get("server_tick", 0)))
+
+
+## Immediate terminal response for one fully validated original navigator
+## request. This never replaces passenger state or accepted crew publication.
+func publish_navigator_request_result(peer_id: int, request: Dictionary, result: Dictionary) -> Dictionary:
+	if not is_server() or not _peer_generations.has(peer_id):
+		return _result(false, &"peer_not_admitted")
+	var packet := {"request": request.duplicate(true), "result": result.duplicate(true),
+		"recipient_peer_id": peer_id, "peer_generation": int(_peer_generations[peer_id]),
+		"session_generation": int(_transport.get_snapshot().session_generation),
+		"migration_generation": int(_migration.get_snapshot().migration_generation),
+		"server_tick": get_boarding_server_tick()}
+	_receive_navigator_request_result.rpc_id(peer_id, packet)
+	return _result(true, &"published")
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_navigator_request_result(packet: Dictionary) -> void:
+	if is_server() or multiplayer.get_remote_sender_id() != AUTHORITY_PEER_ID:
+		return
+	if int(packet.get("recipient_peer_id", 0)) != multiplayer.get_unique_id() \
+			or int(packet.get("peer_generation", 0)) != _next_peer_generation - 1 \
+			or int(packet.get("session_generation", 0)) != int(_transport.get_snapshot().session_generation) \
+			or int(packet.get("migration_generation", 0)) != int(_migration.get_snapshot().migration_generation) \
+			or not packet.get("request") is Dictionary or not packet.get("result") is Dictionary:
+		return
+	navigator_request_result_received.emit(packet.duplicate(true))
 
 
 func register_crew_seat(
@@ -2919,6 +3015,9 @@ func rotate_session_migration(next_package_generation: int = -1) -> Dictionary:
 	migration_preparing.emit()
 	var result: Dictionary = _migration.rotate_server(AUTHORITY_PEER_ID, next_package_generation)
 	if bool(result.get("accepted", false)):
+		var migration_generation: int = int(result.migration_generation)
+		_crew_roles.reset_migration(AUTHORITY_PEER_ID, migration_generation)
+		_crew_commands.reset_migration(AUTHORITY_PEER_ID, migration_generation)
 		_moving_snapshot_revision = 0
 		_moving_recipient_budgets.clear()
 		_moving_recipient_entities.clear()
@@ -3147,6 +3246,7 @@ func reset_snapshot_jitter(migration_generation: int = 1) -> Dictionary:
 	_remote_pilot_replica.clear()
 	if is_server():
 		return _remember(_result(false, &"client_required"))
+	_retire_pending_join()
 	mark_reconnect_succeeded()
 	if migration_generation > 1:
 		_crew_roles.reset_migration(AUTHORITY_PEER_ID, migration_generation)
@@ -4376,7 +4476,9 @@ func publish_snapshot(
 	_latest_snapshot_revision = int(packet.get("revision", 0))
 	var encoded_snapshot: Dictionary = _snapshot_delta_encoder.encode(packet)
 	for fragment in _snapshot_fragmenter.fragment(encoded_snapshot, 1, int(packet.get("revision", 0))):
-		_broadcast_snapshot_fragment.rpc(fragment)
+		for peer_id: int in multiplayer.get_peers():
+			if _native_recipient_is_connected(peer_id):
+				_broadcast_snapshot_fragment.rpc_id(peer_id, fragment)
 	snapshot_published.emit(packet.duplicate(true))
 	return _remember(_result(true, &"snapshot_published", {
 		"revision": int(packet.get("revision", 0)),
@@ -5001,6 +5103,11 @@ func _send_server_offer(offer: Dictionary) -> void:
 	var current_identity: Dictionary = (_server_offer.get("admission", {}) as Dictionary).get("peer", {})
 	if int(current_identity.get("peer_generation", 0)) >= int(identity.peer_generation):
 		return
+	# Multiplayer polling can deliver this offer before our first process frame
+	# after a stall. Check wall time before adopting any host-supplied authority.
+	if _expire_pending_join_if_due():
+		return
+	_retire_pending_join()
 	# A new peer can join after several host rotations without receiving their
 	# earlier notices. Adopt that authenticated epoch before publishing admission.
 	if epoch.session_generation != current_epoch.session_generation or epoch.migration_generation != current_epoch.migration_generation:
@@ -5360,8 +5467,12 @@ func _broadcast_crew_snapshot_fragment(fragment: Dictionary) -> void:
 	if not bool(decoded.get("accepted", false)):
 		crew_snapshot_applied.emit(decoded.duplicate(true))
 		return
+	var snapshot: Dictionary = decoded.get("snapshot", {}) as Dictionary
+	if int(snapshot.get("migration_generation", 0)) != generation:
+		crew_snapshot_applied.emit(_result(false, &"stale_crew_snapshot"))
+		return
 	_crew_snapshot_revision = revision
-	_crew_replica_snapshot = decoded.get("snapshot", {}).duplicate(true)
+	_crew_replica_snapshot = snapshot.duplicate(true)
 	var applied := _result(true, &"crew_snapshot_applied", {"revision": revision, "snapshot": _crew_replica_snapshot})
 	crew_snapshot_applied.emit(applied.duplicate(true))
 	_last_result = applied.duplicate(true)
@@ -5401,6 +5512,7 @@ func _hold_peer_packet_throttle(peer_id: int) -> void:
 	var link := enet.get_peer(peer_id)
 	if link == null:
 		return
+	_native_peer_links[peer_id] = link
 	link.throttle_configure(
 		PEER_THROTTLE_INTERVAL_MSEC, PEER_THROTTLE_ACCELERATION, PEER_THROTTLE_DECELERATION
 	)
@@ -5444,6 +5556,7 @@ func _send_peer_hello() -> void:
 
 
 func _on_peer_disconnected(peer_id: int, reason: StringName = &"disconnect") -> void:
+	_native_peer_links.erase(peer_id)
 	if not is_server():
 		return
 	var peer_generation := int(_peer_generations.get(peer_id, 0))

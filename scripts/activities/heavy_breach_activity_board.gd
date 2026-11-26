@@ -10,10 +10,11 @@ extends Area3D
 ##
 ## The board posts one contract at a time and rotates to the next after every
 ## sortie it launched concludes: Heavy Breach (break the charged picket), then
-## Torpedo Run (kill a torpedo boat whose seekers can be dodged or shot down).
-## Both pay through the same generation-fenced reward handoff, once per cleared
+## Torpedo Run (kill its seeker boat), Paired Wing (solo combat), then
+## Perimeter Hold (defend a real core for 90 seconds). Only the first two
+## pay through the generation-fenced reward handoff, once per cleared
 ## earned completion; reward generations survive fresh load independently of
-## director actor epochs. Each contract files its own reward id.
+## director actor epochs. Each paid contract files its own reward id.
 
 signal interaction_resolved(actor: Node, result: Dictionary)
 signal snapshot_changed(snapshot: Dictionary)
@@ -45,15 +46,20 @@ const BOARD_VOICE_POSITION := Vector3(0.0, 1.5, 0.6)
 const OFFERED_SCENARIOS: Array[StringName] = [
 	EncounterScenarioDirector.SCENARIO_HEAVY_BREACH,
 	EncounterScenarioDirector.SCENARIO_TORPEDO_RUN,
+	EncounterScenarioDirector.SCENARIO_PAIRED_WING,
+	EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD,
 ]
 const SCENARIO_TITLES := {
 	EncounterScenarioDirector.SCENARIO_HEAVY_BREACH: "HEAVY BREACH",
 	EncounterScenarioDirector.SCENARIO_TORPEDO_RUN: "TORPEDO RUN",
+	EncounterScenarioDirector.SCENARIO_PAIRED_WING: "PAIRED WING",
+	EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD: "PERIMETER HOLD",
 }
 const LABEL_BASE_TEXT := "HEAVY BREACH\nACTIVITY BOARD"
 
 var _director: EncounterScenarioDirector
 var _combat_authority: LiveCombatAuthority
+var _perimeter_asset: StationDefensePerimeterAsset
 var _protected_objective: Node3D
 var _reward_adapter: RefCounted
 var _last_reward_result: Dictionary = {}
@@ -65,6 +71,9 @@ var _highest_reward_generation := 0
 ## store could not commit). The credit stays owed and is retried on the next
 ## board interaction; the adapter's generation fence prevents a double grant.
 var _pending_reward_request: Dictionary = {}
+## A terminal posting save is independent of earned reward debt.
+var _pending_posting_save: Dictionary = {}
+var _last_posting_result: Dictionary = {}
 var _session_store: RefCounted
 var _session_refused := false
 var _reward_generation_floor := 0
@@ -199,7 +208,8 @@ func _on_audio_interaction_resolved(_actor: Node, result: Dictionary) -> void:
 func configure_external_owners(
 		protected_objective: Node3D,
 		director: EncounterScenarioDirector,
-		combat_authority: LiveCombatAuthority
+		combat_authority: LiveCombatAuthority,
+		perimeter_asset: StationDefensePerimeterAsset = null
 	) -> Dictionary:
 	if not is_inside_tree() or is_queued_for_deletion():
 		return _result(false, &"board_unavailable")
@@ -217,6 +227,7 @@ func configure_external_owners(
 	_director = director
 	_combat_authority = combat_authority
 	_protected_objective = protected_objective
+	_perimeter_asset = perimeter_asset
 	if not _director.scenario_concluded.is_connected(_on_scenario_concluded):
 		_director.scenario_concluded.connect(_on_scenario_concluded)
 	return _result(true, &"configured")
@@ -263,14 +274,14 @@ static func validate_session_record(record: Variant) -> bool:
 	if session.size() != 4 or str(session.get("component_id", "")) != str(COMPONENT_ID) \
 			or not _valid_generation(session.get("generation_floor")) \
 			or not _valid_generation(session.get("offered_index")) \
-			or int(session.offered_index) not in [0, 1] or not session.get("completion") is Dictionary:
+			or int(session.offered_index) not in [0, 1, 2, 3] or not session.get("completion") is Dictionary:
 		return false
 	var completion: Dictionary = session.completion
 	if completion.is_empty():
 		return true
 	var scenario := StringName(completion.get("scenario", ""))
 	var activity := ACTIVITY_ID if scenario == EncounterScenarioDirector.SCENARIO_HEAVY_BREACH else TORPEDO_RUN_ACTIVITY_ID
-	return completion.size() == 7 and OFFERED_SCENARIOS.has(scenario) \
+	return completion.size() == 7 and scenario in [EncounterScenarioDirector.SCENARIO_HEAVY_BREACH, EncounterScenarioDirector.SCENARIO_TORPEDO_RUN] \
 		and str(completion.get("activity_id", "")) == str(activity) \
 		and str(completion.get("state_id", "")) == "concluded" and str(completion.get("outcome", "")) == "cleared" \
 		and _valid_generation(completion.get("generation")) and int(completion.generation) > 0 \
@@ -285,7 +296,7 @@ static func _valid_generation(value: Variant) -> bool:
 
 
 func load_session() -> Dictionary:
-	if _session_store == null or _active_director_generation > 0 or not _pending_reward_request.is_empty():
+	if _session_store == null or _active_director_generation > 0 or not _pending_reward_request.is_empty() or not _pending_posting_save.is_empty():
 		return _result(false, &"session_load_unavailable")
 	var loaded: Dictionary = _session_store.call("load")
 	if not loaded.get("accepted", false):
@@ -361,6 +372,71 @@ func _persist_earned_request(request: Dictionary) -> Dictionary:
 		"heavy-breach-terminal-%d" % (int(_session_store.call("get_generation")) + 1))
 
 
+func _queue_posting_save(previous_index: int) -> void:
+	if _session_store == null:
+		return
+	# Capture the last accepted owned slot before loading any external changes.
+	var cached: Dictionary = _session_store.call("get_snapshot")
+	var present := cached.has(SESSION_SLOT)
+	var value: Variant = cached.get(SESSION_SLOT, {})
+	_pending_posting_save = {"expected_present": present, "expected": value, "desired": {}}
+	if present and not validate_session_record(value):
+		_session_refused = true
+		_last_posting_result = {"accepted": false, "reason": &"unsupported_session_retained"}
+		return
+	var previous: Dictionary = (value as Dictionary).duplicate(true)
+	_pending_posting_save.expected = previous
+	if (present and int(previous.session.offered_index) != previous_index) \
+			or (not present and previous_index != 0):
+		_last_posting_result = {"accepted": false, "reason": &"posting_identity_mismatch"}
+		return
+	var desired := previous.duplicate(true) if present else {
+		"schema_version": NearbySectorActivityPersistenceBinding.SCHEMA_VERSION,
+		"payload_kind": SESSION_KIND, "slot_id": SESSION_SLOT,
+		"session": {"component_id": String(COMPONENT_ID), "generation_floor": _reward_generation_floor,
+			"offered_index": previous_index, "completion": {}}}
+	desired.session.offered_index = _offered_index
+	_pending_posting_save.desired = JSON.parse_string(JSON.stringify(desired))
+	_retry_posting_save()
+
+
+func _retry_posting_save() -> void:
+	if _pending_posting_save.is_empty() or _session_store == null or _session_refused:
+		return
+	if (_pending_posting_save.desired as Dictionary).is_empty():
+		return
+	var loaded: Dictionary = _session_store.call("load")
+	if not loaded.get("accepted", false):
+		_last_posting_result = loaded
+		return
+	if _session_store.call("get_loaded_source") == &"backup":
+		_session_refused = true
+		_last_posting_result = {"accepted": false, "reason": &"session_store_recovery_required"}
+		return
+	var document: Dictionary = _session_store.call("get_snapshot")
+	var present := document.has(SESSION_SLOT)
+	var actual: Variant = document.get(SESSION_SLOT, {})
+	if present and not validate_session_record(actual):
+		_session_refused = true
+		_last_posting_result = {"accepted": false, "reason": &"unsupported_session_retained"}
+		return
+	if present and actual == _pending_posting_save.desired:
+		# Publication can succeed even when its durability acknowledgement fails.
+		_pending_posting_save.clear()
+		_last_posting_result = {"accepted": true, "reason": &"published_posting_retained"}
+		_refresh_board_label()
+		return
+	if present != bool(_pending_posting_save.expected_present) or actual != _pending_posting_save.expected:
+		_last_posting_result = {"accepted": false, "reason": &"posting_identity_mismatch"}
+		return
+	document[SESSION_SLOT] = (_pending_posting_save.desired as Dictionary).duplicate(true)
+	_last_posting_result = _session_store.call("commit", document, int(_session_store.call("get_generation")),
+		"heavy-breach-posting-%d" % (int(_session_store.call("get_generation")) + 1))
+	if bool(_last_posting_result.get("accepted", false)):
+		_pending_posting_save.clear()
+	_refresh_board_label()
+
+
 func get_generation() -> int:
 	return _generation
 
@@ -372,12 +448,16 @@ func get_generation() -> int:
 func get_interaction_prompt() -> String:
 	if _session_refused:
 		return "SAVE RECOVERY REQUIRED"
+	if not _pending_posting_save.is_empty():
+		return "[ E ]  POSTING SAVE PENDING — INTERACT TO RETRY"
 	if not _pending_reward_request.is_empty():
 		return "[ E ]  REWARD SAVE PENDING — INTERACT TO RETRY"
 	if _board_scenario_is_running():
 		return "[ E ]  %s ACTIVE" % _scenario_title(_director.get_active_scenario())
 	if _sortie_armed:
 		return "[ E ]  CANCEL %s SORTIE" % _scenario_title(get_offered_scenario())
+	if get_offered_scenario() == EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+		return "SOLO ONLY — PAIRED WING UNAVAILABLE" if not _director.is_paired_wing_solo_available() else "[ E ]  ARM PAIRED WING SORTIE — NO CREDIT REWARD"
 	return "[ E ]  ARM %s SORTIE" % _scenario_title(get_offered_scenario())
 
 
@@ -432,6 +512,11 @@ func arm_sortie(actor: Node, expected_generation: int = 0) -> Dictionary:
 		_last_result = gate.duplicate(true)
 		interaction_resolved.emit(actor, _last_result.duplicate(true))
 		return _last_result.duplicate(true)
+	_retry_posting_save()
+	if not _pending_posting_save.is_empty():
+		_last_result = _result(false, &"posting_save_pending")
+		interaction_resolved.emit(actor, _last_result.duplicate(true))
+		return _last_result.duplicate(true)
 	_retry_pending_reward()
 	if _session_refused or (_session_store != null and not _pending_reward_request.is_empty()):
 		_last_result = _result(false, &"earned_reward_pending")
@@ -449,6 +534,10 @@ func arm_sortie(actor: Node, expected_generation: int = 0) -> Dictionary:
 			"sortie_generation": _sortie_generation,
 			"snapshot": get_snapshot(),
 		}.duplicate(true)
+		interaction_resolved.emit(actor, _last_result.duplicate(true))
+		return _last_result.duplicate(true)
+	if get_offered_scenario() == EncounterScenarioDirector.SCENARIO_PAIRED_WING and not _director.is_paired_wing_solo_available():
+		_last_result = _result(false, &"paired_wing_solo_only")
 		interaction_resolved.emit(actor, _last_result.duplicate(true))
 		return _last_result.duplicate(true)
 	_sortie_generation += 1
@@ -471,6 +560,8 @@ func arm_sortie(actor: Node, expected_generation: int = 0) -> Dictionary:
 ## generation and the caller-owned live flight target. A rejected launch keeps
 ## the arm so a transient departure-ordering issue can be retried safely.
 func launch_armed_sortie(target: Node3D, expected_sortie_generation: int) -> Dictionary:
+	if not _pending_posting_save.is_empty():
+		return _result(false, &"posting_save_pending")
 	if expected_sortie_generation != _sortie_generation:
 		return _result(false, &"stale_sortie_generation")
 	if not _sortie_armed:
@@ -505,10 +596,28 @@ func launch_armed_sortie(target: Node3D, expected_sortie_generation: int) -> Dic
 	return _last_result.duplicate(true)
 
 
+## Session ownership transition invalidates a retained solo admission even
+## when the avatar is away from the board. It grants no launch or reward.
+func cancel_solo_wing_for_network() -> void:
+	if get_offered_scenario() != EncounterScenarioDirector.SCENARIO_PAIRED_WING \
+			or not _sortie_armed or not is_instance_valid(_director) \
+			or _director.is_paired_wing_solo_available():
+		return
+	_sortie_armed = false
+	_sortie_generation += 1
+	_armed_actor_instance_id = 0
+	snapshot_changed.emit(get_snapshot())
+
+
 func interact(actor: Node = null, expected_generation: int = 0) -> bool:
 	var gate := get_interaction_snapshot(actor, expected_generation)
 	if not bool(gate.get("available", false)):
 		_last_result = gate.duplicate(true)
+		interaction_resolved.emit(actor, _last_result.duplicate(true))
+		return false
+	_retry_posting_save()
+	if not _pending_posting_save.is_empty():
+		_last_result = _result(false, &"posting_save_pending")
 		interaction_resolved.emit(actor, _last_result.duplicate(true))
 		return false
 	_retry_pending_reward()
@@ -610,6 +719,8 @@ func get_snapshot() -> Dictionary:
 		"director": director_snapshot.duplicate(true),
 		"last_result": _last_result.duplicate(true),
 		"reward_handoff": get_reward_handoff_snapshot(),
+		"posting_save_pending": not _pending_posting_save.is_empty(),
+		"posting_save_result": _last_posting_result.duplicate(true),
 		"authority": {
 			"board_admission": true,
 			"combat": false,
@@ -645,8 +756,10 @@ func _on_scenario_concluded(scenario_id: StringName, outcome: StringName) -> voi
 	var generation := maxi(_active_director_generation, _reward_generation_floor + 1)
 	if _audio_binding != null:
 		_audio_binding.present_terminal(scenario_id, outcome, _active_director_generation)
+	var previous_index := _offered_index
 	_offered_index = posmod(_offered_index + 1, OFFERED_SCENARIOS.size())
 	if outcome == EncounterScenarioDirector.OUTCOME_CLEARED \
+			and scenario_id in [EncounterScenarioDirector.SCENARIO_HEAVY_BREACH, EncounterScenarioDirector.SCENARIO_TORPEDO_RUN] \
 			and _reward_adapter != null and generation > _highest_reward_generation:
 		var request := {
 			"activity_id": _reward_activity_id(scenario_id),
@@ -661,6 +774,8 @@ func _on_scenario_concluded(scenario_id: StringName, outcome: StringName) -> voi
 		}.duplicate(true)
 		_reward_generation_floor = generation
 		_submit_reward_request(request)
+	if not (outcome == EncounterScenarioDirector.OUTCOME_CLEARED and scenario_id in [EncounterScenarioDirector.SCENARIO_HEAVY_BREACH, EncounterScenarioDirector.SCENARIO_TORPEDO_RUN]):
+		_queue_posting_save(previous_index)
 	_active_director_generation = 0
 	_active_scenario_id = &""
 	# Post the next contract. Any concluded sortie rotates, so a failed run
@@ -722,6 +837,15 @@ func _board_scenario_is_running() -> bool:
 
 func _begin_offered_scenario(target: Node3D) -> bool:
 	match get_offered_scenario():
+		EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+			return _director.begin_board_paired_wing(target)
+		EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+			if not is_instance_valid(_perimeter_asset):
+				return false
+			var renewed := _perimeter_asset.renew(_perimeter_asset.handle_generation)
+			if not bool(renewed.get("accepted", false)):
+				return false
+			return _director.begin_perimeter_hold(target, _perimeter_asset)
 		EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
 			return _director.begin_torpedo_run(target)
 		_:
@@ -731,10 +855,14 @@ func _begin_offered_scenario(target: Node3D) -> bool:
 func _reward_activity_id(scenario_id: StringName) -> StringName:
 	if scenario_id == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
 		return TORPEDO_RUN_ACTIVITY_ID
-	return ACTIVITY_ID
+	return ACTIVITY_ID if scenario_id == EncounterScenarioDirector.SCENARIO_HEAVY_BREACH else &""
 
 
 func _started_reason(scenario_id: StringName) -> StringName:
+	if scenario_id == EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+		return &"paired_wing_started"
+	if scenario_id == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+		return &"perimeter_hold_started"
 	if scenario_id == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
 		return &"torpedo_run_started"
 	return &"heavy_breach_started"
@@ -753,12 +881,18 @@ func _refresh_board_label() -> void:
 	if _session_refused:
 		label.text = "%s\nSAVE RECOVERY REQUIRED" % LABEL_BASE_TEXT
 		return
+	if not _pending_posting_save.is_empty():
+		label.text = "%s\nPOSTING SAVE PENDING\nINTERACT TO RETRY" % LABEL_BASE_TEXT
+		return
 	if not _pending_reward_request.is_empty():
 		label.text = "%s\nREWARD SAVE PENDING\nINTERACT TO RETRY" % LABEL_BASE_TEXT
 		return
 	var offered := get_offered_scenario()
 	label.text = LABEL_BASE_TEXT if offered == EncounterScenarioDirector.SCENARIO_HEAVY_BREACH \
 		else "%s\nPOSTED: %s" % [LABEL_BASE_TEXT, _scenario_title(offered)]
+
+	if offered == EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+		label.text += "\nSOLO — NO CREDIT REWARD"
 
 
 func _build_physical_board() -> void:

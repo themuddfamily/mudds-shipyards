@@ -19,7 +19,11 @@ func _run() -> void:
 		_finish()
 		return
 	var game := packed.instantiate() as GameFlow
+	# Ordinary Boot attaches authored children in stages. A direct Main add
+	# leaves every sibling present before _ready and hides late-provider gaps.
+	_check(game.prepare_staged_startup(), "live combat follows ordinary Boot's staged Main preparation")
 	root.add_child(game)
+	_check(await game.run_staged_startup(), "ordinary staged Main construction completes for live combat")
 	await process_frame
 	await physics_frame
 	var roster_audit := await _await_settled_roster(game)
@@ -29,6 +33,7 @@ func _run() -> void:
 	var reserve := game.get_node("ArrowReconShip") as HeroShip
 	var jovian := game.get_node("JovianLightFreighter") as HeroShip
 	var zenith := game.get_node("ZenithInterceptor") as HeroShip
+	var titan := game.get_node("TitanMediumTransport") as HeroShip
 	var halyard := game.get_node("HalyardCrewTransport") as HeroShip
 	var bulwark := game.get_node("BulwarkHeavyGunship") as HeroShip
 	var cinder_bomber: HeroShip
@@ -51,14 +56,19 @@ func _run() -> void:
 		_finish()
 		return
 	resolver.shot_resolved.connect(_on_shot_resolved)
+	await _test_staged_opponent_damageability(game, hero, authority, ^"CourierRunner", "Courier")
+	await _test_staged_opponent_damageability(game, hero, authority, ^"StandoffPicket", "Picket")
 	_check(
 		bool(roster_audit.get("valid", false))
-		and int(roster_audit.get("expected_player_source_count", 0)) == 9
-		and int(roster_audit.get("expected_source_count", 0)) == 13
-		and int(roster_audit.get("actual_source_count", 0)) == 13
-		and resolver.get_registered_source_count() == 13,
-		"settled production audit owns nine player, one opponent, and three station sources"
+		and int(roster_audit.get("expected_player_source_count", 0)) == 11
+		and int(roster_audit.get("expected_source_count", 0)) == 15
+		and int(roster_audit.get("actual_source_count", 0)) == 15
+		and resolver.get_registered_source_count() == 15,
+		"settled production audit owns eleven player, one opponent, and three station sources"
 	)
+	var paradox := game.get_node("ParadoxCruiser") as HeroShip
+	_check(authority.get_source_id(paradox) == 1111, "Paradox owns unique stable combat identity1111")
+	_check(authority.get_source_id(titan) == 1110, "Titan owns unique stable combat identity1110")
 	_check(authority.get_source_id(hero) == 1101, "Torrent keeps its explicit stable combat identity")
 	_check(authority.get_source_id(reserve) == 1102, "Arrow owns an explicit stable combat identity")
 	_check(authority.get_source_id(jovian) == 1103, "Jovian owns an explicit stable combat identity")
@@ -85,13 +95,18 @@ func _run() -> void:
 		authority.get_source_id(cinder_bomber): true,
 		authority.get_source_id(bulwark): true,
 		authority.get_source_id(cinder_light): true,
+		authority.get_source_id(cinder_cargo): true,
+		authority.get_source_id(titan): true,
+		authority.get_source_id(paradox): true,
 		authority.get_source_id(opponent): true,
 	}
 	_check(
-		production_source_ids.size() == 9,
-		"all eight player craft and the defender retain nine distinct combat source identities"
+		production_source_ids.size() == 12,
+		"all eleven armed player craft and the defender retain twelve distinct combat source identities"
 	)
 	var combat_specs: Array[Dictionary] = [
+		{"craft": titan, "weapon_id": GameFlow.JOVIAN_COMBAT_WEAPON_ID,
+		 "range": 650.0, "damage": 70.0, "origin_tolerance": 10.0, "name": "Titan"},
 		{
 			"craft": hero,
 			"weapon_id": GameFlow.TORRENT_COMBAT_WEAPON_ID,
@@ -185,7 +200,7 @@ func _run() -> void:
 	for index in combat_specs.size():
 		var spec := combat_specs[index]
 		var craft := spec.get("craft") as HeroShip
-		var foreign_weapon_id := combat_weapon_ids[(index + 1) % combat_weapon_ids.size()]
+		var foreign_weapon_id := GameFlow.TORRENT_COMBAT_WEAPON_ID if craft == titan else combat_weapon_ids[(index + 1) % combat_weapon_ids.size()]
 		var foreign_result := authority.submit_hitscan(
 			craft, foreign_weapon_id, craft.global_position, Vector3.UP
 		)
@@ -227,6 +242,9 @@ func _run() -> void:
 	game.phase = GameFlow.Phase.FREE_FLIGHT
 	for spec in combat_specs:
 		var craft := spec.get("craft") as HeroShip
+		# Titan input/clock/cadence is covered by its complete ordinary Main route.
+		if craft == titan:
+			continue
 		for fleet_craft in game.get_flyable_ships():
 			fleet_craft.set_piloted(fleet_craft == craft)
 		game.active_ship = craft
@@ -283,8 +301,8 @@ func _run() -> void:
 		if not (flyable.get_node_or_null("AuthoritativeDamageable") is DamageableScript):
 			undamageable.append(String(flyable.get_ship_id()))
 	_check(
-		game.get_flyable_ships().size() == 9 and undamageable.is_empty(),
-		"all nine flyable craft are valid targets, armed or not (missing: %s)"
+		game.get_flyable_ships().size() == 12 and undamageable.is_empty(),
+		"all twelve flyable craft are valid targets, armed or not (missing: %s)"
 			% ", ".join(undamageable)
 	)
 	var targets := _get_live_range_targets(world)
@@ -462,8 +480,13 @@ func _run() -> void:
 	game.phase = GameFlow.Phase.TARGET_PRACTICE
 	await physics_frame
 	var range_origin := hero.global_position + Vector3(0.0, 0.0, -5.5)
-	var queued_range_target := targets[0] as StaticBody3D
-	var queued_adapter := queued_range_target.get_node_or_null("AuthoritativeDamageable") as Damageable
+	# This deletion-window fixture must not retire one of the world's four
+	# retained authored targets before the later whole-Main re-entry checks.
+	var queued_range_target := (targets[0] as StaticBody3D).duplicate() as StaticBody3D
+	queued_range_target.name = "QueuedRangeTargetFixture"
+	world.add_child(queued_range_target)
+	var queued_adapter := queued_range_target.get_node_or_null("AuthoritativeDamageable") as RangeTargetDamageableAdapter
+	queued_adapter.configure(world)
 	queued_range_target.global_position = hero.global_position + Vector3(0.0, 0.0, -28.0)
 	queued_range_target.set_meta(
 		"base_position",
@@ -719,6 +742,31 @@ func _run() -> void:
 			"whole-Main re-entry does not resurrect discarded transient art or audio"
 		)
 
+	# A retired actual Titan cannot keep using its former live registration.
+	# Run after whole-Main re-entry so no accepted route is shortened.
+	opponent.activate(Transform3D(Basis.IDENTITY, titan.global_position + Vector3.UP * 40))
+	var retired_health: float = opponent.get_health()
+	var retired_origin := (titan.get("_muzzle_left") as Marker3D).global_position
+	var retired_request := ShotRequestScript.new(titan, 1110, GameFlow.PLAYER_FACTION,
+		GameFlow.JOVIAN_COMBAT_WEAPON_ID, resolver.get_last_sequence(titan, 1110) + 1,
+		retired_origin, (opponent.global_position - retired_origin).normalized(), 650, 70)
+	var live_roster := resolver.get_registered_source_count()
+	var retained_sources: Dictionary = {}
+	for craft in game.get_flyable_ships():
+		if craft != titan:
+			retained_sources[craft] = authority.get_source_id(craft)
+	titan.queue_free()
+	var retired_result := resolver.resolve_hitscan(retired_request)
+	var retired_again := resolver.resolve_hitscan(retired_request)
+	var others_unchanged := true
+	for craft: HeroShip in retained_sources:
+		others_unchanged = others_unchanged and authority.get_source_id(craft) == retained_sources[craft]
+	_check(retired_result.get("status") == &"source_unavailable" and not bool(retired_result.get("accepted", true))
+		and not bool(retired_result.get("resolved", true)) and retired_again.get("status") == &"unregistered_source"
+		and resolver.get_registered_source_count() == live_roster - 1 and others_unchanged
+		and retired_health > 0 and is_equal_approx(opponent.get_health(), retired_health),
+		"queued actual Titan owner retires exactly its source and stale token cannot damage or displace other sources")
+
 	var queued_health: float = opponent.get_health()
 	var queued_sequence := authority.get_last_submitted_sequence(hero)
 	var queued_events := _resolved_events.size()
@@ -750,14 +798,87 @@ func _get_live_range_targets(world: Node) -> Array[StaticBody3D]:
 	return result
 
 
+## Both actual authored nodes precede CombatAuthority in ordinary staged Main.
+## Activate against the later provider without fixture-created damage adapters.
+func _test_staged_opponent_damageability(
+	game: GameFlow, hero: HeroShip, authority: LiveCombatAuthority, path: NodePath, label: String
+) -> void:
+	var target := game.get_node(path) as RangeOpponent
+	var original_hero_transform := hero.global_transform
+	var arena := Vector3(180.0, 54.0, -230.0)
+	hero.global_transform = Transform3D(Basis.IDENTITY, arena)
+	target.set_physics_process(false)
+	var spawn := Transform3D(Basis.IDENTITY, arena + Vector3(0.0, 0.0, -32.0))
+	var activation: Dictionary = target.activate(spawn)
+	await physics_frame
+	_check(bool(activation.get("accepted", false)) and bool(target.call(&"is_combat_source_registered")),
+		"staged %s activation registers against the later-attached combat authority" % label)
+	var proxy := target.get_node_or_null("AuthoritativeDamageable") as LifecycleDamageableAdapter
+	var proxy_id := proxy.get_instance_id() if proxy != null else 0
+	_check(proxy != null and proxy.get_target_entity() == target,
+		"staged %s activation attaches its lifecycle damage proxy after authority becomes available" % label)
+	var origin := hero.global_position + Vector3(0.0, 0.8, -5.5)
+	var direction := (target.global_position - origin).normalized()
+	var before := target.get_health()
+	var hit := authority.submit_hitscan(hero, GameFlow.TORRENT_COMBAT_WEAPON_ID, origin, direction)
+	_check(bool(hit.get("accepted", false)) and bool(hit.get("resolved", false))
+		and bool(hit.get("damaged", false)) and hit.get("target_entity") == target
+		and hit.get("collider") == target and is_equal_approx(target.get_health(), before - 34.0),
+		"registered Torrent's real ray damages staged %s through its sole lifecycle health owner" % label)
+	if proxy == null or not bool(hit.get("damaged", false)):
+		# Keep the missing-proxy RED local; re-entry would attach it and obscure
+		# the startup failure instead of establishing the required first hit.
+		target.deactivate()
+		target.set_physics_process(true)
+		hero.global_transform = original_hero_transform
+		return
+	var damaged_health := target.get_health()
+	target.call("_register_combat_source")
+	target.call("_register_combat_source")
+	_check(target.find_children("AuthoritativeDamageable", "", false, false).size() == 1
+		and target.get_node_or_null("AuthoritativeDamageable") == proxy
+		and is_equal_approx(target.get_health(), damaged_health),
+		"repeated live registration keeps one %s proxy without resetting damaged health" % label)
+	game.remove_child(target)
+	game.add_child(target)
+	await process_frame
+	await physics_frame
+	proxy = target.get_node_or_null("AuthoritativeDamageable") as LifecycleDamageableAdapter
+	_check(proxy != null and proxy.get_instance_id() == proxy_id
+		and target.find_children("AuthoritativeDamageable", "", false, false).size() == 1
+		and bool(target.call(&"is_combat_source_registered")) and is_equal_approx(target.get_health(), damaged_health),
+		"%s detach and re-entry retain the same proxy, source identity, and damaged health" % label)
+	var lethal: Dictionary = {}
+	var remaining_hits := ceili(damaged_health / 34.0)
+	for _shot in remaining_hits:
+		lethal = authority.submit_hitscan(hero, GameFlow.TORRENT_COMBAT_WEAPON_ID, origin, direction)
+	_check(bool(lethal.get("destroyed", false)) and lethal.get("target_entity") == target
+		and is_zero_approx(target.get_health()) and not target.is_active(),
+		"successive actual Torrent rays destroy %s through the existing opponent lifecycle" % label)
+	target.activate(spawn)
+	proxy = target.get_node_or_null("AuthoritativeDamageable") as LifecycleDamageableAdapter
+	_check(proxy != null and proxy.get_instance_id() == proxy_id
+		and target.find_children("AuthoritativeDamageable", "", false, false).size() == 1
+		and is_equal_approx(target.get_health(), target.maximum_health),
+		"%s reactivation reuses one proxy while its existing activation owns health reset" % label)
+	target.deactivate()
+	await physics_frame
+	var inactive_health := target.get_health()
+	var inactive := authority.submit_hitscan(hero, GameFlow.TORRENT_COMBAT_WEAPON_ID, origin, direction)
+	_check(not bool(inactive.get("damaged", false)) and is_equal_approx(target.get_health(), inactive_health),
+		"inactive staged %s receives no damage from a real resolver ray" % label)
+	target.set_physics_process(true)
+	hero.global_transform = original_hero_transform
+
+
 func _await_settled_roster(game: GameFlow) -> Dictionary:
 	var audit: Dictionary = {}
 	for _attempt in 120:
 		audit = game.get_live_combat_source_roster_audit()
 		if bool(audit.get("valid", false)) \
-				and int(audit.get("expected_player_source_count", 0)) == 9 \
-				and int(audit.get("expected_source_count", 0)) == 13 \
-				and int(audit.get("actual_source_count", 0)) == 13:
+				and int(audit.get("expected_player_source_count", 0)) == 11 \
+				and int(audit.get("expected_source_count", 0)) == 15 \
+				and int(audit.get("actual_source_count", 0)) == 15:
 			return audit
 		await process_frame
 	return audit

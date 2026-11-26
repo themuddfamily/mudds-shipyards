@@ -24,8 +24,15 @@ func _run() -> void:
 	_test_high_contrast_variants()
 	await _test_hud_palette_application()
 	await _test_hud_high_contrast_application()
+	await _test_gameplay_status_palette_transitions()
+	await _test_intro_begin_shift_text_contrast()
+	await _test_help_close_text_contrast()
+	await _test_menu_button_text_contrast()
 	await _test_hud_reticle_styles()
 	await _test_hud_scale_and_motion()
+	await _test_active_damage_reduced_motion_transition()
+	await _test_active_damage_reduced_flash_transition()
+	await _test_active_toast_reduced_motion_transition()
 	await _test_hud_captions()
 	_finish()
 
@@ -383,6 +390,252 @@ func _test_hud_high_contrast_application() -> void:
 	await process_frame
 
 
+## Measure the actual title button theme paints, including the focus paint used
+## immediately on startup. At its authored 16px size this text adopts the suite's
+## 4.5:1 regular and 7:1 high-contrast floors, using the existing contrast helper.
+func _test_intro_begin_shift_text_contrast() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityTitleButtonHUD"
+	root.add_child(hud)
+	await process_frame
+	hud.show_intro()
+	var start := hud.get("_intro_start_button") as Button
+	_check(start != null, "the real title HUD exposes its Begin Shift button")
+	if start == null:
+		hud.queue_free()
+		await process_frame
+		return
+	_check(start.has_focus(), "Begin Shift receives initial title keyboard/controller focus")
+	_check(
+		start.get_theme_font_size("font_size") == 16
+		and not start.toggle_mode and start.shortcut == null,
+		"Begin Shift keeps its 16px ordinary button contract"
+	)
+	var focus_outline := start.get_theme_stylebox("focus")
+	var authored_minimum := start.custom_minimum_size
+	var authored_neighbors := [start.focus_neighbor_top, start.focus_neighbor_bottom]
+	# Focus overlays the normal fill; it does not replace it. An ordinary button
+	# uses hover and pressed fills for those paints (no toggle/shortcut paint).
+	var paints := {
+		"normal": ["font_color", "normal"],
+		"focus": ["font_focus_color", "normal"],
+		"hover": ["font_hover_color", "hover"],
+		"pressed": ["font_pressed_color", "pressed"],
+	}
+	var authored_fills: Dictionary = {}
+	for state: String in paints:
+		var keys: Array = paints[state]
+		authored_fills[state] = (start.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+	for high_contrast: bool in [false, true]:
+		hud.set_high_contrast_hud(high_contrast)
+		var floor_ratio := Palette.MINIMUM_HIGH_CONTRAST_PANEL_CONTRAST if high_contrast else Palette.MINIMUM_PANEL_CONTRAST
+		for mode_id: StringName in Palette.get_mode_ids():
+			hud.set_hud_palette(mode_id)
+			for state: String in paints:
+				var keys: Array = paints[state]
+				var text := start.get_theme_color(keys[0])
+				var fill := (start.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+				var ratio := Palette.contrast_ratio(text, fill)
+				_check(
+					ratio >= floor_ratio,
+					"Begin Shift %s/%s high-contrast=%s text %s on %s clears %.1f:1 (measured %.3f:1)"
+					% [mode_id, state, high_contrast, text.to_html(), fill.to_html(), floor_ratio, ratio]
+				)
+	hud.set_high_contrast_hud(false)
+	hud.set_hud_palette(Palette.MODE_NONE)
+	for state: String in paints:
+		var keys: Array = paints[state]
+		_check(
+			(start.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color == authored_fills[state],
+			"Begin Shift %s restores its authored fill after palette/contrast changes" % state
+		)
+	_check(
+		start.has_focus() and start.focus_mode == Control.FOCUS_ALL
+		and start.get_theme_stylebox("focus") == focus_outline
+		and start.custom_minimum_size == authored_minimum
+		and [start.focus_neighbor_top, start.focus_neighbor_bottom] == authored_neighbors,
+		"Begin Shift retains focus, its inherited focus outline, geometry and navigation"
+	)
+	hud.queue_free()
+	await process_frame
+	await process_frame
+
+
+## Exercise the production help action rather than a separately styled button.
+## Its small text retains the same 4.5:1 / 7:1 floors as the title action.
+func _test_help_close_text_contrast() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityHelpCloseHUD"
+	root.add_child(hud)
+	await process_frame
+	var previous_mouse_mode := Input.mouse_mode
+	hud.set_reduced_motion(true)
+	hud.call("_begin")
+	await process_frame
+	await process_frame
+	hud.set_mode("piloting")
+	var panel := hud.get("_help_panel") as Control
+	var close := hud.get("_help_close_button") as Button
+	var next := hud.get("_help_next_button") as Button
+	var page := hud.get("_help_page_label") as Label
+	var resume := hud.find_child("ResumeButton", true, false) as Button
+	_check(close != null and resume != null, "actual help Close and ordinary Resume buttons exist")
+	if close == null or resume == null:
+		hud.queue_free()
+		await process_frame
+		Input.mouse_mode = previous_mouse_mode
+		return
+	panel.show()
+	close.grab_focus()
+	var focus_outline := close.get_theme_stylebox("focus")
+	var authored_minimum := close.custom_minimum_size
+	var authored_neighbors := [close.focus_neighbor_left, close.focus_neighbor_right]
+	var authored_page := page.text
+	var paints := {
+		"normal": ["font_color", "normal"],
+		"focus": ["font_focus_color", "normal"],
+		"hover": ["font_hover_color", "hover"],
+		"pressed": ["font_pressed_color", "pressed"],
+	}
+	var authored_fills: Dictionary = {}
+	var authored_text: Dictionary = {}
+	for state: String in paints:
+		var keys: Array = paints[state]
+		authored_fills[state] = (close.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+		authored_text[state] = close.get_theme_color(keys[0])
+	for high_contrast: bool in [false, true]:
+		hud.set_high_contrast_hud(high_contrast)
+		var floor_ratio := Palette.MINIMUM_HIGH_CONTRAST_PANEL_CONTRAST if high_contrast else Palette.MINIMUM_PANEL_CONTRAST
+		for mode_id: StringName in Palette.get_mode_ids():
+			hud.set_hud_palette(mode_id)
+			for state: String in paints:
+				var keys: Array = paints[state]
+				var text := close.get_theme_color(keys[0])
+				var fill := (close.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+				var ratio := Palette.contrast_ratio(text, fill)
+				_check(
+					ratio >= floor_ratio,
+					"Help Close %s/%s high-contrast=%s clears %.1f:1 (measured %.3f:1)"
+					% [mode_id, state, high_contrast, floor_ratio, ratio]
+				)
+			var nominal := Palette.get_role_color(mode_id, Palette.ROLE_NOMINAL, high_contrast)
+			_check(
+				(resume.get_theme_stylebox("hover") as StyleBoxFlat).bg_color == nominal.darkened(0.75)
+				and (resume.get_theme_stylebox("pressed") as StyleBoxFlat).bg_color == nominal.darkened(0.70),
+				"ordinary menu buttons use the readable shared hover/pressed fills in %s high-contrast=%s"
+				% [mode_id, high_contrast]
+			)
+	hud.set_high_contrast_hud(false)
+	hud.set_hud_palette(Palette.MODE_NONE)
+	for state: String in paints:
+		var keys: Array = paints[state]
+		_check(
+			(close.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color == authored_fills[state]
+			and close.get_theme_color(keys[0]) == authored_text[state],
+			"Help Close %s restores its authored paint after palette/contrast changes" % state
+		)
+	_check(
+		close.has_focus() and close.focus_mode == Control.FOCUS_ALL
+		and close.get_theme_stylebox("focus") == focus_outline
+		and close.custom_minimum_size == authored_minimum
+		and [close.focus_neighbor_left, close.focus_neighbor_right] == authored_neighbors
+		and page.text == authored_page,
+		"Help Close retains focus, outline, geometry, navigation and current page"
+	)
+	next.pressed.emit()
+	_check(page.text != authored_page, "help paging remains usable after repainting Close")
+	close.pressed.emit()
+	_check(not panel.visible, "the repainted production Close action still dismisses help")
+	hud.queue_free()
+	await process_frame
+	Input.mouse_mode = previous_mouse_mode
+
+
+## Measure every shared menu colour role on an existing production action.
+## These are the real pause and activity controls, with their normal wiring.
+func _test_menu_button_text_contrast() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityMenuButtonsHUD"
+	root.add_child(hud)
+	await process_frame
+	var previous_mouse_mode := Input.mouse_mode
+	var paints := {
+		"normal": ["font_color", "normal"],
+		"focus": ["font_focus_color", "normal"],
+		"hover": ["font_hover_color", "hover"],
+		"pressed": ["font_pressed_color", "pressed"],
+	}
+	var button_names := [
+		"ResumeButton", "SettingsOpenButton", "RestartButton", "ExitButton",
+		"ActivitySelectionBackButton",
+	]
+	for button_name: String in button_names:
+		hud.set_paused(true)
+		if button_name == "ActivitySelectionBackButton":
+			_check(hud.open_activity_board(), "shared contrast check opens the actual activity board")
+		await process_frame
+		var button := hud.find_child(button_name, true, false) as Button
+		_check(button != null, "shared contrast check finds production %s" % button_name)
+		if button == null:
+			continue
+		button.grab_focus()
+		var focus_outline := button.get_theme_stylebox("focus")
+		var authored_minimum := button.custom_minimum_size
+		var authored_rect := button.get_global_rect()
+		var authored_neighbors := [
+			button.focus_neighbor_top, button.focus_neighbor_bottom,
+			button.focus_neighbor_left, button.focus_neighbor_right,
+			button.focus_next, button.focus_previous,
+		]
+		var authored_connections := button.pressed.get_connections()
+		var authored_fills: Dictionary = {}
+		var authored_text: Dictionary = {}
+		for state: String in paints:
+			var keys: Array = paints[state]
+			authored_fills[state] = (button.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+			authored_text[state] = button.get_theme_color(keys[0])
+		for high_contrast: bool in [false, true]:
+			hud.set_high_contrast_hud(high_contrast)
+			var floor_ratio := Palette.MINIMUM_HIGH_CONTRAST_PANEL_CONTRAST if high_contrast else Palette.MINIMUM_PANEL_CONTRAST
+			for mode_id: StringName in Palette.get_mode_ids():
+				hud.set_hud_palette(mode_id)
+				for state: String in paints:
+					var keys: Array = paints[state]
+					var text := button.get_theme_color(keys[0])
+					var fill := (button.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color
+					var ratio := Palette.contrast_ratio(text, fill)
+					_check(
+						ratio >= floor_ratio,
+						"Menu button %s %s/%s high-contrast=%s clears %.1f:1 (measured %.3f:1)"
+						% [button_name, mode_id, state, high_contrast, floor_ratio, ratio]
+					)
+		hud.set_high_contrast_hud(false)
+		hud.set_hud_palette(Palette.MODE_NONE)
+		await process_frame
+		for state: String in paints:
+			var keys: Array = paints[state]
+			_check(
+				(button.get_theme_stylebox(keys[1]) as StyleBoxFlat).bg_color == authored_fills[state]
+				and button.get_theme_color(keys[0]) == authored_text[state],
+				"shared %s %s restores its authored paint after palette/contrast changes" % [button_name, state]
+			)
+		_check(
+			button.has_focus() and button.focus_mode == Control.FOCUS_ALL
+			and button.get_theme_stylebox("focus") == focus_outline
+			and button.custom_minimum_size == authored_minimum
+			and button.get_global_rect() == authored_rect
+			and [button.focus_neighbor_top, button.focus_neighbor_bottom,
+				button.focus_neighbor_left, button.focus_neighbor_right,
+				button.focus_next, button.focus_previous] == authored_neighbors
+			and button.pressed.get_connections() == authored_connections,
+			"shared %s retains focus, outline, geometry, navigation and action wiring" % button_name
+		)
+	hud.set_paused(false)
+	hud.queue_free()
+	await process_frame
+	Input.mouse_mode = previous_mouse_mode
+
+
 ## The reticle styles change only the authored geometry. Every style keeps the
 ## four-bar silhouette, keeps the damage staging, reports itself in the
 ## component snapshot, and keeps the state label clear of the marks.
@@ -531,6 +784,149 @@ func _test_hud_palette_application() -> void:
 	await process_frame
 
 
+## Retained gameplay readouts change their registered font role. Applying a
+## palette before or after a state transition must paint that role exactly once.
+func _test_gameplay_status_palette_transitions() -> void:
+	var hud: GameHUD = GameHUD.new()
+	root.add_child(hud)
+	await process_frame
+	var families: Dictionary = {
+		&"_mode_label": [
+			["piloting", GameHUD.CAUTION, "PILOTING  //  "],
+			["driving", GameHUD.NOMINAL, "DRIVING  //  "],
+			["aboard", GameHUD.NOMINAL, "ON FOOT  //  ABOARD "],
+			["on_foot", GameHUD.NOMINAL, "ON FOOT  //  "],
+		],
+		&"_engine_label": [
+			["ONLINE", GameHUD.NOMINAL, "ENGINE  //  ONLINE"],
+			["STARTING", GameHUD.CAUTION, "ENGINE  //  STARTING"],
+			["OFFLINE", GameHUD.DANGER, "ENGINE  //  OFFLINE"],
+			["UNKNOWN", GameHUD.DANGER, "ENGINE  //  UNKNOWN"],
+		],
+		&"_throttle_label": [
+			[-0.5, GameHUD.CAUTION, "THROTTLE  //  REVERSE"],
+			[0.5, GameHUD.MUTED, "THROTTLE  //  FORWARD"],
+			[0.0, GameHUD.MUTED, "THROTTLE  //  NEUTRAL"],
+			[-0.04, GameHUD.MUTED, "THROTTLE  //  NEUTRAL"],
+			[0.04, GameHUD.MUTED, "THROTTLE  //  NEUTRAL"],
+		],
+		&"_damage_status_label": [
+			["healthy", GameHUD.MUTED, "HULL  //  OK"],
+			["damaged", GameHUD.CAUTION, "HULL  //  ! DAMAGED !"],
+			["critical", GameHUD.DANGER, "HULL  //  !! CRITICAL !!"],
+			["destroyed", GameHUD.DANGER, "HULL  //  !! DESTROYED !!"],
+			["unknown", GameHUD.MUTED, "HULL  //  OK"],
+		],
+		&"_component_status_label": [
+			["nominal", GameHUD.MUTED, "NOMINAL"],
+			["degraded", GameHUD.CAUTION, "DEGRADED"],
+			["critical", GameHUD.DANGER, "CRITICAL"],
+			["failed", GameHUD.DANGER, "FAILED"],
+			["repairing", GameHUD.MUTED, "REPAIRING"],
+			["destroyed", GameHUD.MUTED, "[X] DESTROYED  //  HULL LOST"],
+			["respawn_ready", GameHUD.MUTED, "[+] RESPAWN READY  //  RECOVERY VERIFIED"],
+			["recovery_pending", GameHUD.MUTED, "[!] RECOVERY PENDING  //  AUDIT NOT READY"],
+			["unconfigured", GameHUD.MUTED, ""],
+		],
+		&"_reticle_state_label": [
+			[&"acquired", GameHUD.NOMINAL, "[+]  LOCKED  RANGE DRONE"],
+			[&"friendly_blocked", GameHUD.CAUTION, "[=]  FRIENDLY  HOLD FIRE"],
+			[&"invalid", GameHUD.MUTED, "[?]  INVALID TARGET"],
+			[&"searching", GameHUD.NOMINAL_SOFT, "[...]  SEARCHING"],
+			[&"unknown", GameHUD.NOMINAL_SOFT, "[...]  SEARCHING"],
+		],
+	}
+	var retained_labels: Dictionary = {}
+	for family: StringName in families:
+		retained_labels[family] = hud.get(family) as Label
+	for mode_id: StringName in Palette.get_mode_ids():
+		for high_contrast: bool in [false, true]:
+			for family: StringName in families:
+				var label: Label = retained_labels[family] as Label
+				for state: Array in families[family]:
+					hud.set_hud_palette(Palette.MODE_NONE)
+					hud.set_high_contrast_hud(false)
+					_apply_gameplay_status_state(hud, family, state[0])
+					var retained_text: String = label.text
+					var retained_visible: bool = label.visible
+					_check(
+						retained_text == "" if str(state[2]).is_empty() else retained_text.contains(str(state[2])),
+						"%s/%s keeps its authored status wording" % [family, state[0]]
+					)
+					_assert_gameplay_status_paint(hud, family, label, StringName(state[1]), Palette.MODE_NONE, false)
+					hud.set_hud_palette(mode_id)
+					hud.set_high_contrast_hud(high_contrast)
+					_assert_gameplay_status_paint(hud, family, label, StringName(state[1]), mode_id, high_contrast)
+					_check(label.text == retained_text and label.visible == retained_visible,
+						"palette changes preserve %s/%s text and visibility" % [family, state[0]])
+					# Exercise an actual different state under the active palette,
+					# then return through the production setter to the tested state.
+					var alternate: Array = families[family][0] if state != families[family][0] else families[family][1]
+					_apply_gameplay_status_state(hud, family, alternate[0])
+					_apply_gameplay_status_state(hud, family, state[0])
+					_assert_gameplay_status_paint(hud, family, label, StringName(state[1]), mode_id, high_contrast)
+					_check(label.text == retained_text and label.visible == retained_visible,
+						"state changes preserve %s/%s copy and visibility across palettes" % [family, state[0]])
+	hud.queue_free()
+	await process_frame
+
+
+func _apply_gameplay_status_state(hud: GameHUD, family: StringName, state: Variant) -> void:
+	match family:
+		&"_mode_label": hud.set_mode(str(state))
+		&"_engine_label": hud.set_engine_state(str(state))
+		&"_throttle_label": hud.update_ship_telemetry({"throttle": float(state)})
+		&"_damage_status_label": hud.update_ship_telemetry({"damage_status": str(state)})
+		&"_reticle_state_label": hud.set_target_lock_state(StringName(state), " range drone ")
+		&"_component_status_label":
+			hud.set_mode("piloting")
+			var wording: String = str(state)
+			var component_state: StringName = &"nominal"
+			var integrity: float = 1.0
+			match wording:
+				"degraded", "repairing":
+					component_state = &"impaired"
+					integrity = 0.6
+				"critical":
+					component_state = &"impaired"
+					integrity = 0.35
+				"failed":
+					component_state = &"failed"
+					integrity = 0.0
+			var lifecycle: Dictionary = {}
+			if wording == "destroyed": lifecycle["destroyed"] = true
+			if wording == "respawn_ready": lifecycle["recovery_ready"] = true
+			if wording == "recovery_pending": lifecycle["recovery_pending"] = true
+			hud.call("_present_bound_hero_component_report", {
+				"configured": wording != "unconfigured",
+				"components": [{"id": &"core_systems", "state_id": component_state, "integrity": integrity}],
+				"repairing_component_id": &"core_systems" if wording == "repairing" else &"",
+				"lifecycle": lifecycle,
+			})
+
+
+func _assert_gameplay_status_paint(
+	hud: GameHUD, family: StringName, retained: Label, role: StringName,
+	mode_id: StringName, high_contrast: bool
+) -> void:
+	var label: Label = hud.get(family) as Label
+	var expected: Color = Palette.get_role_color(mode_id, role, high_contrast)
+	var entries: Array = hud.get("_palette_targets") as Array
+	var registration_count: int = 0
+	var registered_role: StringName = &""
+	for entry: Dictionary in entries:
+		if entry.get("node") == label and entry.get("kind") == &"theme_color" and entry.get("property") == &"font_color":
+			registration_count += 1
+			registered_role = StringName(entry.get("role", &""))
+	_check(
+		label == retained and label.modulate == Color.WHITE
+		and label.get_theme_color("font_color") == expected
+		and registration_count == 1 and registered_role == role,
+		"%s paints current %s exactly once in %s high-contrast=%s with one retained registration"
+			% [family, role, mode_id, high_contrast]
+	)
+
+
 func _test_hud_scale_and_motion() -> void:
 	var hud := GameHUD.new()
 	hud.name = "AccessibilityScaleHUD"
@@ -596,6 +992,311 @@ func _test_hud_scale_and_motion() -> void:
 		"a reduced-motion toast is fully legible on the first frame instead of fading in"
 	)
 
+	hud.queue_free()
+	await process_frame
+	await process_frame
+
+
+## Step the actual damage tween without sleeping so enabling the preference is
+## tested during a live hit, rather than only on the next flash_damage() call.
+func _test_active_damage_reduced_motion_transition() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityActiveDamageHUD"
+	root.add_child(hud)
+	await process_frame
+	var flash := hud.get("_damage_flash") as ColorRect
+	var direction := hud.get("_damage_direction") as Label
+	hud.flash_damage(1.0, Vector2.RIGHT)
+	var normal := hud.get("_damage_tween") as Tween
+	normal.pause()
+	normal.custom_step(0.10)
+	var before_alpha := flash.color.a * flash.modulate.a
+	var cue_position := direction.position
+	var cue_rotation := direction.rotation
+	_check(before_alpha > GameHUD.REDUCED_DAMAGE_FLASH_ALPHA,
+		"the active-transition fixture observes a real authored flash above the reduced ceiling")
+	hud.set_reduced_motion(true)
+	var held_flash := flash.modulate
+	var held_colour := flash.color
+	var held_direction := direction.modulate
+	_check(flash.color.a * flash.modulate.a <= GameHUD.REDUCED_DAMAGE_FLASH_ALPHA + 0.00001
+		and flash.color.a * flash.modulate.a <= before_alpha,
+		"enabling reduced motion immediately caps the already-active effective damage flash without brightening")
+	_check(direction.visible and direction.position == cue_position and is_equal_approx(direction.rotation, cue_rotation)
+		and direction.modulate.a > 0.0,
+		"enabling reduced motion retains the same active direction cue and geometry")
+	var held := hud.get("_damage_tween") as Tween
+	held.pause()
+	held.custom_step(0.20)
+	_check(flash.modulate == held_flash and flash.color == held_colour and direction.modulate == held_direction,
+		"the converted damage cue holds constant luminance and direction opacity instead of continuing either fade")
+	hud.set_reduced_motion(true)
+	var repeated := hud.get("_damage_tween") as Tween
+	repeated.pause()
+	repeated.custom_step(0.24)
+	_check(direction.visible, "the converted cue remains legible just before its authored reduced hold expires")
+	repeated.custom_step(0.02)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a) and is_zero_approx(direction.modulate.a),
+		"repeated reduced-motion ON cannot extend the original converted cue deadline")
+	hud.set_reduced_motion(false)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a),
+		"turning reduced motion OFF does not replay a cleared damage cue")
+	# A late conversion has only .12s of the original .62s direction lifetime.
+	hud.flash_damage(1.0, Vector2.LEFT)
+	var late_normal := hud.get("_damage_tween") as Tween
+	late_normal.pause()
+	late_normal.custom_step(0.50)
+	var late_alpha := flash.color.a * flash.modulate.a
+	var late_direction := direction.modulate
+	hud.set_reduced_motion(true)
+	_check(flash.color.a * flash.modulate.a <= late_alpha + 0.00001,
+		"a late reduced-motion conversion does not revive an already-faded flash")
+	var late_hold := hud.get("_damage_tween") as Tween
+	late_hold.pause()
+	late_hold.custom_step(0.10)
+	_check(direction.visible and direction.modulate == late_direction,
+		"a late conversion preserves its remaining direction information without fading")
+	hud.set_reduced_motion(false)
+	hud.set_reduced_motion(true)
+	var late_repeated := hud.get("_damage_tween") as Tween
+	late_repeated.pause()
+	late_repeated.custom_step(0.03)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a),
+		"OFF then ON cannot extend a late cue beyond the original direction lifetime")
+	hud.set_reduced_motion(false)
+	hud.flash_damage(1.0, Vector2.UP)
+	_check(is_equal_approx(flash.color.a, GameHUD.DAMAGE_FLASH_ALPHA) and direction.visible,
+		"the next new hit follows the newly selected authored motion mode")
+	hud.queue_free()
+	await process_frame
+	await process_frame
+
+
+## Reduced flash changes only colour: the same real tween must keep its clock,
+## fades, pause state and original expiry throughout preference changes.
+func _test_active_damage_reduced_flash_transition() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityActiveFlashHUD"
+	hud.set_reduced_flash(true)
+	_check(is_equal_approx(hud.get_damage_flash_alpha(), GameHUD.REDUCED_DAMAGE_FLASH_ALPHA),
+		"reduced flash can be enabled safely before HUD readiness")
+	hud.set_reduced_flash(false)
+	root.add_child(hud)
+	await process_frame
+	var flash := hud.get("_damage_flash") as ColorRect
+	var direction := hud.get("_damage_direction") as Label
+	hud.flash_damage(1.0, Vector2.RIGHT)
+	var original := hud.get("_damage_tween") as Tween
+	original.pause()
+	original.custom_step(0.10)
+	var before_alpha := flash.color.a * flash.modulate.a
+	var before_modulate := flash.modulate
+	var before_direction := direction.modulate
+	var before_position := direction.position
+	var before_rotation := direction.rotation
+	var before_time := original.get_total_elapsed_time()
+	_check(before_alpha > GameHUD.REDUCED_DAMAGE_FLASH_ALPHA,
+		"the reduced-flash transition fixture starts above the reduced ceiling")
+	hud.set_reduced_flash(true)
+	_check(flash.color.a * flash.modulate.a <= GameHUD.REDUCED_DAMAGE_FLASH_ALPHA + 0.00001
+		and flash.color.a * flash.modulate.a <= before_alpha,
+		"enabling reduced flash immediately caps the current effective damage flash without brightening")
+	_check(hud.get("_damage_tween") == original and original.is_valid() and not original.is_running()
+		and is_equal_approx(original.get_total_elapsed_time(), before_time)
+		and flash.modulate == before_modulate,
+		"reduced flash preserves the actual paused tween, elapsed clock and current fade modulation")
+	_check(direction.visible and direction.modulate == before_direction
+		and direction.position == before_position and is_equal_approx(direction.rotation, before_rotation),
+		"reduced flash preserves active direction opacity and geometry")
+	var capped_alpha := flash.color.a * flash.modulate.a
+	original.custom_step(0.10)
+	_check(flash.color.a * flash.modulate.a < capped_alpha and direction.modulate.a < before_direction.a,
+		"both actual damage fades continue after reduced flash is enabled")
+	var capped_colour := flash.color
+	var repeated_time := original.get_total_elapsed_time()
+	hud.set_reduced_flash(true)
+	hud.set_reduced_flash(false)
+	hud.set_reduced_flash(true)
+	_check(hud.get("_damage_tween") == original and flash.color == capped_colour
+		and is_equal_approx(original.get_total_elapsed_time(), repeated_time) and not original.is_running(),
+		"repeated reduced flash ON and OFF then ON preserve colour, tween identity, pause state and deadline")
+	original.custom_step(0.41)
+	_check(direction.visible and is_zero_approx(flash.modulate.a),
+		"the original damage direction remains visible just before its authored expiry")
+	original.custom_step(0.02)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a) and hud.get("_damage_tween") == null,
+		"reduced flash clears the cue at its original authored deadline")
+	hud.set_reduced_flash(false)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a),
+		"turning reduced flash OFF cannot revive a cleared cue")
+	# A late flash is already dimmer than the cap and must not be raised.
+	hud.flash_damage(1.0, Vector2.LEFT)
+	var late := hud.get("_damage_tween") as Tween
+	late.pause()
+	late.custom_step(0.35)
+	var late_colour := flash.color
+	var late_alpha := flash.color.a * flash.modulate.a
+	_check(late_alpha > 0.0 and late_alpha < GameHUD.REDUCED_DAMAGE_FLASH_ALPHA,
+		"the late reduced-flash fixture is already dimmer than the ceiling")
+	hud.set_reduced_flash(true)
+	_check(flash.color == late_colour and is_equal_approx(flash.color.a * flash.modulate.a, late_alpha)
+		and hud.get("_damage_tween") == late,
+		"enabling reduced flash leaves an already-dimmer active flash unchanged")
+	late.custom_step(0.15)
+	var late_direction := direction.modulate
+	hud.set_reduced_flash(false)
+	hud.set_reduced_flash(true)
+	_check(is_zero_approx(flash.modulate.a) and direction.visible and direction.modulate == late_direction
+		and hud.get("_damage_tween") == late,
+		"late reduced flash cannot revive a faded flash or alter its still-visible direction")
+	late.custom_step(0.13)
+	_check(not direction.visible and hud.get("_damage_tween") == null,
+		"late reduced-flash toggles retain the original direction expiry")
+	# The running state must survive too, rather than silently pausing the cue.
+	hud.set_reduced_flash(false)
+	hud.flash_damage(1.0, Vector2.UP)
+	var running := hud.get("_damage_tween") as Tween
+	var running_time := running.get_total_elapsed_time()
+	_check(is_equal_approx(flash.color.a, GameHUD.DAMAGE_FLASH_ALPHA),
+		"the next new hit uses authored intensity when reduced flash is OFF")
+	hud.set_reduced_flash(true)
+	_check(flash.color.a * flash.modulate.a <= GameHUD.REDUCED_DAMAGE_FLASH_ALPHA + 0.00001,
+		"enabling reduced flash also caps a currently running damage tween")
+	_check(hud.get("_damage_tween") == running and running.is_running()
+		and is_equal_approx(running.get_total_elapsed_time(), running_time),
+		"reduced flash preserves the actual running tween and its elapsed clock")
+	running.pause()
+	hud.flash_damage(1.0, Vector2.DOWN)
+	_check(is_equal_approx(flash.color.a, GameHUD.REDUCED_DAMAGE_FLASH_ALPHA),
+		"the next new hit uses reduced intensity when reduced flash is ON")
+	# Reduced motion has separate hold semantics, which this setter must retain.
+	hud.set_reduced_motion(true)
+	var held := hud.get("_damage_tween") as Tween
+	held.pause()
+	held.custom_step(0.10)
+	var held_colour := flash.color
+	var held_modulate := flash.modulate
+	var held_direction := direction.modulate
+	var held_time := held.get_total_elapsed_time()
+	hud.set_reduced_flash(false)
+	hud.set_reduced_flash(true)
+	_check(hud.get("_damage_tween") == held and not held.is_running()
+		and is_equal_approx(held.get_total_elapsed_time(), held_time)
+		and flash.color == held_colour and flash.modulate == held_modulate and direction.modulate == held_direction,
+		"reduced flash leaves a reduced-motion held cue and its remaining lifetime unchanged")
+	held.custom_step(0.36)
+	_check(not direction.visible and is_zero_approx(flash.modulate.a),
+		"the reduced-motion held cue still clears at its original hold deadline")
+	hud.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _test_active_toast_reduced_motion_transition() -> void:
+	var hud := GameHUD.new()
+	hud.name = "AccessibilityActiveToastHUD"
+	root.add_child(hud)
+	await process_frame
+	var panel := hud.get("_toast_panel") as PanelContainer
+	var title := hud.get("_toast_title") as Label
+	var detail := hud.get("_toast_detail") as Label
+	# Derive both fades before changing the setting: the authored normal toast
+	# uses get_toast_fade_seconds() for both ends of its actual timeline.
+	var duration := 1.0
+	var normal_total := hud.get_toast_fade_seconds() + duration + hud.get_toast_fade_seconds()
+	hud.toast("Important receipt", "Keep this detail", duration, true)
+	var original := hud.get("_toast_tween") as Tween
+	original.pause()
+	original.custom_step(0.10)
+	var serial := int(hud.get("_toast_serial"))
+	_check(panel.visible and panel.modulate.a > 0.0 and panel.modulate.a < 1.0,
+		"the active-toast fixture starts inside the actual normal fade-in")
+	hud.toast("Deferred routine", "Show exactly once", 0.25)
+	var deferred: Dictionary = hud.get("_toast_deferred").duplicate()
+	hud.set_reduced_motion(true)
+	_check(panel.modulate == Color.WHITE,
+		"enabling reduced motion makes the already-active toast immediately fully legible")
+	_check(title.text == "IMPORTANT RECEIPT" and detail.text == "Keep this detail"
+		and int(hud.get("_toast_serial")) == serial and int(hud.get("_toast_important_serial")) == serial
+		and hud.get("_toast_deferred") == deferred,
+		"conversion retains the same toast content, serial, priority ownership and deferred routine")
+	var held := hud.get("_toast_tween") as Tween
+	held.pause()
+	held.custom_step(0.40)
+	_check(panel.visible and panel.modulate == Color.WHITE,
+		"the converted active toast stays fully white without continuing its fade")
+	hud.set_reduced_motion(true)
+	hud.set_reduced_motion(false)
+	hud.set_reduced_motion(true)
+	var repeated := hud.get("_toast_tween") as Tween
+	repeated.pause()
+	repeated.custom_step(normal_total - 0.50 - 0.01)
+	_check(panel.visible and title.text == "IMPORTANT RECEIPT" and panel.modulate == Color.WHITE
+		and int(hud.get("_toast_serial")) == serial,
+		"repeated ON and OFF-to-ON preserve the active toast until just before its original normal deadline")
+	# Select normal mode before the queued toast starts so its own actual tween
+	# can be stepped deterministically; OFF must not replay the current fade.
+	hud.set_reduced_motion(false)
+	_check(panel.modulate == Color.WHITE,
+		"turning reduced motion OFF does not replay the converted toast animation")
+	repeated.custom_step(0.02)
+	_check(panel.visible and title.text == "DEFERRED ROUTINE" and detail.text == "Show exactly once"
+		and int(hud.get("_toast_serial")) == serial + 1 and int(hud.get("_toast_important_serial")) == 0
+		and (hud.get("_toast_deferred") as Dictionary).is_empty(),
+		"the original deadline releases important ownership and displays the deferred routine exactly once")
+	var queued := hud.get("_toast_tween") as Tween
+	queued.pause()
+	queued.custom_step(hud.get_toast_fade_seconds() * 2.0 + 0.25 + 0.01)
+	_check(not panel.visible and int(hud.get("_toast_serial")) == serial + 1,
+		"the deferred routine completes without replaying or duplicating the original toast")
+
+	hud.toast("Late receipt", "Original expiry", duration, true)
+	var late := hud.get("_toast_tween") as Tween
+	late.pause()
+	late.custom_step(normal_total - 0.10)
+	_check(panel.modulate.a > 0.0 and panel.modulate.a < 1.0,
+		"the late-toast fixture observes the actual normal fade-out")
+	hud.set_reduced_motion(true)
+	_check(panel.modulate == Color.WHITE,
+		"a late reduced-motion conversion restores full toast legibility")
+	var late_hold := hud.get("_toast_tween") as Tween
+	late_hold.pause()
+	late_hold.custom_step(0.04)
+	_check(panel.visible and panel.modulate == Color.WHITE,
+		"a late converted toast remains steady during its original remaining lifetime")
+	hud.set_reduced_motion(false)
+	hud.set_reduced_motion(true)
+	var late_repeated := hud.get("_toast_tween") as Tween
+	late_repeated.pause()
+	late_repeated.custom_step(0.07)
+	_check(not panel.visible,
+		"a late OFF-to-ON conversion cannot extend the original toast deadline")
+
+	# Replacing a converted important toast must retire its old completion;
+	# the replacement chooses the current mode independently.
+	hud.set_reduced_motion(false)
+	hud.toast("Old important", "Retire this callback", duration, true)
+	var old := hud.get("_toast_tween") as Tween
+	old.pause()
+	old.custom_step(0.10)
+	hud.set_reduced_motion(true)
+	var retired := hud.get("_toast_tween") as Tween
+	retired.pause()
+	hud.set_reduced_motion(false)
+	hud.toast("New important", "Replacement owns panel", duration, true)
+	var replacement_serial := int(hud.get("_toast_serial"))
+	var replacement := hud.get("_toast_tween") as Tween
+	replacement.pause()
+	_check(not retired.is_valid() and panel.visible and title.text == "NEW IMPORTANT" and int(hud.get("_toast_serial")) == replacement_serial
+		and int(hud.get("_toast_important_serial")) == replacement_serial,
+		"a replaced important toast cannot dismiss or steal ownership from its newer replacement")
+	replacement.custom_step(0.10)
+	_check(panel.modulate.a > 0.0 and panel.modulate.a < 1.0,
+		"a new normal-mode toast uses its authored fade after an older conversion")
+	hud.set_reduced_motion(true)
+	hud.toast("New reduced important", "Immediate current mode", duration, true)
+	_check(panel.visible and panel.modulate == Color.WHITE and title.text == "NEW REDUCED IMPORTANT",
+		"a new reduced-mode toast is fully legible immediately after replacing an active toast")
 	hud.queue_free()
 	await process_frame
 	await process_frame

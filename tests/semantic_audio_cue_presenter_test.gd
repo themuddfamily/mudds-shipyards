@@ -21,6 +21,20 @@ func _run() -> void:
 	_check(accepted.get("world_position") == position, "world position is preserved for caller layout")
 	var duplicate := presenter.present_cue(&"hull_impact_heavy", &"defender", 0.9, position)
 	_check(duplicate.get("reason") == &"duplicate_cue", "identical cue is deduplicated")
+	var engine_captions := {
+		&"engine_degraded": ["Engine degraded", &"medium"],
+		&"engine_critical": ["Engine critical", &"high"],
+		&"engine_recovered": ["Engine recovered", &"low"],
+	}
+	for cue_id: StringName in engine_captions:
+		var contract := engine_captions[cue_id] as Array
+		var caption := presenter.present_cue(cue_id, &"ship", 0.5, position)
+		_check(
+			bool(caption.get("accepted", false))
+			and caption.get("caption", "") == contract[0]
+			and caption.get("severity", &"") == contract[1],
+			"%s has its literal engine caption and default severity" % cue_id
+		)
 	var weapon_caption_contracts := {
 		&"siege_lance_fire_heavy": ["Siege lance discharge", &"high"],
 		&"siege_lance_impact_heavy": ["Siege lance impact", &"high"],
@@ -77,6 +91,66 @@ func _run() -> void:
 			bool(repair_caption.get("accepted", false))
 				and repair_caption.get("caption", "") == engineer_repair_captions[cue_id],
 			"%s has a truthful semantic repair caption" % cue_id
+		)
+	var loadmaster_captions := {
+		&"cinder_loadmaster_seat_occupied": ["Loadmaster seat occupied", &"low"],
+		&"cinder_loadmaster_manifest_ready": ["Loadmaster manifest ready", &"low"],
+		&"cinder_loadmaster_route_ready": ["Loadmaster route ready", &"medium"],
+		&"cinder_loadmaster_rejected": ["Loadmaster request rejected", &"high"],
+		&"cinder_loadmaster_released": ["Loadmaster released", &"low"],
+	}
+	for cue_id: StringName in loadmaster_captions:
+		var contract := loadmaster_captions[cue_id] as Array
+		var caption := presenter.present_cue(cue_id, &"crew", 0.5, position)
+		_check(
+			bool(caption.get("accepted", false))
+			and caption.get("caption", "") == contract[0]
+			and caption.get("severity", &"") == contract[1],
+			"%s has its truthful Loadmaster caption and authored severity" % cue_id
+		)
+	var ember_captions := {
+		&"ember_surface_descent_interior": ["Ember descent", &"medium"],
+		&"ember_surface_descent_exterior": ["Ember descent", &"medium"],
+		&"ember_surface_landed_interior": ["Ember landing complete", &"low"],
+		&"ember_surface_landed_exterior": ["Ember landing complete", &"low"],
+		&"ember_surface_on_foot_interior": ["On foot on Ember", &"medium"],
+		&"ember_surface_on_foot_exterior": ["On foot on Ember", &"medium"],
+		&"ember_surface_reboard_interior": ["Ember craft reboarded", &"medium"],
+		&"ember_surface_reboard_exterior": ["Ember craft reboarded", &"medium"],
+		&"ember_surface_takeoff_interior": ["Ember takeoff", &"medium"],
+		&"ember_surface_takeoff_exterior": ["Ember takeoff", &"medium"],
+		&"ember_surface_ascent_interior": ["Ember ascent", &"medium"],
+		&"ember_surface_ascent_exterior": ["Ember ascent", &"medium"],
+		&"ember_surface_orbit_return_interior": ["Returning to Ember orbit", &"medium"],
+		&"ember_surface_orbit_return_exterior": ["Returning to Ember orbit", &"medium"],
+		&"ember_surface_abort_interior": ["Ember surface journey aborted", &"high"],
+		&"ember_surface_abort_exterior": ["Ember surface journey aborted", &"high"],
+		&"ember_relay_survey_reward_confirmed_interior": ["Ember relay survey reward confirmed", &"low"],
+		&"ember_relay_survey_reward_confirmed_exterior": ["Ember relay survey reward confirmed", &"low"],
+	}
+	for cue_id: StringName in ember_captions:
+		var contract := ember_captions[cue_id] as Array
+		var caption := presenter.present_cue(cue_id, &"planetary", 0.5, position)
+		_check(
+			bool(caption.get("accepted", false))
+			and caption.get("caption", "") == contract[0]
+			and caption.get("severity", &"") == contract[1],
+			"%s has its literal Ember caption and default severity" % cue_id
+		)
+	var final_approach_captions := {
+		&"planetary_final_approach_armed": ["Final approach armed", &"medium"],
+		&"planetary_final_approach_alignment_ready": ["Final approach alignment ready", &"medium"],
+		&"planetary_final_approach_handoff_ready": ["Final approach handoff ready", &"medium"],
+		&"planetary_final_approach_rejected": ["Final approach rejected", &"high"],
+	}
+	for cue_id: StringName in final_approach_captions:
+		var contract := final_approach_captions[cue_id] as Array
+		var caption := presenter.present_cue(cue_id, &"planetary", 0.5, position)
+		_check(
+			bool(caption.get("accepted", false))
+			and caption.get("caption", "") == contract[0]
+			and caption.get("severity", &"") == contract[1],
+			"%s has its truthful final-approach caption and authored severity" % cue_id
 		)
 	for cue_id in [
 		&"station_defense_wave_started", &"station_defense_asset_danger", &"station_defense_asset_critical",

@@ -34,6 +34,7 @@ const STATION_SOLAR_READABILITY_SCRIPT := preload(
 const STATION_DEFENSE_CONTENT_SCENE_PATH := \
 	"res://scenes/activities/station_defense_encounter.tscn"
 const STATION_DEFENSE_ACTIVITY_BOARD_SCRIPT := preload("res://scripts/activities/station_defense_activity_board.gd")
+const PERIMETER_HOLD_ASSET := preload("res://scenes/activities/station_defense_perimeter_asset.tscn")
 const HEAVY_BREACH_ACTIVITY_BOARD_SCRIPT := preload("res://scripts/activities/heavy_breach_activity_board.gd")
 const STATION_DEFENSE_ACTIVITY_BOARD_TRANSFORM := Transform3D(
 	Basis.IDENTITY, Vector3(12.0, 1.0, -26.0)
@@ -66,6 +67,12 @@ const SHIP_BERTH_PRODUCTION_IDS: Array[StringName] = [
 	&"dock_04_cargo",
 	&"dock_05_bomber",
 	&"dock_06_interceptor",
+	&"titan_home_berth",
+	&"predator_home_berth",
+	&"paradox_home_berth",
+	&"dynamic_home_berth",
+	&"utopia_home_berth",
+	&"katana_home_berth",
 ]
 const SHIP_BERTH_FEEDBACK_MATERIAL_IDS: Array[StringName] = [
 	&"dim",
@@ -765,6 +772,42 @@ const TOW_TRACTOR_SCENE := preload("res://scenes/world/tow_tractor.tscn")
 ## per-module integration suites.
 const STATION_HUB_ENDPOINT_DECLARATIONS := [
 	{
+		"slot_id": &"hub-katana-fighter-berth",
+		"expects_module": &"katana-fighter-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "KatanaConnectorRouteAnchor",
+	},
+	{
+		"slot_id": &"hub-utopia-dropship-berth",
+		"expects_module": &"utopia-dropship-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "UtopiaConnectorRouteAnchor",
+	},
+	{
+		"slot_id": &"hub-dynamic-gunship-berth",
+		"expects_module": &"dynamic-gunship-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "DynamicConnectorRouteAnchor",
+	},
+	{
+		"slot_id": &"hub-paradox-cruiser-berth",
+		"expects_module": &"paradox-cruiser-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "ParadoxConnectorRouteAnchor",
+	},
+	{
+		"slot_id": &"hub-predator-detention-berth",
+		"expects_module": &"predator-detention-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "PredatorConnectorRouteAnchor",
+	},
+	{
+		"slot_id": &"hub-titan-transport-berth",
+		"expects_module": &"titan-transport-berth",
+		"evidence_status": &"modern_interpretation",
+		"anchor_path": "TitanConnectorRouteAnchor",
+	},
+	{
 		"slot_id": &"hub-aft-junction",
 		"expects_module": &"aft-junction-stack",
 		"evidence_status": &"modern_interpretation",
@@ -1221,6 +1264,7 @@ var _fleet_expansion_production_binding: Node3D
 var _station_defense_content: StationDefenseEncounterContent
 var _station_defense_activity_board: Area3D
 var _heavy_breach_activity_board: Area3D
+var _perimeter_hold_asset: StationDefensePerimeterAsset
 var _heavy_breach_protected_objective: Node3D
 var _station_solar_readability_presentation: RefCounted
 var _last_station_solar_readability_result: Dictionary = {}
@@ -1770,6 +1814,18 @@ func _build_heavy_breach_production_activity() -> void:
 	objective_label.outline_size = 5
 	objective_label.position = Vector3(0.0, 2.25, 0.0)
 	_heavy_breach_protected_objective.add_child(objective_label)
+	_perimeter_hold_asset = PERIMETER_HOLD_ASSET.instantiate() as StationDefensePerimeterAsset
+	_perimeter_hold_asset.name = "PerimeterHoldProtectedAsset"
+	# Separate from both the collisionless Breach marker and Station Defense's
+	# own core. This renewable instance keeps exactly its existing health owner.
+	_perimeter_hold_asset.position = Vector3(-90.0, 36.0, -230.0)
+	add_child(_perimeter_hold_asset)
+	var hold_label := Label3D.new()
+	hold_label.name = "PerimeterHoldLabel"
+	hold_label.text = "PERIMETER HOLD\nPROTECTED CORE"
+	hold_label.position = Vector3(0.0, 6.0, 0.0)
+	hold_label.font_size = 36
+	_perimeter_hold_asset.add_child(hold_label)
 	_heavy_breach_activity_board = HEAVY_BREACH_ACTIVITY_BOARD_SCRIPT.new() as Area3D
 	_heavy_breach_activity_board.name = "HeavyBreachActivityBoard"
 	_heavy_breach_activity_board.transform = HEAVY_BREACH_ACTIVITY_BOARD_TRANSFORM
@@ -1815,7 +1871,7 @@ func _bind_heavy_breach_external_owners() -> void:
 		return
 	_heavy_breach_activity_board.call(
 		"configure_external_owners",
-		_heavy_breach_protected_objective, scenario_director, combat_authority
+		_heavy_breach_protected_objective, scenario_director, combat_authority, _perimeter_hold_asset
 	)
 
 
@@ -3019,6 +3075,10 @@ func get_heavy_breach_activity_board() -> Area3D:
 	)
 
 
+func get_perimeter_hold_asset() -> StationDefensePerimeterAsset:
+	return _perimeter_hold_asset if is_instance_valid(_perimeter_hold_asset) else null
+
+
 func get_heavy_breach_protected_objective() -> Node3D:
 	return (
 		_heavy_breach_protected_objective
@@ -3945,7 +4005,7 @@ func get_station_navigation_audit_report() -> Dictionary:
 		if not is_instance_valid(berth):
 			continue
 		var half := berth.get_landing_half_extents()
-		berth_volumes.append(_station_local_aabb_to_world(berth.get_dock_transform(), -half, half))
+		berth_volumes.append(_station_local_aabb_to_world(berth.get_dock_transform(), berth.get_landing_volume_center() - half, berth.get_landing_volume_center() + half))
 
 	var placements := {}
 	var smallest_berth_gap := INF
@@ -4193,22 +4253,30 @@ func get_ship_berth_feedback_audit_report() -> Dictionary:
 	var placements: Dictionary = {}
 	var expected_ids: Array[StringName] = []
 	expected_ids.assign(SHIP_BERTH_FEEDBACK_BERTH_IDS)
+	var initial_berth_ids: Array[StringName] = expected_ids.duplicate()
+	initial_berth_ids.append(&"titan_home_berth")
+	initial_berth_ids.append(&"predator_home_berth")
+	initial_berth_ids.append(&"paradox_home_berth")
+	initial_berth_ids.append(&"dynamic_home_berth")
+	initial_berth_ids.append(&"utopia_home_berth")
+	initial_berth_ids.append(&"katana_home_berth")
 	# The Dock 04/05/06 berths assemble after the world's initial index pass.
 	# Until GameFlow refreshes that index, the three berth caches truthfully hold
-	# the six feedback-equipped berths; afterwards they truthfully hold all nine.
+	# the six feedback-equipped berths plus Titan, Predator, Paradox, Dynamic, Utopia and Katana;
+	# afterwards all fifteen berths.
 	# Both atomic states are valid, but partial or foreign cache rosters are not.
 	if (
-		not _dictionary_has_exact_keys(_berth_nodes, expected_ids)
+		not _dictionary_has_exact_keys(_berth_nodes, initial_berth_ids)
 		and not _dictionary_has_exact_keys(_berth_nodes, SHIP_BERTH_PRODUCTION_IDS)
 	):
 		errors.append("cached_berth_registry_ids_do_not_match_production_contract")
 	if (
-		not _dictionary_has_exact_keys(_berth_transforms, expected_ids)
+		not _dictionary_has_exact_keys(_berth_transforms, initial_berth_ids)
 		and not _dictionary_has_exact_keys(_berth_transforms, SHIP_BERTH_PRODUCTION_IDS)
 	):
 		errors.append("cached_berth_transform_ids_do_not_match_production_contract")
 	if (
-		not _dictionary_has_exact_keys(_berth_half_extents, expected_ids)
+		not _dictionary_has_exact_keys(_berth_half_extents, initial_berth_ids)
 		and not _dictionary_has_exact_keys(_berth_half_extents, SHIP_BERTH_PRODUCTION_IDS)
 	):
 		errors.append("cached_berth_extent_ids_do_not_match_production_contract")
@@ -4409,6 +4477,9 @@ func get_ship_berth_feedback_audit_report() -> Dictionary:
 
 
 func is_landing_position_for_berth(world_position: Vector3, berth_id: StringName) -> bool:
+	var berth := get_berth_node(berth_id)
+	if is_instance_valid(berth):
+		return berth.contains(world_position)
 	if not _berth_transforms.has(berth_id):
 		return false
 	var berth_transform := get_berth_transform(berth_id)

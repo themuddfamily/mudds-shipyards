@@ -16,11 +16,102 @@ func _init() -> void:
 
 
 func _run() -> void:
+	await _test_durable_precommit()
 	await _test_authority_transfer_currentness()
 	await _test_registration_and_atomic_transfer()
+	await _test_conserved_custody_reassignment()
 	await _test_detach_reentry_and_generation_cleanup()
 	await _test_atomic_pair_reattach_signal_adversary()
 	_finish()
+
+
+func _test_conserved_custody_reassignment() -> void:
+	var authority := CargoTransferAuthority.new()
+	root.add_child(authority)
+	authority.register_item(_item(&"custody_crate", "Custody crate", 1))
+	var owners: Array[Node] = [Node.new(), Node.new(), Node.new()]
+	for owner in owners:
+		root.add_child(owner)
+	var handle := authority.register_entity(owners[0], &"jovian", &"jovian_hold", 8, {&"custody_crate": 2}).handle as Dictionary
+	var destination := authority.register_entity(owners[2], &"destination", &"destination_hold", 8).handle as Dictionary
+	var notifications: Array[StringName] = []
+	authority.manifest_registered.connect(func(_handle: Dictionary) -> void: notifications.append(&"registered"))
+	authority.manifest_retired.connect(func(_handle: Dictionary) -> void: notifications.append(&"retired"))
+	authority.manifest_detached.connect(func(_handle: Dictionary) -> void: notifications.append(&"detached"))
+	authority.manifest_reattached.connect(func(_handle: Dictionary) -> void: notifications.append(&"reattached"))
+	var original_manifest := (((authority.get("_records_by_manifest_id") as Dictionary)[&"jovian_hold"] as Dictionary).get("manifest")) as CargoManifest
+	var ledger_before := authority.to_dictionary()
+	var moved := authority.reassign_entity(handle, owners[1], &"hauler", &"hauler_hold")
+	var hauler := moved.get("handle", {}) as Dictionary
+	_check(moved.accepted and authority.get_quantity(hauler, &"custody_crate") == 2
+		and authority.get_manifest_snapshot(handle).is_empty()
+		and authority.audit().active_manifest_count == 2 and notifications.is_empty()
+		and (((authority.get("_records_by_manifest_id") as Dictionary)[&"hauler_hold"] as Dictionary).get("manifest")) == original_manifest
+		and authority.to_dictionary().committed_transfers == ledger_before.committed_transfers
+		and authority.to_dictionary().next_receipt_id == ledger_before.next_receipt_id,
+		"custody moves conserved stock to exact new IDs, invalidates the old handle, and emits no inventory receipt or lifecycle signal")
+	var before_rejection := authority.to_dictionary()
+	_check(not authority.reassign_entity(handle, owners[0], &"jovian", &"jovian_hold").accepted
+		and authority.reassign_entity(hauler, owners[2], &"free_id", &"free_hold").reason == &"duplicate_entity_instance"
+		and authority.reassign_entity(hauler, owners[0], &"destination", &"free_hold").reason == &"duplicate_entity"
+		and authority.reassign_entity(hauler, owners[0], &"free_id", &"destination_hold").reason == &"duplicate_manifest"
+		and authority.reassign_entity(hauler, owners[0], &"Invalid ID", &"free_hold").reason == &"invalid_entity_id"
+		and authority.to_dictionary() == before_rejection,
+		"stale custody, occupied owner/IDs and malformed IDs reject without any authority state change")
+	var reentrant: Array[Dictionary] = []
+	authority.transfer_committed.connect(func(_receipt: Dictionary) -> void:
+		reentrant.append(authority.reassign_entity(hauler, owners[0], &"jovian", &"jovian_hold"))
+	)
+	var commit := authority.transfer(&"custody_delivery", hauler, destination, &"custody_crate", 1)
+	var returned := authority.reassign_entity(hauler, owners[0], &"jovian", &"jovian_hold")
+	var current := returned.get("handle", {}) as Dictionary
+	_check(commit.accepted and returned.accepted
+		and int(current.entity_generation) > int(handle.entity_generation)
+		and int(current.manifest_generation) > int(handle.manifest_generation)
+		and authority.get_quantity(current, &"custody_crate") == 1
+		and authority.get_quantity(destination, &"custody_crate") == 1
+		and authority.transfer(&"custody_delivery", current, destination, &"custody_crate", 1).reason == &"duplicate_transfer"
+		and authority.to_dictionary().next_receipt_id == 2
+		and reentrant.size() == 1 and reentrant[0].reason == &"reentrant_call",
+		"return custody advances generations with reduced stock and preserves the exact delivery replay fence")
+	owners[1].queue_free()
+	await process_frame
+	_check(authority.get_quantity(current, &"custody_crate") == 1,
+		"retiring the old owner cannot detach or retire the reassigned manifest indexes")
+	var exiting_source := Node.new()
+	root.add_child(exiting_source)
+	var reclaim_probe := {"handle": {}, "result": {}}
+	# Match production's reclaim-before-authority callback registration order.
+	exiting_source.tree_exiting.connect(func() -> void:
+		reclaim_probe["result"] = authority.reassign_entity(
+			reclaim_probe.handle, owners[0], &"jovian", &"jovian_hold"
+		)
+	)
+	var retiring := authority.reassign_entity(current, exiting_source, &"exiting_source", &"exiting_hold")
+	reclaim_probe["handle"] = retiring.handle
+	exiting_source.queue_free()
+	authority.call("_prune_disposed_entities")
+	_check(authority.get_quantity(retiring.handle, &"custody_crate") == 1
+		and authority.transfer(&"queued_source_delivery", retiring.handle, destination, &"custody_crate", 1).reason == &"entity_detached",
+		"process pruning preserves queued in-tree stock for ordered exit reclamation while refusing queued-owner deliveries")
+	await process_frame
+	var reclaimed := reclaim_probe.result as Dictionary
+	current = reclaimed.get("handle", {}) as Dictionary
+	_check(reclaimed.get("accepted", false) and authority.get_quantity(current, &"custody_crate") == 1
+		and authority.get_quantity(destination, &"custody_crate") == 1
+		and authority.to_dictionary().next_receipt_id == 2,
+		"queued source tree exit reclaims the same reduced manifest before authority retirement without another receipt")
+	var queued := Node.new()
+	root.add_child(queued)
+	queued.queue_free()
+	before_rejection = authority.to_dictionary()
+	_check(authority.reassign_entity(current, queued, &"queued", &"queued_hold").reason == &"invalid_entity"
+		and authority.to_dictionary() == before_rejection,
+		"queued target custody refuses without consuming generations or stock")
+	for index in [0, 2]:
+		owners[index].queue_free()
+	authority.queue_free()
+	await process_frame
 
 
 func _test_authority_transfer_currentness() -> void:
@@ -914,3 +1005,47 @@ func _finish() -> void:
 	else:
 		print("CARGO_TRANSFER_AUTHORITY_TEST_FAILED: ", ", ".join(_failures))
 		quit(1)
+
+
+func _test_durable_precommit() -> void:
+	var authority := CargoTransferAuthority.new()
+	root.add_child(authority)
+	authority.register_item(_item(&"durable_parcel", "Durable parcel", 1))
+	var owners: Array[Node] = [Node.new(), Node.new()]
+	for owner in owners: root.add_child(owner)
+	var source: Dictionary = authority.register_entity(owners[0], &"durable_source", &"durable_source_hold", 4, {&"durable_parcel": 4}).handle
+	var destination: Dictionary = authority.register_entity(owners[1], &"durable_destination", &"durable_destination_hold", 4).handle
+	var receipts: Array = []
+	authority.transfer_committed.connect(func(receipt: Dictionary): receipts.append(receipt))
+	var refused := authority.transfer(&"refused_durable", source, destination, &"durable_parcel", 2,
+		func(proposal: Dictionary) -> Dictionary:
+			_check(authority.get_quantity(source, &"durable_parcel") == 4 and proposal.source_quantity_after == 2,
+				"precommit reads old live pair and detached proposed post quantities")
+			_check(not authority.retire_entity(source).accepted and not authority.transfer(&"nested", source, destination, &"durable_parcel", 1).accepted,
+				"precommit fences lifecycle and transfer reentry")
+			proposal.source_handle.clear()
+			return {"accepted": false, "reason": &"save_refused"})
+	_check(not refused.accepted and refused.reason == &"save_refused" and receipts.is_empty()
+		and authority.get_quantity(source, &"durable_parcel") == 4 and authority.get_quantity(destination, &"durable_parcel") == 0,
+		"refused persistence publishes neither quantity nor success receipt")
+	var invalid_decision := authority.transfer(&"invalid_decision", source, destination, &"durable_parcel", 1,
+		func(_proposal: Dictionary) -> Dictionary: return {"accepted": "yes"})
+	_check(not invalid_decision.accepted and receipts.is_empty() and authority.get_quantity(source, &"durable_parcel") == 4,
+		"non-boolean precommit acceptance cannot publish inventory")
+	var accepted := authority.transfer(&"accepted_durable", source, destination, &"durable_parcel", 2,
+		func(_proposal: Dictionary) -> Dictionary: return {"accepted": true})
+	_check(accepted.accepted and receipts.size() == 1 and authority.get_quantity(source, &"durable_parcel") == 2
+		and authority.get_quantity(destination, &"durable_parcel") == 2, "accepted precommit publishes exactly one complete conserved pair")
+	var invalidated := authority.transfer(&"invalidated_durable", source, destination, &"durable_parcel", 1,
+		func(_proposal: Dictionary) -> Dictionary:
+			root.remove_child(owners[1])
+			return {"accepted": true})
+	_check(not invalidated.accepted and invalidated.reason == &"precommit_custody_unavailable" and receipts.size() == 1
+		and authority.get_manifest_snapshot(source).is_empty() and authority.get_manifest_snapshot(destination).is_empty(),
+		"durable approval followed by owner exit retires both old manifests without a success receipt")
+	root.add_child(owners[1])
+	_check(not authority.reattach_entity_pair(owners[0], source, owners[1], destination).accepted,
+		"post-save invalidated pre-state cannot be reattached or spent")
+	for owner in owners: owner.queue_free()
+	authority.queue_free()
+	await process_frame

@@ -132,17 +132,26 @@ func get_recovery_receipt() -> Dictionary:
 
 func _quarantine_corrupt_primary(primary: Dictionary) -> Dictionary:
 	var recovery_path := _path + _RECOVERY_SUFFIX
-	if _filesystem.file_exists(recovery_path):
+	if _filesystem.directory_exists(recovery_path):
 		return {"available": false, "reason": &"recovery_destination_exists"}
+	# Re-read the current primary on every attempt. A receipt from load() may
+	# describe older bytes and never authorizes deleting a later corrupt file.
 	var read := _filesystem.read_bytes(_path, MAX_DOCUMENT_BYTES)
 	if int(read.get("error", FAILED)) != OK:
 		return {"available": false, "reason": &"primary_quarantine_read_failed", "primary_reason": primary.get("reason", "unknown")}
 	var bytes := read.get("bytes", PackedByteArray()) as PackedByteArray
-	if bytes.is_empty() or bytes.size() > MAX_DOCUMENT_BYTES:
+	if bytes.size() > MAX_DOCUMENT_BYTES:
 		return {"available": false, "reason": &"primary_quarantine_read_failed", "primary_reason": primary.get("reason", "unknown")}
-	var write_error := _filesystem.write_bytes_and_flush(recovery_path, bytes)
-	if write_error != OK:
-		return {"available": false, "reason": &"primary_quarantine_write_failed", "primary_reason": primary.get("reason", "unknown")}
+	if _filesystem.file_exists(recovery_path):
+		var retained := _filesystem.read_bytes(recovery_path, MAX_DOCUMENT_BYTES)
+		if int(retained.get("error", FAILED)) != OK:
+			return {"available": false, "reason": &"primary_quarantine_verify_failed", "primary_reason": primary.get("reason", "unknown")}
+		if (retained.get("bytes", PackedByteArray()) as PackedByteArray) != bytes:
+			return {"available": false, "reason": &"recovery_destination_exists", "primary_reason": primary.get("reason", "unknown")}
+	else:
+		var write_error := _filesystem.write_bytes_and_flush(recovery_path, bytes)
+		if write_error != OK:
+			return {"available": false, "reason": &"primary_quarantine_write_failed", "primary_reason": primary.get("reason", "unknown")}
 	var verify := _filesystem.read_bytes(recovery_path, MAX_DOCUMENT_BYTES)
 	if int(verify.get("error", FAILED)) != OK \
 		or (verify.get("bytes", PackedByteArray()) as PackedByteArray) != bytes:
@@ -165,7 +174,7 @@ func recover_interrupted_transaction() -> Dictionary:
 		if _filesystem.directory_exists(collision_path):
 			return _commit_result(false, &"transaction_path_is_directory")
 	var primary := _read_document(_path)
-	var temporary := _read_document(_temp_path())
+	var temporary := _read_document(_temp_path(), true)
 	var backup := _read_document(_backup_path())
 	if _has_newer_schema([primary, temporary, backup]):
 		return _commit_result(false, &"newer_schema")
@@ -205,7 +214,9 @@ func recover_interrupted_transaction() -> Dictionary:
 			or int(staged_commit.parent_generation) != int(authority.generation) \
 			or str(staged_commit.parent_id) != str(authority_commit.id):
 			return _commit_result(false, &"unsafe_transaction_parent")
-	var encoded := JSON.stringify(staged, "", true, true).to_utf8_buffer()
+	# Retain the exact verified stage: serializing decoded floats again can
+	# alter their numeric tokens and invalidate the existing checksum.
+	var encoded := (temporary.bytes as PackedByteArray).duplicate()
 	var moved_primary := false
 	if bool(primary.valid):
 		if bool(backup.valid):
@@ -219,6 +230,9 @@ func recover_interrupted_transaction() -> Dictionary:
 			return _commit_result(false, &"backup_publication_failed")
 		moved_primary = true
 	elif bool(primary.exists):
+		_recovery_receipt = _quarantine_corrupt_primary(primary)
+		if not bool(_recovery_receipt.get("available", false)):
+			return _commit_result(false, &"primary_quarantine_failed")
 		if _filesystem.remove_path(_path) != OK:
 			return _commit_result(false, &"corrupt_primary_cleanup_failed")
 	var publish_error: Error = _filesystem.rename_path(_temp_path(), _path)
@@ -280,6 +294,11 @@ func restore_backup_to_primary() -> Dictionary:
 		var staged_quarantine := _filesystem.read_bytes(_temp_path(), MAX_DOCUMENT_BYTES)
 		if int(staged_quarantine.get("error", FAILED)) != OK \
 			or (staged_quarantine.get("bytes", PackedByteArray()) as PackedByteArray) != primary_bytes:
+			return _commit_result(false, &"primary_quarantine_failed")
+		# The temporary copy is consumed as stale on a later save. Retain a
+		# verified durable archive as well before removing the damaged primary.
+		_recovery_receipt = _quarantine_corrupt_primary(primary)
+		if not bool(_recovery_receipt.get("available", false)):
 			return _commit_result(false, &"primary_quarantine_failed")
 		var remove_error: Error = _filesystem.remove_path(_path)
 		if remove_error != OK:
@@ -363,7 +382,15 @@ func commit(payload: Variant, expected_generation: int, commit_id: String) -> Di
 			return _commit_result(false, &"stale_temp_cleanup_failed")
 
 	var canonical_payload: Variant = _canonicalize(payload)
-	var payload_json := JSON.stringify(canonical_payload)
+	# JSON's decimal parser can shift a full-precision float by one ULP. Hash
+	# exactly the values readers decode, using the existing checksum format.
+	var payload_wire := JSON.stringify(canonical_payload, "", true, true)
+	if payload_wire.to_utf8_buffer().size() > MAX_DOCUMENT_BYTES:
+		return _commit_result(false, &"document_too_large")
+	var payload_parser := JSON.new()
+	if payload_parser.parse(payload_wire) != OK or not payload_parser.data is Dictionary:
+		return _commit_result(false, &"internal_serialization_failed")
+	var payload_json := JSON.stringify(_canonicalize(payload_parser.data))
 	var next_generation := _generation + 1
 	var envelope := {
 		"schema_version": SCHEMA_VERSION,
@@ -374,12 +401,12 @@ func commit(payload: Variant, expected_generation: int, commit_id: String) -> Di
 			"parent_id": str(_commit_metadata.get("id", "")),
 			"payload_sha256": payload_json.sha256_text(),
 		},
-		"payload": canonical_payload,
 	}
-	# Preserve numeric values on disk, including the JSON-safe integer boundary.
-	# Keep payload_json's existing default-precision checksum representation: old
-	# saves and old readers validate the same digest independently of wire tokens.
-	var encoded := JSON.stringify(envelope, "", true, true).to_utf8_buffer()
+	# Preserve those exact payload tokens: re-encoding the parsed floats could
+	# shift them again. Metadata contains no payload floats, and both fragments
+	# are serialized JSON. Old readers still verify their unchanged digest rule.
+	var metadata_wire := JSON.stringify(envelope, "", true, true)
+	var encoded := (metadata_wire.trim_suffix("}") + ",\"payload\":" + payload_wire + "}").to_utf8_buffer()
 	if encoded.size() > MAX_DOCUMENT_BYTES:
 		return _commit_result(false, &"document_too_large")
 	var intended_parser := JSON.new()
@@ -434,7 +461,11 @@ func commit(payload: Variant, expected_generation: int, commit_id: String) -> Di
 		moved_primary = true
 	elif bool(current_primary.exists):
 		# A caller explicitly committing after loading the backup may replace a
-		# corrupt old primary, while retaining that verified backup as authority.
+		# corrupt old primary only after retaining its current bytes separately.
+		_recovery_receipt = _quarantine_corrupt_primary(current_primary)
+		if not bool(_recovery_receipt.get("available", false)):
+			_cleanup_temp_best_effort()
+			return _commit_result(false, &"primary_quarantine_failed")
 		var corrupt_cleanup: Error = _filesystem.remove_path(_path)
 		if corrupt_cleanup != OK:
 			_cleanup_temp_best_effort()
@@ -532,7 +563,7 @@ static func validate_envelope(candidate: Variant) -> PackedStringArray:
 	return errors
 
 
-func _read_document(path: String) -> Dictionary:
+func _read_document(path: String, retain_bytes: bool = false) -> Dictionary:
 	if _filesystem.directory_exists(path):
 		return {"exists": true, "valid": false, "reason": "path_is_directory", "document": {}}
 	if not _filesystem.file_exists(path):
@@ -564,7 +595,10 @@ func _read_document(path: String) -> Dictionary:
 			"errors": errors,
 			"document": {},
 		}
-	return {"exists": true, "valid": true, "reason": "ok", "document": parsed}
+	var verified := {"exists": true, "valid": true, "reason": "ok", "document": parsed}
+	if retain_bytes:
+		verified["bytes"] = bytes
+	return verified
 
 
 func _install_document(document: Dictionary, source: StringName) -> void:

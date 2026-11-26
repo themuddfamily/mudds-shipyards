@@ -2,6 +2,8 @@ extends SceneTree
 
 const Hauler := preload("res://scripts/ships/cinder_cargo_hauler.gd")
 const WORLD_SCENE := preload("res://scenes/world/shipyard_world.tscn")
+const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
+const SortieObserver := preload("res://scripts/diagnostics/native_sortie_observer.gd")
 ## Sample pitch of the published-lane sweep below, in metres. The hauler's
 ## thinnest root shape is 0.3 m, so a quarter-metre pitch cannot step over a
 ## mullion, a header or a comb tooth standing in the lane.
@@ -268,6 +270,7 @@ func _initialize() -> void:
 	var anchor_snapshot := _anchor_snapshot(craft)
 	var collision_count := craft.find_children("*", "CollisionShape3D", true, false).size()
 	var authority_snapshot := _authority_snapshot(craft.get_audit_report())
+	await _test_whole_exterior_lod(craft)
 	craft.apply_damage(1.0)
 	await process_frame
 	_check(
@@ -317,6 +320,7 @@ func _initialize() -> void:
 	)
 	rebuilt.queue_free()
 	await process_frame
+	await _test_actual_home_ramp_support_observation()
 	await _test_home_berth_approach_lane_is_flyable()
 	if _failures.is_empty():
 		print("PASS cinder_cargo_hauler_test (%d assertions)" % _assertions)
@@ -325,6 +329,96 @@ func _initialize() -> void:
 		for failure in _failures:
 			push_error(failure)
 		quit(1)
+
+
+## Fixed test fixtures reproduce the observed home-walk pose, without moving
+## production actors or changing the player's authored capsule, snap or margin.
+func _test_actual_home_ramp_support_observation() -> void:
+	var craft := Hauler.new()
+	craft.transform = Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(7.0, 5.81, 84.7000046))
+	root.add_child(craft)
+	# Keep CollisionObject3D bodies in space; freeze only controller callbacks.
+	craft.set_process(false)
+	craft.set_physics_process(false)
+	var player := PLAYER_SCENE.instantiate() as PlayerController
+	player.position = Vector3(7.384242, 4.596060, 88.907806)
+	root.add_child(player)
+	player.set_process(false)
+	player.set_physics_process(false)
+	await physics_frame
+	await process_frame
+	var ramp := craft.get_node("CinderCargoVisual/BoardingRampSupport") as StaticBody3D
+	var hit := SortieObserver.query_cinder_supply_support(player, craft, true)
+	_check(hit.get("collider") == ramp, "Hauler support query identifies the actual deployed boarding ramp at the failed home-walk pose")
+	if not hit.is_empty():
+		var normal: Vector3 = hit.get("normal", Vector3.ZERO)
+		var capsule_node := player.get_node("PlayerCollision") as CollisionShape3D
+		var capsule := capsule_node.shape as CapsuleShape3D
+		var lower_center := capsule_node.global_position - player.up_direction * (capsule.height * 0.5 - capsule.radius)
+		var plane_gap := normal.dot(lower_center - (hit.position as Vector3)) - capsule.radius
+		_check(normal.dot(player.up_direction) >= cos(player.floor_max_angle)
+			and absf(plane_gap) <= player.safe_margin + 0.00001,
+			"actual ramp hit is floor-compatible and within the unchanged physical capsule margin")
+	_check(SortieObserver.query_cinder_supply_support(player, craft, false).is_empty(),
+		"the original WORLD-only query misses this SHIP-layer ramp")
+	var original_mask := player.collision_mask
+	player.collision_mask = original_mask & ~PhysicsLayers.SHIP
+	_check(SortieObserver.query_cinder_supply_support(player, craft, true).is_empty(),
+		"removing SHIP from the player's physical mask removes ramp support")
+	player.collision_mask = original_mask
+	player.add_collision_exception_with(ramp)
+	_check(SortieObserver.query_cinder_supply_support(player, craft, true).is_empty(),
+		"the observer respects the player's actual physical collision exception")
+	player.remove_collision_exception_with(ramp)
+	_check(SortieObserver.query_cinder_supply_support(player, craft, true).get("collider") == ramp,
+		"removing the physical exception restores ramp observation")
+
+	# A separate WORLD floor also tests legacy semantics and an unwalkable hit.
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = PhysicsLayers.WORLD
+	floor_body.collision_mask = 0
+	var floor_shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	# Keep distant end caps outside the capsule sweep when tilted steeply.
+	box.size = Vector3(20.0, 0.1, 20.0)
+	floor_shape.shape = box
+	floor_body.add_child(floor_shape)
+	root.add_child(floor_body)
+	floor_body.position = Vector3(40.0, -0.05, 0.0)
+	player.global_position = Vector3(40.0, 0.1, 0.0)
+	# Put the player's own collider in the query mask: it must remain excluded.
+	player.collision_layer = PhysicsLayers.WORLD | PhysicsLayers.SHIP
+	await physics_frame
+	await process_frame
+	_check(SortieObserver.query_cinder_supply_support(player, craft, true).get("collider") == floor_body,
+		"Hauler query still observes WORLD floors and excludes the actual player body")
+	_check(SortieObserver.query_cinder_supply_support(player, craft, false).get("collider") == floor_body,
+		"non-Hauler WORLD-floor observation retains its original behavior")
+	floor_body.rotation.z = deg_to_rad(70.0)
+	await physics_frame
+	await process_frame
+	var steep := SortieObserver.query_cinder_supply_support(player, craft, false)
+	_check(steep.get("collider") == floor_body
+		and (steep.get("normal", Vector3.ZERO) as Vector3).dot(player.up_direction) < cos(player.floor_max_angle)
+		and SortieObserver.query_cinder_supply_support(player, craft, true).is_empty(),
+		"Hauler query refuses an actual steep normal while legacy hit semantics remain unchanged")
+	floor_body.rotation = Vector3.ZERO
+	await physics_frame
+	await process_frame
+	player.global_position = Vector3(40.0, 0.001, 0.0)
+	player.velocity = Vector3.DOWN
+	await physics_frame
+	player.move_and_slide()
+	_check(player.is_on_floor(), "actual WORLD floor establishes native grounded state for the no-hit regression")
+	floor_body.collision_layer = 0
+	await physics_frame
+	await process_frame
+	_check(player.is_on_floor() and SortieObserver.query_cinder_supply_support(player, craft, true).is_empty(),
+		"native grounded state cannot promote a missing support hit")
+	floor_body.queue_free()
+	player.queue_free()
+	craft.queue_free()
+	await process_frame
 
 
 ## This craft's own half of the Dock 04 defect. The long-session soak flew the
@@ -362,6 +456,31 @@ func _test_home_berth_approach_lane_is_flyable() -> void:
 		world.queue_free()
 		await process_frame
 		return
+
+	# Reuse this live world for the observed Aft lip: the center ray meets the
+	# steep ramp end face while the physical capsule also has walkable support.
+	var lip_player := PLAYER_SCENE.instantiate() as PlayerController
+	lip_player.position = Vector3(-5.687118, 4.303276, 60.766380)
+	world.add_child(lip_player)
+	lip_player.set_process(false)
+	lip_player.set_physics_process(false)
+	await physics_frame
+	await process_frame
+	var lip_pose := lip_player.global_transform
+	var lip_ray := SortieObserver.query_cinder_supply_support(lip_player, craft, false)
+	var ray_body := lip_ray.get("collider") as PhysicsBody3D
+	_check(is_instance_valid(ray_body) and world.is_ancestor_of(ray_body)
+		and (lip_ray.get("normal", Vector3.ZERO) as Vector3).dot(lip_player.up_direction) < cos(lip_player.floor_max_angle),
+		"actual Aft lip reproduces the legacy ray's floor-incompatible end-face hit")
+	var lip_support := SortieObserver.query_cinder_supply_support(lip_player, craft, true)
+	var support_body := lip_support.get("collider") as PhysicsBody3D
+	_check(is_instance_valid(support_body) and support_body.is_inside_tree()
+		and not support_body.is_queued_for_deletion() and world.is_ancestor_of(support_body)
+		and (lip_support.get("normal", Vector3.ZERO) as Vector3).dot(lip_player.up_direction) >= cos(lip_player.floor_max_angle)
+		and lip_player.global_transform == lip_pose,
+		"actual capsule observes floor-compatible Aft lip support without committing player motion")
+	lip_player.queue_free()
+	await process_frame
 
 	# The flight lane checks the exact hull after the production boarding ramp
 	# retracts through its pilot owner, just as an ordinary departure does.
@@ -1019,3 +1138,236 @@ func _impact_effect_added_since(before: Dictionary) -> Node3D:
 		if candidate is Node3D and candidate.get_node_or_null(^"ImpactLight") != null:
 			return candidate as Node3D
 	return null
+
+
+func _test_whole_exterior_lod(craft: CinderCargoHauler) -> void:
+	var was_physics := craft.is_physics_processing()
+	craft.set_physics_process(false)
+	var report := craft.get_exterior_lod_report()
+	print("CINDER_HAULER_WHOLE_LOD_CENSUS: ", report)
+	_check(report.active_lod == 0 and report.valid,
+		"initial complete static exterior is close and actual surface/copy budgets meet 25 percent")
+	var ribs := craft.get_node("CinderCargoVisual/CargoFrameRibBatch") as MultiMeshInstance3D
+	var original_visible_copies := ribs.multimesh.visible_instance_count
+	ribs.multimesh.visible_instance_count = -1
+	var all_copies: Dictionary = craft.call("_exterior_lod_renderer_census", ribs)
+	ribs.multimesh.visible_instance_count = 0
+	var zero_copies: Dictionary = craft.call("_exterior_lod_renderer_census", ribs)
+	ribs.multimesh.visible_instance_count = 2
+	var partial_copies: Dictionary = craft.call("_exterior_lod_renderer_census", ribs)
+	ribs.multimesh.visible_instance_count = original_visible_copies
+	_check(all_copies.copies == ribs.multimesh.instance_count and all_copies.triangles > 0
+		and all_copies.submissions == ribs.multimesh.mesh.get_surface_count(),
+		"actual MultiMesh census uses all allocated copies only when visible count is minus one")
+	_check(zero_copies.copies == 0 and zero_copies.triangles == 0 and zero_copies.submissions == 0,
+		"zero visible MultiMesh copies contribute no triangles or submissions")
+	_check(partial_copies.copies == 2
+		and partial_copies.triangles * all_copies.copies == all_copies.triangles * 2
+		and partial_copies.submissions == all_copies.submissions
+		and ribs.multimesh.visible_instance_count == original_visible_copies,
+		"partial visible copies scale actual triangles while retaining one surface submission and restore original state")
+	var before := _lod_retained_snapshot(craft)
+	var cases := [[100.0, 0], [120.0, 0], [110.0, 0], [-1.0, 0], [INF, 0], [NAN, 0],
+		[120.001, 1], [120.0, 1], [100.0, 1], [110.0, 1], [-1.0, 1], [-INF, 1], [NAN, 1], [99.999, 0]]
+	for item: Array in cases:
+		craft.update_exterior_lod_distance(float(item[0]))
+		report = craft.get_exterior_lod_report()
+		var atomic := int(report.active_lod) == int(item[1])
+		for row: Dictionary in report.renderers:
+			if row.membership == &"close":
+				atomic = atomic and bool(row.visible) == (int(item[1]) == 0 and bool(row.authored_visible))
+		_check(atomic and (craft.get("_exterior_lod_far") as Node3D).visible == (int(item[1]) == 1),
+			"strict boundaries/deadband/invalid retain one complete exterior: %s -> %s" % item)
+		var actual := _lod_retained_snapshot(craft)
+		var difference := _lod_first_difference(before, actual)
+		if not difference.is_empty():
+			print("CINDER_HAULER_LOD_FIRST_DIFFERENCE: ", difference)
+		_check(difference.is_empty(), "distance switch preserves every actual node/resource/authority operand")
+	var unknown := MeshInstance3D.new()
+	unknown.name = "UnknownNonemptyRenderer"
+	unknown.mesh = BoxMesh.new()
+	craft.get_variant_visual_root().add_child(unknown)
+	_check(not craft.get_exterior_lod_report().valid,
+		"new nonempty renderer cannot evade complete membership")
+	unknown.free()
+	var empty := MeshInstance3D.new()
+	empty.name = "EmptyResourceWitness"
+	empty.mesh = ArrayMesh.new()
+	craft.get_variant_visual_root().add_child(empty)
+	var empty_id := empty.mesh.get_instance_id()
+	craft.update_exterior_lod_distance(150.0)
+	var empty_seen := false
+	for row: Dictionary in craft.get_exterior_lod_report().renderers:
+		if int(row.node) == empty.get_instance_id():
+			empty_seen = int(row.mesh) == empty_id and int(row.surfaces) == 0 and int(row.triangles) == 0
+	_check(empty_seen and empty.mesh.get_instance_id() == empty_id,
+		"zero-surface stock is retained and explicitly audited without empty tangent generation")
+	empty.free()
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.global_position = craft.global_position + Vector3(0, 0, 150)
+	camera.make_current()
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"actual foreign current viewport camera selects far by measured distance")
+	camera.global_position = craft.global_position + Vector3(0, 0, 20)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 0,
+		"actual current viewport camera returns complete close hull")
+	var cockpit := craft.get_node("CinderCargoVisual/CockpitInterior/CockpitCamera") as Camera3D
+	var cockpit_pose := cockpit.transform
+	cockpit.global_position = craft.global_position + Vector3(0, 0, 150)
+	cockpit.make_current()
+	craft.update_exterior_lod_distance(150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 0,
+		"exact own current cockpit camera forces close independently of distance")
+	cockpit.transform = cockpit_pose
+	var foreign := Hauler.new() as CinderCargoHauler
+	root.add_child(foreign)
+	foreign.set_physics_process(false)
+	var foreign_cockpit := foreign.get_node("CinderCargoVisual/CockpitInterior/CockpitCamera") as Camera3D
+	foreign_cockpit.global_position = craft.global_position + Vector3(0, 0, 150)
+	foreign_cockpit.make_current()
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"foreign craft cockpit has no force-close ownership")
+	var actor := PLAYER_SCENE.instantiate() as PlayerController
+	root.add_child(actor)
+	actor.set_physics_process(false)
+	actor.set_process(false)
+	actor.set_control_enabled(false)
+	actor.set_camera_active(true)
+	actor.get_camera().global_position = craft.global_position + Vector3(0, 0, 150)
+	actor.set_camera_view_mode(PlayerController.CameraViewMode.FIRST_PERSON)
+	_check(actor.set_cabin_containment(craft, Hauler.INTERIOR_BOUNDS, craft.global_transform),
+		"real current Player accepts the own-craft cabin frame")
+	craft.update_exterior_lod_distance(150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 0,
+		"aboard current Player interior first-person camera forces close")
+	actor.set_cabin_containment(foreign, Hauler.INTERIOR_BOUNDS, foreign.global_transform)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"foreign Player cabin binding does not force this craft close")
+	actor.clear_cabin_containment()
+	var started := actor.begin_boarding(craft.get_boarding_entry_transform(), craft.get_cockpit_seat_anchor(), 1.0, null)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(started and actor.is_boarding_at(craft.get_cockpit_seat_anchor())
+		and craft.get_exterior_lod_report().active_lod == 0,
+		"GameFlow exterior null-frame own-seat boarding with current Player camera forces close")
+	actor.call("_update_boarding", 1.1)
+	var leaving := actor.begin_disembark(craft.get_exit_transform(), 1.0, null)
+	actor.get_camera().global_position = craft.global_position + Vector3(0, 0, 150)
+	craft.update_exterior_lod_distance(150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(leaving and craft.get_exterior_lod_report().active_lod == 0,
+		"GameFlow exterior null-frame own-seat disembark transition retains close")
+	actor.force_recovery_to_on_foot(Transform3D.IDENTITY)
+	actor.begin_boarding(foreign.get_boarding_entry_transform(), foreign.get_cockpit_seat_anchor(), 1.0, foreign)
+	actor.get_camera().global_position = craft.global_position + Vector3(0, 0, 150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"foreign real transition cannot force this craft close")
+	actor.force_recovery_to_on_foot(Transform3D.IDENTITY)
+	actor.begin_boarding(foreign.get_boarding_entry_transform(), foreign.get_cockpit_seat_anchor(), 1.0, null)
+	actor.get_camera().global_position = craft.global_position + Vector3(0, 0, 150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"foreign retained seat with GameFlow null frame cannot force this craft close")
+	actor.force_recovery_to_on_foot(Transform3D.IDENTITY)
+	actor.begin_boarding(craft.get_boarding_entry_transform(), craft.get_cockpit_seat_anchor(), 1.0, foreign)
+	actor.get_camera().global_position = craft.global_position + Vector3(0, 0, 150)
+	craft.call("_update_exterior_lod_from_current_camera")
+	_check(craft.get_exterior_lod_report().active_lod == 1,
+		"own retained seat paired with a foreign frame cannot force close")
+	actor.force_recovery_to_on_foot(Transform3D.IDENTITY)
+	actor.free()
+	foreign.free()
+	camera.free()
+	craft.update_exterior_lod_distance(20)
+	craft.set_physics_process(was_physics)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+# Snapshot actual owned resources, not duplicate-returning definition getters.
+# Prime normal lazy discovery before walking IDs so the first comparison has
+# exactly the same ownership universe as all later ones.
+func _lod_retained_snapshot(craft: CinderCargoHauler) -> Dictionary:
+	craft.get_command_source()
+	craft.get_weapon_component_emitter_snapshot()
+	craft.get_exterior_lod_report()
+	var resources: Dictionary = {}
+	var nodes: Array[Dictionary] = []
+	var shared: Array = craft.get("_exterior_lod_shared")
+	for node: Node in [craft] + craft.find_children("*", "", true, false):
+		var row := {"id": node.get_instance_id(), "parent": node.get_parent().get_instance_id() if node.get_parent() != null else 0,
+			"children": node.get_child_count()}
+		if node is Node3D:
+			row["transform"] = (node as Node3D).transform
+		if node is GeometryInstance3D and shared.has(node as GeometryInstance3D):
+			row["shared_visible"] = (node as GeometryInstance3D).visible
+		if node is CollisionObject3D:
+			row["rid"] = (node as CollisionObject3D).get_rid()
+			row["layer"] = (node as CollisionObject3D).collision_layer
+			row["mask"] = (node as CollisionObject3D).collision_mask
+		if node is CollisionShape3D:
+			row["disabled"] = (node as CollisionShape3D).disabled
+		nodes.append(row)
+		for property: Dictionary in node.get_property_list():
+			if int(property.usage) & PROPERTY_USAGE_STORAGE:
+				_lod_collect_resource_ids(node.get(property.name), resources)
+	_lod_collect_resource_ids(craft.ship_definition, resources)
+	_lod_collect_resource_ids(craft.get("_weapon_definition"), resources)
+	var source := craft.get_command_source()
+	return {"nodes": nodes, "resources": resources, "source": source.get_instance_id(),
+		"stream": source.get_stream_id(), "sequence": source.get_next_sequence(),
+		"anchors": craft.get_cargo_transfer_anchors().map(func(anchor: Marker3D) -> int: return anchor.get_instance_id()),
+		"definition": craft.ship_definition.get_instance_id(), "hull": craft.get("_hull"),
+		"ledger": craft.get_component_damage().get_ledger_snapshot(),
+		"generation": craft.get_component_damage().get_ledger_generation()}
+
+
+func _lod_collect_resource_ids(value: Variant, ids: Dictionary) -> void:
+	if value is Resource and not value is Script:
+		var resource := value as Resource
+		var id := resource.get_instance_id()
+		if ids.has(id):
+			return
+		ids[id] = resource.get_class()
+		if resource is Mesh:
+			for surface in (resource as Mesh).get_surface_count():
+				_lod_collect_resource_ids((resource as Mesh).surface_get_material(surface), ids)
+		for property: Dictionary in resource.get_property_list():
+			if int(property.usage) & PROPERTY_USAGE_STORAGE:
+				_lod_collect_resource_ids(resource.get(property.name), ids)
+	elif value is Array:
+		for item: Variant in value:
+			_lod_collect_resource_ids(item, ids)
+	elif value is Dictionary:
+		for item: Variant in value.values():
+			_lod_collect_resource_ids(item, ids)
+
+
+func _lod_first_difference(expected: Variant, actual: Variant, path: String = "owned") -> String:
+	if typeof(expected) != typeof(actual):
+		return "%s expected=%s actual=%s" % [path, str(expected), str(actual)]
+	if expected is Dictionary:
+		if expected.size() != actual.size():
+			return "%s.size expected=%s actual=%s" % [path, expected.size(), actual.size()]
+		for key: Variant in expected:
+			if not actual.has(key):
+				return "%s[%s] expected=%s actual=MISSING" % [path, key, str(expected[key])]
+			var difference := _lod_first_difference(expected[key], actual[key], "%s[%s]" % [path, key])
+			if not difference.is_empty():
+				return difference
+	elif expected is Array:
+		if expected.size() != actual.size():
+			return "%s.size expected=%s actual=%s" % [path, expected.size(), actual.size()]
+		for index in expected.size():
+			var difference := _lod_first_difference(expected[index], actual[index], "%s[%d]" % [path, index])
+			if not difference.is_empty():
+				return difference
+	elif expected != actual:
+		return "%s expected=%s actual=%s" % [path, str(expected), str(actual)]
+	return ""

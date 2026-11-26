@@ -11,13 +11,37 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if OS.get_environment("KETH_BENCHMARK_TEST_RIME_SURFACE") == "1":
+		await _test_live_surface(false, true)
+		_finish()
+		return
+	if OS.get_environment("KETH_BENCHMARK_TEST_AURORA_SURFACE") == "1":
+		await _test_live_surface(true)
+		_finish()
+		return
+	if OS.get_environment("KETH_BENCHMARK_TEST_EMBER_SURFACE") == "1":
+		await _test_live_surface()
+		_finish()
+		return
+	# Keep the original multi-Main fixture inside its existing 300-second cap.
+	# Run this independent route with KETH_BENCHMARK_TEST_COMBAT=1.
+	if OS.get_environment("KETH_BENCHMARK_TEST_COMBAT") == "1":
+		await _test_live_range_combat()
+		_finish()
+		return
 	_test_percentile_contract()
 	_test_duration_contract()
 	_test_metadata_and_representativeness_contract()
 	_test_schema_mutations()
 	await _test_emergency_input_guard()
+	await _test_invalid_selection()
 	await _test_live_abort()
 	await _test_live_smoke()
+	for selection: StringName in [&"station_embodied_route", &"nearby_sector_ship_flight_route", &"halyard_cabin_walk_route"]:
+		await _test_live_abort(String(selection))
+		if selection != &"halyard_cabin_walk_route":
+			await _test_live_smoke(String(selection))
+	await _test_live_cabin_shuttle()
 	await _test_live_flight_shuttle()
 	_finish()
 
@@ -44,6 +68,12 @@ func _test_percentile_contract() -> void:
 
 
 func _test_duration_contract() -> void:
+	_check(RUNNER.required_phase_frames(1, 3, false) == {"warmup": 3600, "sample": 18000},
+		"full runs enforce both original frame floors even with shorter caller overrides")
+	_check(RUNNER.required_phase_frames(4000, 20000, false) == {"warmup": 4000, "sample": 20000},
+		"longer requested frame quotas are retained")
+	_check(RUNNER.required_phase_frames(1, 3, true) == {"warmup": 1, "sample": 3},
+		"diagnostic smoke preserves its short frame quotas")
 	_check(RUNNER.phase_incomplete(18000, 18000, 300.0, 600.0), "fast frame quota cannot end a short sample")
 	_check(RUNNER.phase_incomplete(9000, 18000, 600.0, 600.0), "duration quota cannot bypass minimum sample frames")
 	_check(not RUNNER.phase_incomplete(18000, 18000, 600.0, 600.0), "both duration and frame minima complete the phase")
@@ -99,9 +129,9 @@ func _test_schema_mutations() -> void:
 		classification,
 		scenarios,
 		{
-			"warmup_frames_per_scenario": 2,
-			"sample_frames_per_scenario": 4,
-			"scenario_order": PackedStringArray(RUNNER.SCENARIO_NAMES),
+			"warmup_frames_per_scenario": 3600,
+			"sample_frames_per_scenario": 18000,
+			"scenario_order": PackedStringArray(RUNNER.DEFAULT_SCENARIO_ORDER),
 			"resolution": [1920, 1080],
 			"quality_level": 2,
 			"smoke_run": false,
@@ -109,6 +139,43 @@ func _test_schema_mutations() -> void:
 	)
 	_check(RUNNER.validate_report(report).is_empty(), "complete schema fixture validates")
 
+	for scenario_name: StringName in RUNNER.DEFAULT_SCENARIO_ORDER:
+		var selected := report.duplicate(true)
+		selected.scenarios = [(report.scenarios[0] if scenario_name == RUNNER.SCENARIO_NAMES[0] else report.scenarios[1]).duplicate(true)]
+		selected.configuration.scenario_order = PackedStringArray([scenario_name])
+		_check(not RUNNER.validate_report(selected).is_empty(), "strict full validation rejects a selected-only report")
+		_check(_contains_fragment(RUNNER.validate_selected_diagnostic_report(selected, String(scenario_name)), "representative_pass is forbidden"),
+			"selected report cannot claim representative pass even on matching clean hardware")
+		selected.representativeness.representative_pass = false
+		_check(RUNNER.validate_selected_diagnostic_report(selected, String(scenario_name)).is_empty(),
+			"selected diagnostic validation retains a valid full-duration route")
+		selected.scenarios[0].sample_elapsed_seconds = 300.0
+		_check(_contains_fragment(RUNNER.validate_selected_diagnostic_report(selected, String(scenario_name)), "sample elapsed duration"),
+			"selected diagnostic validation preserves per-route duration checks")
+	var cabin := report.duplicate(true)
+	cabin.scenarios = [_scenario_fixture("halyard_cabin_walk_route")]
+	cabin.configuration.scenario_order = PackedStringArray(["halyard_cabin_walk_route"])
+	cabin.representativeness.representative_pass = false
+	_check(RUNNER.validate_selected_diagnostic_report(cabin, "halyard_cabin_walk_route").is_empty(), "full-duration cabin diagnostic fixture validates")
+	_check(not RUNNER.validate_report(cabin).is_empty(), "cabin diagnostic cannot replace original full protocol")
+	for field in ["local_path_distance_m", "maximum_local_displacement_m", "sample_local_path_distance_m", "support_throughout", "occupancy_throughout", "control_throughout", "inside_throughout", "stationary_throughout", "healthy_throughout", "outbound_reached", "return_reached"]:
+		var broken := cabin.duplicate(true)
+		broken.scenarios[0].scenario_progress[field] = 0
+		_check(not RUNNER.validate_selected_diagnostic_report(broken, "halyard_cabin_walk_route").is_empty(), "cabin rejects missing actual route condition: " + field)
+	var jitter_only := cabin.duplicate(true)
+	jitter_only.scenarios[0].scenario_progress.sample_local_path_distance_m = 0.01
+	_check(_contains_fragment(RUNNER.validate_selected_diagnostic_report(jitter_only, "halyard_cabin_walk_route"), "one aisle length"), "full cabin rejects jitter-only sampling after warm-up traversal")
+	cabin.scenarios[0].sample_elapsed_seconds = 300.0
+	_check(_contains_fragment(RUNNER.validate_selected_diagnostic_report(cabin, "halyard_cabin_walk_route"), "sample elapsed duration"), "full selected cabin retains ten-minute sample floor")
+	var duplicate_scenario := report.duplicate(true)
+	duplicate_scenario.scenarios[1] = duplicate_scenario.scenarios[0].duplicate(true)
+	_check(_contains_fragment(RUNNER.validate_report(duplicate_scenario), "required protocol"),
+		"two copies of one scenario cannot qualify the full protocol")
+	for phase in ["warmup_frames", "sample_count"]:
+		var short_frames := report.duplicate(true)
+		short_frames.scenarios[0][phase] = 2
+		_check(_contains_fragment(RUNNER.validate_report(short_frames), "warm-up/sample counts"),
+			"full report cannot lower the original frame floor")
 	var missing_driver := report.duplicate(true)
 	missing_driver.environment.gpu.erase("driver")
 	_check(
@@ -243,19 +310,65 @@ func _test_emergency_input_guard() -> void:
 		RenderingServer.render_loop_enabled = rendering_was_enabled
 
 
-func _test_live_abort() -> void:
+func _test_invalid_selection() -> void:
+	var main_launches := [0]
+	var observe_launch := func(node: Node) -> void:
+		if node is GameFlow:
+			main_launches[0] += 1
+	node_added.connect(observe_launch)
+	var children_before := root.get_child_count()
+	var size_before := root.size
+	var result := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, "unknown_route")
+	node_added.disconnect(observe_launch)
+	_check(result.has("selection_error") and not result.has("scenarios"), "unknown scenario is rejected without a report")
+	_check(main_launches[0] == 0 and root.get_child_count() == children_before and root.size == size_before,
+		"unknown selection rejects before Main instantiation or window mutation")
+
+
+func _test_live_abort(selection: String = "") -> void:
 	var children_before := root.get_child_count()
 	var original_auto_quit := auto_accept_quit
-	call_deferred("_abort_next_benchmark")
-	var result := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true)
+	call_deferred("_abort_next_benchmark", selection == "halyard_cabin_walk_route")
+	var result := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, selection)
 	_check(bool(result.get("aborted", false)) and not result.has("scenarios") \
 		and not result.has("representativeness"), "aborted production startup produces no completed or qualifying report")
 	_check(root.get_child_count() == children_before and auto_accept_quit == original_auto_quit,
 		"abort frees Main and its input guard and restores window-close policy")
+	_check(not Input.is_action_pressed(&"move_forward") and not Input.is_action_pressed(&"move_back")
+		and not Input.is_action_pressed(&"brake") and not Input.is_action_pressed(&"sprint_boost")
+		and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "aborted selection releases movement and cursor")
 
 
-func _abort_next_benchmark() -> void:
+func _abort_next_benchmark(wait_for_cabin_walk: bool = false) -> void:
 	await process_frame
+	if wait_for_cabin_walk:
+		var originating_guard: RUNNER.BenchmarkInputGuard
+		for child in root.get_children():
+			if child is RUNNER.BenchmarkInputGuard:
+				originating_guard = child
+		_check(originating_guard != null, "cabin abort observer binds the originating input guard")
+		if originating_guard == null:
+			return
+		var walking := false
+		var deadline := Time.get_ticks_msec() + RUNNER.BEGIN_SHIFT_READY_TIMEOUT_MS + 30_000
+		while not walking and Time.get_ticks_msec() < deadline:
+			# A failed staging run must never leave an observer that can Escape
+			# a subsequent Main instance after its own benchmark has ended.
+			if not is_instance_valid(originating_guard):
+				_check(false, "cabin abort reaches its walker before the originating benchmark ends")
+				return
+			var game := root.get_node_or_null("Main")
+			if game != null:
+				for child in game.get_children():
+					if child is RUNNER.BenchmarkCabinWalker and child.guard == originating_guard and Input.is_action_pressed(&"move_forward"):
+						walking = true
+			if not walking:
+				await process_frame
+		_check(walking, "cabin abort reaches an active walker before its startup deadline")
+		if not walking:
+			if is_instance_valid(originating_guard):
+				originating_guard.request_abort("cabin abort observer startup deadline")
+			return
 	paused = true
 	var escape := InputEventKey.new()
 	escape.physical_keycode = KEY_ESCAPE
@@ -263,7 +376,7 @@ func _abort_next_benchmark() -> void:
 	root.window_input.emit(escape)
 
 
-func _test_live_smoke() -> void:
+func _test_live_smoke(selection: String = "") -> void:
 	var visibility := {"station": 0, "flight": 0, "valid": true, "flight_ownership": true}
 	var observe_gameplay := func() -> void:
 		if not Input.is_action_pressed(&"move_forward"):
@@ -286,15 +399,27 @@ func _test_live_smoke() -> void:
 				)
 		visibility[scenario] = int(visibility[scenario]) + 1
 	process_frame.connect(observe_gameplay)
-	var report := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true)
+	var report := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, selection)
 	process_frame.disconnect(observe_gameplay)
-	_check(bool(visibility.valid) and int(visibility.station) > 0 and int(visibility.flight) > 0,
-		"both active scenarios hide the intro and display the gameplay HUD")
-	_check(bool(visibility.flight_ownership) and int(visibility.flight) > 0,
+	_check(bool(visibility.valid)
+		and (int(visibility.station) > 0) == (selection != "nearby_sector_ship_flight_route")
+		and (int(visibility.flight) > 0) == (selection != "station_embodied_route"),
+		"only requested scenarios run with the intro hidden and gameplay HUD displayed")
+	_check(bool(visibility.flight_ownership) and (selection == "station_embodied_route" or int(visibility.flight) > 0),
 		"flight stages piloting flow, ship camera and component HUD with on-foot controls disabled")
-	var errors := RUNNER.validate_report(report)
+	var errors := RUNNER.validate_report(report) if selection.is_empty() else RUNNER.validate_selected_diagnostic_report(report, selection)
 	_check(errors.is_empty(), "short production-Main smoke emits a valid report: %s" % "; ".join(errors))
-	_check(report.scenarios.size() == 2, "live smoke executes both named scenarios")
+	var expected_names := PackedStringArray(RUNNER.DEFAULT_SCENARIO_ORDER) if selection.is_empty() else PackedStringArray([selection])
+	_check(report.scenarios.size() == expected_names.size() and report.configuration.scenario_order == expected_names,
+		"live smoke executes the requested scenario order")
+	if not selection.is_empty():
+		_check(not RUNNER.validate_report(report).is_empty()
+			and _contains_fragment(report.representativeness.reasons, "diagnostic-only"),
+			"selected live report is explicitly partial and fails full-protocol validation")
+	_check(root.get_node_or_null("Main") == null and not Input.is_action_pressed(&"move_forward")
+		and not Input.is_action_pressed(&"move_back") and not Input.is_action_pressed(&"brake")
+		and not Input.is_action_pressed(&"sprint_boost") and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
+		"completed selection frees Main and releases synthetic inputs and cursor")
 	for scenario_variant in report.scenarios:
 		var scenario := scenario_variant as Dictionary
 		_check(bool(scenario.completed), "%s live smoke completes" % scenario.name)
@@ -354,10 +479,8 @@ func _test_live_smoke() -> void:
 		and report.unavailable_metrics.vram_bytes.value == null,
 		"live smoke labels GPU time and VRAM unavailable"
 	)
-	print("PERFORMANCE_BENCHMARK_SMOKE_PROGRESS: ", JSON.stringify([
-		(report.scenarios[0] as Dictionary).scenario_progress,
-		(report.scenarios[1] as Dictionary).scenario_progress,
-	]))
+	for scenario: Dictionary in report.scenarios:
+		print("PERFORMANCE_BENCHMARK_SMOKE_PROGRESS: ", scenario.name, " ", JSON.stringify(scenario.scenario_progress))
 
 
 func _test_live_flight_shuttle() -> void:
@@ -382,6 +505,263 @@ func _test_live_flight_shuttle() -> void:
 		and not Input.is_action_pressed(&"brake") and not Input.is_action_pressed(&"sprint_boost"), "completed flight releases thrust, brake and boost")
 	print("PERFORMANCE_BENCHMARK_FLIGHT_SHUTTLE_PROGRESS: ", JSON.stringify(progress))
 	guard.free()
+
+
+func _test_live_cabin_shuttle() -> void:
+	# Short selected smoke checks the public selection and report path.
+	var smoke := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, "halyard_cabin_walk_route")
+	var errors := RUNNER.validate_selected_diagnostic_report(smoke, "halyard_cabin_walk_route")
+	_check(errors.is_empty(), "selected cabin smoke validates: " + "; ".join(errors))
+	_check(not RUNNER.validate_report(smoke).is_empty() and not smoke.representativeness.representative_pass and smoke.representativeness.performance_budget_pass == null, "cabin remains partial and cannot grant performance acceptance")
+	var guard := RUNNER.BenchmarkInputGuard.new()
+	root.add_child(guard)
+	# Exercise physical out-and-back and measured motion inside the existing
+	# suite cap, without claiming full hardware benchmark durations.
+	var report := await RUNNER._run_scenario(self, &"halyard_cabin_walk_route", 15, 180, 0, false,
+		{"warmup": 0.5, "sample": 8.0}, Vector2i(640, 360), guard)
+	var progress := report.get("scenario_progress", {}) as Dictionary
+	_check(bool(report.get("completed", false)), "cabin completes physical aisle out-and-back: " + str(report.get("error", "")))
+	_check(bool(progress.get("outbound_reached", false)) and bool(progress.get("return_reached", false)) and float(progress.get("sample_local_path_distance_m", 0.0)) > 5.0, "cabin walks both endpoints and moves during sampling")
+	_check(root.get_node_or_null("Main") == null and not Input.is_action_pressed(&"move_forward") and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "cabin success frees walker and releases movement/cursor")
+	print("PERFORMANCE_BENCHMARK_CABIN_SHUTTLE_PROGRESS: ", JSON.stringify(progress))
+	guard.free()
+
+
+func _test_live_surface(aurora: bool = false, rime: bool = false) -> void:
+	var label := "Rime" if rime else ("Aurora" if aurora else "Ember")
+	var selection := "rime_surface_walk_route" if rime else ("aurora_surface_walk_route" if aurora else "ember_surface_walk_route")
+	var smoke := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, selection)
+	var errors := RUNNER.validate_selected_diagnostic_report(smoke, selection)
+	_check(errors.is_empty(), "selected " + label + " surface smoke validates: " + "; ".join(errors))
+	if not smoke.has("scenarios"):
+		return
+	var scenario := smoke.scenarios[0] as Dictionary
+	var progress := scenario.get("scenario_progress", {}) as Dictionary
+	print("PERFORMANCE_BENCHMARK_%s_SURFACE_STAGING: " % label.to_upper(), JSON.stringify(scenario.get("deterministic_inputs", {})))
+	print("PERFORMANCE_BENCHMARK_%s_SURFACE_SMOKE_PROGRESS: " % label.to_upper(), JSON.stringify(progress))
+	if progress.is_empty():
+		return
+	var round_trip := JSON.parse_string(JSON.stringify(smoke)) as Dictionary
+	_check(RUNNER.validate_selected_diagnostic_report(round_trip, selection).is_empty(),
+		"saved " + label + " surface JSON round trip validates")
+	_check(not RUNNER.validate_report(smoke).is_empty() and not smoke.representativeness.representative_pass \
+		and smoke.representativeness.performance_budget_pass == null,
+		label + " selection cannot qualify the default protocol or performance")
+	var staged := scenario.deterministic_inputs as Dictionary
+	_check(staged.get("streamed_location_id") == ("rime_glacial_world" if rime else ("aurora_temperate_world" if aurora else "ember_moon")) \
+		and int(staged.get("streamed_generation", 0)) > 0 \
+		and int(staged.get("coordinate_frame_generation", 0)) > int(staged.get("initial_coordinate_frame_generation", 0)) \
+		and int(staged.get("initial_player_placements", 0)) == 1,
+		label + " stages one Player placement with a real streamed generation and committed origin rebase")
+	_check(float(progress.get("sample_local_path_distance_m", 0.0)) > RUNNER.MINIMUM_SMOKE_MOVEMENT_METERS,
+		"short " + label + " smoke walks physically during sampling")
+	for mutation in ["idle", "warmup_only", "unsupported", "disabled", "wrong_world", "wrong_scene", "wrong_gravity", "no_input", "teleport", "fake_progress", "warmup_endpoints"]:
+		var changed := progress.duplicate(true)
+		match mutation:
+			"idle": changed.local_path_distance_m = 0.0
+			"warmup_only": changed.sample_local_path_distance_m = 0.0
+			"unsupported": changed.support_throughout = false
+			"disabled": changed.control_throughout = false
+			"wrong_world": changed.world_id = "station"
+			"wrong_scene": changed.world_identity_throughout = false
+			"wrong_gravity": changed.minimum_gravity_mps2 = 1.62 if aurora or rime else 9.8
+			"no_input": changed.held_input_throughout = false
+			"teleport": changed.maximum_physics_step_m = 5.0
+			"fake_progress":
+				changed.policy = "full_route"
+				changed.sample_outbound_visits = 1
+				changed.sample_return_visits = 1
+				changed.sample_local_path_distance_m = 0.0
+			"warmup_endpoints":
+				changed.policy = "full_route"
+				changed.outbound_visits = 1
+				changed.return_visits = 1
+				changed.sample_outbound_visits = 0
+				changed.sample_return_visits = 0
+		_check(not RUNNER.validate_scenario_progress(StringName(selection), changed).is_empty(), label + " rejects " + mutation)
+	_check(root.get_node_or_null("Main") == null and not _surface_movement_pressed() \
+		and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, label + " smoke frees Main and releases movement/cursor")
+	var guard := RUNNER.BenchmarkInputGuard.new()
+	root.add_child(guard)
+	# Focused full-path primitive; never bypasses the public full benchmark's
+	# 3,600/60-second and 18,000/600-second timing floors.
+	# Rime allows two circuits so a partial warm-up circuit cannot qualify its
+	# required complete sampled loop; the enclosing mode retains its 300 s cap.
+	var route := await RUNNER._run_scenario(self, StringName(selection), 15, 180, 0, false,
+		{"warmup": 0.5, "sample": 90.0 if rime else 45.0}, Vector2i(640, 360), guard)
+	var route_progress := route.get("scenario_progress", {}) as Dictionary
+	_check(bool(route.get("completed", false)), label + " completes the physical authored out-and-back: " + str(route.get("error", "")))
+	_check(int(route_progress.get("sample_outbound_visits", 0)) > 0 \
+		and int(route_progress.get("sample_return_visits", 0)) > 0 \
+		and float(route_progress.get("sample_local_path_distance_m", 0.0)) >= 100.0,
+		"focused " + label + " sample visits both endpoints through actual walking")
+	if aurora:
+		_check(int(route_progress.get("sample_terrain_support_observations", 0)) > 0 \
+			and int(route_progress.get("sample_lookout_floor_support_observations", 0)) > 0 \
+			and bool(route_progress.get("support_throughout", false)),
+			"Aurora sample reaches actual generated terrain and the authored lookout floor")
+		var terrain_mutation := route_progress.duplicate(true)
+		terrain_mutation.sample_terrain_support_observations = 0
+		_check(not RUNNER.validate_scenario_progress(StringName(selection), terrain_mutation).is_empty(),
+			"Aurora full route rejects missing sampled generated terrain support")
+		var route_round_trip := JSON.parse_string(JSON.stringify(route_progress)) as Dictionary
+		_check(RUNNER.validate_scenario_progress(StringName(selection), route_round_trip).is_empty(),
+			"Aurora physical endpoint/terrain record survives JSON round trip")
+	if rime:
+		var visited := route_progress.get("sample_completed_loop_waypoints", []) as Array
+		var ordered := visited.size() == RUNNER.BenchmarkRimeWalker.route_points().size()
+		for index in visited.size():
+			ordered = ordered and float(visited[index]) == float(index)
+		_check(ordered and int(route_progress.get("sample_completed_loops", 0)) > 0,
+			"Rime physically visits every survey/return waypoint in order during one sampled loop")
+		var closure := float(route_progress.get("sample_loop_closure_horizontal_distance_m", -1.0))
+		_check(closure >= 0.0 and closure <= 0.5,
+			"Rime records loop closure within 0.5 horizontal metres of its start")
+		_check(int(route_progress.get("sample_terrain_support_observations", 0)) > 0 \
+			and int(route_progress.get("maximum_physics_frame_gap", 0)) == 1,
+			"Rime walks generated ice terrain with continuous physics observations")
+		var route_round_trip := JSON.parse_string(JSON.stringify(route_progress)) as Dictionary
+		_check(RUNNER.validate_scenario_progress(StringName(selection), route_round_trip).is_empty(),
+			"Rime ordered loop/closure record survives JSON round trip")
+		for mutation in ["shortcut", "reordered", "open_loop", "warmup_loop_only", "missed_physics"]:
+			var changed := route_progress.duplicate(true)
+			match mutation:
+				"shortcut": changed.sample_completed_loop_waypoints = [0, 8, 12]
+				"reordered": changed.sample_completed_loop_waypoints = [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+				"open_loop": changed.sample_loop_closure_horizontal_distance_m = 0.51
+				"warmup_loop_only": changed.sample_completed_loops = 0
+				"missed_physics": changed.maximum_physics_frame_gap = 2
+			_check(not RUNNER.validate_scenario_progress(StringName(selection), changed).is_empty(),
+				"Rime rejects " + mutation)
+	_check(root.get_node_or_null("Main") == null and not _surface_movement_pressed(),
+		label + " full-path success frees Main and releases movement")
+	print("PERFORMANCE_BENCHMARK_%s_SURFACE_ROUTE_PROGRESS: " % label.to_upper(), JSON.stringify(route_progress))
+	guard.free()
+	call_deferred("_abort_live_surface_walk", aurora, rime)
+	var aborted := await RUNNER.run_benchmark(self, 1, 300, Vector2i(640, 360), 0, {}, true, selection)
+	_check(bool(aborted.get("aborted", false)) and not aborted.has("scenarios") \
+		and not aborted.has("representativeness"), "active " + label + " Escape emits no qualifying report")
+	_check(root.get_node_or_null("Main") == null and not _surface_movement_pressed() \
+		and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "active " + label + " abort frees Main and releases movement/cursor")
+
+
+func _surface_movement_pressed() -> bool:
+	for action in [&"move_forward", &"move_back", &"move_left", &"move_right"]:
+		if Input.is_action_pressed(action):
+			return true
+	return false
+
+
+func _abort_live_surface_walk(aurora: bool = false, rime: bool = false) -> void:
+	var label := "Rime" if rime else ("Aurora" if aurora else "Ember")
+	await process_frame
+	var originating_guard: RUNNER.BenchmarkInputGuard
+	for child in root.get_children():
+		if child is RUNNER.BenchmarkInputGuard:
+			originating_guard = child
+	if originating_guard == null:
+		_check(false, label + " abort binds its own guard")
+		return
+	var deadline := Time.get_ticks_msec() + RUNNER.BEGIN_SHIFT_READY_TIMEOUT_MS + 30_000
+	while is_instance_valid(originating_guard) and Time.get_ticks_msec() < deadline:
+		var game := root.get_node_or_null("Main")
+		if game != null:
+			for child in game.get_children():
+				if child is RUNNER.BenchmarkEmberWalker and child.guard == originating_guard \
+						and (not aurora or child is RUNNER.BenchmarkAuroraWalker) \
+						and (not rime or child is RUNNER.BenchmarkRimeWalker) \
+						and float(child.sampled_path) > 0.02 and _surface_movement_pressed():
+					var body := child.player as PlayerController
+					var original_multiplier := float(child.original_gravity)
+					body.tree_exiting.connect(func() -> void:
+						_check(is_equal_approx(body.gravity_multiplier, original_multiplier),
+							label + " abort restores original gravity before Player exits"), CONNECT_ONE_SHOT)
+					paused = true
+					var escape := InputEventKey.new()
+					escape.physical_keycode = KEY_ESCAPE
+					escape.pressed = true
+					root.window_input.emit(escape)
+					_check(true, label + " Escape reaches active sampled walking independently of game pause")
+					return
+		await process_frame
+	_check(false, label + " abort reaches sampled walking before startup deadline")
+	if is_instance_valid(originating_guard):
+		originating_guard.request_abort(label + " abort observer deadline")
+
+
+func _test_live_range_combat() -> void:
+	var selection := "torrent_range_combat_reuse_route"
+	var report := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, selection)
+	var errors := RUNNER.validate_selected_diagnostic_report(report, selection)
+	_check(errors.is_empty(), "real range combat smoke validates: " + "; ".join(errors))
+	if not report.has("scenarios"):
+		return
+	var round_trip := JSON.parse_string(JSON.stringify(report)) as Dictionary
+	var round_trip_errors := RUNNER.validate_selected_diagnostic_report(round_trip, selection)
+	_check(round_trip_errors.is_empty(), "saved combat JSON round trip validates: " + "; ".join(round_trip_errors))
+	var progress := (report.scenarios[0] as Dictionary).get("scenario_progress", {}) as Dictionary
+	var staged := (report.scenarios[0] as Dictionary).get("deterministic_inputs", {}) as Dictionary
+	print("PERFORMANCE_BENCHMARK_RANGE_COMBAT_STAGING: ", JSON.stringify(staged))
+	_check(bool((staged.get("staging_reticle", {}) as Dictionary).get("target_intersection", false)),
+		"combat stages an unobstructed production reticle ray onto the real target")
+	print("PERFORMANCE_BENCHMARK_RANGE_COMBAT_PROGRESS: ", JSON.stringify(progress))
+	_check(not RUNNER.validate_report(report).is_empty() and not report.representativeness.representative_pass and report.representativeness.performance_budget_pass == null,
+		"combat selection cannot grant full-protocol or performance acceptance")
+	_check(float(report.scenarios[0].sample_elapsed_seconds) >= 8.0, "combat smoke offers eight seconds of real sampled fire/reuse")
+	for mutation in ["idle", "warmup_only", "unregistered", "direct_damage", "stalled_tail", "wrong_target", "fractional_counter", "string_counter", "boolean_counter", "unsafe_identity"]:
+		var changed := progress.duplicate(true)
+		match mutation:
+			"idle":
+				for field in changed.get("totals", {}):
+					changed.totals[field] = 0
+			"warmup_only":
+				for field in changed.get("sampling", {}):
+					changed.sampling[field] = 0
+			"unregistered": changed.source_id = 0
+			"direct_damage": changed.totals.damage_events = int(changed.totals.damage_events) + 1
+			"stalled_tail": changed.maximum_sample_hit_gap_seconds = 11.0
+			"wrong_target": changed.target_id = "DRONE-02"
+			"fractional_counter": changed.sampling.shots = float(changed.sampling.shots) + 0.5
+			"string_counter": changed.sampling.shots = str(changed.sampling.shots)
+			"boolean_counter": changed.sampling.shots = true
+			"unsafe_identity": changed.target_instance_id = 9007199254740992.0
+		_check(not RUNNER.validate_scenario_progress(StringName(selection), changed).is_empty(), "combat rejects " + mutation)
+	_check(root.get_node_or_null("Main") == null and not Input.is_action_pressed(&"fire") and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
+		"combat completion frees Main and releases fire/cursor")
+	call_deferred("_abort_live_range_fire")
+	var aborted := await RUNNER.run_benchmark(self, 1, 3, Vector2i(640, 360), 0, {}, true, selection)
+	_check(bool(aborted.get("aborted", false)) and not aborted.has("scenarios") and not aborted.has("representativeness"),
+		"active combat Escape produces no successful report")
+	_check(root.get_node_or_null("Main") == null and not Input.is_action_pressed(&"fire") and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
+		"active combat abort frees Main and releases fire/cursor")
+
+
+func _abort_live_range_fire() -> void:
+	await process_frame
+	var originating_guard: RUNNER.BenchmarkInputGuard
+	for child in root.get_children():
+		if child is RUNNER.BenchmarkInputGuard:
+			originating_guard = child
+	if originating_guard == null:
+		_check(false, "combat abort binds its own guard")
+		return
+	var deadline := Time.get_ticks_msec() + RUNNER.BEGIN_SHIFT_READY_TIMEOUT_MS + 30_000
+	while is_instance_valid(originating_guard) and Time.get_ticks_msec() < deadline:
+		var game := root.get_node_or_null("Main")
+		if game != null:
+			for child in game.get_children():
+				if child is RUNNER.BenchmarkRangeCombat and child.guard == originating_guard and int(child.totals.shots) > 0 and Input.is_action_pressed(&"fire"):
+					paused = true
+					var escape := InputEventKey.new()
+					escape.physical_keycode = KEY_ESCAPE
+					escape.pressed = true
+					root.window_input.emit(escape)
+					_check(true, "combat Escape reaches active production fire")
+					return
+		await process_frame
+	_check(false, "combat abort reaches live fire before its startup deadline")
+	if is_instance_valid(originating_guard):
+		originating_guard.request_abort("combat abort observer deadline")
 
 
 func _environment_fixture(adapter: String, os_name: String, display: String, resolution: Array) -> Dictionary:
@@ -416,10 +796,10 @@ func _scenario_fixture(name: String) -> Dictionary:
 		"resolution_after": {"requested": [1920, 1080], "viewport": [1920, 1080], "window": [1920, 1080], "framebuffer_available": true, "framebuffer": [1920, 1080]},
 		"warmup_elapsed_seconds": 60.0,
 		"sample_elapsed_seconds": 600.0,
-		"warmup_frames": 2,
-		"sample_count": 4,
-		"frame_delta_ms": {"count": 4, "p50": 8.0, "p95": 12.0, "p99": 12.0, "max": 12.0},
-		"monitors": {"cpu_process_ms": {"available": true, "summary": {"count": 4, "p50": 1.0, "p95": 2.0, "p99": 2.0, "max": 2.0}}},
+		"warmup_frames": 3600,
+		"sample_count": 18000,
+		"frame_delta_ms": {"count": 18000, "p50": 8.0, "p95": 12.0, "p99": 12.0, "max": 12.0},
+		"monitors": {"cpu_process_ms": {"available": true, "summary": {"count": 18000, "p50": 1.0, "p95": 2.0, "p99": 2.0, "max": 2.0}}},
 		"ram": {"static_bytes_after_sample": 100, "static_peak_bytes": 120},
 		"scene_counts": {"nodes": 10},
 		"startup": {"main_instantiate_ms": 1.0, "main_first_ready_frames_ms": 2.0},
@@ -440,6 +820,11 @@ func _progress_fixture(name: String) -> Dictionary:
 		"maximum_displacement_m": 2.0,
 		"maximum_horizontal_displacement_m": 2.0,
 	}
+	if name == "halyard_cabin_walk_route":
+		common.merge({"actor_type": "PlayerController", "local_path_distance_m": 10.0, "maximum_local_displacement_m": 5.0, "sample_local_path_distance_m": 5.0, "aisle_length_m": 5.0,
+			"support_throughout": true, "occupancy_throughout": true, "control_throughout": true, "inside_throughout": true, "stationary_throughout": true, "healthy_throughout": true,
+			"outbound_reached": true, "return_reached": true})
+		return common
 	if name == "station_embodied_route":
 		common.merge({"actor_type": "PlayerController", "control_enabled_end": true})
 		return common

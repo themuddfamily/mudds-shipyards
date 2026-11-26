@@ -5,6 +5,24 @@ extends SceneTree
 ## cabin walking, hatch opening, physical passenger chair and standing use Input.
 ## Claims remain on the authoritative host body and existing sealed role owner.
 const Main := preload("res://scenes/main.tscn")
+const Director := preload("res://scripts/audio/audio_director.gd")
+
+# Install on Main's existing node before tree entry. Every request still enters
+# the real resident bank/backend path, including its mandatory Dummy guard.
+class NavigatorRequestSpy extends Director:
+	var navigator_requests: Array[Dictionary] = []
+	var _navigator_request_cue: StringName = &""
+	func _on_semantic_cue(source: StringName, cue: StringName, intensity: float, position: Vector3) -> void:
+		var previous := _navigator_request_cue
+		_navigator_request_cue = cue if source == &"navigator" else &""
+		super._on_semantic_cue(source, cue, intensity, position)
+		_navigator_request_cue = previous
+	func _play_resident(stream_id: StringName, bus: StringName, volume_db: float) -> bool:
+		if not _navigator_request_cue.is_empty():
+			navigator_requests.append({"cue_id": _navigator_request_cue, "stream_id": stream_id, "bus": bus,
+				"volume_db": volume_db, "effective_volume_db": volume_db + _effect_attenuation_db()})
+		return super._play_resident(stream_id, bus, volume_db)
+
 var _checks := 0
 var _failures: Array[String] = []
 var _directory := ""
@@ -13,9 +31,18 @@ var _game: GameFlow
 var _craft: HeroShip
 var _cinder := false
 var _navigator := false
+var _navigator_rejection := false
+var _halyard_seat_rejection := false
+var _halyard_seat_rejection_complete := false
+var _navigator_result_packets: Array[Dictionary] = []
 var _gunner := false
 var _gunner_shots := 0
 var _navigator_cues: Array[StringName] = []
+var _navigator_captions: Array[Dictionary] = []
+var _navigator_applied: Array[Dictionary] = []
+var _navigator_records: Array[Dictionary] = []
+var _navigator_first_claim_sequence := 0
+var _navigator_observed_events := 0
 # Real outbound cruise, landing + authored survey use the existing shared success
 # route's overall budget. All default waits and stage caps stay intact.
 const EMBER_SURFACE_TOTAL_SECONDS := 2400.0
@@ -33,12 +60,111 @@ var _player: PlayerController
 var _port := 0
 var _store_path := ""
 var _package_under_test := ""
+var _profile_deadline := 0
+
+# Select-only HALYARD-BOARD; inherited staged and Jovian callers stay unchanged.
+const ORDINARY_WALK_ACTIONS := [&"move_forward", &"move_back", &"move_left", &"move_right"]
+const ORDINARY_HALYARD_APPROACH := [
+	Vector3(0, 0, 15.5), Vector3(0, 0, 39), Vector3(0, 0, 46.3),
+	Vector3(0, 0, 51), Vector3(-5.7, 0, 51), Vector3(-5.7, 4.2, 61.2),
+	Vector3(-3.5, 4.2, 61.5), Vector3(-3.5, 4.2, 64.2), Vector3(-3.5, 4.2, 68.3),
+	Vector3(6, 4.2, 68.3), Vector3(13, 4.2, 68.3), Vector3(22, 4.2, 68.3),
+	Vector3(37, 4.2, 68.3), Vector3(32.4, 4.2, 68.2), Vector3(32, 4.2, 62.2),
+	Vector3(32, 4.2, 54.2),
+]
+var _network_passenger_destruction_only := false
+var _network_passenger_destruction_complete := false
+var _network_passenger_destruction_avatar: StringName = &""
+var _network_passenger_destruction_retained: Dictionary = {}
+var _network_bunk_refusal_only := false
+var _network_bunk_complete := false
+var _network_bunk_stage := ""
+var _network_bunk_avatar: StringName = &""
+var _network_bunk_occupants: Array[Node3D] = []
+var _ordinary_two_client_destruction_recovery := false
+var _ordinary_destruction_stage := ""
+var _ordinary_destruction_retained: Dictionary = {}
+var _ordinary_two_client_sleep := false
+var _ordinary_sleep_stage := ""
+var _ordinary_sleep_retained: Dictionary = {}
+var _ordinary_two_client_passenger_reconnect := false
+var _ordinary_reconnect_stage := ""
+var _ordinary_two_client_passenger_loss := false
+var _ordinary_passenger_loss_retained: Dictionary = {}
+var _ordinary_two_client_pilot_loss := false
+var _ordinary_two_client_authority_stop := false
+var _ordinary_two_client_seat_race := false
+var _ordinary_two_client_late_join := false
+var _ordinary_late_join_stage := ""
+var _ordinary_late_join_retained: Dictionary = {}
+var _ordinary_seat_race_stage := ""
+var _ordinary_seat_race_retained: Dictionary = {}
+var _ordinary_seat_race_first_seen: Dictionary = {}
+var _ordinary_two_client_moving := false
+# Shared ordinary prefix/orchestration is also enabled for its moving continuation.
+var _ordinary_two_client_board := false
+var _ordinary_motion_active := false
+var _ordinary_motion_min_speed := 0.0
+var _ordinary_motion_samples := 0
+var _ordinary_complete := false
+var _ordinary_first_failure := false
+var _ordinary_player_id := 0
+var _ordinary_peer_id := 0
+var _ordinary_initial_peer_generation := 0
+var _ordinary_walking_identity: Dictionary = {}
+var _ordinary_authority_adapter: NetworkEnetSessionAdapter
+var _ordinary_authority_events: Dictionary = {}
+var _ordinary_pilot_loss_events: Dictionary = {}
+var _ordinary_pilot_loss_retained: Dictionary = {}
+
+## Optional ordinary-controls callers share this harness and its owned exits.
+## Empty defaults retain every existing Halyard/Cinder profile and deadline.
+func _peer_profile() -> Dictionary:
+	if _halyard_seat_rejection:
+		return {"client_roles": ["client"], "private_environment": true,
+			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
+	if _network_bunk_refusal_only or _network_passenger_destruction_only:
+		return {"client_roles": ["client"], "private_environment": true,
+			"total_seconds": 180.0, "abort_exit_grace_seconds": 10.0}
+	if _ordinary_two_client_board:
+		return {"client_roles": ["client", "client_b"], "private_environment": true,
+			"total_seconds": 300.0, "abort_exit_grace_seconds": 10.0}
+	return {}
 
 func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	_halyard_seat_rejection = "--halyard-seat-rejection" in args
+	args.erase("--halyard-seat-rejection")
+	_network_passenger_destruction_only = "--network-passenger-destruction-only" in args
+	args.erase("--network-passenger-destruction-only")
+	_network_bunk_refusal_only = "--network-bunk-refusal-only" in args
+	args.erase("--network-bunk-refusal-only")
+	_ordinary_two_client_destruction_recovery = "--ordinary-two-client-destruction-recovery" in args
+	_ordinary_two_client_sleep = "--ordinary-two-client-sleep" in args
+	_ordinary_two_client_passenger_reconnect = "--ordinary-two-client-passenger-reconnect" in args
+	_ordinary_two_client_passenger_loss = "--ordinary-two-client-passenger-loss" in args or _ordinary_two_client_passenger_reconnect
+	_ordinary_two_client_pilot_loss = "--ordinary-two-client-pilot-loss" in args
+	_ordinary_two_client_authority_stop = "--ordinary-two-client-authority-stop" in args
+	_ordinary_two_client_seat_race = "--ordinary-two-client-seat-race" in args
+	_ordinary_two_client_late_join = "--ordinary-two-client-late-join" in args
+	_ordinary_two_client_moving = "--ordinary-two-client-moving" in args or _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_sleep or _ordinary_two_client_destruction_recovery or _ordinary_two_client_seat_race or _ordinary_two_client_late_join
+	_ordinary_two_client_board = "--ordinary-two-client-board" in args or _ordinary_two_client_moving
+	if _ordinary_two_client_board:
+		args.erase("--ordinary-two-client-board")
+		args.erase("--ordinary-two-client-moving")
+		args.erase("--ordinary-two-client-authority-stop")
+		args.erase("--ordinary-two-client-pilot-loss")
+		args.erase("--ordinary-two-client-passenger-reconnect")
+		args.erase("--ordinary-two-client-passenger-loss")
+		args.erase("--ordinary-two-client-sleep")
+		args.erase("--ordinary-two-client-destruction-recovery")
+		args.erase("--ordinary-two-client-seat-race")
+		args.erase("--ordinary-two-client-late-join")
+		await _ordinary_run(args)
+		return
 	if "--exit-receipt-only" in args:
 		await _test_exit_receipt_wait()
 		return
@@ -61,6 +187,8 @@ func _run() -> void:
 	args.erase("--host-gunner-flight")
 	_gunner = "--halyard-gunner" in args or _host_gunner_flight
 	args.erase("--halyard-gunner")
+	_navigator_rejection = "--navigator-rejection" in args
+	args.erase("--navigator-rejection")
 	_navigator = "--cinder-navigator" in args
 	args.erase("--cinder-navigator")
 	_host_loadmaster_flight = "--host-loadmaster-flight" in args
@@ -84,8 +212,14 @@ func _run() -> void:
 	_role = args[0]
 	_directory = args[1]
 	_port = int(args[2])
+	if _network_bunk_refusal_only or _network_passenger_destruction_only:
+		_profile_deadline = Time.get_ticks_msec() + 180000
+	elif _halyard_seat_rejection:
+		_profile_deadline = Time.get_ticks_msec() + 300000
 	_write(_role + ".script_ready", {})
 	_game = Main.instantiate() as GameFlow
+	if _navigator:
+		_game.get_node("AudioDirector").set_script(NavigatorRequestSpy)
 	_store_path = "user://passenger-peer-%d.json" % OS.get_process_id()
 	var store := UserDataStore.new(_store_path)
 	store.load()
@@ -99,11 +233,25 @@ func _run() -> void:
 	if _navigator or _gunner:
 		await _remap_navigator_fire()
 	if _navigator:
-		_game.audio.semantic_cue_emitted.connect(func(_source: StringName, cue: StringName, _intensity: float, _position: Vector3) -> void: _navigator_cues.append(cue))
+		_game._on_setting_change_requested(&"captions_enabled", true)
+		_check(_game.runtime_settings.captions_enabled and _game.hud.are_captions_enabled(), "navigator route enables captions through actual production settings before capture")
+		_game.audio.semantic_cue_emitted.connect(_capture_navigator_cue)
 	if _gunner:
 		_craft.projectile_fired.connect(func(_origin: Vector3, _direction: Vector3): _gunner_shots += 1)
 	_write(_role + ".main_ready", {})
-	if _ember_surface:
+	if _network_passenger_destruction_only:
+		if _role == "host":
+			await _network_passenger_destruction_host()
+		else:
+			await _network_passenger_destruction_client()
+		_check(_network_passenger_destruction_complete, "focused destruction scenario reaches explicit terminal handshake")
+	elif _network_bunk_refusal_only:
+		if _role == "host":
+			await _network_bunk_host()
+		else:
+			await _network_bunk_client()
+		_check(_network_bunk_complete, "focused bunk scenario reaches explicit terminal handshake")
+	elif _ember_surface:
 		if _role == "host":
 			await _ember_surface_host()
 		else:
@@ -117,6 +265,8 @@ func _run() -> void:
 		await _host()
 	else:
 		await _client()
+	if _halyard_seat_rejection:
+		_check(_halyard_seat_rejection_complete, "selected occupied-chair refusal completes the entire original passenger route")
 	for action in [&"interact", &"move_forward", &"move_back", &"move_left", &"move_right", &"fire", &"camera_distance_out"]:
 		Input.action_release(action)
 	_game.shutdown_network_session(&"passenger_test_done")
@@ -124,13 +274,23 @@ func _run() -> void:
 	_game.queue_free()
 	await _ticks(3)
 	DirAccess.remove_absolute(_store_path)
-	_write(_role + ".done", {"checks": _checks, "failures": _failures})
+	var done := {"checks": _checks, "failures": _failures}
+	if _halyard_seat_rejection:
+		done["complete"] = _halyard_seat_rejection_complete
+	elif _network_passenger_destruction_only:
+		done["complete"] = _network_passenger_destruction_complete
+	elif _network_bunk_refusal_only:
+		done["complete"] = _network_bunk_complete
+	_write(_role + ".done", done)
 	for failure in _failures:
 		push_error(failure)
 	print("HALYARD_NETWORK_PASSENGER_%s: %d checks, %d failures" % [_role.to_upper(), _checks, _failures.size()])
 	quit(0 if _failures.is_empty() else 1)
 
 func _orchestrate() -> void:
+	var profile := _peer_profile()
+	if profile.has("total_seconds"):
+		_profile_deadline = Time.get_ticks_msec() + int(float(profile.total_seconds) * 1000.0)
 	var ember_deadline := Time.get_ticks_msec() + int(EMBER_SURFACE_TOTAL_SECONDS * 1000.0)
 	# Peers have separate tick clocks. Share this actual wall deadline for their
 	# transit waits; the parent's unchanged monotonic cap still owns all setup.
@@ -143,7 +303,10 @@ func _orchestrate() -> void:
 	_port = 26000 + OS.get_process_id() % 15000
 	# Preserve each peer's private input window and real physics while matching
 	# this suite's input-only renderer contract; no peer reads rendered pixels.
-	var host_args := _peer_arguments("host", PackedStringArray(["--display-driver", "x11", "--disable-render-loop", "--rendering-driver", "dummy"]))
+	var host_display := PackedStringArray(["--display-driver", "x11", "--disable-render-loop", "--rendering-driver", "dummy"])
+	if bool(profile.get("dedicated_headless_authority", false)):
+		host_display = PackedStringArray(["--headless", "--disable-render-loop", "--rendering-driver", "dummy"])
+	var host_args := _peer_arguments("host", host_display)
 	var host := _spawn_peer("host", host_args)
 	_check(host > 0, "owned independent host starts")
 	var peers := {"host": host}
@@ -151,16 +314,24 @@ func _orchestrate() -> void:
 	if host_ready:
 		host_ready = await _wait_file("host.ready", 60.0)
 	if host_ready:
-		for role in (["client", "client_b"] if _shared_cruise else ["client"]):
+		var client_roles: Array = profile.get("client_roles", ["client", "client_b"] if _shared_cruise else ["client"])
+		for role in client_roles:
+			if _ordinary_two_client_late_join and role == "client_b":
+				if not await _wait_file("client.main_ready", 60.0) \
+					or not await _wait_file("host.late_departed", 120.0):
+					break
+				# This process does not exist until A's actual authoritative departure.
+				_write("coordinator.late_spawn", {"wall": Time.get_unix_time_from_system(),
+					"departure": _read("host.late_departed")})
 			var client_args := _peer_arguments(role, PackedStringArray(["--display-driver", "x11", "--disable-render-loop", "--rendering-driver", "dummy"]))
 			var client := _spawn_peer(role, client_args)
 			peers[role] = client
 			_check(client > 0, "owned independent peer starts: " + role)
 		var shared_clients_ready := true
-		if _shared_cruise:
+		if _shared_cruise or not profile.is_empty():
 			# Cold Main startup has its own existing budget. The travel wait
 			# begins only after both independent clients can participate.
-			for role in ["client", "client_b"]:
+			for role in client_roles:
 				shared_clients_ready = await _wait_file(role + ".main_ready", 60.0) and shared_clients_ready
 		if _shared_cruise and shared_clients_ready and await _wait_file("host.rebased", 60.0):
 			var observer := _spawn_peer("observer", _peer_arguments("observer", PackedStringArray(["--display-driver", "x11", "--disable-render-loop", "--rendering-driver", "dummy"])))
@@ -172,8 +343,10 @@ func _orchestrate() -> void:
 			if observer > 0:
 				await _wait_file("observer.main_ready", 60.0)
 		var finished := true
-		if _shared_cruise:
-			for role in ["client", "client_b"]:
+		if _shared_cruise or not profile.is_empty():
+			if not profile.is_empty():
+				finished = shared_clients_ready
+			for role in client_roles:
 				finished = await _wait_file(role + ".done", 120.0) and finished
 			finished = await _wait_file("host.done", 60.0) and finished
 			if peers.has("observer"):
@@ -189,13 +362,18 @@ func _orchestrate() -> void:
 			if finished:
 				finished = await _wait_file("host.done", 60.0)
 		if not finished:
+			_profile_deadline = 0 # Owned process cleanup has its separate exit grace.
 			for role in peers:
 				await _abort_peer(role)
 	else:
+		_profile_deadline = 0
 		await _abort_peer("host")
+	_profile_deadline = 0
 	for role in peers:
 		var result := _read(role + ".done")
 		_check(not result.is_empty() and (result.get("failures", []) as Array).is_empty(), "%s ordinary production route passes" % role)
+		if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only or _halyard_seat_rejection:
+			_check(bool(result.get("complete", false)), "%s selected ordinary scenario completed" % role)
 		if not result.is_empty():
 			_checks += int(result.get("checks", 0))
 	for role in peers:
@@ -213,19 +391,60 @@ func _orchestrate() -> void:
 		var pid := int(peers[role])
 		if not FileAccess.file_exists(_directory.path_join(role + ".exit")) and pid > 0 and OS.is_process_running(pid):
 			OS.kill(pid)
+	_check_peer_execution_receipts(peers)
 	for failure in _failures:
 		push_error(failure)
 	print("PASSENGER_PEER_ARTIFACTS: ", _directory)
 	print("HALYARD_NETWORK_PASSENGER_ROUTE: %d checks, %d failures" % [_checks, _failures.size()])
 	if _failures.is_empty():
-		if _ember_surface:
-			print("HALYARD_NETWORK_EMBER_PASSENGER_TERRAIN_OK checks=%d" % _checks)
-		else:
-			print("HALYARD_NETWORK_PASSENGER_ROUTE_TEST_OK checks=%d" % _checks)
+		_print_peer_success()
+		if bool(profile.get("dedicated_headless_authority", false)):
+			print("JOVIAN_NETWORK_TWO_CLIENT_REDEPART_HEADLESS_AUTHORITY_OK checks=%d" % _checks)
 	quit(0 if _failures.is_empty() else 1)
 
+func _check_peer_execution_receipts(_peers: Dictionary) -> void:
+	pass
+
+func _print_peer_success() -> void:
+	if _halyard_seat_rejection:
+		print("HALYARD_NETWORK_SEAT_REJECTION_OK checks=%d" % _checks)
+	elif _network_passenger_destruction_only:
+		print("NETWORK_PASSENGER_DESTRUCTION_ONLY_OK checks=%d" % _checks)
+	elif _network_bunk_refusal_only:
+		print("NETWORK_BUNK_REFUSAL_ONLY_OK checks=%d" % _checks)
+	elif _ordinary_two_client_late_join:
+		print("HALYARD_ORDINARY_TWO_CLIENT_LATE_JOIN_OK checks=%d" % _checks)
+	elif _ordinary_two_client_seat_race:
+		print("HALYARD_ORDINARY_TWO_CLIENT_SEAT_RACE_OK checks=%d" % _checks)
+	elif _ordinary_two_client_destruction_recovery:
+		print("HALYARD_ORDINARY_TWO_CLIENT_DESTRUCTION_RECOVERY_OK checks=%d" % _checks)
+	elif _ordinary_two_client_sleep:
+		print("HALYARD_ORDINARY_TWO_CLIENT_SLEEP_OK checks=%d" % _checks)
+	elif _ordinary_two_client_passenger_reconnect:
+		print("HALYARD_ORDINARY_TWO_CLIENT_PASSENGER_RECONNECT_OK checks=%d" % _checks)
+	elif _ordinary_two_client_passenger_loss:
+		print("HALYARD_ORDINARY_TWO_CLIENT_PASSENGER_LOSS_OK checks=%d" % _checks)
+	elif _ordinary_two_client_pilot_loss:
+		print("HALYARD_ORDINARY_TWO_CLIENT_PILOT_LOSS_OK checks=%d" % _checks)
+	elif _ordinary_two_client_authority_stop:
+		print("HALYARD_ORDINARY_TWO_CLIENT_AUTHORITY_STOP_OK checks=%d" % _checks)
+	elif _ordinary_two_client_moving:
+		print("HALYARD_ORDINARY_TWO_CLIENT_MOVING_OK checks=%d" % _checks)
+	elif _ordinary_two_client_board:
+		print("HALYARD_ORDINARY_TWO_CLIENT_BOARD_OK checks=%d" % _checks)
+	elif _ember_surface:
+		print("HALYARD_NETWORK_EMBER_PASSENGER_TERRAIN_OK checks=%d" % _checks)
+	else:
+		print("HALYARD_NETWORK_PASSENGER_ROUTE_TEST_OK checks=%d" % _checks)
+
 func _abort_peer(role: String) -> void:
-	if FileAccess.file_exists(_directory.path_join(role + ".done")):
+	var profile_exit_grace: float = float(_peer_profile().get("abort_exit_grace_seconds", 0.0))
+	if profile_exit_grace > 0.0:
+		# Opt-in callers retain failure capture and teardown before force-kill.
+		# Their .exit waiter must ignore gameplay abort and profile deadlines.
+		if await _wait_file(role + ".exit", profile_exit_grace):
+			return
+	elif FileAccess.file_exists(_directory.path_join(role + ".done")):
 		if await _until(func(): return FileAccess.file_exists(_directory.path_join(role + ".exit")), 10.0):
 			return
 	var pid_path := _directory.path_join(role + ".pid")
@@ -244,7 +463,7 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 		path = parent[path_index + 1]
 	elif path.is_empty():
 		path = DirAccess.open(".").get_current_dir()
-	var script := "res://tests/network/halyard_network_passenger_route_test.gd"
+	var script: String = _peer_profile().get("script", "res://tests/network/halyard_network_passenger_route_test.gd")
 	if not _package_under_test.is_empty():
 		# Tests are excluded from export. Only this fixture is external;
 		# res:// production Main and dependencies come from the selected pack.
@@ -258,6 +477,32 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 	if not _package_under_test.is_empty():
 		args.append_array(["--main-pack", _package_under_test])
 	args.append_array(["--script", script, "--", role, _directory, str(_port)])
+	if _halyard_seat_rejection:
+		args.append("--halyard-seat-rejection")
+	if _network_passenger_destruction_only:
+		args.append("--network-passenger-destruction-only")
+	elif _network_bunk_refusal_only:
+		args.append("--network-bunk-refusal-only")
+	elif _ordinary_two_client_late_join:
+		args.append("--ordinary-two-client-late-join")
+	elif _ordinary_two_client_seat_race:
+		args.append("--ordinary-two-client-seat-race")
+	elif _ordinary_two_client_destruction_recovery:
+		args.append("--ordinary-two-client-destruction-recovery")
+	elif _ordinary_two_client_sleep:
+		args.append("--ordinary-two-client-sleep")
+	elif _ordinary_two_client_passenger_reconnect:
+		args.append("--ordinary-two-client-passenger-reconnect")
+	elif _ordinary_two_client_passenger_loss:
+		args.append("--ordinary-two-client-passenger-loss")
+	elif _ordinary_two_client_pilot_loss:
+		args.append("--ordinary-two-client-pilot-loss")
+	elif _ordinary_two_client_authority_stop:
+		args.append("--ordinary-two-client-authority-stop")
+	elif _ordinary_two_client_moving:
+		args.append("--ordinary-two-client-moving")
+	elif _ordinary_two_client_board:
+		args.append("--ordinary-two-client-board")
 	if _ember_surface:
 		args.append("--ember-surface")
 		args.append_array(["--ember-total-deadline", str(_ember_surface_total_deadline_unix)])
@@ -273,6 +518,8 @@ func _peer_arguments(role: String, display: PackedStringArray) -> PackedStringAr
 		args.append("--halyard-gunner")
 	if _navigator:
 		args.append("--cinder-navigator")
+	if _navigator_rejection:
+		args.append("--navigator-rejection")
 	if _host_gunner_flight:
 		args.append("--host-gunner-flight")
 	if _host_loadmaster_flight:
@@ -290,8 +537,36 @@ func _spawn_peer(role: String, args: PackedStringArray) -> int:
 	# contend on one X server. The inner shell records the actual Godot PID
 	# and exit; xvfb-run reaps its private server after that shell exits.
 	var wrapper := PackedStringArray(["-a", "--server-args=-screen 0 1280x720x24 -nolisten unix -nolisten tcp", "/bin/sh", "-c", command, _directory.path_join(role), OS.get_executable_path()])
+	var dedicated_host := role == "host" and bool(_peer_profile().get("dedicated_headless_authority", false))
+	if bool(_peer_profile().get("private_environment", false)):
+		var profile := _directory.path_join(role + "-profile")
+		for folder in ["data", "config", "cache", "state", "runtime", "tmp", "data-dirs", "config-dirs"]:
+			DirAccess.make_dir_recursive_absolute(profile.path_join(folder))
+			_check(OS.execute("/bin/chmod", PackedStringArray(["700", profile.path_join(folder)])) == 0, "private peer directory: " + role + "/" + folder)
+		_check(OS.execute("/bin/chmod", PackedStringArray(["700", profile])) == 0, "private peer profile root: " + role)
+		# Preserve HOME/CODEX_HOME exactly. XDG homes/search paths and TMPDIR
+		# are private; only this Xvfb's display is passed into its Godot actor.
+		command = 'trap \'kill "$child" 2>/dev/null; wait "$child"; exit 143\' TERM INT HUP; /usr/bin/env -i DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" "$@" > "$0.log" 2>&1 & child=$!; printf "%s" "$child" > "$0.pid"; wait "$child"; status=$?; printf "%s" "$status" > "$0.exit"; exit "$status"'
+		wrapper = PackedStringArray(["-a", "--server-args=-screen 0 1280x720x24 -nolisten unix -nolisten tcp", "/bin/sh", "-c", command, _directory.path_join(role), "/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "XDG_DATA_HOME=" + profile.path_join("data"), "XDG_CONFIG_HOME=" + profile.path_join("config"), "XDG_CACHE_HOME=" + profile.path_join("cache"), "XDG_STATE_HOME=" + profile.path_join("state"), "XDG_RUNTIME_DIR=" + profile.path_join("runtime"), "XDG_DATA_DIRS=" + profile.path_join("data-dirs"), "XDG_CONFIG_DIRS=" + profile.path_join("config-dirs"), "TMPDIR=" + profile.path_join("tmp")])
+		if dedicated_host:
+			# Keep the same PID/exit owner, without starting an X server or
+			# importing either desktop display connection into the authority.
+			command = 'trap \'kill "$child" 2>/dev/null; wait "$child"; exit 143\' TERM INT HUP; /usr/bin/env -i "$@" > "$0.log" 2>&1 & child=$!; printf "%s" "$child" > "$0.pid"; wait "$child"; status=$?; printf "%s" "$status" > "$0.exit"; exit "$status"'
+			wrapper = PackedStringArray(["-c", command, _directory.path_join(role), "/usr/bin/env"])
+			wrapper.append_array(PackedStringArray(["PATH=/usr/local/bin:/usr/bin:/bin", "XDG_DATA_HOME=" + profile.path_join("data"), "XDG_CONFIG_HOME=" + profile.path_join("config"), "XDG_CACHE_HOME=" + profile.path_join("cache"), "XDG_STATE_HOME=" + profile.path_join("state"), "XDG_RUNTIME_DIR=" + profile.path_join("runtime"), "XDG_DATA_DIRS=" + profile.path_join("data-dirs"), "XDG_CONFIG_DIRS=" + profile.path_join("config-dirs"), "TMPDIR=" + profile.path_join("tmp")]))
+		for key in ["HOME", "CODEX_HOME", "GODOT_SILENCE_ROOT_WARNING"]:
+			if OS.has_environment(key):
+				wrapper.append(key + "=" + OS.get_environment(key))
+		wrapper.append(OS.get_executable_path())
 	wrapper.append_array(args)
-	return OS.create_process("xvfb-run", wrapper)
+	var executable := "/bin/sh" if dedicated_host else "xvfb-run"
+	var wrapper_pid := OS.create_process(executable, wrapper)
+	if bool(_peer_profile().get("dedicated_headless_authority", false)):
+		# Godot consumes engine options before exposing get_cmdline_args().
+		# Retain the exact launch request under its owned OS wrapper identity.
+		_write(role + ".launch_arguments", {"wrapper_pid": wrapper_pid,
+			"executable": executable, "wrapper_arguments": wrapper, "engine_arguments": args})
+	return wrapper_pid
 
 func _host() -> void:
 	_check(_game.host_network_session(_port).accepted, "production host starts")
@@ -322,6 +597,12 @@ func _host() -> void:
 		return
 	_check(owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID).get("role") == (&"gunner" if _gunner else &"passenger") and _game._solo_crew_claim_is_current(), "host-local claim uses exact network-owned chair and body")
 	_check(_game._network_local_role_presentation().local_role == (&"gunner" if _gunner else &"passenger"), "host HUD names confirmed passenger role")
+	if _halyard_seat_rejection:
+		# Reuse this route's existing staged exterior approach and actual ordinary
+		# host chair claim. Keep it occupied until the remote physical refusals.
+		_write("host.ready", {})
+		if not await _halyard_seat_rejection_host(owner):
+			return
 	if _host_gunner_flight:
 		await _host_moving_gunner(owner)
 		return
@@ -343,8 +624,10 @@ func _host() -> void:
 	_check(await _until(func(): return not _player.is_seated() and _player.is_on_floor() and not bool(_game.get("_transition_busy")), 8.0), "ordinary host stand restores supported controllable body")
 	_check(owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID).is_empty() and _craft.get_crew_role_authority() == owner, "host stand releases own claim and preserves shared network ledger")
 	# Clear the shared exit through ordinary walking before another body arrives.
-	await _walk(Vector3(-1.85, -0.86, -1.7) if _cinder else Vector3(0.0, 0.52, HalyardCrewTransport.AIRSTAIR_Z))
+	await _walk(Vector3(-1.85, -0.86, -1.7) if _cinder else Vector3(0.0, 0.52, HalyardCrewTransport.AIRSTAIR_Z), 0.10 if _navigator else 0.30)
 	_check(_player.global_position.distance_to(_station_contract().exit_transform.origin) > 2.0, "host walks clear of the shared chair exit")
+	if _halyard_seat_rejection:
+		_write("host.chair_released", {})
 	_player.set_control_enabled(false)
 	var observed_craft: HeroShip
 	var observed_source: ShipCommandSource
@@ -358,6 +641,8 @@ func _host() -> void:
 	_write("host.ready", {})
 	if not await _wait_file("client.admitted", 60.0):
 		return
+	if _navigator_rejection:
+		await _host_navigator_refusals()
 	if not await _wait_file("client.seated", 60.0):
 		print("PASSENGER_HOST_TIMEOUT: wall=", Time.get_unix_time_from_system(),
 			" peers=", _game.network_session.get_admitted_peer_ids(),
@@ -514,6 +799,8 @@ func _host() -> void:
 			_craft.queue_free()
 			_check(await _until(func(): return not is_instance_valid(_craft) and not _player.is_seated() and _player.is_on_floor() and _player.is_control_enabled(), 8.0), "retiring actual seated Cinder restores supported usable local controls")
 			_check(local_owner.get_snapshot().assignments.is_empty() and not _player.has_meta(HeroShip.SOLO_CREW_ROLE_OCCUPANT_META), "retired Cinder releases only its exact claim and physical body tag")
+	if _halyard_seat_rejection:
+		_halyard_seat_rejection_complete = true
 
 func _admitted_session_ready() -> bool:
 	var session := _game.network_session
@@ -537,6 +824,10 @@ func _admitted_session_ready() -> bool:
 
 func _client() -> void:
 	_check(_game.join_network_session("127.0.0.1", _port).accepted, "production client joins")
+	if _navigator:
+		_game.network_session.crew_snapshot_applied.connect(_capture_navigator_applied)
+		_game.network_session.navigator_request_result_received.connect(func(packet: Dictionary):
+			_navigator_result_packets.append(packet.duplicate(true)))
 	var ready := await _until(_admitted_session_ready, 60.0)
 	_check(ready, "client receives matching admitted current-epoch server offer")
 	if not ready:
@@ -567,6 +858,8 @@ func _client() -> void:
 	_check(_player.is_on_floor(), "ordinary cabin walk reaches actual passenger chair supported")
 	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
 	print("PASSENGER_APPROACH: local=", _craft.to_local(_player.global_position), " candidate=", _game.station_interaction_candidate, " nearby=", _player.get_nearby_interactables())
+	if _halyard_seat_rejection and not await _halyard_seat_rejection_client():
+		return
 	await _press(&"interact")
 	var seated := await _until(func(): return _player.is_seated_at(_station_anchor()) and not bool(_game.get("_transition_busy")), 8.0)
 	_check(seated, "ordinary chair Interact seats client only after host confirms")
@@ -581,8 +874,15 @@ func _client() -> void:
 	if _cinder:
 		_cargo_before = _cargo_state()
 		_check(int(_cargo_before.finite_source) == GameFlow.CARGO_DELIVERY_SOURCE_INITIAL_QUANTITY and int(_cargo_before.capacity) == 8, "production cargo owner starts with exact finite quantity and retained eight-slot Cinder hold")
+		if _navigator_rejection:
+			await _client_navigator_refusals()
 		await _press(&"fire")
 		_check(await _until(func(): return _role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator" if _navigator else "manifest", {})), 5.0), "remote ordinary seated FIRE reaches host manifest consumer and confirms receipt")
+		if _navigator:
+			_check(await _until(func(): return _navigator_request_count(&"cinder_navigator_ping_accepted") == 1 and _navigator_records.size() >= 1, 5.0), "client first real chair FIRE receives exactly one confirmation request from applied crew command")
+			_check_navigator_feedback(1, 0, "first ordinary chair FIRE")
+			_navigator_first_claim_sequence = int((_game.network_session.get_passenger_replica_snapshot().get("assignment", {}) as Dictionary).get("claim_sequence", 0))
+			_check(_navigator_first_claim_sequence > 0, "first accepted client receipt belongs to actual confirmed passenger claim")
 		_check(_cargo_state() == _cargo_before, "client readiness leaves finite cargo unchanged")
 	if _gunner:
 		await _press(&"fire")
@@ -595,6 +895,10 @@ func _client() -> void:
 	await _ticks(20)
 	print("PASSENGER_STAND_DEBUG: local=", _craft.to_local(_player.global_position), " floor=", _player.is_on_floor(), " control=", _player.is_control_enabled(), " station=", _player.is_station_seated(), " containment=", _player.get_cabin_containment_report(), " view=", _game.network_session.get_passenger_replica_snapshot())
 	_check(await _until(func(): return _player.is_on_floor() and _player.is_control_enabled() and not _player.is_station_seated(), 3.0), "standing restores supported ordinary controls")
+	if _navigator:
+		_check(await _until(func(): return _navigator_request_count(&"cinder_navigator_ping_cleared") == 1, 5.0), "client ordinary stand receives one real matching clear")
+		_check((_game.network_session.get_passenger_replica_snapshot().get("assignment", {}) as Dictionary).is_empty(), "client clear survives already empty passenger assignment")
+		_check_navigator_feedback(1, 1, "ordinary stand")
 	_write("client.stood", {})
 	if not await _wait_file("host.stand_checked", 10.0):
 		return
@@ -611,10 +915,28 @@ func _client() -> void:
 	if _navigator:
 		_check(await _until(func(): return _objective_text().contains("AWAITING ROUTE HINT"), 3.0), "ordinary reseat clears the previous visible navigator acknowledgement")
 		await _press(&"fire")
+		_check(await _until(func(): return _navigator_request_count(&"cinder_navigator_ping_accepted") == 2, 5.0), "client actual reseat FIRE receives distinct accepted receipt")
+		_check_navigator_feedback(2, 1, "ordinary reseat FIRE")
+		var accepted_records := _navigator_commands(&"passenger_ping")
+		var reseated_claim := int((_game.network_session.get_passenger_replica_snapshot().get("assignment", {}) as Dictionary).get("claim_sequence", 0))
+		_check(reseated_claim > 0 and reseated_claim != _navigator_first_claim_sequence, "real reseat replaces the first confirmed passenger claim sequence")
+		_check(accepted_records.size() == 2 and accepted_records[0] != accepted_records[1]
+			and (accepted_records[0].request_sequence != accepted_records[1].request_sequence or accepted_records[0].ship_generation != accepted_records[1].ship_generation or accepted_records[0].server_tick != accepted_records[1].server_tick), "two pre-migration accepted commands retain distinct actual request/publication identities")
 	print("PASSENGER_RESEAT_DEBUG: local=", _craft.to_local(_player.global_position), " floor=", _player.is_on_floor(), " control=", _player.is_control_enabled(), " candidate=", _game.station_interaction_candidate, " view=", _game.network_session.get_passenger_replica_snapshot(), " body_source=", _game.get_network_remote_body_intent_source().get_audit())
 	_write("client.reseated", {})
 	if not await _wait_file("host.reseat_checked", 10.0):
 		return
+	if _navigator:
+		_check(await _until(func(): return _navigator_request_count(&"cinder_navigator_ping_cleared") == 2, 5.0), "client retained publication delivers exactly one clear after real host row revocation")
+		_check_navigator_feedback(2, 2, "host retained-publication retirement")
+		var replay_requests := (_game.audio as NavigatorRequestSpy).navigator_requests.size()
+		var replay_captions := _navigator_captions.size()
+		var replay_callback: Callable = _game._client_navigator_audio_callback
+		for applied: Dictionary in _navigator_applied:
+			var original := applied.duplicate(true)
+			replay_callback.call(applied)
+			_check(applied == original, "actual applied accepted/clear replay preserves unchanged transported records")
+		_check((_game.audio as NavigatorRequestSpy).navigator_requests.size() == replay_requests and _navigator_captions.size() == replay_captions, "old actual accepted and clear command replay produces no sound or caption")
 	_write("client.migrate", {})
 	if not await _wait_file("host.migrated", 12.0):
 		return
@@ -636,12 +958,373 @@ func _client() -> void:
 	if _cinder:
 		await _press(&"fire")
 		_check(await _until(func(): return _role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator" if _navigator else "manifest", {})), 5.0), "post-migration ordinary FIRE uses fresh binding and request cursor")
+	if _navigator:
+		_check(await _until(func(): return _navigator_request_count(&"cinder_navigator_ping_accepted") == 3, 5.0), "actual migration stream-2 rebind/reseat/FIRE produces new client acceptance")
+		_check_navigator_feedback(3, 2, "post-migration rebind and reseat FIRE")
+		var accepted_records := _navigator_commands(&"passenger_ping")
+		_check(accepted_records.size() == 3 and int(accepted_records[2].migration_generation) > int(accepted_records[1].migration_generation), "post-migration accepted command carries actual newer transported epoch")
 	_write("client.disconnect_seated", {})
 	if not await _wait_file("host.disconnect_ready", 10.0):
 		return
+	var retiring_adapter: NetworkEnetSessionAdapter = _game.network_session
+	var retiring_callback: Callable = _game._client_navigator_audio_callback
+	var retiring_source: Node = _game.optional_semantic_audio_composition._client_navigator_composition._binding if _navigator else null
+	var retired_request_count := (_game.audio as NavigatorRequestSpy).navigator_requests.size() if _navigator else 0
+	if _navigator:
+		_check(is_instance_valid(retiring_source), "real disconnect has the exact current navigator source to retire")
 	_game.shutdown_network_session(&"passenger_client_disconnect")
+	if _navigator:
+		_check(not retiring_adapter.crew_snapshot_applied.is_connected(retiring_callback) and not bool(_game.optional_semantic_audio_composition.get_snapshot().client_navigator.attached), "real disconnect retires exact current client callback and source flags")
+		if is_instance_valid(retiring_source):
+			retiring_source.semantic_navigator_ping_cue_emitted.emit(&"cinder_navigator_ping_accepted", 0.7)
+		for applied: Dictionary in _navigator_applied:
+			retiring_callback.call(applied)
+		_check((_game.audio as NavigatorRequestSpy).navigator_requests.size() == retired_request_count, "real disconnect leaves old adapter callbacks and exact unbound source silent")
+		_check(bool(_game.audio.get_audit_report().get("valid", false)), "client route request spy preserves real Dummy playback/backend lifecycle")
 	_check(not _player.is_seated() and _player.is_control_enabled(), "disconnect leaves local passenger awake with controls")
 	_write("client.disconnected", {})
+	if _halyard_seat_rejection:
+		_halyard_seat_rejection_complete = true
+
+
+func _halyard_seat_rejection_host(owner: CrewSeatRoleAuthority) -> bool:
+	if not await _wait_file("client.admitted", 60.0):
+		return false
+	var peers := _game.network_session.get_admitted_peer_ids()
+	if peers.size() != 1:
+		_check(false, "occupied-chair episode retains one actual admitted remote client")
+		return false
+	var peer := int(peers[0])
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var previous := 0
+	for index in [1, 2]:
+		if not await _wait_file("client.seat_refused_%d" % index, 60.0 if index == 1 else 20.0):
+			return false
+		var receipt := _read("client.seat_refused_%d" % index)
+		var record := simulation.get_body_record(avatar)
+		var result := record.get("crew_interaction_result", {}) as Dictionary
+		var body := simulation.get_body(avatar) as PlayerController
+		var valid: bool = not bool(result.get("accepted", true)) and result.get("status") == &"seat_occupied" \
+			and result.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID \
+			and int(result.get("interaction_request_id", 0)) == int(receipt.get("request_id", -1)) \
+			and int(result.get("interaction_request_id", 0)) > previous \
+			and int(result.get("owner_peer_id", 0)) == peer and result.get("entity_id") == avatar \
+			and int(result.get("entity_generation", 0)) == int(record.get("entity_generation", -1)) \
+			and owner.get_assignment(peer, avatar).is_empty() and _game._solo_crew_claim_is_current() \
+			and _player.is_seated_at(_station_anchor()) and body != null and not body.is_seated() and body.is_on_floor()
+		_check(valid, "real authority occupied-chair verdict preserves host occupancy and supported unassigned remote body: %d" % index)
+		if not valid:
+			return false
+		previous = int(result.interaction_request_id)
+		_write("host.seat_refused_%d_checked" % index, {})
+	return true
+
+
+func _halyard_seat_rejection_client() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	for index in [1, 2]:
+		var before := int(_game.hud.get("_toast_serial"))
+		await _press(&"interact")
+		var feedback := await _until(func():
+			return int(_game.hud.get("_toast_serial")) == before + 1 \
+				and (_game.hud.get("_toast_title") as Label).text == "CREW SEAT UNAVAILABLE" \
+				and (_game.hud.get("_toast_detail") as Label).text == "Another crew member occupies this chair" \
+				and _game.get("_network_engineer_pending_seat") == null
+		, 8.0)
+		_check(feedback, "fresh real occupied-chair press gets exactly one matching requester toast before expiry: %d" % index)
+		if not feedback:
+			return false
+		var view := _game.network_session.get_passenger_replica_snapshot()
+		var result := view.get("crew_interaction_result", {}) as Dictionary
+		var usable: bool = result.get("status") == &"seat_occupied" \
+			and int(result.get("interaction_request_id", 0)) == source.get_interaction_request_id() \
+			and (view.get("assignment", {}) as Dictionary).is_empty() and not bool(view.get("seated", true)) \
+			and not _player.is_seated() and _player.is_on_floor() and _player.is_control_enabled() \
+			and _game._network_local_role_presentation().local_role == &"passenger"
+		_check(usable,
+			"refused client consumes authentic empty assignment and truthful supported passenger controls: %d" % index)
+		if not usable:
+			return false
+		await _ticks(30)
+		var once := int(_game.hud.get("_toast_serial")) == before + 1
+		_check(once,
+			"periodic retained rejection publication does not replay the requester toast: %d" % index)
+		if not once:
+			return false
+		_write("client.seat_refused_%d" % index, {"request_id": source.get_interaction_request_id()})
+		if not await _wait_file("host.seat_refused_%d_checked" % index, 8.0):
+			return false
+	if not await _wait_file("host.chair_released", 20.0):
+		return false
+	await _look(_station_anchor().global_position + Vector3.UP * 1.2)
+	# Return to the original first-chair press and all original lifecycle checks.
+	return _failures.is_empty()
+
+
+## Separate opt-in refusal episode; all original walk/chair/accepted/clear/
+## reseat/migration/disconnect stages and their caps remain unchanged.
+func _host_navigator_refusals() -> void:
+	if not await _wait_file("client.refusal_ready", 60.0):
+		return
+	var binding := _game._network_engineer_binding.loadmaster
+	var original: Callable = binding.navigator_submit
+	var before := _navigator_request_count(&"cinder_navigator_ping_rejected")
+	var receipt: Dictionary = _craft.get_navigator_ping_snapshot().get("receipt", {}).duplicate(true)
+	_check(receipt.is_empty(), "refusal episode begins before the client's first accepted receipt")
+	binding.navigator_submit = Callable()
+	_write("host.missing_ready", {})
+	if not await _wait_file("client.missing_done", 10.0):
+		binding.navigator_submit = original
+		return
+	binding.navigator_submit = original
+	var bridge := binding._navigator_bridge
+	bridge.detach(&"test_actual_consumer_unavailable")
+	_write("host.detached_ready", {})
+	if not await _wait_file("client.detached_done", 10.0):
+		bridge.attach(_game.network_session, _craft, int(binding._generation))
+		return
+	_check(_craft.get_navigator_ping_snapshot().get("receipt", {}) == receipt, "actual missing callback and detached bridge refusals do not change navigator gameplay")
+	_check(_navigator_request_count(&"cinder_navigator_ping_rejected") == before, "host has no requester-only refusal sound or caption echo")
+	# Deliver the captured real response over ENet again, including an actual
+	# foreign-recipient envelope. The requester must hear neither delivery.
+	var captured := _read("client.detached_done")
+	var packet: Dictionary = captured.get("packet", {})
+	var peer := int(packet.get("recipient_peer_id", 0))
+	if peer > 1:
+		_game.network_session._receive_navigator_request_result.rpc_id(peer, packet)
+		var foreign := packet.duplicate(true)
+		foreign.recipient_peer_id = peer + 1
+		_game.network_session._receive_navigator_request_result.rpc_id(peer, foreign)
+	bridge.attach(_game.network_session, _craft, int(binding._generation))
+	_write("host.refusal_restored", {})
+	await _wait_file("client.refusal_replay_checked", 10.0)
+
+func _client_navigator_refusals() -> void:
+	_write("client.refusal_ready", {})
+	for episode in ["missing", "detached"]:
+		if not await _wait_file("host." + episode + "_ready", 10.0):
+			return
+		var before := _navigator_result_packets.size()
+		var requests := _navigator_request_count(&"cinder_navigator_ping_rejected")
+		var captions := _navigator_captions.size()
+		for press in 2:
+			await _press_navigator_refusal_fire()
+			_check(await _until(func(): return _navigator_result_packets.size() == before + press + 1, 5.0), "actual " + episode + " FIRE receives one immediate requester response")
+		_check(_navigator_request_count(&"cinder_navigator_ping_rejected") == requests + 2 and _navigator_captions.size() == captions + 2, "two distinct " + episode + " presses create two existing alert requests and actual captions")
+		_check(_navigator_records.is_empty() and not _role_effect_ready(_game.network_session.get_passenger_replica_snapshot().get("navigator", {})), "actual " + episode + " refusals create no accepted navigator command or gameplay receipt")
+		var first: Dictionary = _navigator_result_packets[before]
+		var second: Dictionary = _navigator_result_packets[before + 1]
+		_check(first.result == second.result and first.request.request_sequence != second.request.request_sequence, "equal actual refusal statuses preserve two original client sequences")
+		_check(first.result.status == (&"navigator_consumer_unavailable" if episode == "missing" else &"detached"), "real " + episode + " owner returns its actual refusal status")
+		_check(not first.request.has("ship_generation") and not second.request.has("ship_generation"), "pre-acceptance refusal never fabricates a transported ship generation")
+		for index in range((_game.audio as NavigatorRequestSpy).navigator_requests.size() - 2, (_game.audio as NavigatorRequestSpy).navigator_requests.size()):
+			var item: Dictionary = (_game.audio as NavigatorRequestSpy).navigator_requests[index]
+			_check(item.stream_id == Director.STREAM_COMBAT_ALERT_PRIMARY and item.bus == &"UI" and _navigator_captions[index].caption == "Navigator ping rejected", "actual refusal retains existing UI alert and real caption")
+		var callback: Callable = _game._client_navigator_result_callback
+		callback.call(first)
+		callback.call(second)
+		var old_input: Dictionary = first.request.duplicate(true)
+		old_input.erase("ship_id")
+		old_input.erase("seat_id")
+		_game.network_session.send_engineer_intent(old_input)
+		var foreign_input := old_input.duplicate(true)
+		foreign_input.avatar_id = &"foreign_navigator"
+		foreign_input.request_sequence = int(second.request.request_sequence) + 1
+		_game.network_session.send_engineer_intent(foreign_input)
+		await _ticks(12)
+		_check(_navigator_result_packets.size() == before + 2, "actual replayed and foreign original ENet inputs remain silent")
+		_check(_navigator_request_count(&"cinder_navigator_ping_rejected") == requests + 2, "same original result replay remains silent")
+		_write("client." + episode + "_done", {"packet": second})
+	if not await _wait_file("host.refusal_restored", 10.0):
+		return
+	await _ticks(12)
+	_check(_navigator_request_count(&"cinder_navigator_ping_rejected") == 4 and _navigator_captions.size() == 4, "actual reliable replay and foreign-recipient delivery stay silent")
+	_check(_game._client_navigator_pending.is_empty(), "all four real refusal terminals retire their own pending records")
+	_write("client.refusal_replay_checked", {})
+
+func _capture_navigator_cue(source: StringName, cue: StringName, _intensity: float, _position: Vector3) -> void:
+	_navigator_cues.append(cue)
+	if source != &"navigator":
+		return
+	# Main's existing semantic callback ran first; inspect its actual presenter.
+	var presenter: RefCounted = _game.hud.get("_semantic_audio_cue_presenter") as RefCounted
+	var caption: Dictionary = presenter.call(&"get_snapshot")
+	_check(caption.get("cue_id") == cue and caption.get("source") == &"navigator", "real Main semantic presenter consumes navigator event")
+	_navigator_captions.append(caption.duplicate(true))
+
+
+func _capture_navigator_applied(result: Dictionary) -> void:
+	if result.get("accepted") != true or result.get("status") != &"crew_snapshot_applied":
+		return
+	var commands: Array = (result.get("snapshot", {}) as Dictionary).get("commands", [])
+	for command: Dictionary in commands:
+		if command.get("action") not in [&"passenger_ping", &"passenger_ping_clear"]:
+			continue
+		if not _navigator_records.has(command):
+			_navigator_records.append(command.duplicate(true))
+		# Fixture observations only: never dispatch, rewrite, or replace a command.
+		# The immediate signal listener survives Main's context-driven rebinds;
+		# retain its actual connection order rather than assuming it runs first.
+		_navigator_observed_events += 1
+		var observation := {
+			"kind": "fixture_navigator_presentation_diagnostic",
+			"event": _navigator_observed_events,
+			"revision": result.get("revision"),
+			"snapshot_epoch": _navigator_diagnostic_fields(result.snapshot, ["migration_generation", "server_tick", "ship_generation"]),
+			"snapshot_roles": _navigator_diagnostic_json(result.snapshot.get("roles", [])),
+			"command": command.duplicate(true),
+			"command_json_at_signal": JSON.stringify(command),
+			"before_dispatch_observation": _navigator_presentation_observation(),
+		}
+		var name := "%s.navigator-event-%04d.json" % [_role, _navigator_observed_events]
+		_write(name, observation)
+		_capture_navigator_after_dispatch.call_deferred(name, observation, command)
+	if not commands.is_empty():
+		_navigator_applied.append(result.duplicate(true))
+
+
+func _capture_navigator_after_dispatch(name: String, observation: Dictionary, command: Dictionary) -> void:
+	# Deferred from this exact applied event, after every synchronous production
+	# listener. Keep the original command copy and compare the live record bytes.
+	observation["command_json_after_dispatch"] = JSON.stringify(command)
+	observation["command_unchanged"] = observation.command_json_at_signal == JSON.stringify(command)
+	observation["after_dispatch_observation"] = _navigator_presentation_observation()
+	_write(name, observation)
+
+
+func _navigator_presentation_observation() -> Dictionary:
+	var adapter := _game.network_session
+	var offer: Dictionary = adapter.get_server_offer()
+	var admission: Dictionary = offer.get("admission", {})
+	var composition: Node = _game.optional_semantic_audio_composition
+	var source: Node = composition._client_navigator_composition if is_instance_valid(composition) else null
+	var binding: Node = source._binding if is_instance_valid(source) else null
+	var callback: Callable = _game._client_navigator_audio_callback
+	var listeners: Array = []
+	for connection: Dictionary in adapter.crew_snapshot_applied.get_connections():
+		var listener: Callable = connection.callable
+		listeners.append({"object_id": listener.get_object_id(), "method": str(listener.get_method()),
+			"bound_arguments": _navigator_diagnostic_json(listener.get_bound_arguments()), "flags": connection.flags})
+	return {
+		"physics_frame": Engine.get_physics_frames(), "ticks_msec": Time.get_ticks_msec(),
+		"adapter_id": adapter.get_instance_id(), "adapter_inside_tree": adapter.is_inside_tree(),
+		"session_mode": _game._network_session_mode, "session_live": _game._network_session_is_live(),
+		"is_server": adapter.is_server(), "client_peer": _game._network_client_peer_id(),
+		"latest_requested_peer_generation": int(adapter.get("_next_peer_generation")) - 1,
+		"current_transport_peer": _navigator_diagnostic_fields(adapter._transport.get_peer(_game._network_client_peer_id()), ["peer_id", "peer_generation", "active"]),
+		"admission": _navigator_diagnostic_fields(admission, ["accepted", "status"]),
+		"offered_admission_peer": _navigator_diagnostic_fields(admission.get("peer", {}), ["peer_id", "peer_generation"]),
+		"offered_transport": _navigator_diagnostic_fields(offer.get("transport", {}), ["peer_id", "peer_generation", "session_generation"]),
+		"offered_epoch": _navigator_diagnostic_fields((offer.get("migration", {}) as Dictionary).get("epoch", {}), ["protocol_version", "package_generation", "session_generation", "migration_generation"]),
+		"current_epoch": _navigator_diagnostic_fields(adapter.get_migration_snapshot(), ["protocol_version", "package_generation", "session_generation", "migration_generation"]),
+		"main_inside_tree": _game.is_inside_tree(), "phase": _game.phase,
+		"route_craft": _navigator_diagnostic_object(_craft),
+		"cabin_craft": _navigator_diagnostic_object(_game._cabin_ship),
+		"remote_helm_craft": _navigator_diagnostic_object(_game._network_client_remote_helm_ship()),
+		"boarding_claim": _navigator_diagnostic_json(_game._network_client_boarding_claim),
+		"boarding_holds_route_craft": _game._network_client_boarding_holds(_craft),
+		"callback_adapter": _navigator_diagnostic_object(_game._client_navigator_audio_adapter),
+		"callback_epoch": _game._client_navigator_audio_epoch,
+		"callback_migration": _game._client_navigator_audio_migration,
+		"callback_valid": callback.is_valid(), "callback_bound_arguments": _navigator_diagnostic_json(callback.get_bound_arguments()),
+		"callback_connected": adapter.crew_snapshot_applied.is_connected(callback), "signal_listener_order": listeners,
+		"captured_context": _navigator_diagnostic_json(_game._client_navigator_audio_context),
+		"current_context": _navigator_diagnostic_json(_game._current_client_navigator_audio_context()),
+		"seen_receipts": _navigator_diagnostic_json(_game._client_navigator_audio_seen),
+		"composition": _navigator_diagnostic_object(composition),
+		"composition_attached": bool(composition._attached) if is_instance_valid(composition) else false,
+		"composition_context": _navigator_diagnostic_json(composition._client_navigator_context) if is_instance_valid(composition) else {},
+		"composition_generation": int(composition._client_navigator_generation) if is_instance_valid(composition) else 0,
+		"source": _navigator_diagnostic_object(source),
+		"source_attached": bool(source._attached) if is_instance_valid(source) else false,
+		"binding": _navigator_diagnostic_object(binding),
+		"binding_snapshot": _navigator_diagnostic_json(binding.get_snapshot()) if is_instance_valid(binding) else {},
+		"real_director_requests": _navigator_diagnostic_json((_game.audio as NavigatorRequestSpy).navigator_requests),
+		"real_captions": _navigator_diagnostic_json(_navigator_captions),
+	}
+
+
+func _navigator_diagnostic_fields(value: Dictionary, fields: Array) -> Dictionary:
+	var selected: Dictionary = {}
+	for field in fields:
+		if value.has(field):
+			selected[field] = _navigator_diagnostic_json(value[field])
+	return selected
+
+
+func _navigator_diagnostic_object(value: Variant) -> Dictionary:
+	if not is_instance_valid(value):
+		return {"exists": false}
+	var observed := {"exists": true, "instance_id": value.get_instance_id(), "class": value.get_class()}
+	if value is Node:
+		observed["inside_tree"] = value.is_inside_tree()
+		observed["queued_for_deletion"] = value.is_queued_for_deletion()
+	if value is HeroShip:
+		observed["ship_id"] = str(value.get_ship_id())
+		observed["destroyed"] = value.is_destroyed()
+	return observed
+
+
+func _navigator_diagnostic_json(value: Variant) -> Variant:
+	# Only called on the selected observation fields above. Nodes in recipient
+	# contexts become IDs, never Godot object strings or serialized instances.
+	if value is Object:
+		return _navigator_diagnostic_object(value)
+	if value is Dictionary:
+		var result: Dictionary = {}
+		for key in value:
+			result[str(key)] = _navigator_diagnostic_json(value[key])
+		return result
+	if value is Array:
+		var result: Array = []
+		for item in value:
+			result.append(_navigator_diagnostic_json(item))
+		return result
+	if value is StringName:
+		return str(value)
+	if value == null or value is bool or value is int or value is float or value is String:
+		return value
+	return {"unsupported_variant_type": type_string(typeof(value))}
+
+
+func _navigator_request_count(cue: StringName) -> int:
+	var count := 0
+	for request: Dictionary in (_game.audio as NavigatorRequestSpy).navigator_requests:
+		if request.cue_id == cue:
+			count += 1
+	return count
+
+
+func _navigator_commands(action: StringName) -> Array[Dictionary]:
+	var records: Array[Dictionary] = []
+	for command: Dictionary in _navigator_records:
+		if command.action == action:
+			records.append(command)
+	return records
+
+
+func _check_navigator_feedback(accepted: int, cleared: int, stage: String) -> void:
+	var all_requests: Array[Dictionary] = (_game.audio as NavigatorRequestSpy).navigator_requests
+	var expected_refusals := 4 if _navigator_rejection else 0
+	_check(_navigator_request_count(&"cinder_navigator_ping_rejected") == expected_refusals, stage + " retains the exact selected zero/four refusal count")
+	_check(all_requests.size() == accepted + cleared + expected_refusals and _navigator_captions.size() == all_requests.size(), stage + " retains the full exact request and real caption cardinality")
+	if _navigator_captions.size() != all_requests.size():
+		return
+	var requests: Array[Dictionary] = []
+	var captions: Array[Dictionary] = []
+	for index in (_game.audio as NavigatorRequestSpy).navigator_requests.size():
+		var item: Dictionary = (_game.audio as NavigatorRequestSpy).navigator_requests[index]
+		if item.cue_id != &"cinder_navigator_ping_rejected":
+			requests.append(item)
+			captions.append(_navigator_captions[index])
+	_check(requests.size() == accepted + cleared and captions.size() == requests.size(), stage + " has exactly one navigator request and real caption per outcome")
+	_check(_navigator_commands(&"passenger_ping").size() == accepted and _navigator_commands(&"passenger_ping_clear").size() == cleared, stage + " correlates with successfully applied actual crew commands")
+	for index in requests.size():
+		var request: Dictionary = requests[index]
+		var is_accept: bool = request.cue_id == &"cinder_navigator_ping_accepted"
+		_check(request.stream_id == (Director.STREAM_UI_CONFIRM if is_accept else Director.STREAM_CANOPY_CLOSE) and request.bus == &"UI", stage + " selects existing navigator confirmation/clear UI resident stream")
+		_check(captions[index].get("caption", "") == ("Navigator ping accepted" if is_accept else "Navigator ping cleared"), stage + " preserves real accepted/clear caption text")
 
 
 func _station_anchor() -> Marker3D:
@@ -904,6 +1587,16 @@ func _print_host_loadmaster_state(stage: StringName, local_source: LocalShipInpu
 		" velocity=", _craft.velocity)
 
 func _client_loadmaster_pilot() -> void:
+	if _ordinary_two_client_board:
+		# Same real cockpit walk/aim/Interact seam, stopping before flight demand.
+		var pilot_anchor := _craft.get_pilot_seat_anchor()
+		if not await _ordinary_walk_to(_craft.to_global(_craft.to_local(pilot_anchor.global_position) + Vector3(-0.6, 0.0, 0.6)), true):
+			return
+		await _ordinary_look(pilot_anchor.global_position)
+		await _ordinary_press(&"interact")
+		await _ordinary_boundary(_ordinary_local_pilot_is_current, 8.0,
+			"ordinary cockpit Interact confirms actual pilot seat and enabled owner without thrust")
+		return
 	var anchor := _craft.get_pilot_seat_anchor()
 	await _walk(_craft.to_local(anchor.global_position) + Vector3(-0.6, 0.0, 0.6))
 	await _look(anchor.global_position)
@@ -934,7 +1627,7 @@ func _cargo_state() -> Dictionary:
 		"capacity": _craft.get_cargo_capacity() if _cinder else 0,
 	}
 
-func _walk(target_local: Vector3) -> void:
+func _walk(target_local: Vector3, arrival_tolerance: float = 0.30) -> void:
 	var start := _player.global_position
 	var furthest := 0.0
 	var source := _game.get_network_remote_body_intent_source()
@@ -972,7 +1665,7 @@ func _walk(target_local: Vector3) -> void:
 		var authoritative_sample: Dictionary = sample_authoritative_waypoint.call() if settle_authoritative else {}
 		var current: bool = bool(authoritative_sample.get("current", false))
 		var authoritative_delta: Vector3 = authoritative_sample.get("delta", Vector3.ZERO)
-		if delta.length() < 0.30 and (not settle_authoritative or not current or authoritative_delta.length() < 0.30):
+		if delta.length() < arrival_tolerance and (not settle_authoritative or not current or authoritative_delta.length() < arrival_tolerance):
 			if not settle_authoritative:
 				break
 			# A predicted arrival is provisional: late reconciliation can move the
@@ -986,8 +1679,8 @@ func _walk(target_local: Vector3) -> void:
 			authoritative_sample = sample_authoritative_waypoint.call()
 			current = bool(authoritative_sample.get("current", false))
 			authoritative_delta = authoritative_sample.get("delta", Vector3.ZERO)
-			var settled: bool = delta.length() < 0.30 and current \
-				and authoritative_delta.length() < 0.30 \
+			var settled: bool = delta.length() < arrival_tolerance and current \
+				and authoritative_delta.length() < arrival_tolerance \
 				and _player.is_on_floor() and _player.velocity.slide(_craft.global_basis.y.normalized()).length() < 0.1
 			settled_ticks = settled_ticks + 1 if settled else 0
 			if settled_ticks >= 15:
@@ -1071,6 +1764,14 @@ func _look(target: Vector3) -> void:
 		else:
 			await _ticks(1)
 
+## Identical remapped key edges and ticks to ordinary FIRE. This episode's
+## actual correlated refusal and caption checks own its expected outcome.
+func _press_navigator_refusal_fire() -> void:
+	_fire_key(true)
+	await _ticks(2)
+	_fire_key(false)
+	await _ticks(3)
+
 func _press(action: StringName) -> void:
 	if (_navigator or _gunner) and action == &"fire":
 		_fire_key(true)
@@ -1108,6 +1809,10 @@ func _until(predicate: Callable, seconds: float) -> bool:
 	while Time.get_ticks_msec() < deadline:
 		if bool(predicate.call()):
 			return true
+		if _profile_deadline > 0 and Time.get_ticks_msec() >= _profile_deadline:
+			return false
+		if (_ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and _ordinary_aborted():
+			return false
 		await _ticks(1)
 	return false
 
@@ -1119,8 +1824,20 @@ func _ticks(count: int) -> void:
 	for _index in count:
 		await physics_frame
 		await process_frame
+		if _ordinary_motion_active and is_instance_valid(_craft):
+			_ordinary_motion_min_speed = minf(_ordinary_motion_min_speed, _craft.velocity.length())
+			_ordinary_motion_samples += 1
 
 func _wait_file(name: String, seconds: float) -> bool:
+	if _ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only:
+		# Actual wrapper exits retain the full independent 10s cleanup grace.
+		if name.ends_with(".exit"):
+			var exit_deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+			while Time.get_ticks_msec() < exit_deadline and not FileAccess.file_exists(_directory.path_join(name)):
+				await _ticks(1)
+			return _ordinary_require(FileAccess.file_exists(_directory.path_join(name)), "actual owned OS exit receipt: " + name)
+		return await _ordinary_boundary(func(): return FileAccess.file_exists(_directory.path_join(name)), seconds,
+			"peer boundary arrives: " + name)
 	# A finished host cannot reach further gameplay boundaries, but its shell
 	# still needs the full existing exit deadline to reap the actual process.
 	var host_gameplay_boundary := name in ["host.ready", "host.rebased"] \
@@ -1179,6 +1896,17 @@ func _check(condition: bool, description: String) -> void:
 	_checks += 1
 	if not condition:
 		_failures.append("FAIL: " + description)
+		if _navigator_rejection and not _role.is_empty() and not FileAccess.file_exists(_directory.path_join(_role + ".first_failure")):
+			_write(_role + ".first_failure", {"description": description})
+			print("NAVIGATOR_FIRST_FAILURE: ", _role, " ", description)
+		if (_ordinary_two_client_board or _network_bunk_refusal_only or _network_passenger_destruction_only) and not _role.is_empty() and not _ordinary_first_failure:
+			_ordinary_first_failure = true
+			var first_abort := DirAccess.make_dir_absolute(_directory.path_join("abort-owner")) == OK
+			var snapshot := _network_passenger_destruction_snapshot(description) if _network_passenger_destruction_only else (
+				_network_bunk_snapshot(description) if _network_bunk_refusal_only else _ordinary_failure_snapshot(description))
+			_write(_role + ".first_failure", snapshot)
+			if first_abort:
+				_write("abort", {"role": _role, "description": description, "snapshot": _role + ".first_failure"})
 
 ## Two actual ENet peers: an admitted passenger keeps its authoritative body
 ## while walking the supported caldera patch. The host alone performs the real
@@ -1896,3 +2624,4260 @@ func _shared_client() -> void:
 	_check(_player.is_control_enabled() and not _player.is_seated(), "disconnect restores real travelling crew controls: " + _role)
 	_check(not cabin_frame._local_prediction_is_current(_player) and not _game._network_local_cabin_prediction_is_current(_player, _craft, _game.network_session), "actual disconnect retires the crew prediction grant while retaining ordinary solo cabin controls: " + _role)
 	_write(_role + ".disconnected", {})
+
+
+## Selected ordinary boarding helpers reuse the accepted Jovian input contracts.
+func _ordinary_observe_supported_cabin(role: String, peer: int) -> bool:
+	var receipt := _read(role + ".cabin")
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var record := simulation.get_body_record(avatar)
+	return _ordinary_require(body != null and body.is_on_floor() and not body.is_seated()
+		and int(record.get("owner_peer_id", 0)) == peer
+		and int(record.get("entity_generation", 0)) == int(receipt.get("entity_generation", -1))
+		and str(receipt.get("entity_id", "")) == str(avatar)
+		and body.get_cabin_containment_report().get("frame") == _craft,
+		"server observes supported real remote body with same admitted peer/entity generation: " + role)
+
+func _ordinary_publication(avatar: StringName) -> Dictionary:
+	return (_game.get("_network_moving_interior_records") as Dictionary).get(avatar, {})
+
+func _ordinary_pilot_is_current(peer: int) -> bool:
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var publication := _ordinary_publication(avatar)
+	var wire := publication.get("wire", {}) as Dictionary
+	var initial := _read("client.cabin")
+	var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	var occupancy := false
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == peer and held.get("avatar_id") == avatar \
+			and held.get("ship_id") == _craft.get_ship_id() and held.get("role") == &"pilot" \
+			and held.get("seat_id") == StringName("%s_pilot" % _craft.get_ship_id()):
+			occupancy = true
+	return occupancy and _craft.is_remote_piloted() and int(remote.get("peer_id", 0)) == peer \
+		and publication.get("occupant") == _craft.get_pilot_seat_anchor() and bool(publication.get("seated", false)) \
+		and int(publication.get("remote_pilot_peer_id", 0)) == peer and int(publication.get("owner_peer_id", 0)) == peer \
+		and wire.get("entity_id") == avatar and int(wire.get("entity_generation", 0)) == int(initial.get("entity_generation", -1)) \
+		and int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED \
+		and int(publication.get("published_tick", -1)) > 0
+
+func _ordinary_passenger_is_current(peer: int) -> bool:
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if body == null or owner == null:
+		return false
+	var assignment: Dictionary = owner.get_assignment(peer, avatar)
+	var seat := simulation.get_body_crew_seat(avatar)
+	var identity := _ordinary_cabin_identity("client_b")
+	var publication := _ordinary_publication(avatar)
+	return body.is_seated_at(_station_anchor()) \
+		and seat != null and seat.get_seat_anchor() == _station_anchor() \
+		and assignment.get("role") == &"passenger" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID \
+		and int(assignment.get("seat_generation", 0)) > 0 and int(assignment.get("claim_sequence", 0)) > 0 \
+		and int(simulation.get_body_record(avatar).get("entity_generation", 0)) == int(identity.get("entity_generation", -1)) \
+		and publication.get("occupant") == body and int(publication.get("owner_peer_id", 0)) == peer \
+		and int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED \
+		and int(publication.get("published_tick", -1)) > 0
+
+func _ordinary_local_pilot_is_current() -> bool:
+	var claim: Dictionary = _game.get("_network_client_boarding_claim") as Dictionary
+	var source: LocalShipInputSource = _craft.get_local_input_source()
+	return _ordinary_same_identity() and not _game.get("_transition_busy") and _player.is_seated_at(_craft.get_pilot_seat_anchor()) \
+		and bool(_game.get("_piloting")) and claim.get("role") == &"pilot" and claim.get("ship_id") == _craft.get_ship_id() \
+		and _ordinary_walking_identity_is_preserved() \
+		and _ordinary_hud_role_is_current(&"pilot") and source != null \
+		and source.is_enabled_owner() and source.get_authority_peer_id() == _ordinary_peer_id
+
+func _ordinary_walking_identity_is_preserved() -> bool:
+	# The local claim owns only ship/seat/role. The host's body observation and
+	# _ordinary_pilot_is_current tie this saved entity generation to its real publication.
+	return int(_ordinary_walking_identity.get("peer_id", 0)) == _ordinary_peer_id \
+		and StringName(_ordinary_walking_identity.get("entity_id", "")) == GameFlow.network_client_boarding_avatar_id(_ordinary_peer_id) \
+		and int(_ordinary_walking_identity.get("entity_generation", 0)) > 0 \
+		and str(_ordinary_walking_identity.get("player_id", "")) == str(_ordinary_player_id) \
+		and _player.get_instance_id() == _ordinary_player_id
+
+func _ordinary_local_passenger_is_current() -> bool:
+	var view := _game.network_session.get_passenger_replica_snapshot()
+	var assignment := view.get("assignment", {}) as Dictionary
+	return _ordinary_same_identity() and not _game.get("_transition_busy") \
+		and _player.is_seated_at(_station_anchor()) \
+		and _player.is_station_seated() and _player.is_control_enabled() and not bool(_game.get("_piloting")) \
+		and bool(view.get("seated", false)) and view.get("ship_id") == _craft.get_ship_id() \
+		and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID \
+		and int(assignment.get("seat_generation", 0)) > 0 and int(assignment.get("claim_sequence", 0)) > 0 \
+		and _ordinary_hud_role_is_current(&"passenger") and _objective_text().contains("PASSENGER ABOARD") \
+		and _craft.get_crew_role_authority() == null and _game.get("_network_engineer_source") == null
+
+func _ordinary_hud_role_is_current(role: StringName) -> bool:
+	# Read the actual HUD presenter's consumed snapshot, not a freshly computed
+	# GameFlow role. Rendering/pixel visibility is outside this input-only suite.
+	var presenter := _game.hud.get("_network_status_presenter") as NetworkSessionStatusPresenter
+	var snapshot := presenter.get_snapshot()
+	return snapshot.get("local_role") == role and str(snapshot.get("ownership_text", "")) == str(role).to_upper() \
+		and str(snapshot.get("controlled_craft", "")) == _craft.get_display_name()
+
+func _ordinary_supported_cabin() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	return _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN and not _game.get("_transition_busy") \
+		and _player.is_control_enabled() and _player.is_on_floor() and source != null and source.is_bound() \
+		and bool(source.get_audit().get("opening_confirmed", false))
+
+func _ordinary_authenticated() -> bool:
+	var session := _game.network_session
+	if not is_instance_valid(session) or not session.is_session_active():
+		return false
+	var offer := session.get_server_offer()
+	var admission := offer.get("admission", {}) as Dictionary
+	var peer := admission.get("peer", {}) as Dictionary
+	var transport := offer.get("transport", {}) as Dictionary
+	var epoch := (offer.get("migration", {}) as Dictionary).get("epoch", {}) as Dictionary
+	var current := session.get_migration_snapshot()
+	var identity := session.multiplayer.get_unique_id()
+	if not bool(admission.get("accepted", false)) or identity <= 1 or int(peer.get("peer_id", 0)) != identity \
+		or int(peer.get("peer_generation", 0)) <= 0 or int(transport.get("peer_id", 0)) != identity \
+		or int(transport.get("peer_generation", 0)) != int(peer.get("peer_generation", 0)) \
+		or str(transport.get("auth_token", "")).is_empty():
+		return false
+	for key in ["package_generation", "session_generation", "migration_generation"]:
+		if int(epoch.get(key, 0)) <= 0 or epoch.get(key) != current.get(key):
+			return false
+	return true
+
+func _ordinary_same_identity() -> bool:
+	var peer := ((_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary)
+	return _ordinary_authenticated() and _game.network_session.multiplayer.get_unique_id() == _ordinary_peer_id \
+		and int(peer.get("peer_generation", 0)) == _ordinary_initial_peer_generation
+
+func _ordinary_peer_generation(peer_id: int) -> int:
+	for peer: Dictionary in (_game.network_session.get_snapshot().get("lifecycle", {}) as Dictionary).get("peers", []):
+		if int(peer.get("peer_id", 0)) == peer_id:
+			return int(peer.get("peer_generation", 0))
+	return 0
+
+func _ordinary_walk_to(target: Vector3, cabin: bool, absolute_deadline: int = 0) -> bool:
+	var moving_target := _craft.to_local(target) if _ordinary_two_client_moving and cabin else Vector3.ZERO
+	await _ordinary_look(target + Vector3.UP * 1.4)
+	var deadline := absolute_deadline if absolute_deadline > 0 else Time.get_ticks_msec() + 15000
+	var settled := 0
+	while Time.get_ticks_msec() < deadline and not _ordinary_aborted():
+		if _ordinary_two_client_moving and cabin:
+			target = _craft.to_global(moving_target)
+		var delta := (target - _player.global_position).slide(Vector3.UP)
+		var authoritative_delta := delta
+		var current := true
+		if cabin:
+			var source := _game.get_network_remote_body_intent_source()
+			current = source != null and source.is_bound() and source.get_entity_id() == StringName(_ordinary_walking_identity.entity_id) \
+				and source.get_entity_generation() == int(_ordinary_walking_identity.entity_generation)
+			if current:
+				var latest := _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id())
+				current = int(latest.get("entity_generation", 0)) == source.get_entity_generation() \
+					and latest.get("parent_frame_id") == StringName("frame_%s" % _craft.get_ship_id())
+				var pose := latest.get("frame_local_transform", Transform3D.IDENTITY) as Transform3D
+				authoritative_delta = (target - _craft.to_global(pose.origin)).slide(Vector3.UP)
+			elif _ordinary_two_client_passenger_reconnect and _ordinary_reconnect_unclaimed_cabin():
+				current = true
+		if delta.length() <= 0.30 and current and authoritative_delta.length() <= 0.30:
+			_ordinary_release_walk()
+			await _ticks(1)
+			settled = settled + 1 if _player.is_on_floor() and _player.velocity.slide(Vector3.UP).length() < 0.1 else 0
+			if settled >= 15:
+				print("HALYARD_ORDINARY_WAYPOINT: role=", _role, " target=", target, " actual=", _player.global_position)
+				return _ordinary_require(absf(target.y - _player.global_position.y) < 0.8 and _ordinary_same_identity()
+					and _player.get_instance_id() == _ordinary_player_id, "ordinary supported continuous walk reaches goal: " + str(target))
+			continue
+		settled = 0
+		if cabin and current:
+			delta = (delta + authoritative_delta) * 0.5
+		var forward := (-_player.get_camera().global_basis.z).slide(Vector3.UP).normalized()
+		var right := forward.cross(Vector3.UP).normalized()
+		var axis := Vector2(delta.normalized().dot(right), -delta.normalized().dot(forward))
+		axis *= clampf(delta.length() / 1.5, 0.35, 1.0)
+		for action in ORDINARY_WALK_ACTIONS:
+			_ordinary_action(action, false)
+		_ordinary_action(&"move_left" if axis.x < 0.0 else &"move_right", true, absf(axis.x))
+		_ordinary_action(&"move_forward" if axis.y < 0.0 else &"move_back", true, absf(axis.y))
+		await _ticks(1)
+	_ordinary_release_walk()
+	print("HALYARD_ORDINARY_WALK_STOP: role=", _role, " target=", target, " actual=", _player.global_position,
+		" floor=", _player.is_on_floor(), " velocity=", _player.velocity, " phase=", _game.phase)
+	return _ordinary_require(false, "ordinary walk reaches supported goal within existing bounded route: " + str(target))
+
+func _ordinary_release_walk() -> void:
+	for action in ORDINARY_WALK_ACTIONS:
+		_ordinary_action(action, false)
+
+func _ordinary_look(target: Vector3) -> void:
+	var local_target := _craft.to_local(target) if _ordinary_two_client_moving else Vector3.ZERO
+	for _index in 4:
+		if _ordinary_two_client_moving:
+			target = _craft.to_global(local_target)
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = true
+			Input.parse_input_event(click)
+			await _ticks(1)
+			click = InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = false
+			Input.parse_input_event(click)
+		var desired := _player.global_basis.inverse() * (target - _player.get_interaction_origin()).normalized()
+		var current := _player.global_basis.inverse() * _player.get_interaction_direction().normalized()
+		var yaw := wrapf(atan2(-desired.x, -desired.z) - atan2(-current.x, -current.z), -PI, PI)
+		var pitch := asin(clampf(desired.y, -1.0, 1.0)) - asin(clampf(current.y, -1.0, 1.0))
+		var event := InputEventMouseMotion.new()
+		event.relative = Vector2(-yaw, pitch * (1.0 if _player.invert_mouse_y else -1.0)) / _player.mouse_sensitivity
+		Input.parse_input_event(event)
+		await _ticks(1)
+
+func _ordinary_action(action: StringName, pressed: bool, strength: float = 1.0) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = pressed
+	event.strength = strength if pressed else 0.0
+	Input.parse_input_event(event)
+
+func _ordinary_press(action: StringName) -> void:
+	_ordinary_action(action, true)
+	await _ticks(2)
+	_ordinary_action(action, false)
+	await _ticks(3)
+
+
+## Reused real-HUD focus/ui_accept pattern from the live browser integration.
+
+func _ordinary_button(node_name: String) -> bool:
+	if not await _ordinary_boundary(func():
+		var button := _game.hud.find_child(node_name, true, false) as Button
+		return button != null and button.is_visible_in_tree() and not button.disabled,
+		5.0, "visible enabled HUD action: " + node_name):
+		return false
+	return await _ordinary_activate(_game.hud.find_child(node_name, true, false) as Button)
+
+func _ordinary_activate(button: Button) -> bool:
+	var button_name := str(button.name)
+	root.grab_focus()
+	button.grab_focus()
+	await process_frame
+	if not _ordinary_require(root.gui_get_focus_owner() == button, "actual HUD button receives keyboard/controller focus"):
+		return false
+	var activated := [false]
+	button.pressed.connect(func(): activated[0] = true, CONNECT_ONE_SHOT)
+	_ordinary_action(&"ui_accept", true)
+	await process_frame
+	_ordinary_action(&"ui_accept", false)
+	await process_frame
+	return await _ordinary_boundary(func(): return activated[0], 5.0, "focused ui_accept activates real HUD Button: " + button_name)
+
+
+func _ordinary_run(args: PackedStringArray) -> void:
+	if args.size() < 3:
+		await _orchestrate()
+		return
+	_role = args[0]
+	_directory = args[1]
+	_port = int(args[2])
+	_profile_deadline = Time.get_ticks_msec() + 300000
+	_write(_role + ".script_ready", {"pid": OS.get_process_id(), "display": OS.get_environment("DISPLAY"),
+		"data": OS.get_environment("XDG_DATA_HOME"), "config": OS.get_environment("XDG_CONFIG_HOME"),
+		"cache": OS.get_environment("XDG_CACHE_HOME"), "runtime": OS.get_environment("XDG_RUNTIME_DIR"),
+		"state": OS.get_environment("XDG_STATE_HOME"), "tmp": OS.get_environment("TMPDIR"),
+		"wayland_display": OS.get_environment("WAYLAND_DISPLAY")})
+	_game = Main.instantiate() as GameFlow
+	_store_path = "user://halyard-ordinary-boarding-peer.json"
+	var store := UserDataStore.new(_store_path)
+	store.load()
+	_game.configure_runtime_settings_persistence(store)
+	root.add_child(_game)
+	await _ticks(4)
+	_craft = _game.get_node("HalyardCrewTransport") as HalyardCrewTransport
+	_player = _game.get_node("Player") as PlayerController
+	_ordinary_player_id = _player.get_instance_id()
+	_write(_role + ".main_ready", {"pid": OS.get_process_id(), "player_id": str(_ordinary_player_id)})
+	if _ordinary_require(_game.hud is GameHUD and _game.phase == GameFlow.Phase.INTRO,
+		"fresh Main starts with real HUD and original Player at Intro"):
+		if _role == "host":
+			await _ordinary_host()
+		else:
+			await _ordinary_client()
+	# A coroutine that errors/returns before its final handshake cannot qualify.
+	_ordinary_require(_ordinary_complete, "selected ordinary boarding reaches explicit terminal handshake")
+	if not _failures.is_empty():
+		# Let each retained actor capture the first failure before disconnect can
+		# retire the authoritative bodies. This is inside owned exit grace.
+		var capture_deadline := Time.get_ticks_msec() + 2000
+		while Time.get_ticks_msec() < capture_deadline:
+			if FileAccess.file_exists(_directory.path_join("host.first_failure")) \
+				and FileAccess.file_exists(_directory.path_join("client.first_failure")) \
+				and FileAccess.file_exists(_directory.path_join("client_b.first_failure")):
+				break
+			await _ticks(1)
+	for action in ORDINARY_WALK_ACTIONS + [&"interact", &"sprint_boost", &"brake", &"ui_accept", &"fire", &"landing_assist"]:
+		_ordinary_action(action, false)
+		Input.action_release(action)
+	if _ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss or _ordinary_two_client_destruction_recovery:
+		_ordinary_action(&"pause", false)
+		Input.action_release(&"pause")
+		# A failed new UI boundary must not leave this owned actor paused.
+		paused = false
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	Input.parse_input_event(release)
+	# In authority-stop the host already stopped once and each client already
+	# received its actual transport event. Teardown cannot become another stop
+	# or a client-initiated leave. Failed pre-stop routes still close normally.
+	if not (_ordinary_two_client_authority_stop or _ordinary_two_client_pilot_loss or _ordinary_two_client_passenger_loss) or (is_instance_valid(_game.network_session) \
+		and _game.network_session.is_session_active()):
+		_game.shutdown_network_session(&"halyard_ordinary_boarding_done")
+	_game.release_mouse_capture()
+	_game.queue_free()
+	await _ticks(3)
+	DirAccess.remove_absolute(_store_path)
+	_write(_role + ".done", {"checks": _checks, "failures": _failures,
+		"complete": _ordinary_complete, "pid": OS.get_process_id()})
+	for failure in _failures:
+		push_error(failure)
+	quit(0 if _failures.is_empty() and _ordinary_complete else 1)
+
+
+func _ordinary_host() -> void:
+	if not _ordinary_require(_game.host_network_session(_port).accepted,
+		"non-playing Main authority starts existing ENet session"):
+		return
+	if not _ordinary_require(_game.phase == GameFlow.Phase.INTRO and not _player.is_seated()
+		and not _player.is_control_enabled(), "authority remains non-playing at Intro"):
+		return
+	_write("host.ready", {"pid": OS.get_process_id(), "ship_id": str(_craft.get_ship_id())})
+	if _ordinary_two_client_late_join and not await _ordinary_late_join_host():
+		return
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".main_ready", 60.0) or not await _wait_file(role + ".admitted", 20.0):
+			return
+	var first := _read("client.admitted")
+	var second := _read("client_b.admitted")
+	var pilot_peer := int(first.get("peer_id", 0))
+	var passenger_peer := int(second.get("peer_id", 0))
+	if not _ordinary_require(pilot_peer > 1 and passenger_peer > 1 and pilot_peer != passenger_peer
+		and int(first.pid) != int(second.pid) and int(first.pid) != OS.get_process_id()
+		and int(second.pid) != OS.get_process_id()
+		and _ordinary_peer_generation(pilot_peer) == int(first.peer_generation)
+		and _ordinary_peer_generation(passenger_peer) == int(second.peer_generation)
+		and _game.network_session.get_admitted_peer_ids().size() == 2,
+		"authority authenticates two distinct original independent clients and peer generations"):
+		return
+	for role in ["client", "client_b"]:
+		var peer := pilot_peer if role == "client" else passenger_peer
+		# The late-join prefix already observed A's supported walking body and
+		# completed this exact handshake before its original pilot-seat claim.
+		if not (_ordinary_two_client_late_join and role == "client"):
+			if not await _wait_file(role + ".cabin", 120.0):
+				return
+			if not _ordinary_observe_supported_cabin(role, peer):
+				return
+			_write("host." + role + "_body", {})
+		if not await _wait_file(role + ".seated", 30.0):
+			return
+		if role == "client":
+			if not await _ordinary_boundary(func(): return _ordinary_pilot_is_current(pilot_peer), 8.0,
+				"authority confirms original pilot's real seat, body generation and ownership"):
+				return
+			_write("host.pilot_seated", {})
+	if not await _ordinary_boundary(func():
+		return _ordinary_pilot_is_current(pilot_peer) and _ordinary_passenger_is_current(passenger_peer),
+		8.0, "authority retains distinct real pilot and crew_port_00 passenger seats together"):
+		return
+	var manifest := _ordinary_manifest(pilot_peer, passenger_peer)
+	if not _ordinary_require(_ordinary_manifest_current(manifest),
+		"authority retains exact original peer/body/frame/seat and ownership generations without flight"):
+		return
+	_write("host.seats_confirmed", manifest)
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".retained", 12.0):
+			return
+	if not _ordinary_require(_ordinary_manifest_current(manifest),
+		"both consumed client confirmations preserve authoritative distinct seats and stationary craft"):
+		return
+	if _ordinary_two_client_moving and not await _ordinary_moving_host(manifest):
+		return
+	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_host(manifest):
+		return
+	if _ordinary_two_client_destruction_recovery and not await _ordinary_destruction_host():
+		return
+	if _ordinary_two_client_authority_stop and not await _ordinary_authority_stop_host(manifest):
+		return
+	if _ordinary_two_client_pilot_loss and not await _ordinary_pilot_loss_host(manifest):
+		return
+	if _ordinary_two_client_passenger_loss and not await _ordinary_passenger_loss_host(manifest):
+		return
+	if _ordinary_two_client_sleep and not await _ordinary_sleep_host(manifest):
+		return
+	_write("host.release", {})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".leaving", 12.0):
+			return
+	_write("host.leaving", {})
+	_ordinary_complete = true
+
+
+func _ordinary_client() -> void:
+	if not await _ordinary_button("IntroServerBrowserButton"):
+		return
+	(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+	(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+	(_game.hud.get("_server_browser_player_name") as LineEdit).text = "Halyard " + _role
+	if not await _ordinary_button("ServerBrowserManualJoinButton") or not await _ordinary_boundary(
+		_ordinary_authenticated, 20.0, "real HUD Manual Join authenticates original independent client"):
+		return
+	_ordinary_peer_id = _game.network_session.multiplayer.get_unique_id()
+	var admitted := (_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary
+	_ordinary_initial_peer_generation = int(admitted.get("peer_generation", 0))
+	_write(_role + ".admitted", {"pid": OS.get_process_id(), "peer_id": _ordinary_peer_id,
+		"peer_generation": _ordinary_initial_peer_generation, "player_id": str(_ordinary_player_id)})
+	if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("IntroBeginShiftButton"):
+		return
+	if not await _ordinary_boundary(func():
+		return _game.phase == GameFlow.Phase.APPROACH_SHIP and _player.is_control_enabled() and _player.is_on_floor(),
+		5.0, "ordinary Begin Shift starts supported authored station spawn"):
+		return
+	var dismiss := _game.hud.find_child("RuntimeStatusDismissButton", true, false) as Button
+	if dismiss != null and dismiss.is_visible_in_tree() and not dismiss.disabled:
+		if not await _ordinary_activate(dismiss):
+			return
+	var spawn: Transform3D = _game.world.get_player_spawn()
+	if not _ordinary_require(_player.global_position.distance_to(spawn.origin) < 0.8
+		and _player.get_instance_id() == _ordinary_player_id, "same actual Player begins at normal authored spawn"):
+		return
+	if _ordinary_two_client_late_join and _role == "client_b" and not await _ordinary_late_join_observer():
+		return
+	for target: Vector3 in ORDINARY_HALYARD_APPROACH:
+		if not await _ordinary_walk_to(target, false):
+			return
+	if not await _ordinary_walk_to(_craft.get_boarding_position(), false):
+		return
+	if _role == "client_b" and not await _wait_file("host.pilot_seated", 120.0):
+		return
+	await _ordinary_look(_craft.get_boarding_position() + Vector3.UP * 1.2)
+	var area := _craft.get_node("ShipBoardingArea") as ShipBoardingArea
+	if not await _ordinary_boundary(func():
+		return _game.boarding_candidate == _craft and bool(_game.get("_near_ship")) \
+			and _player.get_nearby_interactables().has(area),
+		5.0, "ordinary exterior approach discovers actual Halyard boarding candidate and ShipBoardingArea"):
+		return
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_supported_cabin, 12.0,
+		"ordinary exterior Interact admits same supported Player with bound authenticated body intent"):
+		return
+	var source := _game.get_network_remote_body_intent_source()
+	_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(source.get_entity_id()),
+		"entity_generation": source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+	_write(_role + ".cabin", _ordinary_walking_identity)
+	if not await _wait_file("host." + _role + "_body", 8.0):
+		return
+	if _role == "client":
+		await _client_loadmaster_pilot()
+		if not _failures.is_empty() or not _ordinary_local_pilot_is_current():
+			return
+	else:
+		if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+			return
+		await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+		if not await _ordinary_boundary(func():
+			return _game.station_interaction_candidate is ShipCrewSeat \
+				and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+			5.0, "ordinary cabin approach discovers authored crew_port_00 passenger chair"):
+			return
+		await _ordinary_press(&"interact")
+		if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+			"ordinary chair Interact physically seats same Player with consumed passenger role and controls"):
+			return
+	_write(_role + ".seated", _ordinary_walking_identity)
+	if _ordinary_two_client_late_join and _role == "client" and not await _ordinary_late_join_pilot():
+		return
+	if not await _wait_file("host.seats_confirmed", 60.0):
+		return
+	var manifest := _read("host.seats_confirmed")
+	if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(manifest), 8.0,
+		"consumed client body/frame/seat/ownership generations match host and honest role UI"):
+		return
+	_write(_role + ".retained", {})
+	if _ordinary_two_client_moving and not await _ordinary_moving_client(manifest):
+		return
+	if _ordinary_two_client_seat_race and not await _ordinary_seat_race_client():
+		return
+	if _ordinary_two_client_destruction_recovery and not await _ordinary_destruction_client():
+		return
+	if _ordinary_two_client_authority_stop and not await _ordinary_authority_stop_client():
+		return
+	if _ordinary_two_client_pilot_loss and not await _ordinary_pilot_loss_client():
+		return
+	if _ordinary_two_client_passenger_loss and not await _ordinary_passenger_loss_client():
+		return
+	if _ordinary_two_client_sleep and not await _ordinary_sleep_client(manifest):
+		return
+	if not await _wait_file("host.release", 12.0):
+		return
+	_write(_role + ".leaving", {})
+	if not await _wait_file("host.leaving", 12.0):
+		return
+	_ordinary_complete = true
+
+
+# This continuation starts only after every original stationary BOARD check.
+# Host barriers sample actual authoritative movement during each physical action;
+# clients independently prove consumed current state before the next action.
+const ORDINARY_MOVING_STAGES := ["stand", "walk", "approach", "sit", "stand_again", "approach_again", "reseat"]
+
+func _ordinary_hull_sample() -> Dictionary:
+	var position := _craft.global_position
+	return {"position": [position.x, position.y, position.z], "speed": _craft.velocity.length(),
+		"tick": Engine.get_physics_frames(), "min_sampled_speed": _ordinary_motion_min_speed,
+		"motion_samples": _ordinary_motion_samples}
+
+func _ordinary_motion_begin() -> Dictionary:
+	_ordinary_motion_min_speed = _craft.velocity.length()
+	_ordinary_motion_samples = 0
+	_ordinary_motion_active = true
+	return _ordinary_hull_sample()
+
+func _ordinary_motion_end() -> Dictionary:
+	var sample := _ordinary_hull_sample()
+	_ordinary_motion_active = false
+	return sample
+
+func _ordinary_hull_moved(before: Dictionary, after: Dictionary) -> bool:
+	var a: Array = before.get("position", [])
+	var b: Array = after.get("position", [])
+	if a.size() != 3 or b.size() != 3:
+		return false
+	return Vector3(float(a[0]), float(a[1]), float(a[2])).distance_to(
+		Vector3(float(b[0]), float(b[1]), float(b[2]))) > 0.01 \
+		and float(before.get("speed", 0.0)) > 0.1 and float(after.get("speed", 0.0)) > 0.1 \
+		and int(after.get("tick", 0)) > int(before.get("tick", 0)) \
+		and int(after.get("motion_samples", 0)) >= 2 and float(after.get("min_sampled_speed", 0.0)) > 0.1
+
+func _ordinary_moving_walker_current(peer: int) -> bool:
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var publication := _ordinary_publication(avatar)
+	return body != null and owner != null and not body.is_seated() and body.is_on_floor() \
+		and body.get_cabin_containment_report().get("frame") == _craft \
+		and owner.get_assignment(peer, avatar).is_empty() \
+		and publication.get("occupant") == body and int(publication.get("owner_peer_id", 0)) == peer \
+		and int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_WALKING
+
+func _ordinary_moving_host_current(baseline: Dictionary, seated: bool, body: PlayerController, helm: NetworkRemotePilotCommandSource) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	var current := _ordinary_manifest(pilot, passenger)
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if owner == null or _game.get_network_remote_body_simulation().get_body(
+		GameFlow.network_client_boarding_avatar_id(passenger)) != body \
+		or _craft.get_command_source() != helm or not helm.is_holding_command() \
+		or int(helm.get_audit().get("pilot_peer_id", 0)) != pilot \
+		or float((helm.get_audit().get("controls", {}) as Dictionary).get("throttle", 0.0)) <= 0.0 \
+		or _craft.get_last_ship_command().throttle <= 0.0 \
+		or _craft.velocity.length() <= 0.1 or _craft.get_telemetry().get("engine_state") != HeroShip.ENGINE_ONLINE:
+		return false
+	for key in ["pilot_peer", "passenger_peer", "pilot_peer_generation", "passenger_peer_generation",
+		"ship_id", "ownership", "pilot_seat", "passenger_boarding"]:
+		if current.get(key) != baseline.get(key):
+			return false
+	var identity_keys := ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"]
+	for key in ["pilot_body", "passenger_body"]:
+		if _ordinary_fields(current.get(key, {}) as Dictionary, identity_keys) != \
+			_ordinary_fields(baseline.get(key, {}) as Dictionary, identity_keys):
+			return false
+	var assignments: Array = owner.get_snapshot().get("assignments", [])
+	var occupancy_count := 0
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if held.get("ship_id") == _craft.get_ship_id():
+			occupancy_count += 1
+	return occupancy_count == 2 and assignments.size() == (1 if seated else 0) \
+		and _ordinary_pilot_is_current(pilot) \
+		and (_ordinary_passenger_is_current(passenger) if seated else _ordinary_moving_walker_current(passenger)) \
+		and _game.phase == GameFlow.Phase.INTRO and not _player.is_seated() and not _player.is_control_enabled()
+
+func _ordinary_moving_host(baseline: Dictionary) -> bool:
+	var start := _craft.global_position
+	var passenger := int(baseline.passenger_peer)
+	var body := _game.get_network_remote_body_simulation().get_body(
+		GameFlow.network_client_boarding_avatar_id(passenger)) as PlayerController
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if not _ordinary_require(body != null and helm != null, "moving continuation retains original authoritative passenger body and remote pilot helm"):
+		return false
+	_write("host.moving_go", {})
+	if not await _ordinary_boundary(func(): return _craft.global_position.distance_to(start) > 5.0 \
+		and _ordinary_moving_host_current(baseline, true, body, helm), 8.0,
+		"same original sampled remote helm physically departs over five metres with retained seats and current ownership"):
+		return false
+	_write("host.departed", {"distance": _craft.global_position.distance_to(start), "sample": _ordinary_hull_sample()})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".departure_retained", 8.0):
+			return false
+	var previous_claim := int((baseline.passenger_seat as Dictionary).claim_sequence)
+	for stage: String in ORDINARY_MOVING_STAGES:
+		var seated := stage in ["sit", "reseat"]
+		var before := _ordinary_motion_begin()
+		var body_before := _craft.to_local(body.global_position)
+		var delivered := int(helm.get_audit().get("delivered", 0))
+		_write("host.moving_" + stage + "_go", {"sample": before})
+		if not await _wait_file("client_b.moving_" + stage + "_done", 15.0 if stage in ["walk", "approach", "approach_again"] else 8.0):
+			return false
+		if not await _ordinary_boundary(func(): return _ordinary_moving_host_current(baseline, seated, body, helm),
+			8.0, "moving host retains exact original actors, helm, frames and supported current role after " + stage):
+			return false
+		var after := _ordinary_motion_end()
+		var receipt := _read("client_b.moving_" + stage + "_done")
+		if not _ordinary_require(_ordinary_hull_moved(before, after) \
+			and _ordinary_hull_moved(receipt.get("before", {}) as Dictionary, receipt.get("after", {}) as Dictionary) \
+			and int(helm.get_audit().get("delivered", 0)) > delivered,
+			"host and consumed passenger hull samples prove real movement during " + stage + " with fresh sampled helm commands"):
+			return false
+		if stage == "walk" and not _ordinary_require(_craft.to_local(body.global_position).distance_to(body_before) > 0.6 \
+			and float(receipt.get("walk_distance", 0.0)) > 0.6,
+			"same authoritative and predicted passenger both walk over point six metres within the moving hull"):
+			return false
+		var manifest := _ordinary_manifest(int(baseline.pilot_peer), passenger)
+		if seated:
+			var claim := int((manifest.passenger_seat as Dictionary).get("claim_sequence", 0))
+			if not _ordinary_require(claim > previous_claim, "ordinary moving " + stage + " earns a fresh authoritative chair claim"):
+				return false
+			previous_claim = claim
+		_write("host.moving_" + stage + "_checked", manifest)
+		for role in ["client", "client_b"]:
+			if not await _wait_file(role + ".moving_" + stage + "_retained", 8.0):
+				return false
+	_write("host.moving_complete", {})
+	return await _wait_file("client.moving_complete", 8.0) and await _wait_file("client_b.moving_complete", 8.0)
+
+# Passenger physics retains its offline local simulation. Accepted host engine
+# facts are exposed by the production observer presentation getter, with no
+# fallback to local telemetry when that accepted presentation is absent.
+func _ordinary_moving_engine_online() -> bool:
+	if _role == "client_b":
+		return _craft.get_network_operation_telemetry_presentation().get("engine_state") == HeroShip.ENGINE_ONLINE
+	return _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_ONLINE
+
+func _ordinary_moving_consumed_current(manifest: Dictionary, seated: bool) -> bool:
+	if _craft.velocity.length() <= 0.1 or not _ordinary_moving_engine_online():
+		return false
+	if seated:
+		return _ordinary_consumed_manifest_current(manifest)
+	# Preserve the accepted exact ownership, boarding, peer and frame projections.
+	# Only the passenger's current role/state differs during a legitimate stand.
+	if not _ordinary_same_identity() or not _ordinary_walking_identity_is_preserved():
+		return false
+	if _role == "client" and not _ordinary_local_pilot_is_current():
+		return false
+	if _role == "client_b":
+		var view := _game.network_session.get_passenger_replica_snapshot()
+		if not _ordinary_supported_cabin() or _player.is_seated() or not _ordinary_hud_role_is_current(&"passenger") \
+			or _craft.get_crew_role_authority() != null or _game.get("_network_engineer_source") != null \
+			or not (view.get("assignment", {}) as Dictionary).is_empty() or bool(view.get("seated", false)):
+			return false
+		var source := _game.get_network_remote_body_intent_source()
+		if source.get_entity_id() != StringName(_ordinary_walking_identity.entity_id) \
+			or source.get_entity_generation() != int(_ordinary_walking_identity.entity_generation):
+			return false
+		for producer in [_craft.get("_default_local_command_source"), _craft.get("_command_source")]:
+			if producer is ShipCommandSource and producer.is_enabled_owner():
+				return false
+	var ownership: Dictionary = {}
+	for row: Dictionary in (_game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			ownership = row
+	if _ordinary_fields(ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) != manifest.ownership \
+		or int(ownership.get("owner_peer_generation", 0)) != int(manifest.pilot_peer_generation):
+		return false
+	var expected_boarding: Dictionary = manifest.pilot_seat if _role == "client" else manifest.passenger_boarding
+	if _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"]) != \
+		_ordinary_fields(expected_boarding, ["ship_id", "seat_id", "role"]):
+		return false
+	for kind in ["pilot_body", "passenger_body"]:
+		var expected: Dictionary = manifest.get(kind, {})
+		var latest := _game.network_session.get_moving_interior_latest_relationship(StringName(expected.entity_id))
+		var keys := ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"]
+		if not (_role == "client" and kind == "pilot_body"):
+			keys.append("occupancy_state")
+		if _ordinary_fields(latest, keys) != _ordinary_fields(expected, keys):
+			return false
+	return true
+
+func _ordinary_moving_client(baseline: Dictionary) -> bool:
+	if not await _wait_file("host.moving_go", 8.0):
+		return false
+	if _role == "client":
+		# Production LocalShipInputSource samples this ordinary throttle; no
+		# command, engine, transform or velocity is set by this fixture.
+		_ordinary_action(&"move_forward", true, 0.35)
+	if not await _wait_file("host.departed", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return _craft.velocity.length() > 0.1 \
+		and _ordinary_moving_engine_online() \
+		and _ordinary_consumed_manifest_current(baseline), 8.0,
+		"original peer consumes genuinely departing craft with unchanged seated identities"):
+		return false
+	_write(_role + ".departure_retained", {})
+	for stage: String in ORDINARY_MOVING_STAGES:
+		if _role == "client_b":
+			if not await _wait_file("host.moving_" + stage + "_go", 8.0):
+				return false
+			var before := _ordinary_motion_begin()
+			var local_before := _craft.to_local(_player.global_position)
+			if stage == "walk":
+				if not await _ordinary_walk_to(_craft.to_global(Vector3(0.0, 0.52, -6.80)), true):
+					return false
+			elif stage in ["approach", "approach_again"]:
+				if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+					return false
+			elif stage in ["stand", "stand_again"]:
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(func(): return _ordinary_supported_cabin() and not _player.is_seated(),
+					8.0, "ordinary Interact restores supported moving passenger stand: " + stage):
+					return false
+			else:
+				await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+				if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+					and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+					8.0, "ordinary moving approach discovers same real crew_port_00 chair"):
+					return false
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+					"ordinary moving chair Interact seats original passenger: " + stage):
+					return false
+			var after := _ordinary_motion_end()
+			if not _ordinary_require(_ordinary_hull_moved(before, after), "consumed hull genuinely moves throughout passenger " + stage):
+				return false
+			_write("client_b.moving_" + stage + "_done", {"before": before, "after": after,
+				"walk_distance": _craft.to_local(_player.global_position).distance_to(local_before)})
+		if not await _wait_file("host.moving_" + stage + "_checked", 30.0):
+			return false
+		var manifest := _read("host.moving_" + stage + "_checked")
+		if not await _ordinary_boundary(func(): return _ordinary_moving_consumed_current(manifest, stage in ["sit", "reseat"]),
+			8.0, "both peers consume current host body/frame/ownership and legitimate role after moving " + stage):
+			return false
+		_write(_role + ".moving_" + stage + "_retained", {})
+	if not await _wait_file("host.moving_complete", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", false)
+	_write(_role + ".moving_complete", {})
+	return true
+
+
+# A late guest stays at the normal station spawn until the original pilot
+# physically docks. Joining never grants an aboard spawn or a crew claim.
+func _ordinary_late_pilot_fields(peer: int) -> Dictionary:
+	var seat: Dictionary = {}
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == peer and held.get("ship_id") == _craft.get_ship_id():
+			seat = _ordinary_fields(held, ["peer_id", "avatar_id", "ship_id", "ship_generation", "role", "seat_id", "seat_generation", "claim_sequence"])
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var ownership := _game.network_session.get_owned_ship(_craft.get_ship_id())
+	# The canonical snapshot adds this admission generation to the raw ledger.
+	ownership["owner_peer_generation"] = _ordinary_peer_generation(int(ownership.get("owner_peer_id", 0)))
+	return {"ownership": _ordinary_fields(ownership,
+		["ship_id", "ship_generation", "owner_peer_id", "owner_peer_generation", "ownership_generation"]),
+		"seat": seat, "body": _ordinary_fields(_ordinary_publication(avatar).get("wire", {}) as Dictionary,
+		["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"])}
+
+func _ordinary_late_host_pilot_current() -> bool:
+	var peer := int(_ordinary_late_join_retained.peer)
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var pilot_current: bool = _ordinary_passenger_loss_authoritative_pilot_current(peer) \
+		if admitted.size() == 1 and admitted.has(peer) else _ordinary_pilot_is_current(peer)
+	return _game.network_session == _ordinary_late_join_retained.session and _game.network_session.is_session_active() \
+		and _ordinary_peer_generation(peer) == int(_ordinary_late_join_retained.peer_generation) \
+		and pilot_current and _craft.get_command_source() == _ordinary_late_join_retained.helm \
+		and _ordinary_late_pilot_fields(peer) == (_ordinary_late_join_retained.fields as Dictionary) \
+		and _game.phase == GameFlow.Phase.INTRO and _player.get_instance_id() == _ordinary_player_id \
+		and not _player.is_seated() and not _player.is_control_enabled()
+
+func _ordinary_late_host_docked() -> bool:
+	var berth := _ordinary_late_join_retained.berth as ShipBerth
+	var contract := _craft.get_landing_contract_report()
+	var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	var entity := _game.network_session.get_landing_entity(_craft.get_ship_id())
+	var token := StringName((_game.get("_berth_tokens") as Dictionary).get(_craft.get_instance_id(), &""))
+	var dock := berth.get_dock_transform()
+	return _ordinary_late_host_pilot_current() and bool(_craft.get_telemetry().get("landed", false)) \
+		and not _craft.is_landing_active() and _craft.velocity.length() <= 0.05 \
+		and _craft.global_position.distance_to(dock.origin) <= 0.05 \
+		and rad_to_deg(_craft.global_basis.orthonormalized().get_rotation_quaternion().angle_to(dock.basis.orthonormalized().get_rotation_quaternion())) <= 0.5 \
+		and bool(contract.get("contract_accepted", false)) and bool(contract.get("strict_dock_acceptance", false)) \
+		and contract.get("phase") == HeroShip.LANDING_PHASE_DOCKED and contract.get("berth_id") == berth.berth_id \
+		and bool(contract.get("reservation_token_bound", false)) and berth.get_occupant() == _craft \
+		and berth.get_reservation_owner() == _craft and not token.is_empty() \
+		and berth.has_valid_lease(_craft, token, _craft.get_ship_id()) \
+		and (_game.get("_reserved_berth_ids") as Dictionary).get(_craft.get_instance_id()) == berth.berth_id \
+		and handoff.get("physical_token") == token and handoff.get("target_id") == berth.berth_id \
+		and handoff.get("state") == &"landed" and int(handoff.get("entity_generation", 0)) == int(_ordinary_late_join_retained.landing_generation) \
+		and handoff.has("completion_retry") and not bool(handoff.get("completion_retry", true)) \
+		and entity.get("state") == &"landed" and entity.get("target_id") == berth.berth_id \
+		and int(entity.get("entity_generation", 0)) == int(_ordinary_late_join_retained.landing_generation)
+
+func _ordinary_late_join_host() -> bool:
+	_ordinary_late_join_stage = "first_pilot"
+	if not await _wait_file("client.main_ready", 60.0) or not await _wait_file("client.admitted", 20.0):
+		return false
+	var admitted := _read("client.admitted")
+	var peer := int(admitted.get("peer_id", 0))
+	if not _ordinary_require(peer > 1 and _game.network_session.get_admitted_peer_ids().size() == 1 \
+		and _game.network_session.get_admitted_peer_ids().has(peer) \
+		and _ordinary_peer_generation(peer) == int(admitted.get("peer_generation", 0)) \
+		and not FileAccess.file_exists(_directory.path_join("client_b.pid")),
+		"only the ordinary original pilot is admitted before any late-client process exists"):
+		return false
+	if not await _wait_file("client.cabin", 120.0) or not _ordinary_observe_supported_cabin("client", peer):
+		return false
+	_write("host.client_body", {})
+	if not await _wait_file("client.seated", 30.0) or not await _ordinary_boundary(func(): return _ordinary_passenger_loss_authoritative_pilot_current(peer),
+		8.0, "original ordinary pilot alone holds the actual helm before late admission"):
+		return false
+	_write("host.pilot_seated", {})
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var berth := _game.call(&"_resolve_berth_node", _craft.get_home_berth_id()) as ShipBerth
+	if not _ordinary_require(helm != null and berth != null and berth.get_occupant() == _craft,
+		"first late-join departure begins at the actual occupied Halyard home berth"):
+		return false
+	_ordinary_late_join_retained = {"peer": peer, "peer_generation": int(admitted.peer_generation),
+		"session": _game.network_session, "helm": helm, "berth": berth, "fields": _ordinary_late_pilot_fields(peer),
+		"landing_request_before": int(helm.get_roll_receipt().get("landing_request", 0)), "landing_generation": 0}
+	var start := _craft.global_position
+	var delivered := int(helm.get_audit().get("delivered", 0))
+	_ordinary_late_join_stage = "initial_departure"
+	_write("host.late_flight_go", {"fields": _ordinary_late_join_retained.fields,
+		"pose_tick": int(_game.get("_network_boarding_server_tick")), "wall": Time.get_unix_time_from_system(),
+		"pilot_publication": _ordinary_fields(_ordinary_publication(GameFlow.network_client_boarding_avatar_id(peer)),
+			["published_state", "published_tick", "seen_tick", "registered"]),
+		"pilot_prepared_wire": _ordinary_fields(_ordinary_publication(GameFlow.network_client_boarding_avatar_id(peer)).get("wire", {}) as Dictionary,
+			["server_tick", "occupancy_state", "entity_generation", "parent_frame_generation"]),
+		"pilot_recipients": (_game.get("_network_moving_interior_recipient_cache") as Dictionary).get(peer, [])})
+	if not await _ordinary_boundary(func(): return _ordinary_late_host_pilot_current() \
+		and _craft.global_position.distance_to(start) > 5.0 and _craft.velocity.length() > 0.1 \
+		and not bool(_craft.get_telemetry().get("landed", true)) and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_ONLINE \
+		and berth.get_occupant() == null and int(helm.get_audit().get("delivered", 0)) > delivered \
+		and _craft.get_last_ship_command().throttle > 0.0,
+		8.0, "actual sampled pilot thrust departs over five metres and releases the physical berth before B can start"):
+		return false
+	_write("host.late_departed", {"fields": _ordinary_late_pilot_fields(peer), "distance": _craft.global_position.distance_to(start),
+		"pose_tick": int(_game.get("_network_boarding_server_tick")), "wall": Time.get_unix_time_from_system()})
+	_ordinary_late_join_stage = "brake_and_late_admission"
+	if not await _ordinary_boundary(func(): return _ordinary_late_host_pilot_current() \
+		and _craft.velocity.length() <= 0.1 and _craft.get_last_ship_command().brake \
+		and not bool(_craft.get_telemetry().get("landed", true)), 8.0,
+		"ordinary brake holds the departed craft airborne near home while the late process starts"):
+		return false
+	_write("host.late_braked", {})
+	if not await _wait_file("client_b.main_ready", 60.0) or not await _wait_file("client_b.admitted", 20.0) \
+		or not await _wait_file("client_b.late_airborne_current", 8.0):
+		return false
+	var late := _read("client_b.admitted")
+	var late_peer := int(late.get("peer_id", 0))
+	var late_avatar := GameFlow.network_client_boarding_avatar_id(late_peer)
+	var occupancies: Array = _game.network_session.get_boarding_snapshot().get("occupancies", [])
+	var unclaimed := true
+	for held: Dictionary in occupancies:
+		if int(held.get("peer_id", 0)) == late_peer:
+			unclaimed = false
+	if not _ordinary_require(_ordinary_late_host_pilot_current() and late_peer > 1 and late_peer != peer \
+		and int(late.get("pid", 0)) != int(admitted.pid) and int(late.get("pid", 0)) != OS.get_process_id() \
+		and _game.network_session.get_admitted_peer_ids().size() == 2 \
+		and _ordinary_peer_generation(late_peer) == int(late.get("peer_generation", 0)) \
+		and unclaimed and _game.get_network_remote_body_simulation().get_body(late_avatar) == null \
+		and not bool(_craft.get_telemetry().get("landed", true)) and not _craft.is_landing_active() \
+		and berth.get_occupant() == null,
+		"the genuinely late admitted station peer consumes the still-airborne craft without a body, seat or helm grant"):
+		return false
+	var report: Dictionary = _game.call(&"_get_landing_assist_report_for_ship", _craft)
+	if not _ordinary_require(bool(report.get("valid", false)) and bool(report.get("assist_capture_accepted", false)) \
+		and report.get("selected_berth_id") == berth.berth_id and berth.get_reservation_owner() == null,
+		"the actual braked Halyard satisfies its unchanged resident home capture before any landing edge"):
+		return false
+	var dock_deadline := Time.get_ticks_msec() + 24000
+	_ordinary_late_join_stage = "landing_request"
+	_write("host.late_landing_go", {"capture": _ordinary_fields(report,
+		["valid", "selected_berth_id", "assist_capture_accepted", "docked_hull_fits", "berth_available", "compatibility_accepted"]),
+		"remote_receipt_before": helm.get_roll_receipt(), "fields": _ordinary_late_pilot_fields(peer),
+		"dock_deadline_unix": Time.get_unix_time_from_system() + 24.0,
+		"pose_tick": int(_game.get("_network_boarding_server_tick")), "wall": Time.get_unix_time_from_system()})
+	if not await _ordinary_boundary(func():
+		var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		return _ordinary_late_host_pilot_current() and _craft.is_landing_active() \
+			and bool((remote.get("landing_result", {}) as Dictionary).get("accepted", false)) \
+			and int(helm.get_roll_receipt().get("landing_request", 0)) == int(_ordinary_late_join_retained.landing_request_before) + 1 \
+			and handoff.get("state") == &"landing_pending" and int(handoff.get("entity_generation", 0)) > 0
+	, 8.0, "the original pilot's sole real landing edge starts the current authoritative physical handoff"):
+		return false
+	var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	_ordinary_late_join_retained["landing_generation"] = int(handoff.entity_generation)
+	_write("host.late_landing_accepted", {"landing_generation": int(handoff.entity_generation),
+		"remote_receipt": helm.get_roll_receipt(), "target_id": handoff.get("target_id")})
+	_ordinary_late_join_stage = "strict_dock"
+	if not await _ordinary_boundary(_ordinary_late_host_docked,
+		maxf(0.0, float(dock_deadline - Time.get_ticks_msec()) / 1000.0),
+		"within the selected twenty-four seconds the real home berth holds a strict physical dock and committed landed entity"):
+		return false
+	var position := _craft.global_position - _game.world.global_position
+	_write("host.late_docked", {"fields": _ordinary_late_pilot_fields(peer),
+		"landing_generation": int(handoff.entity_generation), "target_id": berth.berth_id,
+		"station_position": [position.x, position.y, position.z],
+		"world_position": [_craft.global_position.x, _craft.global_position.y, _craft.global_position.z],
+		"pose_tick": int(_game.get("_network_boarding_server_tick")), "remote_receipt": helm.get_roll_receipt(),
+		"wall": Time.get_unix_time_from_system()})
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".late_dock_consumed", 8.0):
+			return false
+	if not _ordinary_require(_ordinary_late_host_docked(), "both consumed arrivals preserve the original pilot and actual committed home berth"):
+		return false
+	_write("host.late_prefix_complete", {})
+	return true
+
+func _ordinary_late_unclaimed_station() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	return _ordinary_same_identity() and _player.get_instance_id() == _ordinary_player_id \
+		and _game.phase == GameFlow.Phase.APPROACH_SHIP and _player.is_on_floor() and _player.is_control_enabled() \
+		and not _player.is_seated() and not bool(_game.get("_piloting")) \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and (source == null or not source.is_bound()) and _craft.get_crew_role_authority() == null \
+		and _game._network_local_role_presentation().get("local_role") == &"observer"
+
+func _ordinary_late_received_dock() -> Dictionary:
+	if not is_instance_valid(_game.network_session):
+		return {"available": false}
+	var sections := _game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	var landing: Dictionary = {}
+	var owner: Dictionary = {}
+	for row: Dictionary in sections.get("landing", []):
+		if row.get("entity_id") == _craft.get_ship_id():
+			landing = row
+	for row: Dictionary in sections.get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			owner = row
+	var sample := _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+	var docked := _read("host.late_docked")
+	var berth: ShipBerth = null
+	if not str(docked.get("target_id", "")).is_empty():
+		berth = _game.call(&"_resolve_berth_node", StringName(docked.target_id)) as ShipBerth
+	var position := _craft.global_position - _game.world.global_position
+	var berth_position := berth.get_dock_transform().origin - _game.world.global_position if berth != null else Vector3.INF
+	var landing_position: Variant = landing.get("position")
+	return {"landing": _ordinary_fields(landing, ["entity_id", "entity_generation", "state", "landing_revision", "landing_server_tick"]),
+		"landing_world_position": [landing_position.x, landing_position.y, landing_position.z] if landing_position is Vector3 else [],
+		"landing_position_finite": landing_position is Vector3 and (landing_position as Vector3).is_finite(),
+		"sample": _ordinary_fields(sample, ["ship_id", "pose_tick", "entity_generation", "destroyed"]),
+		"operation": _ordinary_fields(sample.get("operation_presentation", {}) as Dictionary, ["engine", "landed", "docked", "landing"]),
+		"ownership": _ordinary_fields(owner, ["ship_id", "ship_generation", "owner_peer_id", "owner_peer_generation", "ownership_generation"]),
+		"authored_home_id": _craft.get_home_berth_id(), "authored_target_id": berth.berth_id if berth != null else &"",
+		"authored_berth_station_position": [berth_position.x, berth_position.y, berth_position.z] if berth != null else [],
+		"craft_station_position": [position.x, position.y, position.z],
+		"expected_host_station_position": docked.get("station_position", []), "expected_host_world_position": docked.get("world_position", []),
+		"phase": _game.phase, "player_id": str(_player.get_instance_id()), "role": _game._network_local_role_presentation().get("local_role"),
+		"boarding": _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"])}
+
+func _ordinary_late_consumed_dock(docked: Dictionary) -> bool:
+	if not (_ordinary_local_pilot_is_current() if _role == "client" else (_ordinary_reconnect_unclaimed_cabin() if _ordinary_two_client_passenger_reconnect else _ordinary_late_unclaimed_station())):
+		return false
+	var sample := _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+	var operation := sample.get("operation_presentation", {}) as Dictionary
+	var fields := docked.get("fields", {}) as Dictionary
+	var sections := _game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	var owner: Dictionary = {}
+	var landing: Dictionary = {}
+	for row: Dictionary in sections.get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			owner = row
+	for row: Dictionary in sections.get("landing", []):
+		if row.get("entity_id") == _craft.get_ship_id():
+			landing = row
+	var position := _craft.global_position - _game.world.global_position
+	var expected: Array = docked.get("station_position", [])
+	var expected_world: Array = docked.get("world_position", [])
+	var berth := _game.call(&"_resolve_berth_node", StringName(docked.get("target_id", &""))) as ShipBerth
+	var landing_position: Variant = landing.get("position")
+	if berth == null or berth.berth_id != _craft.get_home_berth_id() \
+		or not landing_position is Vector3 or not (landing_position as Vector3).is_finite():
+		return false
+	var berth_position := berth.get_dock_transform().origin - _game.world.global_position
+	# Canonical landing.position is the host's GLOBAL publication position.
+	# Hull and authored-berth comparisons use each peer's station frame.
+	return expected.size() == 3 and expected_world.size() == 3 \
+		and position.distance_to(Vector3(float(expected[0]), float(expected[1]), float(expected[2]))) <= 0.5 \
+		and berth_position.distance_to(Vector3(float(expected[0]), float(expected[1]), float(expected[2]))) <= 0.05 \
+		and position.distance_to(berth_position) <= 0.5 \
+		and (landing_position as Vector3).distance_to(Vector3(float(expected_world[0]), float(expected_world[1]), float(expected_world[2]))) <= 0.05 \
+		and sample.get("ship_id") == _craft.get_ship_id() and int(sample.get("pose_tick", 0)) >= int(docked.get("pose_tick", 1)) \
+		and not bool(sample.get("destroyed", true)) and bool(operation.get("landed", false)) and bool(operation.get("docked", false)) \
+		and _ordinary_fields(owner, ["ship_id", "ship_generation", "owner_peer_id", "owner_peer_generation", "ownership_generation"]) == (fields.get("ownership", {}) as Dictionary) \
+		and landing.get("entity_id") == _craft.get_ship_id() and landing.get("state") == &"landed" \
+		and int(landing.get("landing_revision", 0)) > 0 and int(landing.get("landing_server_tick", 0)) > 0 \
+		and int(landing.get("entity_generation", 0)) == int(docked.get("landing_generation", -1))
+
+func _ordinary_late_join_pilot() -> bool:
+	_ordinary_late_join_stage = "initial_departure"
+	if not await _wait_file("host.late_flight_go", 8.0):
+		return false
+	_ordinary_action(&"move_forward", true, 0.35)
+	if not await _wait_file("host.late_departed", 8.0):
+		return false
+	_ordinary_action(&"move_forward", false)
+	_ordinary_action(&"brake", true)
+	if not await _wait_file("host.late_braked", 8.0):
+		return false
+	_ordinary_late_join_stage = "wait_late_admission"
+	if not await _wait_file("host.late_landing_go", 120.0):
+		return false
+	var go := _read("host.late_landing_go")
+	var before := (_game.get("_network_remote_helm") as Dictionary).duplicate(true)
+	await _ordinary_press(&"landing_assist")
+	_write("client.late_landing_sent", {"remote_helm_before": _ordinary_fields(before,
+		["stream_id", "sequence", "landing_request_id", "producer_stream"]),
+		"remote_helm_after": _ordinary_fields(_game.get("_network_remote_helm") as Dictionary,
+		["stream_id", "sequence", "landing_request_id", "producer_stream"]),
+		"phase": _game.phase, "wall": Time.get_unix_time_from_system()})
+	if not await _wait_file("host.late_landing_accepted", 8.0):
+		return false
+	_ordinary_action(&"brake", false)
+	_ordinary_late_join_stage = "strict_dock"
+	if not await _wait_file("host.late_docked", maxf(0.0, float(go.get("dock_deadline_unix", 0.0)) - Time.get_unix_time_from_system())):
+		return false
+	var docked := _read("host.late_docked")
+	if not await _ordinary_boundary(func(): return _ordinary_late_consumed_dock(docked), 8.0,
+		"original pilot consumes actual strict home arrival with unchanged physical seat, source and ownership"):
+		return false
+	_write("client.late_dock_consumed", _ordinary_late_received_dock())
+	return await _wait_file("host.late_prefix_complete", 8.0)
+
+func _ordinary_late_join_observer() -> bool:
+	_ordinary_late_join_stage = "airborne_observer"
+	var departed := _read("host.late_departed")
+	var fields := departed.get("fields", {}) as Dictionary
+	if not await _ordinary_boundary(func():
+		var sample := _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+		var operation := sample.get("operation_presentation", {}) as Dictionary
+		var owner: Dictionary = {}
+		for row: Dictionary in (_game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("ownership", []):
+			if row.get("ship_id") == _craft.get_ship_id():
+				owner = row
+		var body := fields.get("body", {}) as Dictionary
+		var relationship := _game.network_session.get_moving_interior_latest_relationship(StringName(body.get("entity_id", "")))
+		return _ordinary_late_unclaimed_station() and sample.get("ship_id") == _craft.get_ship_id() \
+			and int(sample.get("pose_tick", 0)) >= int(departed.get("pose_tick", 1)) and not bool(sample.get("destroyed", true)) \
+			and not operation.is_empty() and not bool(operation.get("landed", true)) and not bool(operation.get("docked", true)) \
+			and _ordinary_fields(owner, ["ship_id", "ship_generation", "owner_peer_id", "owner_peer_generation", "ownership_generation"]) == (fields.get("ownership", {}) as Dictionary) \
+			and _ordinary_fields(relationship, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"]) == body
+	, 8.0, "genuinely late station Player consumes fresh postdeparture airborne craft, pilot relationship and ownership without any aboard grant"):
+		return false
+	_write("client_b.late_airborne_current", {"sample": _ordinary_fields(_game._network_craft_pose_stream.latest_sample(_craft.get_ship_id()),
+		["ship_id", "pose_tick", "entity_generation", "destroyed"]), "phase": _game.phase,
+		"player_id": str(_player.get_instance_id()), "wall": Time.get_unix_time_from_system()})
+	if not await _wait_file("host.late_landing_go", 8.0):
+		return false
+	var go := _read("host.late_landing_go")
+	_ordinary_late_join_stage = "strict_dock"
+	if not await _wait_file("host.late_docked", maxf(0.0, float(go.get("dock_deadline_unix", 0.0)) - Time.get_unix_time_from_system())):
+		return false
+	var docked := _read("host.late_docked")
+	if not await _ordinary_boundary(func(): return _ordinary_late_consumed_dock(docked), 8.0,
+		"late unclaimed station Player consumes the real committed home arrival before starting the authored boarding walk"):
+		return false
+	_write("client_b.late_dock_consumed", _ordinary_late_received_dock())
+	return await _wait_file("host.late_prefix_complete", 8.0)
+
+
+# Contention is a successor to the unchanged full BOARD/MOVING journey. These
+# helpers only read production owners; all transitions still come from Input.
+const ORDINARY_SEAT_RACE_STAGES := [
+	"brake", "walkers", "approach", "race", "loser_clear", "winner_stand", "winner_clear",
+	"transfer_approach", "transfer", "release", "restore_pilot", "restore_passenger", "renewed",
+]
+
+func _ordinary_seat_race_waypoint(role: String, clearance: bool = false) -> Vector3:
+	var entry := (_station_contract().entry_transform as Transform3D).origin
+	return entry + _craft.global_basis.z * ((-1.0 if role == "client" else 1.0) * (1.45 if clearance else 0.65))
+
+func _ordinary_seat_race_local_receipt() -> Dictionary:
+	var source := _game.get_network_remote_body_intent_source()
+	return {"identity": _ordinary_walking_identity.duplicate(true), "peer_id": _ordinary_peer_id,
+		"pid": OS.get_process_id(), "player_id": str(_player.get_instance_id()),
+		"stream_id": int(source.get_audit().get("stream_id", -1)),
+		"request_id": source.get_interaction_request_id(), "physics_frame": Engine.get_physics_frames(),
+		"wall": Time.get_unix_time_from_system(), "toast_serial": int(_game.hud.get("_toast_serial"))}
+
+func _ordinary_seat_race_walk_position() -> Dictionary:
+	var local := _craft.to_local(_player.global_position)
+	var source := _game.get_network_remote_body_intent_source()
+	var latest := _game.network_session.get_moving_interior_latest_relationship(source.get_entity_id())
+	var accepted := (latest.get("frame_local_transform", Transform3D.IDENTITY) as Transform3D).origin
+	return {"local_position": [local.x, local.y, local.z],
+		"accepted_host_position": [accepted.x, accepted.y, accepted.z],
+		"accepted_server_tick": int(latest.get("server_tick", -1)),
+		"entity_generation": int(latest.get("entity_generation", 0)),
+		"physics_frame": Engine.get_physics_frames(), "wall": Time.get_unix_time_from_system()}
+
+func _ordinary_seat_race_host_walk_positions() -> Dictionary:
+	var positions: Dictionary = {}
+	for role: String in ["client", "client_b"]:
+		var body := (_ordinary_seat_race_retained.bodies as Dictionary).get(role) as PlayerController
+		var local := _craft.to_local(body.global_position)
+		positions[role] = {"position": [local.x, local.y, local.z],
+			"body": _ordinary_node_identity(body), "floor": body.is_on_floor()}
+	return positions
+
+func _ordinary_seat_race_local_walking() -> bool:
+	var view := _game.network_session.get_passenger_replica_snapshot()
+	return _ordinary_same_identity() and _ordinary_walking_identity_is_preserved() \
+		and _ordinary_supported_cabin() and not _player.is_seated() and not bool(_game.get("_piloting")) \
+		and (view.get("assignment", {}) as Dictionary).is_empty() and not bool(view.get("seated", false)) \
+		and _ordinary_hud_role_is_current(&"passenger") and _craft.get_crew_role_authority() == null
+
+func _ordinary_seat_race_host_base() -> bool:
+	var baseline := _ordinary_seat_race_retained.baseline as Dictionary
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var owner := _ordinary_seat_race_retained.owner as CrewSeatRoleAuthority
+	return _game.network_session == _ordinary_seat_race_retained.session and _game.network_session.is_server() \
+		and _game.network_session.is_session_active() and admitted.size() == 2 \
+		and admitted.has(int(baseline.pilot_peer)) and admitted.has(int(baseline.passenger_peer)) \
+		and _ordinary_peer_generation(int(baseline.pilot_peer)) == int(baseline.pilot_peer_generation) \
+		and _ordinary_peer_generation(int(baseline.passenger_peer)) == int(baseline.passenger_peer_generation) \
+		and _craft.get_crew_role_authority() == owner \
+		and int(_game.network_session.get_owned_ship(_craft.get_ship_id()).get("ship_generation", 0)) == int((baseline.ownership as Dictionary).ship_generation) \
+		and _game.phase == GameFlow.Phase.INTRO and _player.get_instance_id() == _ordinary_player_id \
+		and not _player.is_seated() and not _player.is_control_enabled()
+
+func _ordinary_seat_race_host_body(role: String, seated: bool) -> bool:
+	var identity := (_read(role + ".seat_race_walkers_done").get("identity", {}) as Dictionary)
+	var peer := int(identity.get("peer_id", 0))
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var record := simulation.get_body_record(avatar)
+	var publication := _ordinary_publication(avatar)
+	var movement := _game.network_session.get_movement_avatar_snapshot(avatar)
+	var walking := _read(role + ".seat_race_walkers_done")
+	if body == null or body != (_ordinary_seat_race_retained.get("bodies", {}) as Dictionary).get(role) \
+		or int(identity.get("entity_generation", 0)) <= 0 \
+		or int(record.get("owner_peer_id", 0)) != peer \
+		or int(record.get("entity_generation", 0)) != int(identity.get("entity_generation", -1)) \
+		or int(movement.get("stream_id", -1)) != int(walking.get("stream_id", -2)) \
+		or body.get_cabin_containment_report().get("frame") != _craft \
+		or publication.get("occupant") != body or int(publication.get("owner_peer_id", 0)) != peer:
+		return false
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var assignment := owner.get_assignment(peer, avatar)
+	if seated:
+		var seat := simulation.get_body_crew_seat(avatar)
+		return body.is_seated_at(_station_anchor()) and seat != null and seat.get_seat_anchor() == _station_anchor() \
+			and record.get("seat_state") == &"seated" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID \
+			and assignment.get("role") == &"passenger" \
+			and int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED
+	return not body.is_seated() and body.is_on_floor() and assignment.is_empty() \
+		and int(publication.get("published_state", -1)) == NetworkMovingInteriorRelationship.STATE_WALKING
+
+func _ordinary_seat_race_observe_claims() -> bool:
+	if not _ordinary_seat_race_host_base():
+		return false
+	var simulation := _game.get_network_remote_body_simulation()
+	var winner := ""
+	var loser := ""
+	var both_observed := true
+	for role: String in ["client", "client_b"]:
+		var ready := _read(role + ".seat_race_approach_done")
+		var identity := ready.get("identity", {}) as Dictionary
+		var avatar := StringName(identity.get("entity_id", ""))
+		var result := simulation.get_body_record(avatar).get("crew_interaction_result", {}) as Dictionary
+		if int(result.get("interaction_request_id", 0)) != int(ready.get("request_id", 0)) + 1 \
+			or result.get("seat_id") != HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID \
+			or result.get("role") != &"passenger" or result.get("entity_id") != avatar \
+			or int(result.get("entity_generation", 0)) != int(identity.get("entity_generation", -1)) \
+			or int(result.get("owner_peer_id", 0)) != int(identity.get("peer_id", -1)) \
+			or int(result.get("stream_id", -1)) != int(ready.get("stream_id", -2)):
+			both_observed = false
+			continue
+		if not _ordinary_seat_race_first_seen.has(role):
+			_ordinary_seat_race_first_seen[role] = {"physics_frame": Engine.get_physics_frames(),
+				"server_tick": int(_game.get("_network_boarding_server_tick")),
+				"ready": ready.duplicate(true), "result": result.duplicate(true)}
+		if bool(result.get("accepted", false)) and result.get("status") == &"claimed":
+			if not winner.is_empty():
+				return false
+			winner = role
+		elif not bool(result.get("accepted", true)) and result.get("status") == &"seat_occupied":
+			loser = role
+		else:
+			return false
+	if not both_observed or winner.is_empty() or loser.is_empty() or not _ordinary_seat_race_host_body(winner, true) \
+		or not _ordinary_seat_race_host_body(loser, false):
+		return false
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var assignments: Array = owner.get_snapshot().get("assignments", [])
+	if assignments.size() != 1:
+		return false
+	_ordinary_seat_race_retained["winner"] = winner
+	_ordinary_seat_race_retained["loser"] = loser
+	_ordinary_seat_race_retained["winning_seat"] = (assignments[0] as Dictionary).duplicate(true)
+	return true
+
+func _ordinary_seat_race_restored() -> bool:
+	if not _ordinary_seat_race_host_base():
+		return false
+	var baseline := _ordinary_seat_race_retained.baseline as Dictionary
+	var pilot := int(baseline.pilot_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(pilot)
+	var publication := _ordinary_publication(avatar)
+	var wire := publication.get("wire", {}) as Dictionary
+	var walking := _read("client.seat_race_walkers_done").get("identity", {}) as Dictionary
+	var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var current := _ordinary_manifest(pilot, int(baseline.passenger_peer))
+	var old_helm := _ordinary_seat_race_retained.old_helm as WeakRef
+	var assignments: Array = _craft.get_crew_role_authority().get_snapshot().get("assignments", [])
+	var occupancies: Array = _game.network_session.get_boarding_snapshot().get("occupancies", [])
+	var count := 0
+	for held: Dictionary in occupancies:
+		if held.get("ship_id") == _craft.get_ship_id():
+			count += 1
+	return helm != null and old_helm.get_ref() == null and _craft.is_remote_piloted() \
+		and int(remote.get("peer_id", 0)) == pilot and int(helm.get_audit().get("pilot_peer_id", 0)) == pilot \
+		and int((current.ownership as Dictionary).get("owner_peer_id", 0)) == pilot \
+		and int((current.ownership as Dictionary).get("ownership_generation", 0)) > int((baseline.ownership as Dictionary).ownership_generation) \
+		and (current.pilot_seat as Dictionary).get("role") == &"pilot" \
+		and int((current.pilot_seat as Dictionary).get("claim_sequence", 0)) > int((baseline.pilot_seat as Dictionary).claim_sequence) \
+		and current.passenger_boarding == baseline.passenger_boarding and count == 2 and assignments.size() == 1 \
+		and publication.get("occupant") == _craft.get_pilot_seat_anchor() and bool(publication.get("seated", false)) \
+		and int(publication.get("owner_peer_id", 0)) == pilot \
+		and wire.get("entity_id") == avatar and int(wire.get("entity_generation", 0)) == int(walking.get("entity_generation", -1)) \
+		and int(wire.get("occupancy_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED \
+		and _game.get_network_remote_body_simulation().get_body(avatar) == null \
+		and _ordinary_seat_race_host_body("client_b", true)
+
+func _ordinary_seat_race_host(baseline: Dictionary) -> bool:
+	var old_helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if not _ordinary_require(old_helm != null, "seat contention starts after full moving completion with the original real helm"):
+		return false
+	_ordinary_seat_race_retained = {"baseline": baseline.duplicate(true), "session": _game.network_session,
+		"owner": _craft.get_crew_role_authority(), "old_helm": weakref(old_helm), "bodies": {},
+		"original_passenger_body": _game.get_network_remote_body_simulation().get_body(GameFlow.network_client_boarding_avatar_id(int(baseline.passenger_peer)))}
+	old_helm = null # Keep no strong test reference across its legitimate retirement.
+	for stage: String in ORDINARY_SEAT_RACE_STAGES:
+		_ordinary_seat_race_stage = stage
+		var approach_deadline := Time.get_ticks_msec() + 15000 if stage == "approach" else 0
+		var before := _craft.global_position
+		var helm_before := _craft.get_command_source() as NetworkRemotePilotCommandSource
+		var delivered_before := int(helm_before.get_audit().get("delivered", 0)) if helm_before != null else 0
+		var go := {"physics_frame": Engine.get_physics_frames(), "wall": Time.get_unix_time_from_system()}
+		if stage == "approach":
+			go["approach_deadline_unix"] = Time.get_unix_time_from_system() + 15.0
+			go["host_positions"] = _ordinary_seat_race_host_walk_positions()
+		_write("host.seat_race_" + stage + "_go", go)
+		helm_before = null
+		if stage == "race" and not await _ordinary_boundary(_ordinary_seat_race_observe_claims, 8.0,
+			"one shared eight-second contention boundary observes both exact real edges, one physical winner and one occupied-seat loser"):
+			return false
+		if stage == "approach":
+			for leg: String in ["lane", "longitudinal"]:
+				for role: String in ["client", "client_b"]:
+					if not await _wait_file(role + ".seat_race_approach_" + leg + "_done",
+						maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)):
+						return false
+				var reached := _ordinary_seat_race_host_walk_positions()
+				for role: String in ["client", "client_b"]:
+					var position: Array = (reached[role] as Dictionary).position
+					var side := -1.0 if role == "client" else 1.0
+					var fixed_goal := _craft.to_local(_ordinary_seat_race_waypoint(role))
+					if not _ordinary_require(float(position[0]) * side >= 0.8 \
+						and absf(float(position[0]) - side * 1.2) <= 0.30 \
+						and bool((reached[role] as Dictionary).floor) \
+						and (leg != "longitudinal" or absf(float(position[2]) - fixed_goal.z) <= 0.30),
+						"actual host capsule reaches the separated ordinary approach lane within the shared original deadline: " + role + "/" + leg):
+						return false
+				_write("host.seat_race_approach_" + leg + "_checked", {"host_positions": reached,
+					"physics_frame": Engine.get_physics_frames(), "wall": Time.get_unix_time_from_system()})
+		for role: String in ["client", "client_b"]:
+			if not await _wait_file(role + ".seat_race_" + stage + "_done",
+				maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0) if stage == "approach" \
+				else (15.0 if stage in ["loser_clear", "winner_clear", "transfer_approach", "restore_pilot", "restore_passenger"] else 8.0)):
+				return false
+		if not _ordinary_require(_ordinary_seat_race_host_base(), "seat contention preserves both original processes' admission, host, craft and role owner: " + stage):
+			return false
+		var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+		if stage == "walkers":
+			for role: String in ["client", "client_b"]:
+				var receipt := _read(role + ".seat_race_walkers_done")
+				var identity := receipt.get("identity", {}) as Dictionary
+				var admitted := _read(role + ".admitted")
+				var peer := int(identity.get("peer_id", 0))
+				var body := _game.get_network_remote_body_simulation().get_body(GameFlow.network_client_boarding_avatar_id(peer))
+				(_ordinary_seat_race_retained.bodies as Dictionary)[role] = body
+				if not _ordinary_require(int(receipt.get("pid", 0)) == int(admitted.get("pid", -1)) \
+					and str(receipt.get("player_id", "")) == str(admitted.get("player_id", "")) \
+					and peer == int(admitted.get("peer_id", -1)) \
+					and (role != "client_b" or (body == _ordinary_seat_race_retained.original_passenger_body \
+						and int(identity.get("entity_generation", 0)) == int((baseline.passenger_body as Dictionary).entity_generation))) \
+					and (role != "client" or int(receipt.get("stream_id", -1)) > int(receipt.get("prior_stream_id", -1))),
+					"helm release retains the same actual Player/process/admitted peer and appropriate fresh/retained body stream: " + role):
+					return false
+		var check := func() -> bool:
+			if stage == "brake":
+				return _craft.velocity.length() <= 0.1 and _ordinary_pilot_is_current(int(baseline.pilot_peer)) \
+					and _craft.get_last_ship_command().brake
+			if stage == "walkers":
+				var ownership := _game.network_session.get_owned_ship(_craft.get_ship_id())
+				return _ordinary_seat_race_host_body("client", false) and _ordinary_seat_race_host_body("client_b", false) \
+					and not _craft.is_remote_piloted() and not (_game.get("_network_remote_pilots") as Dictionary).has(_craft.get_ship_id()) \
+					and int(ownership.get("owner_peer_id", -1)) == 0 \
+					and int(ownership.get("ownership_generation", 0)) > int((baseline.ownership as Dictionary).ownership_generation)
+			if stage in ["approach", "winner_stand", "winner_clear", "transfer_approach", "release"]:
+				return _ordinary_seat_race_host_body("client", false) and _ordinary_seat_race_host_body("client_b", false) \
+					and (owner.get_snapshot().get("assignments", []) as Array).is_empty()
+			if stage in ["race", "loser_clear"]:
+				return _ordinary_seat_race_host_body(str(_ordinary_seat_race_retained.winner), true) \
+					and _ordinary_seat_race_host_body(str(_ordinary_seat_race_retained.loser), false) \
+					and (owner.get_snapshot().get("assignments", []) as Array).size() == 1
+			if stage == "transfer":
+				var assignments: Array = owner.get_snapshot().get("assignments", [])
+				return assignments.size() == 1 and _ordinary_seat_race_host_body(str(_ordinary_seat_race_retained.loser), true) \
+					and _ordinary_seat_race_host_body(str(_ordinary_seat_race_retained.winner), false) \
+					and int((assignments[0] as Dictionary).get("claim_sequence", 0)) > int((_ordinary_seat_race_retained.winning_seat as Dictionary).claim_sequence) \
+					and int((assignments[0] as Dictionary).get("seat_generation", 0)) == int((_ordinary_seat_race_retained.winning_seat as Dictionary).seat_generation)
+			if stage == "restore_pilot":
+				var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+				return helm != null and int(helm.get_audit().get("pilot_peer_id", 0)) == int(baseline.pilot_peer) \
+					and _ordinary_seat_race_host_body("client_b", false)
+			if stage == "restore_passenger":
+				return _ordinary_seat_race_restored()
+			if stage == "renewed":
+				var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+				return _ordinary_seat_race_restored() and helm != null and _craft.global_position.distance_to(before) > 5.0 \
+					and int(helm.get_audit().get("delivered", 0)) > delivered_before and helm.is_holding_command() \
+					and _craft.get_last_ship_command().throttle > 0.0 and _craft.velocity.length() > 0.1 \
+					and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_ONLINE
+			return false
+		if not await _ordinary_boundary(check,
+			minf(8.0, maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)) if stage == "approach" else 8.0,
+			"authoritative original actors complete actual seat contention stage: " + stage):
+			return false
+		if stage == "approach":
+			var bodies := _ordinary_seat_race_retained.bodies as Dictionary
+			var first := bodies.client as PlayerController
+			var second := bodies.client_b as PlayerController
+			if not _ordinary_require(first.global_position.distance_to(second.global_position) > 0.8,
+				"both ordinary approaches leave distinct physical contenders at separated points beside the same chair"):
+				return false
+		var checked := {"stage": stage, "first_seen": _ordinary_seat_race_first_seen.duplicate(true)}
+		if _ordinary_seat_race_retained.has("winner"):
+			checked["winner"] = _ordinary_seat_race_retained.winner
+			checked["loser"] = _ordinary_seat_race_retained.loser
+			checked["winning_seat"] = _ordinary_seat_race_retained.winning_seat
+		if stage == "transfer":
+			checked["transfer_seat"] = (owner.get_snapshot().get("assignments", []) as Array)[0]
+		if stage in ["restore_passenger", "renewed"]:
+			checked["manifest"] = _ordinary_manifest(int(baseline.pilot_peer), int(baseline.passenger_peer))
+		_write("host.seat_race_" + stage + "_checked", checked)
+		for role: String in ["client", "client_b"]:
+			if not await _wait_file(role + ".seat_race_" + stage + "_retained",
+				minf(8.0, maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)) if stage == "approach" else 8.0):
+				return false
+	return true
+
+func _ordinary_seat_race_client() -> bool:
+	var outcome: Dictionary = {}
+	var race_ready: Dictionary = {}
+	var helm_prepress: Dictionary = {}
+	var prior_source := _game.get_network_remote_body_intent_source()
+	var prior_stream := int(prior_source.get_audit().get("stream_id", -1))
+	for stage: String in ORDINARY_SEAT_RACE_STAGES:
+		_ordinary_seat_race_stage = stage
+		if not await _wait_file("host.seat_race_" + stage + "_go", 8.0):
+			return false
+		var approach_deadline := 0
+		var winner := str(outcome.get("winner", ""))
+		var loser := str(outcome.get("loser", ""))
+		if stage == "brake":
+			if _role == "client":
+				_ordinary_action(&"brake", true)
+			if not await _ordinary_boundary(func(): return _craft.velocity.length() <= 0.1, 8.0,
+				"ordinary pilot brake stops the actual consumed Halyard before relinquishing helm"):
+				return false
+		elif stage == "walkers":
+			var walkers_deadline := Time.get_ticks_msec() + 8000
+			if _role == "client":
+				_ordinary_action(&"brake", false)
+				if not await _ordinary_boundary(func():
+					var sample: Dictionary = _game.get("_network_craft_pose_stream").latest_sample(_craft.get_ship_id())
+					var operation := sample.get("operation_presentation", {}) as Dictionary
+					return not sample.is_empty() and sample.get("ship_id") == _craft.get_ship_id() \
+						and not bool(sample.get("destroyed", false)) and not operation.is_empty() \
+						and StringName(operation.get("engine", &"")) == HeroShip.ENGINE_OFFLINE
+				, maxf(0.0, float(walkers_deadline - Time.get_ticks_msec()) / 1000.0),
+					"released ordinary brake reaches the accepted current host OFFLINE exit prerequisite before the sole Interact"):
+					return false
+				helm_prepress = {"sample": _game.get("_network_craft_pose_stream").latest_sample(_craft.get_ship_id()).duplicate(true),
+					"phase": _game.phase, "physics_frame": Engine.get_physics_frames(),
+					"wall": Time.get_unix_time_from_system(), "deadline_msec": walkers_deadline,
+					"boarding_audit": _game.get_network_client_boarding_audit()}
+			await _ordinary_press(&"interact")
+			if not await _ordinary_boundary(func(): return _ordinary_supported_cabin() and not _player.is_seated() \
+				and not bool(_game.get("_piloting")) and _ordinary_hud_role_is_current(&"passenger"),
+				maxf(0.0, float(walkers_deadline - Time.get_ticks_msec()) / 1000.0),
+				"ordinary Interact releases the original helm/chair into a confirmed supported walking berth"):
+				return false
+			var source := _game.get_network_remote_body_intent_source()
+			_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(source.get_entity_id()),
+				"entity_generation": source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+		elif stage == "approach":
+			var go := _read("host.seat_race_approach_go")
+			approach_deadline = Time.get_ticks_msec() + maxi(0, int((float(go.get("approach_deadline_unix", 0.0)) - Time.get_unix_time_from_system()) * 1000.0))
+			var prepath := _ordinary_seat_race_local_receipt()
+			prepath["positions"] = _ordinary_seat_race_walk_position()
+			_write(_role + ".seat_race_approach_before", prepath)
+			var start := _craft.to_local(_player.global_position)
+			var fixed_goal := _ordinary_seat_race_waypoint(_role)
+			var goal_local := _craft.to_local(fixed_goal)
+			var lane_x := -1.2 if _role == "client" else 1.2
+			for leg: String in ["lane", "longitudinal"]:
+				var target := _craft.to_global(Vector3(lane_x, 0.52, start.z if leg == "lane" else goal_local.z))
+				if not await _ordinary_walk_to(target, true, approach_deadline):
+					return false
+				var reached := _ordinary_seat_race_local_receipt()
+				reached["positions"] = _ordinary_seat_race_walk_position()
+				_write(_role + ".seat_race_approach_" + leg + "_done", reached)
+				if not await _wait_file("host.seat_race_approach_" + leg + "_checked",
+					maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)):
+					return false
+			if not await _ordinary_walk_to(fixed_goal, true, approach_deadline):
+				return false
+			await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+			if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+				and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+				minf(8.0, maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)),
+				"ordinary lateral detour reaches the unchanged role-fixed chair approach within its original shared deadline"):
+				return false
+		elif stage in ["loser_clear", "winner_clear", "transfer_approach"]:
+			if (stage in ["loser_clear", "transfer_approach"] and _role == loser) \
+				or (stage == "winner_clear" and _role == winner):
+				if not await _ordinary_walk_to(_ordinary_seat_race_waypoint(_role, stage in ["loser_clear", "winner_clear"]), true):
+					return false
+				if stage == "transfer_approach":
+					await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+					if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+						and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+						8.0, "ordinary separated approach discovers the same physical crew_port_00 target"):
+						return false
+		elif stage == "race":
+			# Both peers execute this immediately after the same ready/go barrier.
+			await _ordinary_press(&"interact")
+		elif stage in ["winner_stand", "release"]:
+			if _role == (winner if stage == "winner_stand" else loser):
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(_ordinary_seat_race_local_walking, 8.0,
+					"ordinary current occupant stands from the same contested physical chair: " + stage):
+					return false
+		elif stage == "transfer":
+			if _role == loser:
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+					"the original rejected contender freshly claims that same physical chair after normal release"):
+					return false
+		elif stage == "restore_pilot" and _role == "client":
+			await _client_loadmaster_pilot()
+			if not _failures.is_empty() or not _ordinary_local_pilot_is_current():
+				return false
+		elif stage == "restore_passenger" and _role == "client_b":
+			if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+				return false
+			await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+			await _ordinary_press(&"interact")
+			if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+				"original passenger physically retakes the same chair after original pilot restoration"):
+				return false
+		elif stage == "renewed" and _role == "client":
+			_ordinary_action(&"move_forward", true, 0.35)
+		var receipt := _ordinary_seat_race_local_receipt()
+		if stage == "walkers":
+			receipt["prior_stream_id"] = prior_stream
+			if _role == "client":
+				receipt["helm_prepress"] = helm_prepress
+		if stage == "approach":
+			receipt["positions"] = _ordinary_seat_race_walk_position()
+			race_ready = receipt.duplicate(true)
+		_write(_role + ".seat_race_" + stage + "_done", receipt)
+		if not await _wait_file("host.seat_race_" + stage + "_checked",
+			minf(8.0, maxf(0.0, float(approach_deadline - Time.get_ticks_msec()) / 1000.0)) if stage == "approach" else 8.0):
+			return false
+		var checked := _read("host.seat_race_" + stage + "_checked")
+		if stage == "race":
+			outcome = checked
+			winner = str(outcome.get("winner", ""))
+			loser = str(outcome.get("loser", ""))
+			if not await _ordinary_boundary(func():
+				var view := _game.network_session.get_passenger_replica_snapshot()
+				var result := view.get("crew_interaction_result", {}) as Dictionary
+				var source := _game.get_network_remote_body_intent_source()
+				var exact: bool = int(result.get("interaction_request_id", 0)) == int(race_ready.get("request_id", 0)) + 1 \
+					and int(result.get("interaction_request_id", 0)) == source.get_interaction_request_id() \
+					and int(result.get("stream_id", -1)) == int(race_ready.get("stream_id", -2)) \
+					and result.get("entity_id") == source.get_entity_id() \
+					and int(result.get("entity_generation", 0)) == source.get_entity_generation() \
+					and int(result.get("owner_peer_id", 0)) == _ordinary_peer_id \
+					and result.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID
+				if _role == winner:
+					return exact and bool(result.get("accepted", false)) and _ordinary_local_passenger_is_current() \
+						and int(_game.hud.get("_toast_serial")) == int(race_ready.toast_serial)
+				return _role == loser and exact and result.get("status") == &"seat_occupied" \
+					and _ordinary_seat_race_local_walking() and _game.get("_network_engineer_pending_seat") == null \
+					and int(_game.hud.get("_toast_serial")) == int(race_ready.toast_serial) + 1 \
+					and (_game.hud.get("_toast_title") as Label).text == "CREW SEAT UNAVAILABLE" \
+					and (_game.hud.get("_toast_detail") as Label).text == "Another crew member occupies this chair"
+			, 8.0, "both original contenders consume one real winner/refusal, truthful controls and exact once-only requester feedback"):
+				return false
+		elif stage == "loser_clear" and _role == loser:
+			if not _ordinary_require(int(_game.hud.get("_toast_serial")) == int(race_ready.toast_serial) + 1,
+				"retained periodic refusal cannot replay while the original loser walks clear"):
+				return false
+		elif stage == "transfer" and _role == loser:
+			var view := _game.network_session.get_passenger_replica_snapshot()
+			var actual := view.get("assignment", {}) as Dictionary
+			var expected := checked.get("transfer_seat", {}) as Dictionary
+			var keys := ["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id",
+				"frame_id", "anchor_id", "seat_generation", "claim_sequence"]
+			if not _ordinary_require(actual.size() == keys.size() and expected.size() == keys.size() \
+				and keys.all(func(key: String) -> bool: return actual.has(key) and expected.has(key)) \
+				and _ordinary_fields(actual, keys) == _ordinary_fields(expected, keys),
+				"original loser consumes the host's fresh same-generation newer chair claim"):
+				return false
+		elif stage in ["restore_passenger", "renewed"]:
+			var manifest := checked.get("manifest", {}) as Dictionary
+			if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(manifest), 8.0,
+				"both original players consume fresh current restored body/frame/seat/ownership and honest roles: " + stage):
+				return false
+			if stage == "renewed":
+				if not _ordinary_require(_craft.velocity.length() > 0.1 and _ordinary_moving_engine_online(),
+					"both original peers consume renewed actual authoritative flight after physical role restoration"):
+					return false
+				if _role == "client":
+					_ordinary_action(&"move_forward", false)
+		_write(_role + ".seat_race_" + stage + "_retained", _ordinary_seat_race_local_receipt())
+	return true
+
+
+# Pilot loss starts after the full moving/reseat handshake. Only the original
+# pilot closes its real transport; the authority and passenger keep their session.
+func _ordinary_pilot_loss_arm(departing_peer: int) -> void:
+	_ordinary_authority_adapter = _game.network_session
+	_ordinary_pilot_loss_events = {"transport_peer_disconnected": 0, "adapter_peer_disconnected": 0,
+		"server_disconnected": 0, "session_stopped": 0, "reason": ""}
+	_ordinary_authority_adapter.multiplayer.peer_disconnected.connect(func(peer: int):
+		if peer == departing_peer:
+			_ordinary_pilot_loss_events.transport_peer_disconnected += 1)
+	_ordinary_authority_adapter.peer_disconnected.connect(func(peer: int, receipt: Dictionary):
+		if peer == departing_peer:
+			_ordinary_pilot_loss_events.adapter_peer_disconnected += 1
+			_ordinary_pilot_loss_events.receipt = receipt.duplicate(true))
+	_ordinary_authority_adapter.multiplayer.server_disconnected.connect(func():
+		_ordinary_pilot_loss_events.server_disconnected += 1)
+	_ordinary_authority_adapter.session_stopped.connect(func(reason: StringName):
+		_ordinary_pilot_loss_events.session_stopped += 1
+		_ordinary_pilot_loss_events.reason = str(reason))
+
+
+func _ordinary_pilot_loss_host_current(baseline: Dictionary, seated: bool) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(pilot)
+	var passenger_avatar := GameFlow.network_client_boarding_avatar_id(passenger)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := _ordinary_pilot_loss_retained.body as PlayerController
+	var owner := _ordinary_pilot_loss_retained.owner as CrewSeatRoleAuthority
+	var old_helm: WeakRef = _ordinary_pilot_loss_retained.helm as WeakRef
+	if not is_instance_valid(body) or owner == null or old_helm == null:
+		return false
+	var admitted := _ordinary_authority_adapter.get_admitted_peer_ids()
+	var current := _ordinary_manifest(pilot, passenger)
+	var commands := _ordinary_authority_adapter.get_remote_ship_command_snapshot()
+	var ownership := _ordinary_authority_adapter.get_owned_ship(_craft.get_ship_id())
+	return (_game.network_session == _ordinary_authority_adapter and _ordinary_authority_adapter.is_server()
+		and _ordinary_authority_adapter.is_session_active() and admitted.size() == 1 and admitted.has(passenger)
+		and _ordinary_peer_generation(passenger) == int(baseline.passenger_peer_generation)
+		and int(_ordinary_pilot_loss_events.transport_peer_disconnected) == 1
+		and int(_ordinary_pilot_loss_events.adapter_peer_disconnected) == 1
+		and int(_ordinary_pilot_loss_events.session_stopped) == 0
+		and old_helm.get_ref() == null and not _craft.is_remote_piloted() and not _craft.is_piloted()
+		and _craft.get_command_source() == _ordinary_pilot_loss_retained.source
+		and not (_game.get("_network_remote_pilots") as Dictionary).has(_craft.get_ship_id())
+		and int(commands.get("pilot_count", -1)) == 0 and (commands.get("pilots", []) as Array).is_empty()
+		and int(ownership.get("owner_peer_id", -1)) == 0
+		and ownership.get("ship_generation") == (baseline.ownership as Dictionary).get("ship_generation")
+		and int(ownership.get("ownership_generation", 0)) > int((baseline.ownership as Dictionary).ownership_generation)
+		and simulation.get_body(avatar) == null and simulation.get_body_record(avatar).is_empty()
+		and _ordinary_publication(avatar).is_empty() and (current.pilot_seat as Dictionary).is_empty()
+		and owner.get_assignment(pilot, avatar).is_empty()
+		and simulation.get_body(passenger_avatar) == body and _craft.get_crew_role_authority() == owner
+		and body.get_cabin_containment_report().get("frame") == _craft
+		and current.passenger_boarding == baseline.passenger_boarding
+		and _ordinary_fields(current.passenger_body, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"])
+			== _ordinary_fields(baseline.passenger_body, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"])
+		and (_ordinary_passenger_is_current(passenger) if seated else _ordinary_moving_walker_current(passenger))
+		and _player.get_instance_id() == _ordinary_player_id and _game.phase == GameFlow.Phase.INTRO
+		and not _player.is_seated() and not _player.is_control_enabled())
+
+
+func _ordinary_pilot_loss_host(baseline: Dictionary) -> bool:
+	var final_manifest := _read("host.moving_reseat_checked")
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(GameFlow.network_client_boarding_avatar_id(passenger)) as PlayerController
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if not _ordinary_require(body != null and helm != null and owner != null,
+		"pilot-loss retains the original authoritative passenger body, crew owner and current remote helm"):
+		return false
+	var old_helm: WeakRef = weakref(helm)
+	_ordinary_pilot_loss_retained = {"body": body, "owner": owner, "helm": old_helm,
+		"source": _craft.get_local_input_source()}
+	_ordinary_pilot_loss_arm(pilot)
+	_write("host.pilot_loss_ready", {})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".pilot_loss_ready", 8.0):
+			return false
+	if not _ordinary_require(_ordinary_pilot_is_current(pilot) and _ordinary_passenger_is_current(passenger)
+		and simulation.get_body(GameFlow.network_client_boarding_avatar_id(passenger)) == body
+		and _craft.get_command_source() == helm and _craft.get_crew_role_authority() == owner
+		and _ordinary_manifest(pilot, passenger).passenger_seat == final_manifest.passenger_seat,
+		"all three actors arm real transport signals after full moving completion while both original occupants remain aboard"):
+		return false
+	_write("host.pilot_loss_go", {})
+	if not await _ordinary_boundary(func(): return _ordinary_pilot_loss_host_current(final_manifest, true), 8.0,
+		"actual pilot transport loss retires only its helm, claims, publication and command queue while preserving server and original passenger"):
+		return false
+	var released := _ordinary_manifest(pilot, passenger)
+	if not _ordinary_require(released.passenger_seat == final_manifest.passenger_seat,
+		"pilot departure preserves the passenger's exact original chair claim before further input"):
+		return false
+	released["pose_tick"] = int(_game.get("_network_boarding_server_tick"))
+	_write("host.pilot_loss_released", released)
+	if not await _wait_file("client_b.pilot_loss_consumed", 8.0):
+		return false
+	var old_claim := int((released.passenger_seat as Dictionary).claim_sequence)
+	for stage: String in ["stand", "reseat"]:
+		var seated := stage == "reseat"
+		_write("host.pilot_loss_" + stage + "_go", {})
+		if not await _wait_file("client_b.pilot_loss_" + stage + "_done", 8.0):
+			return false
+		if not await _ordinary_boundary(func(): return _ordinary_pilot_loss_host_current(final_manifest, seated), 8.0,
+			"surviving server retains the same supported passenger body and retired pilot after ordinary " + stage):
+			return false
+		var current := _ordinary_manifest(pilot, passenger)
+		if seated and not _ordinary_require(int((current.passenger_seat as Dictionary).claim_sequence) > old_claim
+			and (current.passenger_seat as Dictionary).seat_generation == (released.passenger_seat as Dictionary).seat_generation,
+			"surviving passenger's ordinary reseat earns a fresh claim on the same authored chair generation"):
+			return false
+		current["pose_tick"] = int(_game.get("_network_boarding_server_tick"))
+		_write("host.pilot_loss_" + stage + "_checked", current)
+		if not await _wait_file("client_b.pilot_loss_" + stage + "_retained", 8.0):
+			return false
+	if not await _wait_file("client.pilot_loss_recovered", 30.0):
+		return false
+	if not _ordinary_require(_ordinary_pilot_loss_host_current(final_manifest, true),
+		"departing pilot's usable local controls cannot revive the retired host helm or disconnect the surviving passenger"):
+		return false
+	_write("host.pilot_loss_complete", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	return await _wait_file("client.pilot_loss_complete", 8.0) and await _wait_file("client_b.pilot_loss_complete", 8.0)
+
+
+func _ordinary_pilot_loss_passenger_current(manifest: Dictionary, seated: bool) -> bool:
+	var session := _game.network_session
+	var pilot_avatar := GameFlow.network_client_boarding_avatar_id(int(manifest.pilot_peer))
+	var source := _game.get_network_remote_body_intent_source()
+	var presenter := _game.get_network_moving_interior_presenter()
+	if not is_instance_valid(source) or not is_instance_valid(presenter):
+		return false
+	var default_source := _craft.get("_default_local_command_source") as ShipCommandSource
+	var active_source := _craft.get("_command_source") as ShipCommandSource
+	var pose: Dictionary = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+	var ownership: Dictionary = {}
+	for row: Dictionary in (session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			ownership = row
+	var latest := session.get_moving_interior_latest_relationship(StringName(_ordinary_walking_identity.entity_id))
+	var view := session.get_passenger_replica_snapshot()
+	var assignment := view.get("assignment", {}) as Dictionary
+	# Coasting pose headers retain handoff attribution. Current ownership and a
+	# fresh same-hull pose establish the surviving consumer's actual state.
+	return (session == _ordinary_authority_adapter and _ordinary_same_identity() and _ordinary_walking_identity_is_preserved()
+		and int(_ordinary_pilot_loss_events.session_stopped) == 0 and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+		and source == _ordinary_pilot_loss_retained.body_source and source.is_bound()
+		and source.get_entity_id() == StringName(_ordinary_walking_identity.entity_id)
+		and source.get_entity_generation() == int(_ordinary_walking_identity.entity_generation)
+		and (default_source == null or not default_source.is_enabled_owner())
+		and (active_source == null or not active_source.is_enabled_owner()) and not _game.get("_piloting")
+		and (_craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame) == _ordinary_pilot_loss_retained.frame
+		and _ordinary_fields(ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) == manifest.ownership
+		and int(ownership.get("owner_peer_id", -1)) == 0
+		and str(pose.get("ship_id", "")) == str(_craft.get_ship_id())
+		and int(manifest.get("pose_tick", 0)) > 0 and int(pose.get("pose_tick", 0)) >= int(manifest.pose_tick)
+		and session.get_moving_interior_latest_relationship(pilot_avatar).is_empty()
+		and presenter != null and pilot_avatar not in presenter.get_drawn_entity_ids()
+		and _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"])
+			== _ordinary_fields(manifest.passenger_boarding, ["ship_id", "seat_id", "role"])
+		and _ordinary_fields(latest, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"])
+			== manifest.passenger_body
+		and (_ordinary_local_passenger_is_current() if seated else (_ordinary_supported_cabin() and not _player.is_seated() and assignment.is_empty()))
+		and (not seated or _ordinary_fields(assignment,
+			["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id", "seat_generation", "claim_sequence"]) == manifest.passenger_seat))
+
+
+func _ordinary_pilot_loss_client() -> bool:
+	var final_manifest := _read("host.moving_reseat_checked")
+	var body_source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var source := _craft.get_local_input_source()
+	var saved_helm := (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) as Dictionary
+	if not _ordinary_require(_ordinary_consumed_manifest_current(final_manifest) and body_source != null and frame != null and source != null,
+		"original client arms pilot loss only after consuming every moving stage and final seated manifest"):
+		return false
+	_ordinary_pilot_loss_retained = {"body_source": body_source, "frame": frame}
+	var prediction_grant := ((frame.get("_occupants") as Dictionary).get(_player.get_instance_id(), {}) as Dictionary).duplicate()
+	var old_prediction: Callable = prediction_grant.get("prediction_admission", Callable())
+	_ordinary_pilot_loss_arm(int(final_manifest.pilot_peer))
+	_write(_role + ".pilot_loss_ready", {"peer_id": _ordinary_peer_id, "player_id": str(_ordinary_player_id)})
+	if not await _wait_file("host.pilot_loss_ready", 8.0) or not await _wait_file("host.pilot_loss_go", 8.0):
+		return false
+	if _role == "client":
+		if not _ordinary_require(saved_helm.get("source") == source and saved_helm.get("capture", Callable()).is_valid()
+			and source.command_produced.is_connected(saved_helm.capture), "departing pilot retains its exact original network helm callback before closing transport"):
+			return false
+		var stopped := _game.shutdown_network_session(&"halyard_ordinary_pilot_loss")
+		if not _ordinary_require(bool(stopped.get("accepted", false)) and int(_ordinary_pilot_loss_events.session_stopped) == 1
+			and _ordinary_pilot_loss_events.reason == "halyard_ordinary_pilot_loss",
+			"original pilot closes its real session once through production shutdown"):
+			return false
+		if not await _wait_file("host.pilot_loss_released", 8.0):
+			return false
+		var presenter := _game.get_network_moving_interior_presenter()
+		if not await _ordinary_boundary(func():
+			return (_player.get_instance_id() == _ordinary_player_id and not _game.get("_transition_busy")
+				and not _ordinary_authority_adapter.is_session_active() and _ordinary_authority_adapter.multiplayer.get_unique_id() == 1
+				and str(_game.get("_network_session_mode")).is_empty() and _ordinary_authority_adapter.get_server_offer().is_empty()
+				and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty()
+				and (_game.get("_network_remote_helm") as Dictionary).is_empty()
+				and (_game.get("_network_client_helm_input_sources") as Dictionary).is_empty()
+				and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_source") == null
+				and not body_source.is_bound() and (not old_prediction.is_valid() or not bool(old_prediction.call()))
+				and not frame._local_prediction_is_current(_player)
+				and presenter != null and not bool(presenter.get_presentation_audit().get("attached", true))
+				and presenter.get_drawn_entity_ids().is_empty()
+				and _ordinary_authority_adapter.get_passenger_replica_snapshot().is_empty()
+				and _ordinary_authority_adapter.get_moving_interior_latest_relationship(StringName(_ordinary_walking_identity.entity_id)).is_empty()),
+			8.0, "departing pilot retires actual old boarding, body, prediction, presenter and network helm grants"):
+			return false
+		if not _ordinary_require(source == _craft.get_command_source() and source.is_enabled_owner()
+			and source.get_authority_peer_id() == int(saved_helm.authority) and source.get_local_peer_id() == 1
+			and not source.command_produced.is_connected(saved_helm.capture)
+			and _game.get("_piloting") and _player.is_seated_at(_craft.get_pilot_seat_anchor()),
+			"departing original pilot keeps the actual local cockpit with restored ordinary input authority"):
+			return false
+		var sampled := {"local_throttle": false}
+		var observe := func(command: ShipCommand, peer: int):
+			if peer == 1 and command.throttle > 0.15:
+				sampled.local_throttle = true
+		source.command_produced.connect(observe)
+		_ordinary_action(&"move_forward", true, 0.25)
+		var usable: bool = await _ordinary_boundary(func(): return (bool(sampled.local_throttle)
+			and _craft.get_last_ship_command().throttle > 0.15 and source.is_enabled_owner()),
+			8.0, "departing pilot's ordinary throttle reaches its real recovered solo source and ship consumer")
+		_ordinary_action(&"move_forward", false)
+		source.command_produced.disconnect(observe)
+		if not usable or not await _ordinary_authority_solo_ui("Session closed: halyard_ordinary_pilot_loss"):
+			return false
+		if not _ordinary_require(int(_ordinary_pilot_loss_events.session_stopped) == 1
+			and int(_ordinary_pilot_loss_events.server_disconnected) == 0 and not body_source.is_bound(),
+			"local input and UI preserve the one intentional stop and cannot revive its retired body source"):
+			return false
+		_write("client.pilot_loss_recovered", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	else:
+		if not await _wait_file("host.pilot_loss_released", 8.0):
+			return false
+		var released := _read("host.pilot_loss_released")
+		if not await _ordinary_boundary(func(): return _ordinary_pilot_loss_passenger_current(released, true), 8.0,
+			"surviving original passenger consumes pilot retirement and current owner zero without losing its seat or session"):
+			return false
+		_write("client_b.pilot_loss_consumed", {})
+		for stage: String in ["stand", "reseat"]:
+			if not await _wait_file("host.pilot_loss_" + stage + "_go", 8.0):
+				return false
+			if stage == "reseat":
+				await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+				if not await _ordinary_boundary(func(): return (_game.station_interaction_candidate is ShipCrewSeat
+					and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor()),
+					8.0, "surviving passenger's ordinary aim rediscovers its same authored chair"):
+					return false
+			await _ordinary_press(&"interact")
+			if not await _ordinary_boundary(func(): return (_ordinary_local_passenger_is_current() if stage == "reseat"
+				else (_ordinary_supported_cabin() and not _player.is_seated())), 8.0,
+				"surviving passenger's ordinary Interact completes " + stage):
+				return false
+			_write("client_b.pilot_loss_" + stage + "_done", {})
+			if not await _wait_file("host.pilot_loss_" + stage + "_checked", 8.0):
+				return false
+			var checked := _read("host.pilot_loss_" + stage + "_checked")
+			if not await _ordinary_boundary(func(): return _ordinary_pilot_loss_passenger_current(checked, stage == "reseat"),
+				8.0, "same connected passenger consumes the authoritative fresh " + stage + " result"):
+				return false
+			_write("client_b.pilot_loss_" + stage + "_retained", {})
+	if not await _wait_file("host.pilot_loss_complete", 30.0):
+		return false
+	if _role == "client_b":
+		if not _ordinary_require(_ordinary_pilot_loss_passenger_current(_read("host.pilot_loss_reseat_checked"), true),
+			"surviving passenger retains its consumed fresh chair claim and live session through the departing pilot's solo checks"):
+			return false
+	_write(_role + ".pilot_loss_complete", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	return true
+
+
+# Passenger loss retains the original pilot and hull after every BOARD/MOVING
+# barrier. Only client_b intentionally closes its public production session.
+func _ordinary_passenger_loss_host_current(baseline: Dictionary) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(passenger)
+	var simulation := _game.get_network_remote_body_simulation()
+	var owner := _ordinary_passenger_loss_retained.owner as CrewSeatRoleAuthority
+	var helm := _ordinary_passenger_loss_retained.helm as NetworkRemotePilotCommandSource
+	var old_body := _ordinary_passenger_loss_retained.body as WeakRef
+	var current := _ordinary_manifest(pilot, passenger)
+	var commands := _game.network_session.get_remote_ship_command_snapshot()
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	return (_game.network_session == _ordinary_authority_adapter and _ordinary_authority_adapter.is_server()
+		and _ordinary_authority_adapter.is_session_active() and admitted.size() == 1 and admitted.has(pilot)
+		and _ordinary_peer_generation(pilot) == int(baseline.pilot_peer_generation)
+		and int(_ordinary_pilot_loss_events.transport_peer_disconnected) == 1
+		and int(_ordinary_pilot_loss_events.adapter_peer_disconnected) == 1
+		and int(_ordinary_pilot_loss_events.server_disconnected) == 0 and int(_ordinary_pilot_loss_events.session_stopped) == 0
+		and _ordinary_passenger_loss_authoritative_pilot_current(pilot) and _craft.get_command_source() == helm
+		and int(commands.get("pilot_count", -1)) == 1
+		and int((commands.get("audit", {}) as Dictionary).get("resets", -1)) == int(_ordinary_passenger_loss_retained.helm_resets)
+		and current.ownership == baseline.ownership and current.pilot_seat == baseline.pilot_seat
+		and current.pilot_body == baseline.pilot_body
+		and _craft.get_crew_role_authority() == owner and owner.get_assignment(passenger, avatar).is_empty()
+		and (owner.get_snapshot().get("assignments", []) as Array).is_empty()
+		and (owner.get_snapshot().get("intents", []) as Array).is_empty()
+		and int(owner.get_snapshot().get("event_sequence", -1)) == int(_ordinary_passenger_loss_retained.role_sequence) + 1
+		and _game.network_session.get_crew_assignment(passenger, avatar).is_empty()
+		and _game.network_session.get_crew_moving_interior_relationship(passenger, avatar).is_empty()
+		and int(_game.network_session.get_crew_command_snapshot().get("tracked_stream_count", -1)) == 0
+		and (current.passenger_boarding as Dictionary).is_empty() and (current.passenger_seat as Dictionary).is_empty()
+		and simulation.get_body(avatar) == null and simulation.get_body_record(avatar).is_empty() and old_body.get_ref() == null
+		and int(simulation.get_audit().get("released", -1)) == int(_ordinary_passenger_loss_retained.body_releases) + 1
+		and int(_ordinary_pilot_loss_events.frame_unregistered) == 1 and int(_ordinary_pilot_loss_events.body_exited) == 1
+		and _ordinary_publication(avatar).is_empty()
+		and _player.get_instance_id() == _ordinary_player_id and _game.phase == GameFlow.Phase.INTRO
+		and not _player.is_seated() and not _player.is_control_enabled())
+
+
+func _ordinary_passenger_loss_authoritative_pilot_current(peer: int) -> bool:
+	# After the other peer leaves, the original pilot is the sole remaining peer and
+	# receives no echo. Check the live authority wire, not its last-send cache.
+	var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+	var publication := _ordinary_publication(avatar)
+	var wire := publication.get("wire", {}) as Dictionary
+	var initial := _read("client.cabin")
+	var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	var occupancy := false
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == peer and held.get("avatar_id") == avatar \
+			and held.get("ship_id") == _craft.get_ship_id() and held.get("role") == &"pilot" \
+			and held.get("seat_id") == StringName("%s_pilot" % _craft.get_ship_id()):
+			occupancy = true
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var registered := _game.network_session.get_moving_interior_occupancy(avatar)
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var host_tick := int(_game.get("_network_moving_interior_server_tick"))
+	# Read the actual recipient array already populated by normal publication.
+	# Calling the recipient builder here could refresh its cache and hide staleness.
+	var recipient_cache := _game.get("_network_moving_interior_recipient_cache") as Dictionary
+	return occupancy and _craft.is_remote_piloted() and int(remote.get("peer_id", 0)) == peer \
+		and publication.get("occupant") == _craft.get_pilot_seat_anchor() and bool(publication.get("seated", false)) \
+		and int(publication.get("remote_pilot_peer_id", 0)) == peer and int(publication.get("owner_peer_id", 0)) == peer \
+		and wire.get("entity_id") == avatar and int(wire.get("entity_generation", 0)) == int(initial.get("entity_generation", -1)) \
+		and bool(publication.get("registered", false)) \
+		and bool(_game.call(&"_network_moving_interior_record_is_live", publication)) \
+		and publication.get("ship") == _craft and frame != null and publication.get("frame") == frame \
+		and frame.get_moving_frame() == _craft \
+		and int(registered.get("peer_id", 0)) == peer and registered.get("entity_id") == avatar \
+		and int(registered.get("entity_generation", 0)) == int(wire.get("entity_generation", -1)) \
+		and registered.get("frame_id") == publication.get("frame_id") \
+		and registered.get("frame_id") == wire.get("parent_frame_id") \
+		and int(registered.get("frame_generation", 0)) > 0 \
+		and int(registered.get("frame_generation", 0)) == int(wire.get("parent_frame_generation", -1)) \
+		and int(wire.get("occupancy_state", -1)) == NetworkMovingInteriorRelationship.STATE_SEATED \
+		and host_tick > 0 and int(wire.get("server_tick", -1)) == host_tick \
+		and int(publication.get("seen_tick", -1)) == host_tick \
+		and peer > 1 and admitted.size() == 1 and admitted.has(peer) \
+		and not bool(publication.get("server_simulated", true)) \
+		and int(_game.get("_network_moving_interior_recipient_epoch")) == _game.network_session.get_admitted_peer_epoch() \
+		and recipient_cache.has(peer) and (recipient_cache[peer] as Array).is_empty()
+
+
+func _ordinary_passenger_loss_host(baseline: Dictionary) -> bool:
+	var final_manifest := _read("host.moving_reseat_checked")
+	var passenger := int(baseline.passenger_peer)
+	var body := _game.get_network_remote_body_simulation().get_body(GameFlow.network_client_boarding_avatar_id(passenger)) as PlayerController
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not _ordinary_require(body != null and helm != null and owner != null and frame != null and frame.is_occupant_registered(body),
+		"passenger-loss retains the exact seated authoritative body, physical frame, crew owner and surviving remote helm"):
+		return false
+	_ordinary_passenger_loss_retained = {"body": weakref(body), "helm": helm, "owner": owner,
+		"role_sequence": owner.get_snapshot().event_sequence,
+		"body_releases": _game.get_network_remote_body_simulation().get_audit().released,
+		"helm_resets": (_game.network_session.get_remote_ship_command_snapshot().audit as Dictionary).resets}
+	_ordinary_pilot_loss_arm(passenger)
+	_ordinary_pilot_loss_events["frame_unregistered"] = 0
+	_ordinary_pilot_loss_events["body_exited"] = 0
+	var body_id := body.get_instance_id()
+	frame.occupant_unregistered.connect(func(occupant: Node3D, _velocity: Vector3, _reason: StringName):
+		if occupant.get_instance_id() == body_id:
+			_ordinary_pilot_loss_events.frame_unregistered += 1)
+	body.tree_exited.connect(func(): _ordinary_pilot_loss_events.body_exited += 1)
+	_write("host.passenger_loss_ready", {})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".passenger_loss_ready", 8.0):
+			return false
+	# JSON receipts decode top-level integer IDs as floats too. Preserve every
+	# manifest field while comparing the same representation as _ordinary_fields.
+	var armed_manifest := JSON.parse_string(JSON.stringify(
+		_ordinary_manifest(int(baseline.pilot_peer), passenger), "", true, true)) as Dictionary
+	if not _ordinary_require(_ordinary_pilot_is_current(int(baseline.pilot_peer)) and _ordinary_passenger_is_current(passenger)
+		and armed_manifest == final_manifest,
+		"all original actors arm transport observation after the complete moving prefix with both exact seated claims intact"):
+		return false
+	_write("host.passenger_loss_go", {})
+	if _ordinary_two_client_passenger_reconnect:
+		if not _ordinary_require(_craft.velocity.length() > 0.1 and not bool(_craft.get_telemetry().get("landed", true)) \
+			and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_ONLINE \
+			and _ordinary_passenger_is_current(passenger) and _craft.get_command_source() == helm,
+			"native B transport cut occurs during actual authoritative flight with its original current chair and A's retained helm"):
+			return false
+		(_game.network_session.get("_peer") as ENetMultiplayerPeer).disconnect_peer(passenger)
+	if not await _ordinary_boundary(func(): return _ordinary_passenger_loss_host_current(final_manifest), 8.0,
+		"actual passenger disconnect retires body, frame, seat, claim and commands once while retaining the connected original pilot and ownership"):
+		return false
+	var released := _ordinary_manifest(int(baseline.pilot_peer), passenger)
+	_write("host.passenger_loss_released", released)
+	if not await _wait_file("client.passenger_loss_consumed", 8.0):
+		return false
+	var delivered := int(helm.get_audit().get("delivered", 0))
+	_write("host.passenger_loss_throttle_go", {})
+	if not await _ordinary_boundary(func(): return (_ordinary_passenger_loss_host_current(final_manifest)
+		and int(helm.get_audit().get("delivered", 0)) > delivered and helm.is_holding_command()
+		and float((helm.get_audit().get("controls", {}) as Dictionary).get("throttle", 0.0)) > 0.15
+		and _craft.get_last_ship_command().throttle > 0.15 and _craft.velocity.length() > 0.1), 8.0,
+		"surviving original pilot's fresh ordinary throttle reaches the retained remote helm and actual moving authoritative hull"):
+		return false
+	_write("host.passenger_loss_throttle_checked", {})
+	if not await _wait_file("client.passenger_loss_controls", 8.0) or not await _wait_file("client_b.passenger_loss_recovered", 30.0):
+		return false
+	if not _ordinary_require(_ordinary_passenger_loss_host_current(final_manifest),
+		"departing passenger's usable solo walk and UI preserve exactly one release and the surviving authority, pilot and helm grants"):
+		return false
+	_write("host.passenger_loss_complete", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	if not await _wait_file("client.passenger_loss_complete", 8.0) or not await _wait_file("client_b.passenger_loss_complete", 8.0):
+		return false
+	if _ordinary_two_client_passenger_reconnect:
+		return await _ordinary_passenger_reconnect_host(final_manifest)
+	return true
+
+
+func _ordinary_passenger_loss_pilot_current(manifest: Dictionary) -> bool:
+	var session := _game.network_session
+	var passenger_avatar := GameFlow.network_client_boarding_avatar_id(int(manifest.passenger_peer))
+	var source := _craft.get_local_input_source()
+	var saved := _ordinary_passenger_loss_retained.helm_grant as Dictionary
+	var presenter := _game.get_network_moving_interior_presenter()
+	var ownership: Dictionary = {}
+	for row: Dictionary in (session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			ownership = row
+	return (session == _ordinary_authority_adapter and _ordinary_authenticated() and _ordinary_local_pilot_is_current()
+		and int(_ordinary_pilot_loss_events.session_stopped) == 0 and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+		and source == _ordinary_passenger_loss_retained.source and source.command_produced.is_connected(saved.capture)
+		and (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) == saved
+		and _ordinary_fields(ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) == manifest.ownership
+		and _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"])
+			== _ordinary_fields(manifest.pilot_seat, ["ship_id", "seat_id", "role"])
+		and session.get_moving_interior_latest_relationship(passenger_avatar).is_empty()
+		and presenter != null and passenger_avatar not in presenter.get_drawn_entity_ids())
+
+
+func _ordinary_passenger_loss_client() -> bool:
+	var final_manifest := _read("host.moving_reseat_checked")
+	var body_source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var presenter := _game.get_network_moving_interior_presenter()
+	var source := _craft.get_local_input_source()
+	var saved_helm := (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) as Dictionary
+	if not _ordinary_require(_ordinary_consumed_manifest_current(final_manifest) and body_source != null
+		and frame != null and presenter != null and source != null,
+		"original clients arm passenger departure only after consuming the complete BOARD and seven moving stages"):
+		return false
+	_ordinary_passenger_loss_retained = {"source": source, "helm_grant": saved_helm}
+	if _ordinary_two_client_passenger_reconnect:
+		_ordinary_passenger_loss_retained["old_body_entity"] = body_source.get_entity_id()
+		_ordinary_passenger_loss_retained["old_body_stream"] = int(body_source.get_audit().get("stream_id", -1))
+	var prediction := (frame.get("_occupants") as Dictionary).get(_player.get_instance_id(), {}) as Dictionary
+	var old_prediction: Callable = prediction.get("prediction_admission", Callable())
+	if _role == "client" and not _ordinary_require(saved_helm.get("source") == source
+		and saved_helm.get("capture", Callable()).is_valid() and source.command_produced.is_connected(saved_helm.capture),
+		"surviving pilot retains its exact original ordinary source and production network command callback"):
+		return false
+	if _role == "client_b" and not _ordinary_require(old_prediction.is_valid() and bool(old_prediction.call())
+		and frame._local_prediction_is_current(_player), "departing passenger retains its actual live seated cabin prediction grant"):
+		return false
+	_ordinary_pilot_loss_arm(int(final_manifest.passenger_peer))
+	_write(_role + ".passenger_loss_ready", {"peer_id": _ordinary_peer_id, "player_id": str(_ordinary_player_id)})
+	if not await _wait_file("host.passenger_loss_ready", 8.0) or not await _wait_file("host.passenger_loss_go", 8.0):
+		return false
+	if _role == "client_b":
+		if _ordinary_two_client_passenger_reconnect:
+			if not await _ordinary_boundary(func(): return int(_ordinary_pilot_loss_events.server_disconnected) == 1 \
+				and int(_ordinary_pilot_loss_events.session_stopped) == 1 \
+				and _ordinary_pilot_loss_events.reason == "server_disconnected", 8.0,
+				"actual host ENet cut emits the original passenger's real transport loss and production stop once"):
+				return false
+		else:
+			var stopped := _game.shutdown_network_session(&"halyard_ordinary_passenger_loss")
+			if not _ordinary_require(bool(stopped.get("accepted", false)) and int(_ordinary_pilot_loss_events.session_stopped) == 1
+				and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+				and _ordinary_pilot_loss_events.reason == "halyard_ordinary_passenger_loss",
+				"original passenger intentionally closes its public production session once without a server-loss event"):
+				return false
+		if not await _wait_file("host.passenger_loss_released", 8.0):
+			return false
+		if not await _ordinary_boundary(func(): return (_player.get_instance_id() == _ordinary_player_id
+			and not _ordinary_authority_adapter.is_session_active() and _ordinary_authority_adapter.multiplayer.get_unique_id() == 1
+			and _ordinary_authority_adapter.get_server_offer().is_empty() and str(_game.get("_network_session_mode")).is_empty()
+			and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty()
+			and (_game.get("_network_remote_helm") as Dictionary).is_empty()
+			and (_game.get("_network_client_helm_input_sources") as Dictionary).is_empty()
+			and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_source") == null
+			and not body_source.is_bound() and (not old_prediction.is_valid() or not bool(old_prediction.call()))
+			and not frame._local_prediction_is_current(_player)
+			and not bool(presenter.get_presentation_audit().get("attached", true)) and presenter.get_drawn_entity_ids().is_empty()
+			and _ordinary_authority_adapter.get_passenger_replica_snapshot().is_empty()
+			and _ordinary_authority_adapter.get_moving_interior_latest_relationship(StringName(_ordinary_walking_identity.entity_id)).is_empty()),
+			8.0, "departing passenger retires exact old boarding, body, frame prediction, presenter and network command grants"):
+			return false
+		if not await _ordinary_boundary(func(): return _ordinary_solo_passenger_supported(frame), 8.0,
+			"same departing Player becomes a supported awake solo cabin walker through production cleanup"):
+			return false
+		if not await _ordinary_authority_solo_walk(frame) or not await _ordinary_authority_solo_ui("Connection to the session host was lost." if _ordinary_two_client_passenger_reconnect else "Session closed: halyard_ordinary_passenger_loss"):
+			return false
+		if not _ordinary_require(int(_ordinary_pilot_loss_events.session_stopped) == 1 and int(_ordinary_pilot_loss_events.server_disconnected) == (1 if _ordinary_two_client_passenger_reconnect else 0)
+			and not body_source.is_bound() and not frame._local_prediction_is_current(_player),
+			"departing passenger's ordinary solo walk and pause Resume cannot revive its retired network grants"):
+			return false
+		_write("client_b.passenger_loss_recovered", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	else:
+		if not await _wait_file("host.passenger_loss_released", 8.0):
+			return false
+		if not await _ordinary_boundary(func(): return _ordinary_passenger_loss_pilot_current(final_manifest), 8.0,
+			"connected original pilot consumes passenger retirement while retaining exact cockpit claim, ownership and command callback"):
+			return false
+		_write("client.passenger_loss_consumed", {})
+		if not await _wait_file("host.passenger_loss_throttle_go", 8.0):
+			return false
+		_ordinary_action(&"move_forward", true, 0.25)
+		var throttle_checked: bool = await _wait_file("host.passenger_loss_throttle_checked", 8.0)
+		_ordinary_action(&"move_forward", false)
+		if not throttle_checked or not _ordinary_require(_ordinary_passenger_loss_pilot_current(final_manifest),
+			"ordinary throttle leaves surviving pilot's original connected controls and command grant current"):
+			return false
+		if _ordinary_two_client_passenger_reconnect:
+			_ordinary_action(&"brake", true)
+		_write("client.passenger_loss_controls", {})
+	if not await _wait_file("host.passenger_loss_complete", 30.0):
+		return false
+	if _role == "client" and not _ordinary_require(_ordinary_passenger_loss_pilot_current(final_manifest),
+		"surviving original pilot remains connected with its controls after the former passenger's solo input and UI"):
+		return false
+	_write(_role + ".passenger_loss_complete", {"events": _ordinary_pilot_loss_events.duplicate(true)})
+	if _ordinary_two_client_passenger_reconnect:
+		return await _ordinary_passenger_reconnect_client()
+	return true
+
+
+# HALYARD-AUTHORITY-STOP starts after the entire accepted moving sequence.
+# These are observations of the existing transport/cleanup owners: no client
+# disconnect, handler call, migration, authority change or recovery pose is sent.
+func _ordinary_authority_stop_host(baseline: Dictionary) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	_ordinary_authority_adapter = _game.network_session
+	var simulation := _game.get_network_remote_body_simulation()
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var body := simulation.get_body(GameFlow.network_client_boarding_avatar_id(passenger))
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if not _ordinary_require(body != null and owner != null and helm != null,
+		"server-stop retains the actual original passenger body, crew authority and remote helm"):
+		return false
+	var old_body: WeakRef = weakref(body)
+	var old_helm: WeakRef = weakref(helm)
+	_ordinary_authority_events = {"session_stopped": 0, "reason": ""}
+	_ordinary_authority_adapter.session_stopped.connect(func(reason: StringName):
+		_ordinary_authority_events.session_stopped += 1
+		_ordinary_authority_events.reason = str(reason))
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".authority_stop_ready", 8.0):
+			return false
+	# Both ready receipts follow their original moving_complete and signal
+	# registration. Stop only while the original bodies still hold both seats.
+	if not _ordinary_require(_ordinary_pilot_is_current(pilot) and _ordinary_passenger_is_current(passenger)
+		and simulation.get_body(GameFlow.network_client_boarding_avatar_id(passenger)) == body
+		and _craft.get_command_source() == helm and _craft.get_crew_role_authority() == owner
+		and _ordinary_peer_generation(pilot) == int(baseline.pilot_peer_generation)
+		and _ordinary_peer_generation(passenger) == int(baseline.passenger_peer_generation)
+		and _game.phase == GameFlow.Phase.INTRO and not _player.is_seated() and not _player.is_control_enabled(),
+		"non-playing authority stops only after full moving completion with both original occupants aboard"):
+		return false
+	var stopped := _game.shutdown_network_session(&"halyard_ordinary_authority_stop")
+	if not _ordinary_require(bool(stopped.get("accepted", false))
+		and int(_ordinary_authority_events.session_stopped) == 1
+		and _ordinary_authority_events.reason == "halyard_ordinary_authority_stop",
+		"authority calls existing production shutdown once and receives its one stopped event"):
+		return false
+	_write("host.authority_stopped", {"events": _ordinary_authority_events})
+	if not await _ordinary_boundary(func():
+		return (not _ordinary_authority_adapter.is_session_active()
+			and (_ordinary_authority_adapter.get_boarding_snapshot().get("occupancies", []) as Array).is_empty()
+			and int(_ordinary_authority_adapter.get_owned_ship(_craft.get_ship_id()).get("owner_peer_id", 0)) == 0
+			and int(_ordinary_authority_adapter.get_remote_ship_command_snapshot().get("pilot_count", -1)) == 0
+			and (owner.get_snapshot().get("assignments", []) as Array).is_empty()
+			and simulation.get_body_count() == 0 and old_body.get_ref() == null and old_helm.get_ref() == null
+			and (_game.get("_network_remote_pilots") as Dictionary).is_empty()
+			and (_game.get("_network_moving_interior_records") as Dictionary).is_empty()
+			and not _craft.is_remote_piloted() and _craft.get_command_source() == _craft.get_local_input_source()
+			and _craft.get_crew_role_authority() == null),
+		8.0, "server-stop retires exact retained body, role owner, helm, boarding and ship ownership grants"):
+		return false
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".authority_recovered", 30.0):
+			return false
+	return _ordinary_require(int(_ordinary_authority_events.session_stopped) == 1,
+		"authority remains stopped once while both original clients prove usable solo controls")
+
+
+func _ordinary_authority_stop_client() -> bool:
+	_ordinary_authority_adapter = _game.network_session
+	# Retain the actual API and sources before the host closes its transport;
+	# a replacement adapter cannot make checks of the old grants pass by absence.
+	var transport := _ordinary_authority_adapter.multiplayer
+	var body_source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var presenter := _game.get_network_moving_interior_presenter()
+	var source := _craft.get_local_input_source()
+	var saved_helm := (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) as Dictionary
+	var old_claim := (_game.get("_network_client_boarding_claim") as Dictionary).duplicate(true)
+	var final_manifest := _read("host.moving_reseat_checked")
+	if not _ordinary_require(_ordinary_consumed_manifest_current(final_manifest)
+		and body_source != null and frame != null and presenter != null and source != null
+		and not old_claim.is_empty()
+		and transport.server_disconnected.is_connected(Callable(_ordinary_authority_adapter, "_on_server_disconnected")),
+		"original seated client retains real transport handler and exact old body, prediction and boarding sources before stop"):
+		return false
+	if _role == "client" and not _ordinary_require(saved_helm.get("source") == source
+		and saved_helm.get("capture", Callable()).is_valid()
+		and source.command_produced.is_connected(saved_helm.capture)
+		and source.get_authority_peer_id() == _ordinary_peer_id,
+		"former pilot retains actual borrowed helm grant and network command capture before authority stop"):
+		return false
+	var prediction_grant := ((frame.get("_occupants") as Dictionary).get(_player.get_instance_id(), {}) as Dictionary).duplicate()
+	var old_prediction: Callable = prediction_grant.get("prediction_admission", Callable())
+	if _role == "client_b" and not _ordinary_require(old_prediction.is_valid() and bool(old_prediction.call())
+		and frame._local_prediction_is_current(_player),
+		"former passenger retains the exact live production cabin prediction admission before authority stop"):
+		return false
+	_ordinary_authority_events = {"server_disconnected": 0, "session_stopped": 0, "reason": ""}
+	transport.server_disconnected.connect(func(): _ordinary_authority_events.server_disconnected += 1)
+	_ordinary_authority_adapter.session_stopped.connect(func(reason: StringName):
+		_ordinary_authority_events.session_stopped += 1
+		_ordinary_authority_events.reason = str(reason))
+	_write(_role + ".authority_stop_ready", {"pid": OS.get_process_id(), "peer_id": _ordinary_peer_id,
+		"peer_generation": _ordinary_initial_peer_generation, "player_id": str(_ordinary_player_id),
+		"boarding": _ordinary_fields(old_claim, ["ship_id", "seat_id", "role"])})
+	if not await _ordinary_boundary(func(): return (int(_ordinary_authority_events.server_disconnected) == 1
+		and int(_ordinary_authority_events.session_stopped) == 1
+		and _ordinary_authority_events.reason == "server_disconnected"), 8.0,
+		"actual original client transport emits server_disconnected and production adapter stops for that reason"):
+		return false
+	if not await _wait_file("host.authority_stopped", 8.0):
+		return false
+	if not await _ordinary_boundary(func():
+		return (_player.get_instance_id() == _ordinary_player_id and not _game.get("_transition_busy")
+			and not _ordinary_authority_adapter.is_session_active() and _ordinary_authority_adapter.get_server_offer().is_empty()
+			and _ordinary_authority_adapter.multiplayer.get_unique_id() == 1
+			and str(_game.get("_network_session_mode")).is_empty()
+			and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty()
+			and (_game.get("_network_remote_helm") as Dictionary).is_empty()
+			and (_game.get("_network_client_helm_input_sources") as Dictionary).is_empty()
+			and _game.get("_network_engineer_client_seat") == null
+			and _game.get("_network_engineer_source") == null
+			and not body_source.is_bound() and (not old_prediction.is_valid() or not bool(old_prediction.call()))
+			and not frame._local_prediction_is_current(_player)
+			and not bool(presenter.get_presentation_audit().get("attached", true))
+			and presenter.get_drawn_entity_ids().is_empty()
+			and _ordinary_authority_adapter.get_passenger_replica_snapshot().is_empty()
+			and _ordinary_authority_adapter.get_moving_interior_latest_relationship(
+				StringName(_ordinary_walking_identity.entity_id)).is_empty()),
+		8.0, "production stopped owner retires old admission, boarding, body stream, cabin prediction, crew seat and remote helm identities"):
+		return false
+	if _role == "client":
+		# Production restores the borrowed input owner and keeps the real local
+		# cockpit. Do not invent a forced stand or a recovery world position.
+		if not _ordinary_require(source == _craft.get_command_source() and source.is_enabled_owner()
+			and source.get_authority_peer_id() == int(saved_helm.authority)
+			and source.get_local_peer_id() == 1 and not source.command_produced.is_connected(saved_helm.capture)
+			and _game.get("_piloting") and _player.is_seated_at(_craft.get_pilot_seat_anchor()),
+			"former pilot keeps ordinary local cockpit with restored original input authority and retired network capture"):
+			return false
+		var sampled := {"local_throttle": false}
+		var observe := func(command: ShipCommand, peer: int):
+			if peer == 1 and command.throttle > 0.15:
+				sampled.local_throttle = true
+		source.command_produced.connect(observe)
+		_ordinary_action(&"move_forward", true, 0.25)
+		var usable := await _ordinary_boundary(func(): return (bool(sampled.local_throttle)
+			and _craft.get_last_ship_command().throttle > 0.15 and source.is_enabled_owner()),
+			8.0, "former pilot ordinary throttle samples and reaches actual solo ship consumer after host loss")
+		_ordinary_action(&"move_forward", false)
+		source.command_produced.disconnect(observe)
+		if not usable:
+			return false
+	else:
+		if not await _ordinary_boundary(func(): return _ordinary_solo_passenger_supported(frame), 8.0,
+			"former passenger is restored to same supported usable solo cabin body by production seat cleanup"):
+			return false
+		if not await _ordinary_authority_solo_walk(frame):
+			return false
+	if not await _ordinary_authority_solo_ui():
+		return false
+	if not _ordinary_require(int(_ordinary_authority_events.server_disconnected) == 1
+		and int(_ordinary_authority_events.session_stopped) == 1
+		and not body_source.is_bound() and (not old_prediction.is_valid() or not bool(old_prediction.call()))
+		and not frame._local_prediction_is_current(_player),
+		"usable solo input and UI cannot revive old transport, body stream or cabin prediction grants"):
+		return false
+	_write(_role + ".authority_recovered", {"events": _ordinary_authority_events,
+		"player_id": str(_player.get_instance_id()), "phase": _game.phase, "piloting": _game.get("_piloting")})
+	return true
+
+
+func _ordinary_solo_passenger_supported(frame: MovingInteriorFrame) -> bool:
+	return _player.get_instance_id() == _ordinary_player_id and not _player.is_seated() \
+		and not _player.is_station_seated() and _player.is_control_enabled() and _player.is_on_floor() \
+		and not _game.get("_piloting") and not _craft.is_piloted() and not _game.get("_transition_busy") \
+		and _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN \
+		and _player.get_cabin_containment_report().get("frame") == _craft \
+		and frame.is_occupant_registered(_player) and frame.is_simulation_authority_for(_player) \
+		and not frame._local_prediction_is_current(_player)
+
+
+func _ordinary_authority_solo_walk(frame: MovingInteriorFrame) -> bool:
+	var start := _craft.to_local(_player.global_position)
+	var goal := Vector3(0.0, start.y, -6.80)
+	await _ordinary_look(_craft.to_global(goal) + Vector3.UP * 1.4)
+	var deadline := Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < deadline and not _ordinary_aborted():
+		# Cabin-local displacement excludes hull carry. Use the same ordinary
+		# camera-relative action inputs as the accepted boarding/moving walk.
+		var delta := (_craft.to_global(goal) - _player.global_position).slide(Vector3.UP)
+		var forward := (-_player.get_camera().global_basis.z).slide(Vector3.UP).normalized()
+		var right := forward.cross(Vector3.UP).normalized()
+		var axis := Vector2(delta.normalized().dot(right), -delta.normalized().dot(forward))
+		_ordinary_release_walk()
+		_ordinary_action(&"move_left" if axis.x < 0.0 else &"move_right", true, absf(axis.x))
+		_ordinary_action(&"move_forward" if axis.y < 0.0 else &"move_back", true, absf(axis.y))
+		await _ticks(1)
+		if _craft.to_local(_player.global_position).distance_to(start) > 0.6 and _ordinary_solo_passenger_supported(frame):
+			_ordinary_release_walk()
+			print("HALYARD_AUTHORITY_STOP_SOLO_WALK: role=", _role,
+				" distance=", _craft.to_local(_player.global_position).distance_to(start))
+			return _ordinary_require(true, "same supported former passenger walks over point six metres through ordinary solo inputs within fifteen seconds")
+	_ordinary_release_walk()
+	return _ordinary_require(false, "same supported former passenger walks over point six metres through ordinary solo inputs within fifteen seconds")
+
+
+func _ordinary_authority_solo_ui(expected_message: String = "Connection to the session host was lost.") -> bool:
+	var presenter := _game.hud.get("_network_status_presenter") as NetworkSessionStatusPresenter
+	var view := presenter.get_snapshot()
+	var expected_role := &"pilot" if _role == "client" else &"observer"
+	if not _ordinary_require(view.get("state") == &"disconnected" and view.get("local_role") == expected_role
+		and view.get("ownership_text") == str(expected_role).to_upper()
+		and str(view.get("message", "")).contains(expected_message)
+		and bool(view.get("craft_control_available", false)),
+		"actual consumed HUD honestly reports host loss and current solo control role"):
+		return false
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 8.0,
+		"ordinary pause input opens real solo pause UI after server stop"):
+		return false
+	if not await _ordinary_button("ResumeButton"):
+		return false
+	return await _ordinary_boundary(func(): return not paused, 8.0,
+		"real focused ResumeButton responds to ordinary ui_accept and resumes solo play")
+
+
+func _ordinary_manifest(pilot_peer: int, passenger_peer: int) -> Dictionary:
+	var pilot_avatar := GameFlow.network_client_boarding_avatar_id(pilot_peer)
+	var passenger_avatar := GameFlow.network_client_boarding_avatar_id(passenger_peer)
+	var pilot_seat: Dictionary = {}
+	var passenger_boarding: Dictionary = {}
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == pilot_peer and held.get("avatar_id") == pilot_avatar:
+			pilot_seat = _ordinary_fields(held, ["peer_id", "avatar_id", "ship_id", "ship_generation", "role", "seat_id", "seat_generation", "claim_sequence"])
+		elif int(held.get("peer_id", 0)) == passenger_peer and held.get("avatar_id") == passenger_avatar:
+			passenger_boarding = _ordinary_fields(held, ["peer_id", "avatar_id", "ship_id", "ship_generation", "role", "seat_id", "seat_generation", "claim_sequence"])
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	return {"pilot_peer": pilot_peer, "passenger_peer": passenger_peer,
+		"pilot_peer_generation": _ordinary_peer_generation(pilot_peer),
+		"passenger_peer_generation": _ordinary_peer_generation(passenger_peer),
+		"ship_id": str(_craft.get_ship_id()),
+		"ownership": _ordinary_fields(_game.network_session.get_owned_ship(_craft.get_ship_id()),
+			["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]),
+		"pilot_seat": pilot_seat, "passenger_boarding": passenger_boarding,
+		"passenger_seat": _ordinary_fields(owner.get_assignment(passenger_peer, passenger_avatar) if owner != null else {},
+			["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id", "seat_generation", "claim_sequence"]),
+		"pilot_body": _ordinary_fields(_ordinary_publication(pilot_avatar).get("wire", {}) as Dictionary,
+			["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"]),
+		"passenger_body": _ordinary_fields(_ordinary_publication(passenger_avatar).get("wire", {}) as Dictionary,
+			["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"])}
+
+
+func _ordinary_manifest_current(manifest: Dictionary) -> bool:
+	var pilot := int(manifest.get("pilot_peer", 0))
+	var passenger := int(manifest.get("passenger_peer", 0))
+	var ownership := manifest.get("ownership", {}) as Dictionary
+	var pilot_seat := manifest.get("pilot_seat", {}) as Dictionary
+	var passenger_seat := manifest.get("passenger_seat", {}) as Dictionary
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if owner == null or pilot <= 1 or passenger <= 1 or pilot == passenger:
+		return false
+	var exclusive := owner.get_assignment(pilot, GameFlow.network_client_boarding_avatar_id(pilot)).is_empty() \
+		and owner.get_assignment(1, GameFlow.SOLO_CREW_AVATAR_ID).is_empty() \
+		and (owner.get_snapshot().get("assignments", []) as Array).size() == 1
+	var count := 0
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if held.get("ship_id") == _craft.get_ship_id():
+			count += 1
+	for kind in ["pilot_seat", "passenger_boarding"]:
+		var expected_peer := pilot if kind == "pilot_seat" else passenger
+		var boarding := manifest.get(kind, {}) as Dictionary
+		if int(boarding.get("peer_id", 0)) != expected_peer \
+			or str(boarding.get("avatar_id", "")) != str(GameFlow.network_client_boarding_avatar_id(expected_peer)) \
+			or str(boarding.get("ship_id", "")) != str(_craft.get_ship_id()) \
+			or int(boarding.get("ship_generation", 0)) != int(ownership.get("ship_generation", -1)) \
+			or int(boarding.get("seat_generation", 0)) <= 0 or int(boarding.get("claim_sequence", 0)) <= 0:
+			return false
+	for kind in ["pilot_body", "passenger_body"]:
+		var expected_peer := pilot if kind == "pilot_body" else passenger
+		var wire := manifest.get(kind, {}) as Dictionary
+		var initial := _ordinary_cabin_identity("client" if kind == "pilot_body" else "client_b")
+		if str(wire.get("entity_id", "")) != str(GameFlow.network_client_boarding_avatar_id(expected_peer)) \
+			or int(wire.get("entity_generation", 0)) != int(initial.get("entity_generation", -1)) \
+			or int(wire.get("entity_generation", 0)) <= 0 \
+			or str(wire.get("parent_frame_id", "")) != "frame_%s" % _craft.get_ship_id() \
+			or int(wire.get("parent_frame_generation", 0)) != 1 \
+			or int(wire.get("occupancy_state", -1)) != NetworkMovingInteriorRelationship.STATE_SEATED:
+			return false
+	return _ordinary_pilot_is_current(pilot) and _ordinary_passenger_is_current(passenger) \
+		and exclusive and count == 2 and _ordinary_manifest(pilot, passenger) == manifest \
+		and int(ownership.get("owner_peer_id", 0)) == pilot and int(ownership.get("ownership_generation", 0)) > 0 \
+		and int(pilot_seat.get("seat_generation", 0)) > 0 and int(pilot_seat.get("claim_sequence", 0)) > 0 \
+		and pilot_seat.get("seat_id") != passenger_seat.get("seat_id") \
+		and _ordinary_publication(GameFlow.network_client_boarding_avatar_id(pilot)).get("occupant") \
+			!= _ordinary_publication(GameFlow.network_client_boarding_avatar_id(passenger)).get("occupant") \
+		and _game.phase == GameFlow.Phase.INTRO and not _player.is_seated() and not _player.is_control_enabled() \
+		and _craft.velocity.length() <= 0.1
+
+
+func _ordinary_consumed_manifest_current(manifest: Dictionary) -> bool:
+	var local_current := _ordinary_local_pilot_is_current() if _role == "client" else _ordinary_local_passenger_is_current()
+	if not local_current or not _ordinary_walking_identity_is_preserved():
+		return false
+	var sections := _game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	var ownership: Dictionary = {}
+	for record: Dictionary in sections.get("ownership", []):
+		if record.get("ship_id") == _craft.get_ship_id():
+			ownership = record
+	if _ordinary_fields(ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) != manifest.get("ownership", {}):
+		return false
+	var pilot_seat := manifest.get("pilot_seat", {}) as Dictionary
+	var own_boarding := manifest.get("pilot_seat" if _role == "client" else "passenger_boarding", {}) as Dictionary
+	var boarding_claim := _game.get("_network_client_boarding_claim") as Dictionary
+	# The received boarding grant stores only these three fields. Passenger
+	# admission retains its cabin berth; the separate consumed chair replica
+	# below proves crew_port_00 and its real seat/claim generations.
+	if _ordinary_fields(boarding_claim, ["ship_id", "seat_id", "role"]) \
+		!= _ordinary_fields(own_boarding, ["ship_id", "seat_id", "role"]) \
+		or int(own_boarding.get("peer_id", 0)) != _ordinary_peer_id \
+		or str(own_boarding.get("avatar_id", "")) != str(_ordinary_walking_identity.get("entity_id", "")) \
+		or int(manifest.get("pilot_peer" if _role == "client" else "passenger_peer", 0)) != _ordinary_peer_id \
+		or int(manifest.get("pilot_peer_generation" if _role == "client" else "passenger_peer_generation", 0)) != _ordinary_initial_peer_generation \
+		or int(own_boarding.get("seat_generation", 0)) <= 0 or int(own_boarding.get("claim_sequence", 0)) <= 0:
+		return false
+	for kind in ["pilot_body", "passenger_body"]:
+		var expected := manifest.get(kind, {}) as Dictionary
+		var avatar := StringName(expected.get("entity_id", ""))
+		var latest := _game.network_session.get_moving_interior_latest_relationship(avatar)
+		var identity_fields := ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"]
+		if _role == "client" and kind == "pilot_body":
+			# The host excludes the pilot owner from its remote seated-anchor
+			# publication. This peer retains the original walking relationship;
+			# its authenticated body/frame identity must still match. Its actual
+			# local seat and received authoritative boarding/ownership above own
+			# the pilot-seat proof, without changing production echo policy.
+			var claim := _game.get("_network_client_boarding_claim") as Dictionary
+			if str(claim.get("seat_id", "")) != str(pilot_seat.get("seat_id", "")):
+				return false
+		else:
+			identity_fields.append("occupancy_state")
+		if _ordinary_fields(latest, identity_fields) != _ordinary_fields(expected, identity_fields):
+			return false
+	if _role == "client_b":
+		var view := _game.network_session.get_passenger_replica_snapshot()
+		if _ordinary_fields(view.get("assignment", {}) as Dictionary,
+			["occupant_peer_id", "avatar_id", "vessel_id", "role", "seat_id", "seat_generation", "claim_sequence"]) != manifest.get("passenger_seat", {}):
+			return false
+		if int(view.get("entity_generation", 0)) != int(_ordinary_walking_identity.get("entity_generation", -1)):
+			return false
+		var default_source := _craft.get("_default_local_command_source") as ShipCommandSource
+		var active_source := _craft.get("_command_source") as ShipCommandSource
+		if (default_source != null and default_source.is_enabled_owner()) or (active_source != null and active_source.is_enabled_owner()):
+			return false
+	return int(ownership.get("owner_peer_generation", 0)) == int(manifest.get("pilot_peer_generation", -1)) \
+		and _player.get_instance_id() == _ordinary_player_id
+
+
+func _ordinary_fields(record: Dictionary, keys: Array) -> Dictionary:
+	var result: Dictionary = {}
+	for key: String in keys:
+		if record.has(key):
+			var value: Variant = record[key]
+			if value is StringName:
+				result[key] = str(value)
+			elif typeof(value) in [TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING]:
+				result[key] = value
+	# Receipt JSON decodes numbers as floats, while network variants retain ints.
+	# Compare projected primitives in the same JSON representation, preserving
+	# fractional values and leaving the source records untouched.
+	return JSON.parse_string(JSON.stringify(result, "", true, true)) as Dictionary
+
+
+func _ordinary_boundary(predicate: Callable, seconds: float, description: String) -> bool:
+	return _ordinary_require(await _until(predicate, seconds), description)
+
+
+func _ordinary_require(condition: bool, description: String) -> bool:
+	_check(condition, description)
+	return condition
+
+
+func _ordinary_aborted() -> bool:
+	return FileAccess.file_exists(_directory.path_join("abort")) \
+		or (_profile_deadline > 0 and Time.get_ticks_msec() >= _profile_deadline)
+
+
+func _ordinary_node_identity(node: Node) -> Dictionary:
+	if not is_instance_valid(node):
+		return {"valid": false}
+	return {"valid": true, "id": str(node.get_instance_id()), "path": str(node.get_path()) if node.is_inside_tree() else ""}
+
+
+func _ordinary_failure_snapshot(description: String) -> Dictionary:
+	var snapshot: Dictionary = {"role": _role, "description": description, "pid": OS.get_process_id(),
+		"wall": Time.get_unix_time_from_system(), "ticks": Engine.get_physics_frames(),
+		"peer_id": _ordinary_peer_id, "peer_generation": _ordinary_initial_peer_generation,
+		"original_player_id": str(_ordinary_player_id), "walking_identity": _ordinary_walking_identity,
+		"moving_selected": _ordinary_two_client_moving,
+		"shared_abort": _ordinary_fields(_read("abort"), ["role", "description", "snapshot"])}
+	if _ordinary_two_client_passenger_reconnect:
+		snapshot["passenger_reconnect"] = {"stage": _ordinary_reconnect_stage,
+			"joined": _read("client_b.reconnect_joined"), "capture": _read("host.reconnect_capture"),
+			"docked": _read("host.late_docked"), "fresh": _read("client_b.reconnect_cabin")}
+	if _ordinary_two_client_late_join:
+		snapshot["late_join"] = {"stage": _ordinary_late_join_stage,
+			"departure": _read("host.late_departed"), "spawn": _read("coordinator.late_spawn"),
+			"landing_go": _read("host.late_landing_go"), "landing_sent": _read("client.late_landing_sent"),
+			"landing_accepted": _read("host.late_landing_accepted"), "docked": _read("host.late_docked")}
+		if is_instance_valid(_game) and is_instance_valid(_craft):
+			(snapshot.late_join as Dictionary)["received_dock"] = _ordinary_late_received_dock()
+			var first_peer := int(_read("client.admitted").get("peer_id", 0))
+			var publication := _ordinary_publication(GameFlow.network_client_boarding_avatar_id(first_peer))
+			(snapshot.late_join as Dictionary)["pilot_publication"] = _ordinary_fields(publication,
+				["published_state", "published_tick", "seen_tick", "registered"])
+			(snapshot.late_join as Dictionary)["pilot_prepared_wire"] = _ordinary_fields(publication.get("wire", {}) as Dictionary,
+				["server_tick", "occupancy_state", "entity_generation", "parent_frame_generation"])
+			(snapshot.late_join as Dictionary)["pilot_recipients"] = (_game.get("_network_moving_interior_recipient_cache") as Dictionary).get(first_peer, [])
+	if _ordinary_two_client_seat_race:
+		snapshot["seat_race"] = {"stage": _ordinary_seat_race_stage,
+			"first_seen": _ordinary_seat_race_first_seen.duplicate(true),
+			"first_ready": _read("client.seat_race_approach_done"),
+			"second_ready": _read("client_b.seat_race_approach_done"),
+			"resolved": _read("host.seat_race_race_checked"),
+			"transfer": _read("host.seat_race_transfer_checked"),
+			"restored": _read("host.seat_race_restore_passenger_checked")}
+	if _ordinary_two_client_authority_stop:
+		snapshot["authority_stop"] = {"events": _ordinary_authority_events.duplicate(true),
+			"original_adapter_valid": is_instance_valid(_ordinary_authority_adapter)}
+		if is_instance_valid(_ordinary_authority_adapter):
+			(snapshot.authority_stop as Dictionary)["original_adapter_active"] = _ordinary_authority_adapter.is_session_active()
+			(snapshot.authority_stop as Dictionary)["original_end_reason"] = _ordinary_authority_adapter.get_session_end_reason_snapshot()
+	if not is_instance_valid(_game) or not is_instance_valid(_craft) or not is_instance_valid(_player):
+		snapshot["missing"] = "Main, craft or Player unavailable"
+		return snapshot
+	if _ordinary_two_client_destruction_recovery:
+		snapshot["destruction_recovery"] = _ordinary_destruction_snapshot()
+	if _ordinary_two_client_sleep:
+		var bunk := _ordinary_sleep_bunk()
+		var simulation := _game.get_network_remote_body_simulation()
+		var sleep_manifest := _read("host.moving_reseat_checked")
+		var avatar := GameFlow.network_client_boarding_avatar_id(int(sleep_manifest.get("passenger_peer", 0)))
+		var body := simulation.get_body(avatar) as PlayerController if simulation != null else null
+		var intent_source := _game.get_network_remote_body_intent_source()
+		var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+		var caption := overlay.get("_caption") as Label if overlay != null else null
+		var prompt := _game.hud.get("_interaction_label") as Label
+		snapshot["sleep"] = {"stage": _ordinary_sleep_stage,
+			"expected_posture": "sleeping" if _ordinary_sleep_stage == "sleep" else ("passenger_chair" if _ordinary_sleep_stage == "reseat" else "awake_walking"),
+			"bunk": _ordinary_node_identity(bunk), "rest_anchor": _ordinary_node_identity(bunk.get_seat_anchor()) if bunk != null else {},
+			"wake_anchor": str(bunk.get_entry_transform()) if bunk != null else "absent",
+			"bunk_available": bunk.is_available() if bunk != null else false,
+			"local_player": _ordinary_node_identity(_player), "local_sleeping": _player.is_sleeping(),
+			"local_seated": _player.is_seated(), "local_controls": _player.is_control_enabled(), "local_floor": _player.is_on_floor(),
+			"local_bunk_reserved": bunk.is_reserved_for(_player) if bunk != null else false,
+			"active_local_seat": _ordinary_node_identity(_game.get("_active_station_seat") as Node),
+			"rest_overlay_visible": overlay != null and overlay.visible,
+			"wake_caption": caption.text if caption != null else "", "prompt": prompt.text if prompt != null else "",
+			"intent_source": intent_source.get_audit() if intent_source != null else {},
+			"authoritative_body": _ordinary_node_identity(body), "authoritative_sleeping": body.is_sleeping() if body != null else false,
+			"authoritative_floor": body.is_on_floor() if body != null else false,
+			"authoritative_bunk_reserved": bunk.is_reserved_for(body) if bunk != null and body != null else false,
+			"body_record": simulation.get_body_record(avatar) if simulation != null else {},
+			"body_audit": simulation.get_audit() if simulation != null else {},
+			"movement_avatar": _game.network_session.get_movement_avatar_snapshot(avatar),
+			"consumed_relationship": _game.network_session.get_moving_interior_latest_relationship(avatar),
+			"host_relationship": str(_ordinary_publication(avatar).get("wire", {})),
+			"local_boarding_claim": _game.get("_network_client_boarding_claim")}
+	if _ordinary_two_client_passenger_loss:
+		var retired_body := _ordinary_passenger_loss_retained.get("body") as WeakRef
+		snapshot["passenger_loss"] = {"events": _ordinary_pilot_loss_events.duplicate(true),
+			"session_active": _game.network_session.is_session_active(),
+			"admitted_peers": _game.network_session.get_admitted_peer_ids(),
+			"original_body_alive": retired_body != null and retired_body.get_ref() != null,
+			"body_audit": _game.get_network_remote_body_simulation().get_audit(),
+			"ownership": _game.network_session.get_owned_ship(_craft.get_ship_id()),
+			"remote_commands": _game.network_session.get_remote_ship_command_snapshot(),
+			"crew_commands": _game.network_session.get_crew_command_snapshot(),
+			"boarding": _game.network_session.get_boarding_snapshot(),
+			"released": _read("host.passenger_loss_released"),
+			"complete": _read("host.passenger_loss_complete")}
+	if _ordinary_two_client_pilot_loss:
+		var old_helm: WeakRef = _ordinary_pilot_loss_retained.get("helm") as WeakRef
+		var pilot_manifest := _read("host.moving_reseat_checked")
+		var pilot_peer := int(pilot_manifest.get("pilot_peer", 0))
+		var passenger_peer := int(pilot_manifest.get("passenger_peer", 0))
+		snapshot["pilot_loss"] = {"events": _ordinary_pilot_loss_events.duplicate(true),
+			"session_active": _game.network_session.is_session_active(),
+			"admitted_peers": _game.network_session.get_admitted_peer_ids(),
+			"original_adapter_current": _game.network_session == _ordinary_authority_adapter,
+			"ownership": _game.network_session.get_owned_ship(_craft.get_ship_id()),
+			"remote_commands": _game.network_session.get_remote_ship_command_snapshot(),
+			"remote_piloted": _craft.is_remote_piloted(), "piloted": _craft.is_piloted(),
+			"old_helm_alive": old_helm != null and old_helm.get_ref() != null,
+			"retained_local_source_current": _craft.get_command_source() == _ordinary_pilot_loss_retained.get("source"),
+			"pilot_publication": str(_ordinary_publication(GameFlow.network_client_boarding_avatar_id(pilot_peer))),
+			"passenger_publication": str(_ordinary_publication(GameFlow.network_client_boarding_avatar_id(passenger_peer))),
+			"boarding": _game.network_session.get_boarding_snapshot(),
+			"passenger_replica": _game.network_session.get_passenger_replica_snapshot(),
+			"consumed_pose": _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id()),
+			"released": _read("host.pilot_loss_released"),
+			"stand": _read("host.pilot_loss_stand_checked"), "reseat": _read("host.pilot_loss_reseat_checked")}
+	var source := _game.get_network_remote_body_intent_source()
+	snapshot["player"] = {"identity": _ordinary_node_identity(_player), "position": str(_player.global_position),
+		"craft_local": str(_craft.to_local(_player.global_position)), "floor": _player.is_on_floor(),
+		"velocity": str(_player.velocity), "controls": _player.is_control_enabled(), "seated": _player.is_seated(),
+		"seat": _ordinary_node_identity(_player.get("_seat_anchor") as Node),
+		"containment": str(_player.get_cabin_containment_report())}
+	snapshot["phase"] = _game.phase
+	snapshot["transition_busy"] = bool(_game.get("_transition_busy"))
+	snapshot["piloting"] = bool(_game.get("_piloting"))
+	snapshot["candidate"] = _ordinary_node_identity(_game.boarding_candidate)
+	snapshot["near_ship"] = bool(_game.get("_near_ship"))
+	snapshot["station_candidate"] = _ordinary_node_identity(_game.station_interaction_candidate)
+	snapshot["nearby"] = str(_player.get_nearby_interactables())
+	snapshot["craft_pose"] = str(_craft.global_transform)
+	snapshot["craft_velocity"] = str(_craft.velocity)
+	if _ordinary_two_client_moving:
+		var telemetry := _craft.get_telemetry()
+		var operation := _craft.get_network_operation_telemetry_presentation()
+		var operation_audit := _craft.get_network_operation_presentation_audit()
+		snapshot["moving_engine"] = {
+			"source": "accepted_host_operation_presentation" if _role == "client_b" else "local_simulation",
+			"raw_telemetry": telemetry, "operation_presentation": operation,
+			"operation_audit": {"state": operation_audit.get("state", {}),
+				"source_policy": (operation_audit.get("source", {}) as Dictionary).get("policy", []),
+				"owns_operation_authority": operation_audit.get("owns_operation_authority", false)}}
+		var baseline := _read("host.seats_confirmed")
+		if _role in ["client", "client_b"] and not baseline.is_empty():
+			snapshot["moving_departure_gates"] = {
+				"speed_above_point_one": _craft.velocity.length() > 0.1,
+				"raw_engine_online": telemetry.get("engine_state") == HeroShip.ENGINE_ONLINE,
+				"accepted_operation_engine_online": operation.get("engine_state") == HeroShip.ENGINE_ONLINE,
+				"selected_engine_online": _ordinary_moving_engine_online(),
+				"baseline_consumed_current": _ordinary_consumed_manifest_current(baseline)}
+	snapshot["claim"] = _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary,
+		["ship_id", "seat_id", "role"])
+	snapshot["body_source"] = source.get_audit() if source != null else {}
+	snapshot["body_relationship"] = str(_game.network_session.get_moving_interior_latest_relationship(
+		source.get_entity_id())) if source != null else ""
+	snapshot["boarding_audit"] = _game.get_network_client_boarding_audit()
+	snapshot["passenger_replica"] = _game.network_session.get_passenger_replica_snapshot()
+	var presenter := _game.hud.get("_network_status_presenter") as NetworkSessionStatusPresenter
+	snapshot["consumed_hud"] = presenter.get_snapshot() if presenter != null else {}
+	snapshot["local_producer"] = _ordinary_producer_state(_craft.get("_default_local_command_source") as ShipCommandSource)
+	snapshot["active_producer"] = _ordinary_producer_state(_craft.get("_command_source") as ShipCommandSource)
+	snapshot["ownership"] = _game.network_session.get_owned_ship(_craft.get_ship_id())
+	var sections := _game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	snapshot["consumed_ownership"] = sections.get("ownership", [])
+	snapshot["consumed_boarding"] = sections.get("boarding", [])
+	snapshot["consumed_relationships"] = {}
+	for role in ["client", "client_b"]:
+		var peer := int(_read(role + ".admitted").get("peer_id", 0))
+		(snapshot.consumed_relationships as Dictionary)[role] = str(_game.network_session.get_moving_interior_latest_relationship(
+			GameFlow.network_client_boarding_avatar_id(peer)))
+	if _role == "host":
+		snapshot["occupancies"] = _game.network_session.get_boarding_snapshot().get("occupancies", [])
+		snapshot["remote_bodies"] = []
+		var simulation := _game.get_network_remote_body_simulation()
+		if simulation == null:
+			snapshot["missing_remote_simulation"] = true
+			return snapshot
+		for role in ["client", "client_b"]:
+			var peer := int(_read(role + ".admitted").get("peer_id", 0))
+			var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+			var body := simulation.get_body(avatar) as PlayerController
+			var publication := _ordinary_publication(avatar)
+			(snapshot.remote_bodies as Array).append({"role": role, "peer": peer,
+				"generation": _ordinary_peer_generation(peer), "body": _ordinary_node_identity(body),
+				"record": str(simulation.get_body_record(avatar)), "position": str(body.global_position) if body != null else "",
+				"seat": _ordinary_node_identity(body.get("_seat_anchor") as Node) if body != null else {},
+				"occupant": _ordinary_node_identity(publication.get("occupant") as Node),
+				"wire": str(publication.get("wire", {}))})
+		var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+		snapshot["crew_assignments"] = owner.get_snapshot().get("assignments", []) if owner != null else []
+	return snapshot
+
+
+func _ordinary_producer_state(source: ShipCommandSource) -> Dictionary:
+	if not is_instance_valid(source):
+		return {"present": false}
+	return {"present": true, "identity": _ordinary_node_identity(source), "enabled": source.enabled,
+		"enabled_owner": source.is_enabled_owner(), "authority_peer_id": source.get_authority_peer_id(),
+		"local_peer_id": source.get_local_peer_id()}
+
+
+# This optional continuation starts after the unchanged BOARD and seven MOVING
+# stages. Bunks use their authored furniture contract, without a new crew role.
+const ORDINARY_SLEEP_STAGES := ["stand", "bunk", "sleep", "wake", "walk", "return", "reseat"]
+
+func _ordinary_sleep_bunk() -> ShipBunk:
+	return _craft.get_node_or_null(^"WalkableInterior/AftSystemsBay/PortSleepingBerth/ShipBunkInteraction") as ShipBunk
+
+
+func _ordinary_sleep_host_identity(baseline: Dictionary, body: PlayerController, helm: NetworkRemotePilotCommandSource) -> bool:
+	var pilot := int(baseline.pilot_peer)
+	var passenger := int(baseline.passenger_peer)
+	var current := _ordinary_manifest(pilot, passenger)
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if _game.network_session != _ordinary_sleep_retained.session or not _game.network_session.is_server() \
+		or not _game.network_session.is_session_active() or _game.network_session.get_admitted_peer_ids().size() != 2 \
+		or _game.get_network_remote_body_simulation().get_body(GameFlow.network_client_boarding_avatar_id(passenger)) != body \
+		or _craft.get_crew_role_authority() != _ordinary_sleep_retained.owner \
+		or frame != _ordinary_sleep_retained.frame or not frame.is_occupant_registered(body) \
+		or body.get_cabin_containment_report().get("frame") != _craft \
+		or _craft.get_command_source() != helm or not helm.is_holding_command() \
+		or int(helm.get_audit().get("pilot_peer_id", 0)) != pilot \
+		or float((helm.get_audit().get("controls", {}) as Dictionary).get("throttle", 0.0)) <= 0.0 \
+		or _craft.get_last_ship_command().throttle <= 0.0 or _craft.velocity.length() <= 0.1 \
+		or _craft.get_telemetry().get("engine_state") != HeroShip.ENGINE_ONLINE:
+		return false
+	for key in ["pilot_peer", "passenger_peer", "pilot_peer_generation", "passenger_peer_generation", "ship_id", "ownership", "pilot_seat", "passenger_boarding"]:
+		if current.get(key) != baseline.get(key):
+			return false
+	var identity_keys := ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation"]
+	for key in ["pilot_body", "passenger_body"]:
+		if _ordinary_fields(current.get(key, {}) as Dictionary, identity_keys) != _ordinary_fields(baseline.get(key, {}) as Dictionary, identity_keys):
+			return false
+	var occupancy_count := 0
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if held.get("ship_id") == _craft.get_ship_id():
+			occupancy_count += 1
+	return occupancy_count == 2 and _ordinary_pilot_is_current(pilot) \
+		and _player.get_instance_id() == _ordinary_player_id and _game.phase == GameFlow.Phase.INTRO \
+		and not _player.is_seated() and not _player.is_control_enabled()
+
+
+func _ordinary_sleep_host(baseline: Dictionary) -> bool:
+	var final_manifest := _read("host.moving_reseat_checked")
+	var passenger := int(baseline.passenger_peer)
+	var avatar := GameFlow.network_client_boarding_avatar_id(passenger)
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(avatar) as PlayerController
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var bunk := _ordinary_sleep_bunk()
+	if not _ordinary_require(body != null and helm != null and owner != null and frame != null and bunk != null,
+		"sleep continuation retains original host body, helm, physical frame, crew owner and authored Port bunk"):
+		return false
+	_ordinary_sleep_retained = {"body": body, "helm": helm, "owner": owner, "frame": frame, "session": _game.network_session}
+	_write("host.sleep_ready", {})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".sleep_ready", 8.0):
+			return false
+	var previous_claim := int((final_manifest.passenger_seat as Dictionary).claim_sequence)
+	for stage: String in ORDINARY_SLEEP_STAGES:
+		_ordinary_sleep_stage = stage
+		var before := _ordinary_motion_begin()
+		var body_before := _craft.to_local(body.global_position)
+		var delivered := int(helm.get_audit().get("delivered", 0))
+		_write("host.sleep_" + stage + "_go", {})
+		if not await _wait_file("client_b.sleep_" + stage + "_done", 15.0 if stage in ["bunk", "walk", "return"] else 8.0):
+			return false
+		if stage == "sleep":
+			if not await _ordinary_boundary(func(): return body.is_sleeping() and simulation.get_body_record(avatar).get("seat_state") == &"seated",
+				8.0, "ordinary sleep press makes the actual original authoritative body sleep"):
+				return false
+			if not _ordinary_require(body.is_seated_at(bunk.get_seat_anchor()) and bunk.is_reserved_for(body) and not bunk.is_available(),
+				"authoritative sleeper reserves exactly the authored Port bunk and occupies its rest anchor"):
+				return false
+		elif stage == "reseat":
+			if not await _ordinary_boundary(func(): return _ordinary_passenger_is_current(passenger), 8.0,
+				"ordinary return and Interact reseat the same authoritative body at crew_port_00"):
+				return false
+		else:
+			if not await _ordinary_boundary(func(): return _ordinary_moving_walker_current(passenger) and not body.is_sleeping(), 8.0,
+				"same authoritative body is awake and supported on the moving cabin floor after " + stage):
+				return false
+		if not _ordinary_require(_ordinary_sleep_host_identity(baseline, body, helm),
+			"sleep stage preserves original peers, body and frame generations, pilot claim, helm, ownership and genuinely moving hull: " + stage):
+			return false
+		var expected_mode: StringName = &"seated" if stage in ["sleep", "reseat"] else &"on_foot"
+		if not _ordinary_require(_game.network_session.get_movement_avatar_snapshot(avatar).get("mode") == expected_mode
+			and simulation.get_body_record(avatar).get("avatar_mode") == expected_mode,
+			"authoritative movement ledger and actual body agree on the physical mode after " + stage):
+			return false
+		if stage != "sleep" and not _ordinary_require(bunk.is_available() and not bunk.is_reserved_for(body),
+			"authored Port bunk has no stale authoritative reservation after " + stage):
+			return false
+		var manifest := _ordinary_manifest(int(baseline.pilot_peer), passenger)
+		var expected_state := NetworkMovingInteriorRelationship.STATE_SLEEPING if stage == "sleep" else (
+			NetworkMovingInteriorRelationship.STATE_SEATED if stage == "reseat" else NetworkMovingInteriorRelationship.STATE_WALKING)
+		if not _ordinary_require(int((manifest.passenger_body as Dictionary).get("occupancy_state", -1)) == expected_state,
+			"actual authority relationship reports the completed physical posture after " + stage):
+			return false
+		if stage != "reseat" and not _ordinary_require(owner.get_assignment(passenger, avatar).is_empty(),
+			"bunk and walking stages acquire no passenger chair role: " + stage):
+			return false
+		if stage == "reseat" and not _ordinary_require(int((manifest.passenger_seat as Dictionary).claim_sequence) > previous_claim
+			and (manifest.passenger_seat as Dictionary).seat_generation == (final_manifest.passenger_seat as Dictionary).seat_generation,
+			"physical return earns a fresh claim on the same original passenger chair generation"):
+			return false
+		var after := _ordinary_motion_end()
+		var receipt := _read("client_b.sleep_" + stage + "_done")
+		if not _ordinary_require(_ordinary_hull_moved(before, after)
+			and _ordinary_hull_moved(receipt.get("before", {}) as Dictionary, receipt.get("after", {}) as Dictionary)
+			and int(helm.get_audit().get("delivered", 0)) > delivered,
+			"host and consumed passenger samples retain real hull motion and fresh ordinary pilot commands during " + stage):
+			return false
+		if stage == "walk" and not _ordinary_require(_craft.to_local(body.global_position).distance_to(body_before) > 0.6
+			and float(receipt.get("walk_distance", 0.0)) > 0.6, "same authoritative and local awake bodies walk over point six metres after rest"):
+			return false
+		_write("host.sleep_" + stage + "_checked", manifest)
+		for role in ["client", "client_b"]:
+			if not await _wait_file(role + ".sleep_" + stage + "_retained", 8.0):
+				return false
+	_write("host.sleep_complete", {})
+	return await _wait_file("client.sleep_complete", 8.0) and await _wait_file("client_b.sleep_complete", 8.0)
+
+
+func _ordinary_sleep_consumed_current(manifest: Dictionary, stage: String) -> bool:
+	if stage != "sleep" or _role == "client":
+		return _ordinary_moving_consumed_current(manifest, stage == "reseat")
+	var bunk := _ordinary_sleep_bunk()
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not _ordinary_same_identity() or not _ordinary_walking_identity_is_preserved() \
+		or bunk == null or source == null or frame == null or not source.is_bound() \
+		or source != _ordinary_sleep_retained.body_source or frame != _ordinary_sleep_retained.frame \
+		or source.get_entity_id() != StringName(_ordinary_walking_identity.entity_id) \
+		or source.get_entity_generation() != int(_ordinary_walking_identity.entity_generation) \
+		or not frame._local_prediction_is_current(_player) or not _player.is_sleeping() \
+		or not _player.is_seated_at(bunk.get_seat_anchor()) or not bunk.is_reserved_for(_player) \
+		or not _player.is_control_enabled() or _game.get("_transition_busy") \
+		or _craft.velocity.length() <= 0.1 or not _ordinary_moving_engine_online():
+		return false
+	for producer in [_craft.get("_default_local_command_source"), _craft.get("_command_source")]:
+		if producer is ShipCommandSource and producer.is_enabled_owner():
+			return false
+	var ownership: Dictionary = {}
+	for row: Dictionary in (_game.network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary).get("ownership", []):
+		if row.get("ship_id") == _craft.get_ship_id():
+			ownership = row
+	if _ordinary_fields(ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) != manifest.ownership \
+		or int(ownership.get("owner_peer_generation", 0)) != int(manifest.pilot_peer_generation) \
+		or _ordinary_fields(_game.get("_network_client_boarding_claim") as Dictionary, ["ship_id", "seat_id", "role"]) != \
+			_ordinary_fields(manifest.passenger_boarding, ["ship_id", "seat_id", "role"]):
+		return false
+	for kind in ["pilot_body", "passenger_body"]:
+		var expected: Dictionary = manifest.get(kind, {})
+		var latest := _game.network_session.get_moving_interior_latest_relationship(StringName(expected.entity_id))
+		if _ordinary_fields(latest, ["entity_id", "entity_generation", "parent_frame_id", "parent_frame_generation", "occupancy_state"]) != expected:
+			return false
+	return (_game.network_session.get_passenger_replica_snapshot().get("assignment", {}) as Dictionary).is_empty()
+
+
+func _ordinary_sleep_client(baseline: Dictionary) -> bool:
+	var bunk := _ordinary_sleep_bunk()
+	var body_source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not _ordinary_require(bunk != null and body_source != null and frame != null
+		and _ordinary_consumed_manifest_current(_read("host.moving_reseat_checked")),
+		"original clients begin sleep continuation only after consuming every BOARD and seven MOVING stage"):
+		return false
+	_ordinary_sleep_retained = {"body_source": body_source, "frame": frame, "session": _game.network_session,
+		"local_source": _craft.get_local_input_source(),
+		"helm_grant": ((_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) as Dictionary).duplicate()}
+	if not await _wait_file("host.sleep_ready", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", true, 0.35)
+	_write(_role + ".sleep_ready", {})
+	for stage: String in ORDINARY_SLEEP_STAGES:
+		_ordinary_sleep_stage = stage
+		if _role == "client_b":
+			if not await _wait_file("host.sleep_" + stage + "_go", 8.0):
+				return false
+			var before := _ordinary_motion_begin()
+			var local_before := _craft.to_local(_player.global_position)
+			if stage == "stand":
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(func(): return _ordinary_supported_cabin() and not _player.is_seated(), 8.0,
+					"ordinary Interact stands the original passenger before walking to the bunk"):
+					return false
+			elif stage == "bunk":
+				# The actual Port wake anchor supplies a left-of-centre approach;
+				# neither the actor nor the authority is placed by this fixture.
+				if not await _ordinary_walk_to(bunk.get_entry_transform().origin, true):
+					return false
+				await _ordinary_look(bunk.global_position)
+				if not await _ordinary_boundary(func(): return _game.station_interaction_candidate == bunk, 8.0,
+					"ordinary aisle walk and aim discover the authored Port bunk"):
+					return false
+				var prompt := _game.hud.get("_interaction_label") as Label
+				if not _ordinary_require(prompt != null and prompt.is_visible_in_tree() and prompt.text.contains("SLEEP"),
+					"actual authored Port bunk offers its ordinary sleep prompt"):
+					return false
+			elif stage == "sleep":
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(func(): return _player.is_sleeping() and not _game.get("_transition_busy"), 8.0,
+					"ordinary sleep press makes the original local Player sleep"):
+					return false
+				if not _ordinary_require(_player.is_seated_at(bunk.get_seat_anchor()) and bunk.is_reserved_for(_player),
+					"same local Player reserves exactly the authored Port bunk and rests at its anchor"):
+					return false
+				var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+				var caption := overlay.get("_caption") as Label if overlay != null else null
+				if not _ordinary_require(overlay != null and overlay.visible and caption != null
+					and caption.text.contains("WAKE UP") and caption.text.contains(_game.hud.get_action_prompt(&"interact")),
+					"sleeping original Player sees the actual visible rest overlay and current ordinary wake control"):
+					return false
+			elif stage == "wake":
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(func(): return (not _player.is_sleeping() and not _player.is_seated()
+					and _ordinary_supported_cabin()), 8.0, "ordinary wake press restores the same supported local Player and controls"):
+					return false
+				var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+				if not _ordinary_require(bunk.is_available() and not bunk.is_reserved_for(_player)
+					and (overlay == null or not overlay.visible), "ordinary waking clears the exact local bunk reservation and sleep overlay"):
+					return false
+			elif stage == "walk":
+				var wake_local := _craft.to_local(bunk.get_entry_transform().origin)
+				if not await _ordinary_walk_to(_craft.to_global(wake_local + Vector3(0.0, 0.0, -1.5)), true):
+					return false
+			elif stage == "return":
+				if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+					return false
+			else:
+				await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+				if not await _ordinary_boundary(func(): return (_game.station_interaction_candidate is ShipCrewSeat
+					and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor()), 8.0,
+					"ordinary return rediscovers the original passenger chair"):
+					return false
+				await _ordinary_press(&"interact")
+				if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+					"ordinary Interact reseats the same Player at the original passenger chair"):
+					return false
+			var after := _ordinary_motion_end()
+			if not _ordinary_require(_ordinary_hull_moved(before, after), "consumed hull remains genuinely moving during " + stage):
+				return false
+			_write("client_b.sleep_" + stage + "_done", {"before": before, "after": after,
+				"walk_distance": _craft.to_local(_player.global_position).distance_to(local_before)})
+		if not await _wait_file("host.sleep_" + stage + "_checked", 30.0):
+			return false
+		var manifest := _read("host.sleep_" + stage + "_checked")
+		if not await _ordinary_boundary(func(): return _ordinary_sleep_consumed_current(manifest, stage), 8.0,
+			"original peer consumes exact host identity, ownership, body/frame and physical posture after " + stage):
+			return false
+		if not _ordinary_require(_game.network_session == _ordinary_sleep_retained.session
+			and _game.get_network_remote_body_intent_source() == body_source
+			and (not body_source.is_bound() if _role == "client" else body_source.is_bound())
+			and (_craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame) == frame
+			and (_role == "client" or frame._local_prediction_is_current(_player)),
+			"original client session, role-correct body source binding and cabin prediction frame survive " + stage):
+			return false
+		if _role == "client" and not _ordinary_require(_craft.get_local_input_source() == _ordinary_sleep_retained.local_source
+			and (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) == _ordinary_sleep_retained.helm_grant,
+			"original pilot retains its exact local producer and network helm grant through " + stage):
+			return false
+		_write(_role + ".sleep_" + stage + "_retained", {})
+	if not await _wait_file("host.sleep_complete", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", false)
+	_write(_role + ".sleep_complete", {})
+	return true
+
+
+# Focused authority regression, not an ordinary boarding/journey qualification.
+# Physical poses and host-only furniture reservations are explicit setup fixtures;
+# admission, the client's E edges and every host body transition remain real ENet.
+func _network_bunk(side: String) -> ShipBunk:
+	return _craft.get_node_or_null(NodePath("WalkableInterior/AftSystemsBay/%sSleepingBerth/ShipBunkInteraction" % side)) as ShipBunk
+
+
+func _network_bunk_snapshot(description: String = "") -> Dictionary:
+	var report := {"description": description, "role": _role, "stage": _network_bunk_stage,
+		"pid": OS.get_process_id(), "physics_frame": Engine.get_physics_frames(), "avatar": str(_network_bunk_avatar)}
+	if not is_instance_valid(_game) or not is_instance_valid(_craft) or not is_instance_valid(_player):
+		report["setup_incomplete"] = true
+		return report
+	var simulation := _game.get_network_remote_body_simulation()
+	var body := simulation.get_body(_network_bunk_avatar) as PlayerController if simulation != null else null
+	var source := _game.get_network_remote_body_intent_source()
+	var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	report.merge({"main": _ordinary_node_identity(_game), "craft": _ordinary_node_identity(_craft),
+		"local_player": _ordinary_node_identity(_player), "local_sleeping": _player.is_sleeping(),
+		"local_seated": _player.is_seated(), "local_floor": _player.is_on_floor(), "local_controls": _player.is_control_enabled(),
+		"local_position": str(_craft.to_local(_player.global_position)), "transition_busy": bool(_game.get("_transition_busy")),
+		"local_active_seat": _ordinary_node_identity(_game.get("_active_station_seat") as Node),
+		"local_overlay": overlay != null and overlay.visible,
+		"local_source": source.get_audit() if source != null else {}, "frame": _ordinary_node_identity(frame),
+		"host_body": _ordinary_node_identity(body), "host_sleeping": body.is_sleeping() if body != null else false,
+		"host_body_record": simulation.get_body_record(_network_bunk_avatar) if simulation != null else {},
+		"host_body_audit": simulation.get_audit() if simulation != null else {},
+		"host_wire": _ordinary_publication(_network_bunk_avatar).get("wire", {}),
+		"received_wire": _game.network_session.get_moving_interior_latest_relationship(_network_bunk_avatar),
+		"admitted_peers": _game.network_session.get_admitted_peer_ids(),
+		"boarding_claim": _game.get("_network_client_boarding_claim"), "bunks": {}})
+	for side in ["Port", "Starboard"]:
+		var bunk := _network_bunk(side)
+		(report.bunks as Dictionary)[side] = {"identity": _ordinary_node_identity(bunk),
+			"anchor": _ordinary_node_identity(bunk.get_seat_anchor()) if bunk != null else {},
+			"occupant": _ordinary_node_identity(bunk.get("_occupant") as Node) if bunk != null else {},
+			"available": bunk.is_available() if bunk != null else false,
+			"local_reserved": bunk.is_reserved_for(_player) if bunk != null else false,
+			"body_reserved": bunk.is_reserved_for(body) if bunk != null and body != null else false}
+	if _role == "client":
+		report["actual_host_observation"] = _read("host.bunk_" + _network_bunk_stage + "_observed")
+	return report
+
+
+func _network_bunk_host() -> void:
+	if not _ordinary_require(_game.host_network_session(_port).accepted, "focused actual Main hosts real ENet"):
+		return
+	_craft.set_canopy_open(true, 0.0) # Disclosed hatch setup, no boarding verdict injected.
+	_write("host.ready", {})
+	if not await _wait_file("client.bunk_admitted", 60.0):
+		return
+	var admission := _read("client.bunk_admitted")
+	var peer := int(admission.peer_id)
+	_network_bunk_avatar = GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	if not await _ordinary_boundary(func(): return simulation.get_body(_network_bunk_avatar) != null, 8.0,
+		"actual authenticated cabin admission creates the client's authoritative body"):
+		return
+	var body := simulation.get_body(_network_bunk_avatar) as PlayerController
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var port := _network_bunk("Port")
+	var starboard := _network_bunk("Starboard")
+	if not _ordinary_require(port != null and starboard != null and frame != null
+		and frame.is_occupant_registered(body), "focused fixture retains actual body/frame and both authored bunks"):
+		return
+	for side in ["Port", "Starboard"]:
+		var occupant := Node3D.new()
+		occupant.name = "BunkReservationFixture" + side
+		_game.add_child(occupant)
+		occupant.global_transform = _network_bunk(side).get_seat_anchor().global_transform
+		_network_bunk_occupants.append(occupant)
+	for phase: String in ["port_busy", "both_busy", "free"]:
+		_network_bunk_stage = phase
+		if phase == "port_busy":
+			if not _ordinary_require(port.try_reserve(_network_bunk_occupants[0]), "host-only fixture reserves Port through the real StationSeat API"):
+				return
+		elif phase == "both_busy":
+			if not _ordinary_require(starboard.try_reserve(_network_bunk_occupants[1]), "second host-only fixture reserves Starboard through the real StationSeat API"):
+				return
+		else:
+			port.cancel_reservation(_network_bunk_occupants[0])
+			starboard.cancel_reservation(_network_bunk_occupants[1])
+			if not _ordinary_require(port.is_available() and starboard.is_available(), "real furniture release frees both bunks before fresh retry"):
+				return
+		# Stage only supported initial approach poses, before this phase's E edge.
+		body.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), port.get_entry_transform().origin))
+		_write("host.bunk_" + phase + "_prepare", {})
+		if not await _wait_file("client.bunk_" + phase + "_ready", 15.0):
+			return
+		if not await _ordinary_boundary(func(): return body.is_on_floor() and not body.is_seated(), 8.0,
+			"staged authoritative approach settles awake on the physical cabin floor: " + phase):
+			return
+		if not _ordinary_require(simulation.get_body(_network_bunk_avatar) == body and frame.is_occupant_registered(body)
+			and body.get_cabin_containment_report().get("frame") == _craft
+			and int(simulation.get_body_record(_network_bunk_avatar).get("owner_peer_id", 0)) == peer
+			and _game.network_session.get_admitted_peer_ids().has(peer),
+			"staged host approach retains the actual admitted owner, original body and current physical cabin frame"):
+			return
+		if phase == "port_busy" and not _ordinary_require(body.get_nearby_interactables().has(starboard)
+			and starboard.is_available(), "host body physically overlaps the available Starboard alternate before the contested press"):
+			return
+		for candidate in body.get_nearby_interactables():
+			if candidate is ShipCrewSeat and candidate.get_ship() == _craft:
+				if not _ordinary_require(false, "focused approach overlaps no unrelated crew chair before bunk selection"):
+					return
+			if candidate is StationSeat and candidate.is_available() and candidate not in [port, starboard]:
+				if not _ordinary_require(false, "focused approach overlaps no unrelated available furniture"):
+					return
+		if phase == "free" and not _ordinary_require(body.get_nearby_interactables().has(port)
+			and body.get_interaction_origin().distance_to(port.get_entry_transform().origin)
+				< body.get_interaction_origin().distance_to(starboard.get_entry_transform().origin),
+			"freed Port is actually overlapped and nearer to the host body before fresh retry"):
+			return
+		var before_id := int(simulation.get_body_record(_network_bunk_avatar).get("last_interaction_id", -1))
+		var before_refused := int(simulation.get_audit().get("interactions_refused", 0))
+		_write("host.bunk_" + phase + "_go", {"before_interaction_id": before_id, "before_refused": before_refused})
+		if phase == "both_busy":
+			if not await _ordinary_boundary(func(): return (int(simulation.get_body_record(_network_bunk_avatar).get("last_interaction_id", -1)) > before_id
+				and int(simulation.get_audit().get("interactions_refused", 0)) == before_refused + 1), 8.0,
+				"actual host consumes one fresh ordinary interaction and refuses both reserved bunks"):
+				return
+			if not _ordinary_require(not body.is_sleeping() and not body.is_seated(), "refused authoritative body remains awake without a bunk lease"):
+				return
+		else:
+			var selected := starboard if phase == "port_busy" else port
+			if not await _ordinary_boundary(func(): return (body.is_sleeping() and body.is_seated_at(selected.get_seat_anchor())
+				and selected.is_reserved_for(body)), 8.0, "host ordinary selection sleeps the actual body in the available authored bunk: " + phase):
+				return
+		_write("host.bunk_" + phase + "_observed", _network_bunk_snapshot("actual host outcome after ordinary client E"))
+		if not await _wait_file("client.bunk_" + phase + "_matched", 20.0):
+			return
+		if phase != "both_busy":
+			if not await _wait_file("client.bunk_" + phase + "_wake", 8.0):
+				return
+			var selected := starboard if phase == "port_busy" else port
+			if not await _ordinary_boundary(func(): return (not body.is_sleeping() and not body.is_seated() and body.is_on_floor()
+				and simulation.get_body_record(_network_bunk_avatar).get("seat_state") == &"standing"
+				and simulation.get_body_record(_network_bunk_avatar).get("avatar_mode") == &"on_foot"
+				and selected.is_available() and not selected.is_reserved_for(body)), 8.0,
+				"ordinary client wake completes and restores the same supported authoritative body: " + phase):
+				return
+			if not _ordinary_require(selected.is_available() and not selected.is_reserved_for(body), "actual waking releases exactly the selected host bunk"):
+				return
+			_write("host.bunk_" + phase + "_awake", _network_bunk_snapshot())
+			if not await _wait_file("client.bunk_" + phase + "_awake", 8.0):
+				return
+	_write("host.bunk_complete", {})
+	if not await _wait_file("client.bunk_complete", 8.0):
+		return
+	_write("host.bunk_release", {})
+	_network_bunk_complete = true
+
+
+func _network_bunk_client() -> void:
+	if not _ordinary_require(_game.join_network_session("127.0.0.1", _port).accepted, "focused independent Main joins actual host ENet"):
+		return
+	if not await _ordinary_boundary(_ordinary_authenticated, 12.0,
+		"focused real client is authenticated before physical admission"):
+		return
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.get_boarding_position() + Vector3.UP * 0.05))
+	await _ticks(10)
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and _game.get_network_remote_body_intent_source() != null and not _game.get("_transition_busy")), 12.0,
+		"ordinary hatch interaction confirms real cabin/body admission after disclosed exterior setup"):
+		return
+	_network_bunk_avatar = GameFlow.network_client_boarding_avatar_id(_game._network_client_peer_id())
+	_write("client.bunk_admitted", {"peer_id": _game._network_client_peer_id(), "player_id": str(_player.get_instance_id())})
+	var player_id := _player.get_instance_id()
+	var source := _game.get_network_remote_body_intent_source()
+	var entity_generation := source.get_entity_generation()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var port := _network_bunk("Port")
+	var starboard := _network_bunk("Starboard")
+	for phase: String in ["port_busy", "both_busy", "free"]:
+		_network_bunk_stage = phase
+		if not await _wait_file("host.bunk_" + phase + "_prepare", 20.0):
+			return
+		_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), port.get_entry_transform().origin))
+		await _ticks(12)
+		await _ordinary_look(port.global_position)
+		if not await _ordinary_boundary(func(): return (_player.is_on_floor() and not _player.is_seated()
+			and _game.station_interaction_candidate == port), 8.0, "staged client approach physically discovers its locally available Port bunk: " + phase):
+			return
+		if not _ordinary_require(port.is_available(), "Port is independently free in the client furniture graph before the contested press"):
+			return
+		if not _ordinary_require(_player.get_instance_id() == player_id and _game.get_network_remote_body_intent_source() == source
+			and source.is_bound() and source.get_entity_id() == _network_bunk_avatar and source.get_entity_generation() == entity_generation
+			and (_craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame) == frame
+			and frame.is_occupant_registered(_player) and frame._local_prediction_is_current(_player)
+			and _game._network_client_boarding_holds(_craft),
+			"staged client approach retains its real authenticated body source, admission and current prediction frame"):
+			return
+		_write("client.bunk_" + phase + "_ready", {})
+		if not await _wait_file("host.bunk_" + phase + "_go", 8.0):
+			return
+		await _ordinary_press(&"interact")
+		if not await _wait_file("host.bunk_" + phase + "_observed", 12.0):
+			return
+		var observed := _read("host.bunk_" + phase + "_observed")
+		var expected_state := NetworkMovingInteriorRelationship.STATE_WALKING if phase == "both_busy" else NetworkMovingInteriorRelationship.STATE_SLEEPING
+		if not await _ordinary_boundary(func(): return (int(_game.network_session.get_moving_interior_latest_relationship(_network_bunk_avatar).get("occupancy_state", -1)) == expected_state
+			and int(_game.network_session.get_moving_interior_latest_relationship(_network_bunk_avatar).get("server_tick", -1)) >= int((observed.host_wire as Dictionary).get("server_tick", -1))), 8.0,
+			"actual current host posture reaches the owning client after the interaction outcome: " + phase):
+			return
+		if phase == "both_busy":
+			if not await _ordinary_boundary(func(): return (not _player.is_sleeping() and not _player.is_seated()
+				and _player.is_control_enabled() and not _game.get("_transition_busy")), 8.0,
+				"host-refused sleep leaves the same local Player awake with usable controls"):
+				return
+			var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+			if not _ordinary_require(port.is_available() and starboard.is_available() and (overlay == null or not overlay.visible),
+				"actual host refusal leaves no local bunk lease or sleep overlay"):
+				return
+			if not await _ordinary_boundary(func(): return (_game.hud._toast_panel.visible
+				and _game.hud._toast_title.text == "REST REQUEST NOT CONFIRMED"
+				and not _player.is_sleeping() and not _player.is_seated()
+				and _player.is_control_enabled() and port.is_available() and starboard.is_available()), 8.0,
+				"unconfirmed rest gives visible feedback while retaining awake controls before fresh retry"):
+				return
+		else:
+			var selected := starboard if phase == "port_busy" else port
+			if not await _ordinary_boundary(func(): return (_player.is_sleeping() and _player.is_seated_at(selected.get_seat_anchor())
+				and selected.is_reserved_for(_player) and _player.is_control_enabled() and not _game.get("_transition_busy")), 8.0,
+				"local sleeper and exact reserved bunk match the actual host-selected bunk: " + phase):
+				return
+			if not _ordinary_require((port.is_available() if phase == "port_busy" else starboard.is_available()),
+				"host-selected local rest owns no unrelated bunk reservation"):
+				return
+		if not _ordinary_require(_player.get_instance_id() == player_id and _game.get_network_remote_body_intent_source() == source
+			and source.is_bound() and source.get_entity_id() == _network_bunk_avatar and source.get_entity_generation() == entity_generation,
+			"focused outcomes retain the same authenticated local Player and original bound body generation"):
+			return
+		_write("client.bunk_" + phase + "_matched", _network_bunk_snapshot())
+		if phase != "both_busy":
+			await _ordinary_press(&"interact")
+			_write("client.bunk_" + phase + "_wake", {})
+			if not await _wait_file("host.bunk_" + phase + "_awake", 12.0):
+				return
+			if not await _ordinary_boundary(func(): return (not _player.is_sleeping() and not _player.is_seated()
+				and _player.is_on_floor() and _player.is_control_enabled() and not _game.get("_transition_busy")), 8.0,
+				"ordinary wake restores the same supported client after matching authoritative rest"):
+				return
+			_write("client.bunk_" + phase + "_awake", _network_bunk_snapshot())
+	if not await _wait_file("host.bunk_complete", 8.0):
+		return
+	# Exercise retirement with an actual authority-confirmed sleeper, then solo use.
+	await _ordinary_look(port.global_position)
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_player.is_sleeping() and port.is_reserved_for(_player)
+		and not _game.get("_transition_busy")), 4.0,
+		"ordinary fresh request confirms a real network sleeper before public session shutdown"):
+		return
+	# Disclosed same-frame hull-pose fixture: no idle refresh before retirement.
+	# This verifies current moving-frame recovery, not a physical flight journey.
+	_craft.global_position += Vector3.UP * 25.0
+	var current_wake := port.get_exit_transform()
+	var stopped := _game.shutdown_network_session(&"focused_bunk_solo_fallback")
+	if not _ordinary_require(bool(stopped.get("accepted", false)) and not source.is_bound()
+		and (_game.get("_network_client_bunk_rest") as Dictionary).is_empty()
+		and not _player.is_sleeping() and not _player.is_seated() and port.is_available()
+		and not _game._ship_rest_overlay.visible
+		and _player.global_position.distance_to(current_wake.origin) < 0.02,
+		"public session shutdown retires the actual sleeper and restores the current hull's wake pose"):
+		return
+	# Let the disclosed hull-pose fixture reach the frame's next motion sample
+	# before independently staging the following ordinary solo approach.
+	await _ticks(12)
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), port.get_entry_transform().origin))
+	await _ticks(12)
+	await _ordinary_look(port.global_position)
+	if not await _ordinary_boundary(func(): return (_player.is_on_floor() and _player.is_control_enabled()
+		and _game.station_interaction_candidate == port), 4.0,
+		"same stopped client's disclosed approach discovers the ordinary local bunk"):
+		return
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_player.is_sleeping() and port.is_reserved_for(_player)
+		and _player.get_instance_id() == player_id and not _game.get("_transition_busy")), 4.0,
+		"ordinary sleep works on the same Player after a real client session ends"):
+		return
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (not _player.is_sleeping() and not _player.is_seated()
+		and _player.is_control_enabled() and _player.is_on_floor() and port.is_available()), 4.0,
+		"ordinary local wake remains usable after the network bunk consumer retires"):
+		return
+	_write("client.bunk_complete", {})
+	if not await _wait_file("host.bunk_release", 8.0):
+		return
+	_network_bunk_complete = true
+
+
+# Focused destruction/recovery capability, not the full NET-DAMAGE scenario.
+# Only approach poses/hatch opening are staged; cabin/chair admission uses E and
+# real ENet, and the host destroys its real hull through the existing damage API.
+func _network_passenger_destruction_snapshot(description: String = "") -> Dictionary:
+	var report := {"description": description, "role": _role, "pid": OS.get_process_id(),
+		"frame": Engine.get_physics_frames(), "avatar": str(_network_passenger_destruction_avatar)}
+	if not is_instance_valid(_game) or not is_instance_valid(_craft) or not is_instance_valid(_player):
+		report["setup_incomplete"] = true
+		return report
+	var simulation := _game.get_network_remote_body_simulation()
+	var body: Variant = simulation.get_body(_network_passenger_destruction_avatar) if simulation != null else null
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var source := _game.get_network_remote_body_intent_source()
+	var presenter := _game.get_network_moving_interior_presenter()
+	var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var seat: Variant = _game.get("_network_engineer_client_seat")
+	report.merge({"main": _ordinary_node_identity(_game), "craft": _ordinary_node_identity(_craft),
+		"host_actual_destroyed": _craft.is_destroyed(), "telemetry": _craft.get_telemetry(),
+		"component_generation": _craft.get_component_damage().get_ledger_generation(),
+		"components": _craft.get_component_damage().get_component_report(),
+		"current_pose": _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id()),
+		"damage_presentation": _craft.get_network_damage_presentation_audit(),
+		"player": _ordinary_node_identity(_player), "phase": _game.phase,
+		"player_position": str(_player.global_position), "player_controls": _player.is_control_enabled(),
+		"player_floor": _player.is_on_floor(), "player_seated": _player.is_seated(), "player_sleeping": _player.is_sleeping(),
+		"player_station_seated": _player.is_station_seated(), "transition_busy": bool(_game.get("_transition_busy")),
+		"cabin": _ordinary_node_identity(_game.get("_cabin_ship") as Node), "containment": str(_player.get_cabin_containment_report()),
+		"boarding_claim": _game.get("_network_client_boarding_claim"), "host_boarding": _game.network_session.get_boarding_snapshot(),
+		"client_chair": _ordinary_node_identity(seat if is_instance_valid(seat) else null),
+		"local_active_station_seat": _ordinary_node_identity(_game.get("_active_station_seat") as Node),
+		"local_rest_context_empty": (_game.get("_network_client_bunk_rest") as Dictionary).is_empty(),
+		"local_regeneration_pending": (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id()),
+		"rest_overlay": overlay != null and overlay.visible,
+		"source": source.get_audit() if source != null else {},
+		"frame_identity": _ordinary_node_identity(frame),
+		"local_frame_registered": frame.is_occupant_registered(_player) if frame != null else false,
+		"local_prediction_current": frame._local_prediction_is_current(_player) if frame != null else false,
+		"remote_body": _ordinary_node_identity(body if is_instance_valid(body) else null),
+		"remote_body_record": simulation.get_body_record(_network_passenger_destruction_avatar) if simulation != null else {},
+		"remote_body_audit": simulation.get_audit() if simulation != null else {},
+		"host_assignment": owner.get_assignment(int(_network_passenger_destruction_retained.get("peer_id", 0)), _network_passenger_destruction_avatar) if owner != null else {},
+		"retirement_events": _network_passenger_destruction_retained.get("retirement_events", {}),
+		"received_relationship": _game.network_session.get_moving_interior_latest_relationship(_network_passenger_destruction_avatar),
+		"drawn_entities": presenter.get_drawn_entity_ids() if presenter != null else [],
+		"admitted_peers": _game.network_session.get_admitted_peer_ids()})
+	if _role == "client":
+		report["host_loss_boundary"] = _read("host.passenger_destruction_loss")
+		report["host_retired_boundary"] = _read("host.passenger_destruction_retired")
+		report["client_received_loss_boundary"] = _read("client.passenger_destruction_received")
+	return report
+
+
+func _network_passenger_destruction_host() -> void:
+	if not _ordinary_require(_game.host_network_session(_port).accepted, "focused Halyard loss uses an actual Main ENet authority"):
+		return
+	_craft.set_canopy_open(true, 0.0) # Disclosed hatch setup, not a boarding answer.
+	_write("host.ready", {})
+	if not await _wait_file("client.passenger_destruction_admitted", 60.0):
+		return
+	var admission := _read("client.passenger_destruction_admitted")
+	var peer := int(admission.peer_id)
+	_network_passenger_destruction_avatar = GameFlow.network_client_boarding_avatar_id(peer)
+	var simulation := _game.get_network_remote_body_simulation()
+	if not await _ordinary_boundary(func(): return simulation.get_body(_network_passenger_destruction_avatar) != null, 8.0,
+		"actual admitted Halyard passenger owns a real authoritative body"):
+		return
+	var body := simulation.get_body(_network_passenger_destruction_avatar) as PlayerController
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if not _ordinary_require(frame != null and owner != null and frame.is_occupant_registered(body)
+		and int(simulation.get_body_record(_network_passenger_destruction_avatar).get("owner_peer_id", 0)) == peer
+		and int(simulation.get_body_record(_network_passenger_destruction_avatar).get("entity_generation", 0)) == int(admission.entity_generation),
+		"focused loss retains the authenticated owner, body generation and actual physical Halyard frame"):
+		return
+	_network_passenger_destruction_retained = {"peer_id": peer, "body": weakref(body), "frame": frame,
+		"owner": owner, "body_releases": int(simulation.get_audit().get("released", 0))}
+	body.teleport_to(_station_contract().entry_transform as Transform3D)
+	_write("host.passenger_destruction_approach", {})
+	if not await _wait_file("client.passenger_destruction_seated", 15.0):
+		return
+	if not await _ordinary_boundary(func(): return (body.is_seated_at(_station_anchor())
+		and owner.get_assignment(peer, _network_passenger_destruction_avatar).get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID), 8.0,
+		"ordinary client E acquires the exact real authoritative Halyard passenger chair"):
+		return
+	if not _ordinary_require(frame.is_occupant_registered(body) and body.get_cabin_containment_report().get("frame") == _craft
+		and _game.network_session.get_admitted_peer_ids().has(peer) and not _craft.is_destroyed(),
+		"current admitted passenger body/frame and living real host craft precede destruction"):
+		return
+	var retirement := {"body_exited": 0, "frame_removed": 0}
+	_network_passenger_destruction_retained.retirement_events = retirement
+	var body_id := body.get_instance_id()
+	body.tree_exited.connect(func(): retirement.body_exited += 1)
+	frame.occupant_unregistered.connect(func(occupant: Node3D, _velocity: Vector3, _reason: StringName):
+		if occupant.get_instance_id() == body_id:
+			retirement.frame_removed += 1)
+	_write("host.passenger_destruction_before", _network_passenger_destruction_snapshot())
+	_write("host.passenger_destruction_armed", {})
+	if not await _wait_file("client.passenger_destruction_retained", 8.0):
+		return
+	var loss_generation := _craft.get_component_damage().get_ledger_generation()
+	var loss_tick := int(_game.get("_network_boarding_server_tick"))
+	_craft.apply_damage(_craft.maximum_hull + 1.0)
+	if not _ordinary_require(_craft.is_destroyed() and float(_craft.get_telemetry().get("hull", -1.0)) == 0.0,
+		"existing host damage API actually destroys the real Halyard hull"):
+		return
+	var loss := _network_passenger_destruction_snapshot("actual host hull loss before normal regeneration")
+	loss["loss_generation"] = loss_generation
+	loss["loss_tick"] = loss_tick
+	_write("host.passenger_destruction_loss", loss)
+	var weak_body := _network_passenger_destruction_retained.body as WeakRef
+	if not await _ordinary_boundary(func(): return (simulation.get_body(_network_passenger_destruction_avatar) == null
+		and simulation.get_body_record(_network_passenger_destruction_avatar).is_empty() and weak_body.get_ref() == null), 8.0,
+		"real craft loss retires and frees the actual authoritative passenger body"):
+		return
+	if not _ordinary_require(int(simulation.get_audit().get("released", -1)) == int(_network_passenger_destruction_retained.body_releases) + 1
+		and int(retirement.body_exited) == 1 and int(retirement.frame_removed) == 1
+		and owner.get_assignment(peer, _network_passenger_destruction_avatar).is_empty(),
+		"authoritative loss releases the exact passenger frame/body/chair once"):
+		return
+	_write("host.passenger_destruction_retired", _network_passenger_destruction_snapshot("actual old passenger body retired"))
+	if not await _wait_file("client.passenger_destruction_received", 8.0) \
+		or not await _wait_file("client.passenger_destruction_recovered", 20.0):
+		return
+	if not await _ordinary_boundary(func():
+		for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+			if int(held.get("peer_id", 0)) == peer and held.get("avatar_id") == _network_passenger_destruction_avatar:
+				return false
+		return owner.get_assignment(peer, _network_passenger_destruction_avatar).is_empty(),
+		8.0, "recovered passenger releases the old actual host boarding claim and physical crew grant"):
+		return
+	_write("host.passenger_destruction_complete", {})
+	if not await _wait_file("client.passenger_destruction_complete", 8.0):
+		return
+	_write("host.passenger_destruction_release", {})
+	_network_passenger_destruction_complete = true
+
+
+func _network_passenger_destruction_client() -> void:
+	if not _ordinary_require(_game.join_network_session("127.0.0.1", _port).accepted, "independent Main joins the real Halyard-loss authority"):
+		return
+	if not await _ordinary_boundary(_ordinary_authenticated, 12.0, "focused destruction client authenticates before real admission"):
+		return
+	_player.teleport_to(Transform3D(_craft.global_basis.orthonormalized(), _craft.get_boarding_position() + Vector3.UP * 0.05))
+	await _ticks(10)
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_game.phase == GameFlow.Phase.IN_FLIGHT_CABIN
+		and _game.get_network_remote_body_intent_source() != null and not _game.get("_transition_busy")), 12.0,
+		"ordinary hatch E confirms actual Halyard cabin admission after disclosed exterior setup"):
+		return
+	var source := _game.get_network_remote_body_intent_source()
+	var player_id := _player.get_instance_id()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	_network_passenger_destruction_avatar = GameFlow.network_client_boarding_avatar_id(_game._network_client_peer_id())
+	_network_passenger_destruction_retained = {"peer_id": _game._network_client_peer_id(), "player_id": str(player_id),
+		"frame": frame, "source": source, "entity_generation": source.get_entity_generation(), "stream_id": int(source.get_audit().get("stream_id", -1)),
+		"component_generation": _craft.get_component_damage().get_ledger_generation()}
+	_write("client.passenger_destruction_admitted", {"peer_id": _game._network_client_peer_id(), "entity_generation": source.get_entity_generation()})
+	if not await _wait_file("host.passenger_destruction_approach", 8.0):
+		return
+	_player.teleport_to(_station_contract().entry_transform as Transform3D)
+	await _ticks(12)
+	await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+	if not await _ordinary_boundary(func(): return (_player.is_on_floor() and _game.station_interaction_candidate is ShipCrewSeat
+		and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor()), 8.0,
+		"disclosed supported approach physically discovers the actual Halyard passenger chair"):
+		return
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_player.is_seated_at(_station_anchor()) and _player.is_station_seated()
+		and _player.is_control_enabled() and not _game.get("_transition_busy")
+		and bool(_game.network_session.get_passenger_replica_snapshot().get("seated", false))), 8.0,
+		"ordinary chair E confirms the original local Player in the actual network passenger seat"):
+		return
+	_write("client.passenger_destruction_seated", _network_passenger_destruction_snapshot())
+	if not await _wait_file("host.passenger_destruction_armed", 8.0):
+		return
+	if not _ordinary_require(_player.get_instance_id() == player_id and source.is_bound()
+		and source.get_entity_id() == _network_passenger_destruction_avatar and frame.is_occupant_registered(_player)
+		and frame._local_prediction_is_current(_player) and _game._network_client_boarding_holds(_craft),
+		"original Player, authenticated source, physical prediction frame and cabin grant are current immediately before loss"):
+		return
+	_write("client.passenger_destruction_retained", _network_passenger_destruction_snapshot())
+	if not await _wait_file("host.passenger_destruction_loss", 8.0) or not await _wait_file("host.passenger_destruction_retired", 8.0):
+		return
+	var loss := _read("host.passenger_destruction_loss")
+	if not await _ordinary_boundary(func():
+		var pose: Dictionary = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+		var state := _craft.get_network_damage_presentation_audit().get("state", {}) as Dictionary
+		return (bool(pose.get("destroyed", false)) and bool(state.get("destroyed", false))
+			and int(pose.get("entity_generation", 0)) == int(loss.loss_generation)
+			and int(state.get("generation", 0)) == int(loss.loss_generation)
+			and int(pose.get("pose_tick", -1)) >= int(loss.loss_tick) and float(state.get("health", -1.0)) == 0.0),
+		8.0, "current owning client receives the actual destroyed Halyard generation and zero-hull presentation before recovery assertions"):
+		return
+	_write("client.passenger_destruction_received", _network_passenger_destruction_snapshot("actual current received destruction before normal regeneration"))
+	if not await _ordinary_boundary(func(): return (_player.get_instance_id() == player_id and not _player.is_seated()
+		and not _player.is_sleeping() and _player.is_control_enabled() and _player.is_on_floor()
+		and not _game.get("_transition_busy") and _game.get("_cabin_ship") == null
+		and not bool(_player.get_cabin_containment_report().get("active", true))), 8.0,
+		"actual host loss returns the same passenger Player to supported usable recovery without the destroyed cabin"):
+		return
+	var presenter := _game.get_network_moving_interior_presenter()
+	var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+	if not _ordinary_require(not source.is_bound() and not frame.is_occupant_registered(_player) and not frame._local_prediction_is_current(_player)
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty()
+		and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_pending_seat") == null
+		and _game.get("_network_engineer_source") == null and _game.get("_active_station_seat") == null
+		and (_game.get("_network_client_bunk_rest") as Dictionary).is_empty() and (overlay == null or not overlay.visible)
+		and _game.network_session.get_moving_interior_latest_relationship(_network_passenger_destruction_avatar).is_empty()
+		and (presenter == null or _network_passenger_destruction_avatar not in presenter.get_drawn_entity_ids()),
+		"recovered passenger retains no old chair, body source, prediction/frame, cabin claim, rest lease or drawn body grants"):
+		return
+	if not _ordinary_require(not _craft.is_destroyed()
+		and _craft.get_component_damage().get_ledger_generation() == int(_network_passenger_destruction_retained.component_generation)
+		and not (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id()),
+		"received loss and passenger recovery never mutate the client hull life or schedule local regeneration"):
+		return
+	var start := _player.global_position
+	_ordinary_action(&"move_forward", true)
+	var walked: bool = await _until(func(): return (_player.get_instance_id() == player_id and _player.is_on_floor()
+		and _player.is_control_enabled() and _player.global_position.distance_to(start) > 0.6), 8.0)
+	_ordinary_action(&"move_forward", false)
+	if not _ordinary_require(walked, "same supported recovered passenger walks over point six metres using ordinary input"):
+		return
+	_write("client.passenger_destruction_recovered", _network_passenger_destruction_snapshot())
+	if not await _wait_file("host.passenger_destruction_complete", 8.0):
+		return
+	_write("client.passenger_destruction_complete", {})
+	if not await _wait_file("host.passenger_destruction_release", 8.0):
+		return
+	_network_passenger_destruction_complete = true
+
+
+# Full ordinary BOARD + seven MOVING stages precede this continuation. The only
+# disclosed fixture is actual host hull damage; regeneration and every return,
+# admission, chair claim and sampled helm command use production paths.
+func _ordinary_destruction_snapshot() -> Dictionary:
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var simulation := _game.get_network_remote_body_simulation()
+	return {"stage": _ordinary_destruction_stage,
+		"component_generation": _craft.get_component_damage().get_ledger_generation(),
+		"destroyed": _craft.is_destroyed(), "hull": _craft.get_telemetry().get("hull"),
+		"damage_presentation": _craft.get_network_damage_presentation_audit(),
+		"pose": str(_game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())),
+		"source": source.get_audit() if source != null else {},
+		"frame_registered": frame != null and frame.is_occupant_registered(_player),
+		"frame_prediction": frame != null and frame._local_prediction_is_current(_player),
+		"local_regeneration_pending": (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id()),
+		"body_audit": simulation.get_audit() if simulation != null else {},
+		"retirement_events": _ordinary_destruction_retained.get("events", {}),
+		"session_id": str(_game.network_session.get_instance_id()),
+		"loss": _read("host.destruction_loss"), "regenerated": _read("host.destruction_regenerated"),
+		"fresh": _read("host.destruction_fresh_seats")}
+
+
+func _ordinary_destruction_host_retired(baseline: Dictionary) -> bool:
+	var simulation := _game.get_network_remote_body_simulation()
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	if owner == null or not _game.network_session.is_session_active() \
+		or _game.network_session != _ordinary_destruction_retained.session \
+		or _craft.is_remote_piloted() or not (_game.get("_network_remote_pilots") as Dictionary).is_empty() \
+		or (_ordinary_destruction_retained.helm as WeakRef).get_ref() != null \
+		or int(_game.network_session.get_owned_ship(_craft.get_ship_id()).get("owner_peer_id", -1)) != 0:
+		return false
+	for role in ["client", "client_b"]:
+		var peer := int(baseline.pilot_peer if role == "client" else baseline.passenger_peer)
+		var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+		if not _game.network_session.get_admitted_peer_ids().has(peer) \
+			or _ordinary_peer_generation(peer) != int(baseline.pilot_peer_generation if role == "client" else baseline.passenger_peer_generation) \
+			or simulation.get_body(avatar) != null or not simulation.get_body_record(avatar).is_empty() \
+			or not owner.get_assignment(peer, avatar).is_empty() or not _ordinary_publication(avatar).is_empty():
+			return false
+		for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+			if int(held.get("peer_id", 0)) == peer and held.get("ship_id") == _craft.get_ship_id():
+				return false
+	for old_body: WeakRef in _ordinary_destruction_retained.bodies:
+		if old_body.get_ref() != null:
+			return false
+	return true
+
+
+func _ordinary_destruction_host() -> bool:
+	_ordinary_destruction_stage = "arm"
+	var baseline := _read("host.moving_reseat_checked")
+	var simulation := _game.get_network_remote_body_simulation()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if not _ordinary_require(helm != null and frame != null and not _craft.is_destroyed(),
+		"full ordinary route retains living Halyard and actual original remote helm before loss"):
+		return false
+	var events := {"body_exited": 0, "frame_removed": 0}
+	var body_refs: Array[WeakRef] = []
+	var body_ids: Array[int] = []
+	for role in ["client", "client_b"]:
+		var peer := int(baseline.pilot_peer if role == "client" else baseline.passenger_peer)
+		var body := simulation.get_body(GameFlow.network_client_boarding_avatar_id(peer)) as PlayerController
+		if body != null:
+			body_refs.append(weakref(body))
+			body_ids.append(body.get_instance_id())
+			body.tree_exited.connect(func(): events.body_exited += 1)
+	if not _ordinary_require(not body_refs.is_empty() and _ordinary_passenger_is_current(int(baseline.passenger_peer)),
+		"full moving prefix retains real original supported passenger body and chair"):
+		return false
+	frame.occupant_unregistered.connect(func(occupant: Node3D, _velocity: Vector3, _reason: StringName):
+		if occupant.get_instance_id() in body_ids:
+			events.frame_removed += 1)
+	_ordinary_destruction_retained = {"session": _game.network_session, "helm": weakref(helm),
+		"bodies": body_refs, "body_ids": body_ids, "events": events, "releases": int(simulation.get_audit().get("released", 0))}
+	_write("host.destruction_arm", baseline)
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".destruction_armed", 8.0):
+			return false
+	_ordinary_destruction_stage = "loss"
+	var generation := _craft.get_component_damage().get_ledger_generation()
+	var loss_tick := int(_game.get("_network_boarding_server_tick"))
+	var loss_msec := Time.get_ticks_msec()
+	# Disclosed damage fixture. No client hull, pose, claims or regeneration set.
+	_craft.apply_damage(_craft.maximum_hull + 1.0)
+	if not _ordinary_require(_craft.is_destroyed() and float(_craft.get_telemetry().get("hull", -1.0)) == 0.0 \
+		and (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id()),
+		"actual host hull damage destroys current Halyard and schedules existing normal regeneration"):
+		return false
+	_write("host.destruction_loss", {"generation": generation, "loss_tick": loss_tick,
+		"loss_msec": loss_msec, "damage_fixture": "host apply_damage(maximum_hull + 1)"})
+	if not await _ordinary_boundary(func(): return _ordinary_destruction_host_retired(baseline), 8.0,
+		"authority retires old bodies/publications/chairs/boarding/helm/ownership without dropping either admitted peer"):
+		return false
+	if not _ordinary_require(int(simulation.get_audit().get("released", -1)) == int(_ordinary_destruction_retained.releases) + body_refs.size() \
+		and int(events.body_exited) == body_refs.size() and int(events.frame_removed) == body_refs.size(),
+		"every retained authoritative body exits and leaves its old frame exactly once"):
+		return false
+	_write("host.destruction_retired", {"events": events, "body_audit": simulation.get_audit()})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".destruction_received", 8.0) or not await _wait_file(role + ".destruction_recovered", 8.0):
+			return false
+	_ordinary_destruction_stage = "regeneration"
+	if not await _ordinary_boundary(func(): return not _craft.is_destroyed() \
+		and _craft.get_component_damage().get_ledger_generation() > generation \
+		and float(_craft.get_telemetry().get("hull", 0.0)) == _craft.maximum_hull \
+		and not (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id()), 8.0,
+		"host normal two second regeneration restores full real hull with fresh component ledger generation"):
+		return false
+	if not _ordinary_require(Time.get_ticks_msec() - loss_msec >= GameFlow.DESTROYED_SHIP_REGENERATION_DELAY_MSEC \
+		and _ordinary_destruction_host_retired(baseline) and _game._ship_owns_exact_occupied_berth(_craft, _craft.get_home_berth_id()),
+		"normal regeneration owns exact home berth and cannot revive any old grant or retire either peer"):
+		return false
+	_write("host.destruction_regenerated", {"generation": _craft.get_component_damage().get_ledger_generation(),
+		"tick": int(_game.get("_network_boarding_server_tick")),
+		"moving_interior_tick": int(_game.get("_network_moving_interior_server_tick")),
+		"elapsed_msec": Time.get_ticks_msec() - loss_msec})
+	_ordinary_destruction_stage = "reboard"
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".destruction_cabin", 120.0):
+			return false
+		var receipt := _read(role + ".destruction_cabin")
+		var armed := _read(role + ".destruction_armed")
+		var regenerated := _read("host.destruction_regenerated")
+		var peer := int(baseline.pilot_peer if role == "client" else baseline.passenger_peer)
+		var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+		if not await _ordinary_boundary(func():
+			var body := simulation.get_body(avatar) as PlayerController
+			var record := simulation.get_body_record(avatar)
+			var movement := _game.network_session.get_movement_avatar_snapshot(avatar)
+			for old_body: WeakRef in _ordinary_destruction_retained.bodies:
+				if old_body.get_ref() != null:
+					return false
+			return body != null and body.is_on_floor() and not body.is_seated() and frame.is_occupant_registered(body) \
+				and body.get_instance_id() not in _ordinary_destruction_retained.body_ids \
+				and body.get_cabin_containment_report().get("frame") == _craft \
+				and int(record.get("owner_peer_id", 0)) == peer \
+				and record.get("seat_state") == &"standing" \
+				and record.get("avatar_mode") == NetworkMovementAuthority.MODE_ON_FOOT \
+				and movement.get("mode") == NetworkMovementAuthority.MODE_ON_FOOT \
+				and int(record.get("last_interaction_id", -1)) == 0 \
+				and int(record.get("entity_generation", 0)) > 0 \
+				and int(record.get("entity_generation", 0)) == int(receipt.get("entity_generation", -1)) \
+				and int(record.get("entity_generation", 0)) == int((baseline.pilot_body if role == "client" else baseline.passenger_body).get("entity_generation", 0)) \
+				and bool(receipt.get("opening_confirmed", false)) \
+				and int(receipt.get("old_stream_id", -1)) == int(armed.get("stream_id", -2)) \
+				and int(receipt.get("stream_id", -1)) > int(armed.get("stream_id", -1)) \
+				and int(movement.get("owner_peer_id", 0)) == peer \
+				and int(movement.get("entity_generation", 0)) == int(record.get("entity_generation", -1)) \
+				and int(movement.get("stream_id", -1)) == int(receipt.get("stream_id", -2)) \
+				and int(movement.get("last_consumed_server_tick", -1)) >= int(regenerated.get("moving_interior_tick", 0)) \
+				and int(record.get("intents_applied", 0)) > 0,
+			8.0, "ordinary regenerated hatch opens a fresh consumed movement stream on a new supported host body for the same logical avatar: " + role):
+			return false
+		var admitted_body := simulation.get_body(avatar) as PlayerController
+		if role == "client_b":
+			_ordinary_destruction_retained.passenger_body = weakref(admitted_body)
+		_write("host." + role + "_destruction_body", {"body_id": str(admitted_body.get_instance_id()),
+			"record": simulation.get_body_record(avatar),
+			"movement_avatar": _game.network_session.get_movement_avatar_snapshot(avatar)})
+		if not await _wait_file(role + ".destruction_seated", 20.0):
+			return false
+		if role == "client":
+			_write("host.destruction_pilot_seated", {})
+	if not await _ordinary_boundary(func(): return _ordinary_destruction_fresh_host_current(baseline), 8.0,
+		"regenerated hull retains fresh exclusive pilot ownership and passenger chair with both original peers"):
+		return false
+	var fresh := _ordinary_manifest(int(baseline.pilot_peer), int(baseline.passenger_peer))
+	_write("host.destruction_fresh_seats", fresh)
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".destruction_fresh_retained", 8.0):
+			return false
+	_ordinary_destruction_stage = "fresh_throttle"
+	var new_helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if not _ordinary_require(new_helm != null, "fresh ordinary pilot seat installs a real remote helm"):
+		return false
+	var delivered := int(new_helm.get_audit().get("delivered", 0))
+	var start := _craft.global_position
+	_write("host.destruction_throttle_go", {})
+	if not await _ordinary_boundary(func(): return _ordinary_destruction_fresh_host_current(baseline) \
+		and _ordinary_manifest(int(baseline.pilot_peer), int(baseline.passenger_peer)) == fresh \
+		and _craft.get_command_source() == new_helm and new_helm.is_holding_command() \
+		and int(new_helm.get_audit().get("delivered", 0)) > delivered \
+		and float((new_helm.get_audit().get("controls", {}) as Dictionary).get("throttle", 0.0)) > 0.0 \
+		and _craft.get_last_ship_command().throttle > 0.0 and _craft.velocity.length() > 0.1 \
+		and _craft.global_position.distance_to(start) > 5.0 and _craft.get_telemetry().get("engine_state") == HeroShip.ENGINE_ONLINE,
+		8.0, "fresh sampled ordinary pilot throttle delivers new host commands and really flies regenerated Halyard with original passenger current"):
+		return false
+	_write("host.destruction_flown", {"distance": _craft.global_position.distance_to(start), "helm": new_helm.get_audit()})
+	for role in ["client", "client_b"]:
+		if not await _wait_file(role + ".destruction_complete", 8.0):
+			return false
+	_ordinary_destruction_stage = "complete"
+	_write("host.destruction_complete", {})
+	return true
+
+
+# Generation1/original-body helpers intentionally remain unchanged for prefix.
+# This post-loss check ties each new publication to its actual new admission.
+func _ordinary_destruction_fresh_host_current(old: Dictionary) -> bool:
+	var pilot := int(old.pilot_peer)
+	var passenger := int(old.passenger_peer)
+	var current := _ordinary_manifest(pilot, passenger)
+	var owner: CrewSeatRoleAuthority = _craft.get_crew_role_authority()
+	var simulation := _game.get_network_remote_body_simulation()
+	var helm := _craft.get_command_source() as NetworkRemotePilotCommandSource
+	if owner == null or helm == null or not _craft.is_remote_piloted() or helm.get_pilot_peer_id() != pilot \
+		or int(current.ownership.get("owner_peer_id", 0)) != pilot \
+		or int(current.ownership.get("ownership_generation", 0)) <= int(old.ownership.get("ownership_generation", 0)) \
+		or current.pilot_peer_generation != old.pilot_peer_generation or current.passenger_peer_generation != old.passenger_peer_generation \
+		or _game.network_session != _ordinary_destruction_retained.session:
+		return false
+	var count := 0
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if held.get("ship_id") == _craft.get_ship_id():
+			count += 1
+	if count != 2 or (owner.get_snapshot().get("assignments", []) as Array).size() != 1 \
+		or not owner.get_assignment(pilot, GameFlow.network_client_boarding_avatar_id(pilot)).is_empty():
+		return false
+	for role in ["client", "client_b"]:
+		var peer := pilot if role == "client" else passenger
+		var avatar := GameFlow.network_client_boarding_avatar_id(peer)
+		var receipt := _read(role + ".destruction_cabin")
+		var body_key := "pilot_body" if role == "client" else "passenger_body"
+		var wire := current.get(body_key, {}) as Dictionary
+		var boarding := current.get("pilot_seat" if role == "client" else "passenger_boarding", {}) as Dictionary
+		var old_boarding := old.get("pilot_seat" if role == "client" else "passenger_boarding", {}) as Dictionary
+		var publication := _ordinary_publication(avatar)
+		if not _game.network_session.get_admitted_peer_ids().has(peer) \
+			or str(wire.get("entity_id", "")) != str(avatar) \
+			or int(wire.get("entity_generation", 0)) != int(receipt.get("entity_generation", -1)) \
+			or int(wire.get("entity_generation", 0)) <= 0 \
+			or int(wire.get("entity_generation", 0)) != int((old.get(body_key, {}) as Dictionary).get("entity_generation", 0)) \
+			or int(receipt.get("stream_id", -1)) <= int(receipt.get("old_stream_id", -1)) \
+			or not bool(receipt.get("opening_confirmed", false)) \
+			or str(wire.get("parent_frame_id", "")) != "frame_%s" % _craft.get_ship_id() \
+			or int(wire.get("parent_frame_generation", 0)) <= 0 \
+			or int(wire.get("occupancy_state", -1)) != NetworkMovingInteriorRelationship.STATE_SEATED \
+			or int(publication.get("owner_peer_id", 0)) != peer \
+			or int(publication.get("published_tick", -1)) < int(_read("host.destruction_regenerated").get("moving_interior_tick", 0)) \
+			or int(boarding.get("peer_id", 0)) != peer or str(boarding.get("avatar_id", "")) != str(avatar) \
+			or int(boarding.get("ship_generation", 0)) != int(current.ownership.get("ship_generation", -1)) \
+			or not _ordinary_destruction_claim_fresh(boarding, old_boarding):
+			return false
+	var body := simulation.get_body(GameFlow.network_client_boarding_avatar_id(passenger)) as PlayerController
+	var seat := simulation.get_body_crew_seat(GameFlow.network_client_boarding_avatar_id(passenger))
+	return body != null and (_ordinary_destruction_retained.get("passenger_body") as WeakRef).get_ref() == body \
+		and body.is_seated_at(_station_anchor()) \
+		and body.get_cabin_containment_report().get("frame") == _craft \
+		and seat != null and seat.get_seat_anchor() == _station_anchor() \
+		and current.passenger_seat.get("role") == "passenger" \
+		and current.passenger_seat.get("seat_id") == str(HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) \
+		and current.pilot_seat.get("role") == "pilot" \
+		and current.pilot_seat.get("seat_id") == "%s_pilot" % _craft.get_ship_id() \
+		and _ordinary_destruction_claim_fresh(current.passenger_seat, old.passenger_seat) \
+		and _ordinary_publication(GameFlow.network_client_boarding_avatar_id(pilot)).get("occupant") == _craft.get_pilot_seat_anchor() \
+		and _ordinary_publication(GameFlow.network_client_boarding_avatar_id(passenger)).get("occupant") == body \
+		and _game.phase == GameFlow.Phase.INTRO and not _player.is_seated() and not _player.is_control_enabled()
+
+
+func _ordinary_destruction_claim_fresh(current: Dictionary, previous: Dictionary) -> bool:
+	# Claim sequences belong to their seat generation; unrelated counters need
+	# not agree. Within an unchanged generation only a larger sequence is fresh.
+	return int(current.get("seat_generation", 0)) > 0 and int(current.get("claim_sequence", 0)) > 0 \
+		and (int(current.get("seat_generation", 0)) > int(previous.get("seat_generation", 0)) \
+			or (int(current.get("seat_generation", 0)) == int(previous.get("seat_generation", 0)) \
+				and int(current.get("claim_sequence", 0)) > int(previous.get("claim_sequence", 0))))
+
+
+func _ordinary_destruction_client_recovered() -> bool:
+	var frame := _ordinary_destruction_retained.frame as MovingInteriorFrame
+	var source := _ordinary_destruction_retained.source as NetworkRemoteBodyIntentSource
+	var overlay := _game.get("_ship_rest_overlay") as CanvasLayer
+	var presenter := _game.get_network_moving_interior_presenter()
+	var avatar := GameFlow.network_client_boarding_avatar_id(_ordinary_peer_id)
+	var status := _game.hud.get("_network_status_presenter") as NetworkSessionStatusPresenter
+	var view := status.get_snapshot() if status != null else {}
+	return _ordinary_same_identity() and _game.network_session == _ordinary_destruction_retained.session \
+		and _player.get_instance_id() == _ordinary_player_id and _player.is_control_enabled() and _player.is_on_floor() \
+		and not _player.is_seated() and not _player.is_sleeping() and not _game.get("_transition_busy") \
+		and _game.phase == GameFlow.Phase.APPROACH_SHIP and _game.get("_cabin_ship") == null \
+		and _player.global_position.distance_to((_game.world.get_player_spawn() as Transform3D).origin) < 0.8 \
+		and not bool(_player.get_cabin_containment_report().get("active", true)) and not bool(_game.get("_piloting")) \
+		and _game.get_network_remote_body_intent_source() == source \
+		and not source.is_bound() and not frame.is_occupant_registered(_player) and not frame._local_prediction_is_current(_player) \
+		and not (_game.get("_network_client_helm_input_sources") as Dictionary).has(_craft.get_instance_id()) \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and (_game.get("_network_remote_helm") as Dictionary).is_empty() \
+		and _game.get("_active_station_seat") == null and _game.get("_network_engineer_client_seat") == null \
+		and _game.get("_network_engineer_pending_seat") == null and _game.get("_network_engineer_source") == null \
+		and (_game.get("_network_client_bunk_rest") as Dictionary).is_empty() and (overlay == null or not overlay.visible) \
+		and int(_game.get("_network_engineer_client_claim")) == 0 \
+		and (_game.get("_network_engineer_orphan_release") as Dictionary).is_empty() \
+		and not bool(_game.get("_station_seated")) \
+		and view.get("local_role") == &"observer" and str(view.get("ownership_text", "")) == "OBSERVER" \
+		and _game.network_session.get_moving_interior_latest_relationship(avatar).is_empty() \
+		and (presenter == null or avatar not in presenter.get_drawn_entity_ids()) \
+		and not _craft.is_destroyed() \
+		and _craft.get_component_damage().get_ledger_generation() == int(_ordinary_destruction_retained.component_generation) \
+		and not (_game.get("_regeneration_pending") as Dictionary).has(_craft.get_instance_id())
+
+
+func _ordinary_destruction_client() -> bool:
+	_ordinary_destruction_stage = "arm"
+	if not await _wait_file("host.destruction_arm", 8.0):
+		return false
+	var baseline := _read("host.destruction_arm")
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if not _ordinary_require(source != null and frame != null and _ordinary_consumed_manifest_current(baseline) \
+		and ((not source.is_bound() and _ordinary_local_pilot_is_current()) if _role == "client" else \
+			(source.is_bound() and frame.is_occupant_registered(_player) and frame._local_prediction_is_current(_player))),
+		"both original clients retain current final MOVING grants immediately before real loss"):
+		return false
+	_ordinary_destruction_retained = {"session": _game.network_session, "source": source, "frame": frame,
+		"component_generation": _craft.get_component_damage().get_ledger_generation(),
+		"old_identity": _ordinary_walking_identity.duplicate(true),
+		"old_stream_id": int(source.get_audit().get("stream_id", -1))}
+	_write(_role + ".destruction_armed", {"stream_id": int(_ordinary_destruction_retained.old_stream_id),
+		"entity_generation": int(_ordinary_walking_identity.entity_generation)})
+	_ordinary_destruction_stage = "received_loss"
+	if not await _wait_file("host.destruction_loss", 8.0):
+		return false
+	var loss := _read("host.destruction_loss")
+	if not await _ordinary_boundary(func():
+		var pose: Dictionary = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+		var state := _craft.get_network_damage_presentation_audit().get("state", {}) as Dictionary
+		return bool(pose.get("destroyed", false)) and bool(state.get("destroyed", false)) \
+			and int(pose.get("entity_generation", 0)) == int(loss.generation) and int(state.get("generation", 0)) == int(loss.generation) \
+			and int(pose.get("pose_tick", -1)) >= int(loss.loss_tick) and float(state.get("health", -1.0)) == 0.0,
+		8.0, "original client receives fresh actual host current-generation zero-hull loss: " + _role):
+		return false
+	_write(_role + ".destruction_received", _ordinary_destruction_snapshot())
+	_ordinary_destruction_stage = "recovery"
+	if not await _ordinary_boundary(_ordinary_destruction_client_recovered, 8.0,
+		"same original Player recovers awake and supported at station with old chair/rest/cabin/body/prediction/helm grants retired: " + _role):
+		return false
+	# Exercise real pause and focused Resume while both transports stay alive.
+	await _ordinary_press(&"pause")
+	if not await _ordinary_boundary(func(): return paused, 5.0, "ordinary pause responds after hull-loss recovery: " + _role):
+		return false
+	if not await _ordinary_button("ResumeButton") or not await _ordinary_boundary(func(): return not paused, 5.0,
+		"ordinary focused Resume responds after hull-loss recovery: " + _role):
+		return false
+	if not _ordinary_require(_ordinary_destruction_client_recovered(), "pause and Resume preserve supported same-Player recovery and session"):
+		return false
+	_write(_role + ".destruction_recovered", _ordinary_destruction_snapshot())
+	if not await _wait_file("host.destruction_regenerated", 8.0):
+		return false
+	var regenerated := _read("host.destruction_regenerated")
+	if not await _ordinary_boundary(func():
+		var pose: Dictionary = _game._network_craft_pose_stream.latest_sample(_craft.get_ship_id())
+		var state := _craft.get_network_damage_presentation_audit().get("state", {}) as Dictionary
+		return not bool(pose.get("destroyed", true)) and not bool(state.get("destroyed", true)) \
+			and int(pose.get("entity_generation", 0)) == int(regenerated.generation) \
+			and int(state.get("generation", 0)) == int(regenerated.generation) \
+			and int(pose.get("pose_tick", -1)) >= int(regenerated.tick) and float(state.get("health", 0.0)) == _craft.maximum_hull,
+		8.0, "client consumes actual regenerated host hull generation before ordinary return: " + _role):
+		return false
+	_ordinary_destruction_stage = "ordinary_return"
+	for target: Vector3 in ORDINARY_HALYARD_APPROACH:
+		if not await _ordinary_walk_to(target, false):
+			return false
+	if not await _ordinary_walk_to(_craft.get_boarding_position(), false):
+		return false
+	if _role == "client_b" and not await _wait_file("host.destruction_pilot_seated", 30.0):
+		return false
+	await _ordinary_look(_craft.get_boarding_position() + Vector3.UP * 1.2)
+	var area := _craft.get_node("ShipBoardingArea") as ShipBoardingArea
+	if not await _ordinary_boundary(func(): return _game.boarding_candidate == _craft and bool(_game.get("_near_ship")) \
+		and _player.get_nearby_interactables().has(area), 5.0,
+		"same Player physically returns through authored station route to actual regenerated Halyard hatch: " + _role):
+		return false
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(_ordinary_supported_cabin, 12.0, "ordinary regenerated hatch E earns fresh supported admission: " + _role):
+		return false
+	var fresh_source := _game.get_network_remote_body_intent_source()
+	if not _ordinary_require(fresh_source == _ordinary_destruction_retained.source and fresh_source.is_bound() \
+		and fresh_source.get_entity_id() == StringName(_ordinary_walking_identity.entity_id) \
+		and fresh_source.get_entity_generation() > 0 \
+		and fresh_source.get_entity_generation() == int(_ordinary_walking_identity.entity_generation) \
+		and bool(fresh_source.get_audit().get("opening_confirmed", false)) \
+		and int(fresh_source.get_audit().get("stream_id", -1)) > int(_ordinary_destruction_retained.old_stream_id) \
+		and _ordinary_same_identity() and _player.get_instance_id() == _ordinary_player_id,
+		"new admission retains original Player/peer/logical avatar with a strictly newer confirmed movement stream: " + _role):
+		return false
+	_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(fresh_source.get_entity_id()),
+		"entity_generation": fresh_source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+	var admission := _ordinary_walking_identity.duplicate(true)
+	admission["old_stream_id"] = int(_ordinary_destruction_retained.old_stream_id)
+	admission["stream_id"] = int(fresh_source.get_audit().get("stream_id", -1))
+	admission["opening_confirmed"] = bool(fresh_source.get_audit().get("opening_confirmed", false))
+	_write(_role + ".destruction_cabin", admission)
+	if not await _wait_file("host." + _role + "_destruction_body", 8.0):
+		return false
+	if _role == "client":
+		await _client_loadmaster_pilot()
+		if not _failures.is_empty() or not _ordinary_local_pilot_is_current():
+			return false
+	else:
+		if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+			return false
+		await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+		if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+			and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(), 5.0,
+			"ordinary regenerated cabin walk discovers original authored passenger chair"):
+			return false
+		await _ordinary_press(&"interact")
+		if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0, "ordinary regenerated chair E seats original passenger with fresh consumed role"):
+			return false
+	_write(_role + ".destruction_seated", {})
+	if not await _wait_file("host.destruction_fresh_seats", 30.0):
+		return false
+	var fresh := _read("host.destruction_fresh_seats")
+	if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(fresh), 8.0,
+		"both clients consume exact fresh host body/frame/chair/boarding/ownership grants and current role UI"):
+		return false
+	_write(_role + ".destruction_fresh_retained", {})
+	_ordinary_destruction_stage = "fresh_throttle"
+	if not await _wait_file("host.destruction_throttle_go", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", true, 0.35)
+	if not await _wait_file("host.destruction_flown", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return _craft.velocity.length() > 0.1 and _ordinary_moving_engine_online() \
+		and _ordinary_consumed_manifest_current(fresh), 8.0,
+		"both original clients retain fresh seats and consume genuinely usable regenerated moving Halyard"):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", false)
+	_write(_role + ".destruction_complete", _ordinary_destruction_snapshot())
+	if not await _wait_file("host.destruction_complete", 8.0):
+		return false
+	_ordinary_destruction_stage = "complete"
+	return true
+
+
+# Full ordinary reconnect extends the unchanged BOARD + seven MOVING barriers.
+# Only the host's native ENet cut is staged; return, join, landing and seating
+# are driven by the original actors' real input and production HUD buttons.
+func _ordinary_cabin_identity(role: String) -> Dictionary:
+	if _ordinary_two_client_passenger_reconnect and role == "client_b" \
+		and FileAccess.file_exists(_directory.path_join("client_b.reconnect_cabin")):
+		return _read("client_b.reconnect_cabin")
+	return _read(role + ".cabin")
+
+
+func _ordinary_reconnect_unclaimed_cabin() -> bool:
+	var source := _game.get_network_remote_body_intent_source()
+	var frame := _craft.get_moving_interior_component() as MovingInteriorFrame
+	return _ordinary_same_identity() and _game.network_session == _ordinary_authority_adapter \
+		and _player.get_instance_id() == _ordinary_player_id and not _player.is_seated() \
+		and _player.is_on_floor() and _player.is_control_enabled() and not _game.get("_transition_busy") \
+		and _game.phase == GameFlow.Phase.IN_FLIGHT_CABIN and _game.get("_cabin_ship") == _craft \
+		and frame.is_occupant_registered(_player) and not frame._local_prediction_is_current(_player) \
+		and (source == null or not source.is_bound()) and not _game.get("_piloting") \
+		and (_game.get("_network_client_boarding_claim") as Dictionary).is_empty() \
+		and _game.get("_network_engineer_client_seat") == null and _game.get("_network_engineer_pending_seat") == null
+
+
+func _ordinary_reconnect_pilot_controls_current() -> bool:
+	var source := _craft.get_local_input_source()
+	var saved := _ordinary_passenger_loss_retained.helm_grant as Dictionary
+	return _ordinary_local_pilot_is_current() and _game.network_session == _ordinary_authority_adapter \
+		and source == _ordinary_passenger_loss_retained.source and source.command_produced.is_connected(saved.capture) \
+		and (_game.get("_network_client_helm_input_sources") as Dictionary).get(_craft.get_instance_id(), {}) == saved \
+		and int(_ordinary_pilot_loss_events.session_stopped) == 0 and int(_ordinary_pilot_loss_events.server_disconnected) == 0
+
+
+func _ordinary_reconnect_accept_admission() -> bool:
+	if not _ordinary_require(_ordinary_authenticated() and _game.network_session == _ordinary_authority_adapter \
+		and _player.get_instance_id() == _ordinary_player_id,
+		"normal Manual Join reauthenticates the retained original Player and adapter"):
+		return false
+	var admission := (_game.network_session.get_server_offer().get("admission", {}) as Dictionary).get("peer", {}) as Dictionary
+	# These are harness expectations for a new admitted identity, never runtime
+	# grants. Preserve every original .admitted/.cabin prefix receipt unchanged.
+	_ordinary_peer_id = _game.network_session.multiplayer.get_unique_id()
+	_ordinary_initial_peer_generation = int(admission.get("peer_generation", 0))
+	return _ordinary_require(_ordinary_reconnect_unclaimed_cabin(),
+		"fresh admission grants no body, pilot or chair to the supported recovered cabin Player")
+
+
+func _ordinary_passenger_reconnect_host(old: Dictionary) -> bool:
+	_ordinary_reconnect_stage = "normal_browser_join"
+	if not await _wait_file("client_b.reconnect_join_started", 8.0) \
+		or not await _wait_file("client_b.reconnect_joined", 20.0) \
+		or not await _wait_file("client_b.reconnect_resumed", 8.0):
+		return false
+	var joined := _read("client_b.reconnect_joined")
+	var pilot := int(old.pilot_peer)
+	var passenger := int(joined.peer_id)
+	var avatar := GameFlow.network_client_boarding_avatar_id(passenger)
+	var simulation := _game.get_network_remote_body_simulation()
+	var helm := _ordinary_passenger_loss_retained.helm as NetworkRemotePilotCommandSource
+	var berth := _game.call(&"_resolve_berth_node", _craft.get_home_berth_id()) as ShipBerth
+	var admitted := _game.network_session.get_admitted_peer_ids()
+	var unclaimed := true
+	for held: Dictionary in _game.network_session.get_boarding_snapshot().get("occupancies", []):
+		if int(held.get("peer_id", 0)) == passenger:
+			unclaimed = false
+	if not _ordinary_require(passenger > 1 and passenger != pilot and admitted.size() == 2 \
+		and admitted.has(pilot) and admitted.has(passenger) and _ordinary_peer_generation(passenger) == int(joined.peer_generation) \
+		and _ordinary_pilot_is_current(pilot) and _craft.get_command_source() == helm \
+		and _ordinary_fields(_ordinary_late_pilot_fields(pilot).ownership, ["ship_id", "ship_generation", "owner_peer_id", "ownership_generation"]) == old.ownership \
+		and unclaimed and simulation.get_body(avatar) == null \
+		and (_ordinary_passenger_loss_retained.body as WeakRef).get_ref() == null \
+		and int(simulation.get_audit().released) == int(_ordinary_passenger_loss_retained.body_releases) + 1 \
+		and berth != null and berth.get_occupant() == null,
+		"same surviving authority admits original B anew without reviving any old body or stealing A's exact helm"):
+		return false
+	_ordinary_late_join_retained = {"peer": pilot, "peer_generation": int(old.pilot_peer_generation),
+		"session": _game.network_session, "helm": helm, "berth": berth,
+		"fields": _ordinary_late_pilot_fields(pilot), "landing_generation": 0,
+		"landing_request_before": int(helm.get_roll_receipt().get("landing_request", 0))}
+	_ordinary_reconnect_stage = "actual_input_return"
+	_write("host.reconnect_return_go", {})
+	if not await _ordinary_boundary(func():
+		var report: Dictionary = _game.call(&"_get_landing_assist_report_for_ship", _craft)
+		return _ordinary_late_host_pilot_current() and _craft.velocity.length() <= 0.1 \
+			and bool(report.get("valid", false)) and bool(report.get("assist_capture_accepted", false)) \
+			and report.get("selected_berth_id") == berth.berth_id and berth.get_reservation_owner() == null \
+			and not bool(_craft.get_telemetry().get("landed", true)) and not _craft.is_landing_active()
+	, 20.0, "original pilot's actual reverse/brake inputs return the authoritative hull to its unchanged home capture within twenty seconds"):
+		return false
+	_write("host.reconnect_capture", {"report": _game.call(&"_get_landing_assist_report_for_ship", _craft),
+		"sample": _ordinary_hull_sample()})
+	var dock_deadline := Time.get_ticks_msec() + 24000
+	_ordinary_reconnect_stage = "sole_landing_edge"
+	_write("host.late_landing_go", {"dock_deadline_unix": Time.get_unix_time_from_system() + 24.0})
+	if not await _ordinary_boundary(func():
+		var remote := (_game.get("_network_remote_pilots") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+		return _ordinary_late_host_pilot_current() and _craft.is_landing_active() \
+			and bool((remote.get("landing_result", {}) as Dictionary).get("accepted", false)) \
+			and int(helm.get_roll_receipt().get("landing_request", 0)) == int(_ordinary_late_join_retained.landing_request_before) + 1 \
+			and handoff.get("state") == &"landing_pending" and int(handoff.get("entity_generation", 0)) > 0
+	, 8.0, "A's sole physical landing edge starts the real current home handoff"):
+		return false
+	var handoff := (_game.get("_network_landing_handoffs") as Dictionary).get(_craft.get_ship_id(), {}) as Dictionary
+	_ordinary_late_join_retained.landing_generation = int(handoff.entity_generation)
+	_write("host.late_landing_accepted", {})
+	if not await _ordinary_boundary(_ordinary_late_host_docked,
+		maxf(0.0, float(dock_deadline - Time.get_ticks_msec()) / 1000.0),
+		"original home berth strictly docks the actual returned hull and commits its current lease within twenty-four seconds"):
+		return false
+	var position := _craft.global_position - _game.world.global_position
+	_write("host.late_docked", {"fields": _ordinary_late_pilot_fields(pilot),
+		"landing_generation": int(handoff.entity_generation), "target_id": berth.berth_id,
+		"station_position": [position.x, position.y, position.z],
+		"world_position": [_craft.global_position.x, _craft.global_position.y, _craft.global_position.z],
+		"pose_tick": int(_game.get("_network_boarding_server_tick"))})
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".late_dock_consumed", 8.0):
+			return false
+	_write("host.reconnect_dock_consumed", {})
+	_ordinary_reconnect_stage = "physical_join_cabin"
+	if not await _wait_file("client_b.reconnect_chair_approached", 15.0) \
+		or not await _wait_file("client_b.reconnect_cabin", 8.0):
+		return false
+	var fresh_identity := _read("client_b.reconnect_cabin")
+	var fresh_body := simulation.get_body(avatar) as PlayerController
+	if not await _ordinary_boundary(func(): return _ordinary_moving_walker_current(passenger) \
+		and _ordinary_late_host_docked() and fresh_body != null \
+		and int(simulation.get_body_record(avatar).get("entity_generation", 0)) == int(fresh_identity.entity_generation) \
+		and (_ordinary_passenger_loss_retained.body as WeakRef).get_ref() == null \
+		and (_craft.get_crew_role_authority().get_snapshot().get("assignments", []) as Array).is_empty(),
+		8.0, "physical first E grants exactly a fresh authoritative standing berth/body, retaining A and leaving the chair free"):
+		return false
+	var standing_claim := _ordinary_manifest(pilot, passenger).passenger_boarding as Dictionary
+	var actual_cabin_berth := false
+	for index in GameFlow.NETWORK_CABIN_BERTH_COUNT:
+		if str(standing_claim.get("seat_id", "")) == str(GameFlow.network_cabin_berth_seat_id(_craft.get_ship_id(), index + 1)):
+			actual_cabin_berth = true
+	if not _ordinary_require(actual_cabin_berth and standing_claim.get("role") == "passenger" \
+		and int(standing_claim.get("peer_id", 0)) == passenger and standing_claim.get("avatar_id") == str(avatar) \
+		and int(standing_claim.get("seat_generation", 0)) > 0 and int(standing_claim.get("claim_sequence", 0)) > 0,
+		"first E's actual authoritative claim is a cabin berth for fresh B, never the physical chair or pilot seat"):
+		return false
+	var body_start := _craft.to_local(fresh_body.global_position)
+	_write("host.reconnect_standing_checked", {})
+	if not await _wait_file("client_b.reconnect_walked", 15.0):
+		return false
+	if not _ordinary_require(_ordinary_moving_walker_current(passenger) \
+		and _craft.to_local(fresh_body.global_position).distance_to(body_start) > 0.6,
+		"fresh standing client input walks the actual new authoritative body over point six metres"):
+		return false
+	_write("host.reconnect_walk_checked", {})
+	if not await _wait_file("client_b.reconnect_chair_returned", 15.0) \
+		or not await _wait_file("client_b.reconnect_seated", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return _ordinary_passenger_is_current(passenger) \
+		and _ordinary_late_host_docked(), 8.0, "later distinct physical E grants the fresh real passenger chair while A keeps its helm"):
+		return false
+	var fresh := _ordinary_manifest(pilot, passenger)
+	if not _ordinary_require(_ordinary_manifest_current(fresh), "fresh exact seats/body/frame/admission and ownership agree after ordinary rejoin and chair claim"):
+		return false
+	_write("host.reconnect_fresh_seats", fresh)
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".reconnect_fresh_retained", 8.0):
+			return false
+	_ordinary_reconnect_stage = "renewed_flight"
+	var delivered := int(helm.get_audit().get("delivered", 0))
+	var start := _craft.global_position
+	_write("host.reconnect_flight_go", {})
+	if not await _ordinary_boundary(func(): return _ordinary_pilot_is_current(pilot) \
+		and _ordinary_passenger_is_current(passenger) and _craft.get_command_source() == helm \
+		and _ordinary_manifest(pilot, passenger) == fresh and _craft.global_position.distance_to(start) > 5.0 \
+		and _craft.velocity.length() > 0.1 and not bool(_craft.get_telemetry().get("landed", true)) \
+		and int(helm.get_audit().get("delivered", 0)) > delivered and _craft.get_last_ship_command().throttle > 0.0,
+		8.0, "original A's real input flies the actual host hull again with original B's fresh current passenger role"):
+		return false
+	_write("host.reconnect_flown", {})
+	for role: String in ["client", "client_b"]:
+		if not await _wait_file(role + ".reconnect_complete", 8.0):
+			return false
+	_write("host.reconnect_complete", {})
+	return true
+
+
+func _ordinary_reconnect_return_inputs() -> bool:
+	var berth := _game.call(&"_resolve_berth_node", _craft.get_home_berth_id()) as ShipBerth
+	if not _ordinary_require(berth != null and _ordinary_reconnect_pilot_controls_current(), "same ordinary pilot has the authored berth geometry for return"):
+		return false
+	var deadline := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < deadline and not _ordinary_aborted():
+		if FileAccess.file_exists(_directory.path_join("host.reconnect_capture")):
+			_ordinary_release_walk()
+			_ordinary_action(&"brake", true)
+			return true
+		var forward := -_craft.global_basis.z.normalized()
+		var delta := berth.get_assist_capture_transform().origin - _craft.global_position
+		var remaining := delta.dot(forward)
+		var speed := _craft.velocity.dot(forward)
+		# Derived from this actual craft's authored brake and helm cadence. The
+		# original prefix has no turn: reverse thrust follows the same home axis.
+		var brake_power := maxf(0.01, _craft.brake_acceleration)
+		var cadence := float(NetworkRemotePilotCommandSource.SEND_INTERVAL_TICKS + 2) / float(Engine.physics_ticks_per_second)
+		var stopping := speed * speed / (2.0 * brake_power) + absf(speed) * cadence
+		var report: Dictionary = _game.call(&"_get_landing_assist_report_for_ship", _craft)
+		var accepted: bool = bool(report.get("assist_capture_accepted", false)) and report.get("selected_berth_id") == berth.berth_id
+		var braking: bool = accepted or (signf(speed) == signf(remaining) and absf(remaining) <= stopping)
+		_ordinary_release_walk()
+		_ordinary_action(&"brake", braking)
+		if not braking:
+			_ordinary_action(&"move_forward" if remaining > 0.0 else &"move_back", true)
+		await _ticks(1)
+	_ordinary_release_walk()
+	_ordinary_action(&"brake", true)
+	return _ordinary_require(false, "actual reverse/brake return reaches accepted home capture within unchanged twenty seconds")
+
+
+func _ordinary_passenger_reconnect_client() -> bool:
+	_ordinary_reconnect_stage = "normal_browser_join"
+	var body_source := _game.get_network_remote_body_intent_source()
+	var old_stream := int(_ordinary_passenger_loss_retained.old_body_stream)
+	var old_avatar := StringName(_ordinary_passenger_loss_retained.old_body_entity)
+	if _role == "client_b":
+		await _ordinary_press(&"pause")
+		if not await _ordinary_boundary(func(): return paused, 8.0, "recovered B opens normal pause through actual input") \
+			or not await _ordinary_button("ServerBrowserButton"):
+			return false
+		(_game.hud.get("_server_browser_address") as LineEdit).text = "127.0.0.1"
+		(_game.hud.get("_server_browser_port") as LineEdit).text = str(_port)
+		_write("client_b.reconnect_join_started", {})
+		if not await _ordinary_button("ServerBrowserManualJoinButton") \
+			or not await _ordinary_boundary(_ordinary_authenticated, 20.0, "normal browser Manual Join admits the same recovered passenger process") \
+			or not _ordinary_reconnect_accept_admission():
+			return false
+		_write("client_b.reconnect_joined", {"peer_id": _ordinary_peer_id,
+			"peer_generation": _ordinary_initial_peer_generation, "player_id": str(_ordinary_player_id), "pid": OS.get_process_id()})
+		if not await _ordinary_button("ServerBrowserBackButton") or not await _ordinary_button("ResumeButton") \
+			or not await _ordinary_boundary(func(): return not paused and _ordinary_reconnect_unclaimed_cabin(),
+			8.0, "normal browser Back and Resume retain same supported unclaimed Player after rejoin"):
+			return false
+		_write("client_b.reconnect_resumed", {})
+	else:
+		if not await _wait_file("client_b.reconnect_join_started", 8.0) \
+			or not await _wait_file("client_b.reconnect_joined", 20.0) \
+			or not await _wait_file("client_b.reconnect_resumed", 8.0):
+			return false
+	if not await _wait_file("host.reconnect_return_go", 8.0):
+		return false
+	_ordinary_reconnect_stage = "actual_input_return"
+	if _role == "client" and not await _ordinary_reconnect_return_inputs():
+		return false
+	if _role == "client_b" and not await _wait_file("host.reconnect_capture", 20.0):
+		return false
+	if not await _wait_file("host.late_landing_go", 8.0):
+		return false
+	var go := _read("host.late_landing_go")
+	if _role == "client":
+		await _ordinary_press(&"landing_assist")
+		_write("client.late_landing_sent", {"helm": _ordinary_fields(_game.get("_network_remote_helm"), ["landing_request_id", "sequence", "stream_id"])})
+	if not await _wait_file("host.late_landing_accepted", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"brake", false)
+	if not await _wait_file("host.late_docked", maxf(0.0, float(go.dock_deadline_unix) - Time.get_unix_time_from_system())):
+		return false
+	var docked := _read("host.late_docked")
+	if not await _ordinary_boundary(func(): return _ordinary_late_consumed_dock(docked) \
+		and (_role == "client" or _craft.get_network_operation_telemetry_presentation().get("engine_state") == HeroShip.ENGINE_OFFLINE),
+		8.0, "both original clients consume the actual strict home dock; recovered passenger consumes native OFFLINE"):
+		return false
+	_write(_role + ".late_dock_consumed", _ordinary_late_received_dock())
+	if not await _wait_file("host.reconnect_dock_consumed", 8.0):
+		return false
+	if _role == "client_b":
+		if not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+			return false
+		await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+		if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+			and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor() \
+			and str(_game.hud.get("_interaction_source_text")).contains("JOIN CABIN"),
+			8.0, "rejoined supported B physically approaches the genuine passenger chair JOIN CABIN prompt"):
+			return false
+		_write("client_b.reconnect_chair_approached", {})
+		var requests := int(_game.get_network_client_boarding_audit().get("requests", 0))
+		await _ordinary_press(&"interact")
+		if not await _ordinary_boundary(func(): return _ordinary_supported_cabin() and not _player.is_seated() \
+			and _game.get("_network_engineer_pending_seat") == null and _game.get("_network_engineer_client_seat") == null \
+			and not _game.get("_piloting") and (_game.get("_network_client_boarding_claim") as Dictionary).get("role") == GameFlow.NETWORK_CABIN_BERTH_ROLE,
+			8.0, "first genuine E confirms only a fresh supported standing berth/body, without chair or pilot takeover"):
+			return false
+		if not _ordinary_require(int(_game.get_network_client_boarding_audit().get("requests", 0)) == requests + 1 \
+			and body_source.get_entity_id() == GameFlow.network_client_boarding_avatar_id(_ordinary_peer_id) \
+			and body_source.get_entity_generation() > 0 \
+			and (body_source.get_entity_id() != old_avatar or int(body_source.get_audit().get("stream_id", -1)) > old_stream),
+			"physical first E sends one request and binds a fresh admitted body stream"):
+			return false
+		_ordinary_walking_identity = {"peer_id": _ordinary_peer_id, "entity_id": str(body_source.get_entity_id()),
+			"entity_generation": body_source.get_entity_generation(), "player_id": str(_ordinary_player_id)}
+		_write("client_b.reconnect_cabin", _ordinary_walking_identity)
+		if not await _wait_file("host.reconnect_standing_checked", 8.0):
+			return false
+		var start := _craft.to_local(_player.global_position)
+		if not await _ordinary_walk_to(_craft.to_global(Vector3(0.0, 0.52, -6.80)), true) \
+			or not _ordinary_require(_craft.to_local(_player.global_position).distance_to(start) > 0.6,
+			"fresh standing B walks over point six metres through actual cabin input"):
+			return false
+		_write("client_b.reconnect_walked", {})
+		if not await _wait_file("host.reconnect_walk_checked", 8.0) \
+			or not await _ordinary_walk_to((_station_contract().entry_transform as Transform3D).origin, true):
+			return false
+		await _ordinary_look(_station_anchor().global_position + Vector3.UP * 1.2)
+		if not await _ordinary_boundary(func(): return _game.station_interaction_candidate is ShipCrewSeat \
+			and (_game.station_interaction_candidate as ShipCrewSeat).get_seat_anchor() == _station_anchor(),
+			8.0, "fresh admitted walker physically returns to the same real passenger chair"):
+			return false
+		_write("client_b.reconnect_chair_returned", {})
+		await _ordinary_press(&"interact")
+		if not await _ordinary_boundary(_ordinary_local_passenger_is_current, 8.0,
+			"a later distinct ordinary E seats original B at the real chair with fresh confirmed passenger role"):
+			return false
+		_write("client_b.reconnect_seated", {})
+	else:
+		if not await _wait_file("client_b.reconnect_chair_approached", 15.0) \
+			or not await _wait_file("client_b.reconnect_cabin", 8.0) \
+			or not await _wait_file("client_b.reconnect_walked", 15.0) \
+			or not await _wait_file("client_b.reconnect_chair_returned", 15.0) \
+			or not await _wait_file("client_b.reconnect_seated", 8.0):
+			return false
+	if not await _wait_file("host.reconnect_fresh_seats", 8.0):
+		return false
+	var fresh := _read("host.reconnect_fresh_seats")
+	if not await _ordinary_boundary(func(): return _ordinary_consumed_manifest_current(fresh), 8.0,
+		"both original clients consume fresh current body/frame/seat/ownership grants and honest pilot/passenger HUD roles"):
+		return false
+	_write(_role + ".reconnect_fresh_retained", {})
+	if not await _wait_file("host.reconnect_flight_go", 8.0):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", true, 0.35)
+	if not await _wait_file("host.reconnect_flown", 8.0):
+		return false
+	if not await _ordinary_boundary(func(): return _craft.velocity.length() > 0.1 and _ordinary_moving_engine_online() \
+		and _ordinary_consumed_manifest_current(fresh) \
+		and (_ordinary_reconnect_pilot_controls_current() if _role == "client" else (int(_ordinary_pilot_loss_events.server_disconnected) == 1 and int(_ordinary_pilot_loss_events.session_stopped) == 1)), 8.0, "original clients consume renewed actual flight with their current honest roles"):
+		return false
+	if _role == "client":
+		_ordinary_action(&"move_forward", false)
+	_write(_role + ".reconnect_complete", {})
+	return await _wait_file("host.reconnect_complete", 8.0)

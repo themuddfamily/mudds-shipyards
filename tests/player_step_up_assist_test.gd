@@ -14,6 +14,7 @@ extends SceneTree
 ## Nothing is teleported during a walk.
 
 const PLAYER_SCENE := preload("res://scenes/player/player.tscn")
+const AFT_SCENE := preload("res://scenes/world/modules/aft_junction_stack.tscn")
 const MovingFrame := preload("res://scripts/physics/moving_interior_frame.gd")
 const WORLD_LAYER := PhysicsLayers.WORLD
 
@@ -30,6 +31,7 @@ func _run() -> void:
 	await _test_analog_locomotion_and_neutral_braking()
 	await _test_assist_contract()
 	await _test_step_height_boundary()
+	await _test_completed_step_event_expiry()
 	await _test_refuses_to_step_into_a_void()
 	await _test_refuses_a_lip_without_headroom()
 	await _test_refuses_an_unwalkable_landing()
@@ -38,9 +40,11 @@ func _run() -> void:
 	await _test_ember_pad_floor_contact()
 	await _test_ember_pad_snap_penetration()
 	await _test_floor_snap_descends_walkable_slope()
+	await _test_aft_stair_base_lateral_floor_contact()
 	await _test_floor_snap_recovery_requires_headroom()
 	await _test_remote_cabin_interaction_support()
 	await _test_rejected_remote_snap_stays_rejected()
+	await _test_bulwark_captured_tangent_contact()
 	_test_rime_pad_guard_correction_fence()
 	_finish()
 
@@ -553,6 +557,235 @@ func _test_floor_snap_descends_walkable_slope() -> void:
 		"floor snap keeps real contact while descending a walkable slope")
 	rig.queue_free()
 	await process_frame
+	for fixture: Transform3D in [Transform3D.IDENTITY,
+		Transform3D(Basis(Vector3.UP, deg_to_rad(35)), Vector3(30, 0.38, -20))]:
+		await _test_convex_floor_snap_capsule_clearance(fixture)
+
+
+## A real 1:4 convex floor exposes the sub-safe-margin recovery that used to
+## return success while the unchanged full capsule still intersected its plane.
+func _test_convex_floor_snap_capsule_clearance(fixture: Transform3D) -> void:
+	var rig := Node3D.new()
+	rig.transform = fixture
+	root.add_child(rig)
+	var ramp := StaticBody3D.new()
+	ramp.collision_layer = WORLD_LAYER
+	var collision := CollisionShape3D.new()
+	var convex := ConvexPolygonShape3D.new()
+	convex.points = PackedVector3Array([
+		Vector3(-1.2, 2, 0), Vector3(1.2, 2, 0),
+		Vector3(1.2, 0, 8), Vector3(-1.2, 0, 8),
+		Vector3(-1.2, 1.92, 0), Vector3(1.2, 1.92, 0),
+		Vector3(1.2, -0.08, 8), Vector3(-1.2, -0.08, 8)])
+	collision.shape = convex
+	ramp.add_child(collision)
+	rig.add_child(ramp)
+	var player := PLAYER_SCENE.instantiate() as PlayerController
+	player.position = Vector3(0, 1.78, 1)
+	rig.add_child(player)
+	player.set_camera_active(false)
+	for _settle in 20:
+		await physics_frame
+		await process_frame
+	var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule.shape
+	query.collision_mask = player.collision_mask
+	query.exclude = [player.get_rid()]
+	query.margin = 0.0
+	var start := player.position
+	var previous := player.global_position
+	var kept_clear := player.is_on_floor()
+	var complete_ticks := true
+	Input.action_press(&"move_back")
+	for index in 50:
+		await physics_frame
+		await process_frame
+		var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
+		complete_ticks = complete_ticks and int(motion.frame) == Engine.get_physics_frames() \
+			and motion.end == player.global_position and previous.distance_to(player.global_position) < 0.2
+		query.transform = capsule.global_transform
+		var hits := player.get_world_3d().direct_space_state.intersect_shape(query)
+		if kept_clear and (not player.is_on_floor() or not hits.is_empty()):
+			print("CONVEX_FLOOR_SNAP_OPERANDS: ", {"fixture": fixture, "tick": index,
+				"completed_motion": motion, "position": player.global_position,
+				"on_floor": player.is_on_floor(), "query_transform": query.transform,
+				"hits": hits, "rest_info": player.get_world_3d().direct_space_state.get_rest_info(query)})
+		kept_clear = kept_clear and player.is_on_floor() and hits.is_empty()
+		previous = player.global_position
+	Input.action_release(&"move_back")
+	_check(kept_clear and complete_ticks and player.position.z - start.z > 4.0
+		and start.y - player.position.y > 1.0,
+		"real 1:4 convex descent keeps full capsule clear on every completed tick " + str(fixture))
+	rig.queue_free()
+	await process_frame
+
+
+## The native handback lost floor contact walking east off the ramp's side,
+## above the real landing. Keep the authored module and its world coordinates:
+## a flat-floor proxy does not contain this curved capsule/box-edge transition.
+func _test_aft_stair_base_lateral_floor_contact() -> void:
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var aft := AFT_SCENE.instantiate() as Node3D
+	aft.position = Vector3(0.0, 0.0, 48.0)
+	rig.add_child(aft)
+	var player := PLAYER_SCENE.instantiate() as PlayerController
+	player.position = Vector3(-5.69329977035522, 0.270108997821808, 51.2723426818848)
+	player.velocity = Vector3.ZERO
+	rig.add_child(player)
+	player.set_physics_process(false)
+	_check(not player.is_physics_processing(), "Aft fixture disables automatic physics after the Player enters the tree")
+	player.set_camera_active(false)
+	for action in [&"move_forward", &"move_back", &"move_left", &"move_right", &"sprint_boost", &"jump"]:
+		Input.action_release(action)
+	var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+	var source_ids := [aft.get_instance_id(), player.get_instance_id(),
+		capsule.get_instance_id(), capsule.shape.get_instance_id()]
+	var tick := 1.0 / 60.0
+	var previous_end := player.global_position
+	var previous_engine_frame := Engine.get_physics_frames()
+	var audit := player.get_step_up_assist_audit()
+	var authored := Engine.physics_ticks_per_second == 60 and is_equal_approx(Engine.time_scale, 1.0) \
+		and is_equal_approx(player.walk_speed, 5.8) and is_equal_approx(player.sprint_speed, 9.2) \
+		and is_equal_approx(float(ProjectSettings.get_setting("physics/3d/default_gravity")), 18.0) \
+		and is_equal_approx(player.gravity_multiplier, 1.0) and is_equal_approx(player.floor_snap_length, 0.35) \
+		and is_equal_approx(float(audit.capsule_radius), 0.38) and is_equal_approx(float(audit.capsule_height), 1.94)
+	_check(authored, "Aft crossing retains authored physics rate, gait, gravity, floor snap and capsule")
+	var ready := false
+	for settle in 20:
+		await physics_frame
+		var before := player.global_position
+		player._physics_process(tick)
+		var sample := _aft_stair_base_sample(player, aft, "settle", settle, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
+		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
+		if not bool(sample.consecutive_motion):
+			_check(false, "NOT_REPRODUCED: unobserved movement or automatic physics between Aft settle samples")
+			rig.queue_free()
+			await process_frame
+			return
+		ready = bool(sample.grounded) and bool(sample.supported) \
+			and String(sample.support_collider).ends_with("/Circulation/ContinuousStairRamp") \
+			and bool(sample.capsule_contact) and bool(sample.motion_current) and bool(sample.sources_current)
+		if ready:
+			break
+	_check(ready, "NOT_REPRODUCED: captured Aft resting pose establishes real current ramp floor contact within twenty neutral ticks")
+	if not authored or not ready:
+		rig.queue_free()
+		await process_frame
+		return
+	var camera_yaw := player.get_node(^"CameraRig/CameraYaw") as Node3D
+	camera_yaw.rotation.y = atan2(-0.99879664, 0.04879136)
+	var guard := player.sprint_speed / 60.0 * 1.25 + 0.02
+	var first_failure: Dictionary = {}
+	var visited: Dictionary = {}
+	var reached := false
+	Input.action_press(&"move_forward")
+	for frame in 70:
+		await physics_frame
+		var before := player.global_position
+		player._physics_process(tick)
+		var sample := _aft_stair_base_sample(player, aft, "walk", frame, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
+		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
+		visited[sample.support_collider] = true
+		if not bool(sample.grounded) or not bool(sample.supported) \
+				or float(sample.distance) > guard or not bool(sample.motion_current) \
+				or not bool(sample.sources_current) or not bool(sample.step_up_empty) or not bool(sample.consecutive_motion):
+			first_failure = sample
+			break
+		if player.global_position.x >= -0.3:
+			reached = true
+			break
+	Input.action_release(&"move_forward")
+	for frame in 12:
+		await physics_frame
+		var before := player.global_position
+		player._physics_process(tick)
+		var sample := _aft_stair_base_sample(player, aft, "neutral", frame, before, source_ids, previous_end, previous_engine_frame)
+		previous_end = player.global_position
+		previous_engine_frame = Engine.get_physics_frames()
+		print("AFT_STAIR_BASE_TICK: ", JSON.stringify(sample))
+		if not bool(sample.consecutive_motion):
+			first_failure = sample
+		if first_failure.is_empty() and (not bool(sample.grounded) or not bool(sample.supported) \
+				or float(sample.distance) > guard or not bool(sample.motion_current) \
+				or not bool(sample.sources_current) or not bool(sample.step_up_empty)):
+			first_failure = sample
+	if not first_failure.is_empty():
+		print("AFT_STAIR_BASE_FIRST_FAILURE: ", JSON.stringify(first_failure))
+		var captured_loss := bool(first_failure.consecutive_motion) \
+			and bool(first_failure.motion_current) and bool(first_failure.sources_current) \
+			and bool(first_failure.step_up_empty) and float(first_failure.distance) <= guard \
+			and not bool(first_failure.grounded) and bool(first_failure.supported) \
+			and String(first_failure.support_collider).ends_with("/LowerOpenDeck/StairBaseLanding") \
+			and float(first_failure.position[0]) > -4.5 and float(first_failure.position[0]) < -3.5 \
+			and float(first_failure.position[1]) > 0.1 and float(first_failure.position[1]) < 0.3 \
+			and float(first_failure.position[2]) > 51.0 and float(first_failure.position[2]) < 51.5
+		_check(false, "AFT_STAIR_BASE_GROUND_CONTACT_LOSS" if captured_loss \
+			else "NOT_REPRODUCED: Aft crossing failed outside the captured supported landing transition")
+	else:
+		var route_current := visited.has(String(aft.get_path()) + "/Structure/Circulation/ContinuousStairRamp") \
+			and visited.has(String(aft.get_path()) + "/Structure/LowerOpenDeck/StairBaseLanding") \
+			and visited.has(String(aft.get_path()) + "/Structure/LowerOpenDeck/ConnectionDeck")
+		_check(reached and route_current and player.velocity.is_zero_approx(),
+			"AFT_STAIR_BASE_CONTACT_OK: real ramp-to-landing-to-deck walk and twelve neutral ticks retain floor, support, motion bounds and identities")
+	rig.queue_free()
+	await process_frame
+
+
+## Sample the current query/collider and current completed tick, never a saved
+## support flag. The short capsule contact probe is diagnostic; the independent
+## downward support ray also records the landing below the failed native pose.
+func _aft_stair_base_sample(player: PlayerController, aft: Node3D, phase: String,
+		index: int, before: Vector3, source_ids: Array, previous_end: Vector3, previous_frame: int) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP * 0.2,
+		player.global_position + Vector3.DOWN * 0.3, player.collision_mask)
+	query.exclude = [player.get_rid()]
+	query.collide_with_areas = false
+	var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
+	var collider := hit.get("collider") as Node3D
+	var supported := is_instance_valid(collider) and aft.is_ancestor_of(collider) \
+		and not collider.is_queued_for_deletion() \
+		and (hit.get("normal", Vector3.ZERO) as Vector3).dot(player.up_direction) >= cos(player.floor_max_angle)
+	var contact := KinematicCollision3D.new()
+	var capsule_contact := player.test_move(player.global_transform, Vector3.DOWN * 0.01,
+		contact, player.safe_margin, true)
+	var contact_collider: Node = contact.get_collider() as Node if capsule_contact else null
+	var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+	var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
+	var current_ids := [aft.get_instance_id(), player.get_instance_id(),
+		capsule.get_instance_id(), capsule.shape.get_instance_id()]
+	var delta := player.global_position - before
+	var slides: Array = []
+	for slide_index in player.get_slide_collision_count():
+		var slide := player.get_slide_collision(slide_index)
+		var slide_collider := slide.get_collider() as Node
+		slides.append({"collider": String(slide_collider.get_path()) if is_instance_valid(slide_collider) else "",
+			"normal": slide.get_normal(), "travel": slide.get_travel()})
+	return {"phase": phase, "index": index, "frame": Engine.get_physics_frames(),
+		"previous_frame": previous_frame,
+		"previous_end": [previous_end.x, previous_end.y, previous_end.z],
+		"before": [before.x, before.y, before.z],
+		"consecutive_motion": before == previous_end and not player.is_physics_processing() \
+			and Engine.get_physics_frames() == previous_frame + 1,
+		"position": [player.global_position.x, player.global_position.y, player.global_position.z],
+		"velocity": [player.velocity.x, player.velocity.y, player.velocity.z],
+		"delta": [delta.x, delta.y, delta.z], "distance": delta.length(),
+		"grounded": player.is_on_floor(), "floor_normal": player.get_floor_normal(),
+		"supported": supported, "support_collider": String(collider.get_path()) if is_instance_valid(collider) else "",
+		"support_collider_id": collider.get_instance_id() if is_instance_valid(collider) else 0,
+		"support_position": hit.get("position", Vector3.INF), "support_normal": hit.get("normal", Vector3.ZERO),
+		"capsule_contact": capsule_contact, "capsule_contact_normal": contact.get_normal() if capsule_contact else Vector3.ZERO,
+		"capsule_contact_collider": String(contact_collider.get_path()) if is_instance_valid(contact_collider) else "",
+		"slides": slides, "completed_motion": motion, "source_ids": current_ids,
+		"sources_current": source_ids == current_ids and aft.is_inside_tree() and player.is_inside_tree() and not capsule.disabled,
+		"motion_current": int(motion.get("frame", -1)) == Engine.get_physics_frames() \
+			and motion.get("start", Vector3.INF) == before and motion.get("end", Vector3.INF) == player.global_position,
+		"step_up_empty": (motion.get("step_up", {}) as Dictionary).is_empty()}
 
 
 func _test_floor_snap_recovery_requires_headroom() -> void:
@@ -604,16 +837,93 @@ func _walks_up_lip(height: float) -> bool:
 		await physics_frame
 	Input.action_press(&"move_forward")
 	var climbed := false
+	var successful_events := 0
 	for _frame in WALK_FRAMES:
 		await physics_frame
+		var motion: Dictionary = player.get_step_up_assist_audit().get("completed_motion", {})
+		if not (motion.get("step_up", {}) as Dictionary).is_empty():
+			successful_events += 1
 		if player.global_position.z < -4.5 and player.global_position.y >= height - 0.02:
 			climbed = true
 			break
 	Input.action_release(&"move_forward")
 	await physics_frame
+	if height > 0.30:
+		_check(successful_events == 0, "a refused %.2f m lip never creates a successful step event" % height)
+	elif height >= 0.25:
+		_check(successful_events > 0, "a genuinely mounted %.2f m lip retains an actual successful step event" % height)
 	rig.queue_free()
 	await process_frame
 	return climbed
+
+
+## Real InputMap movement reaches the solver, then a normal tick or the seated
+## early-return path expires that actual event. No fabricated proof is seeded.
+func _test_completed_step_event_expiry() -> void:
+	for seated_next in [false, true]:
+		var rig := Node3D.new()
+		root.add_child(rig)
+		rig.add_child(_slab(Vector3(8.0, 1.0, 8.0), Vector3(0.0, -0.5, 0.0)))
+		rig.add_child(_slab(Vector3(8.0, 1.25, 8.0), Vector3(0.0, -0.375, -8.0)))
+		var player := PLAYER_SCENE.instantiate() as PlayerController
+		rig.add_child(player)
+		await process_frame
+		player.set_physics_process(false)
+		player.teleport_to(Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, 2.0)))
+		var tick := 1.0 / float(Engine.physics_ticks_per_second)
+		for _settle in 10:
+			await physics_frame
+			player._physics_process(tick)
+		var captured: Dictionary = {}
+		Input.action_press(&"move_forward")
+		for _walk_frame in WALK_FRAMES:
+			await physics_frame
+			var before := player.global_position
+			player._physics_process(tick)
+			var motion: Dictionary = player.get_step_up_assist_audit().completed_motion
+			var event: Dictionary = motion.step_up
+			if event.is_empty():
+				continue
+			captured = motion
+			var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+			_check(motion.frame == Engine.get_physics_frames() and event.frame == motion.frame
+				and event.player_id == player.get_instance_id()
+				and event.capsule_id == capsule.get_instance_id()
+				and event.shape_id == capsule.shape.get_instance_id(),
+				"real successful lip event retains its actual physics frame and current actor/capsule/shape")
+			_check(motion.start == before and event.start == before and event.tick_start == before
+				and motion.end == player.global_position and event.landing == motion.end
+				and event.tick_end == motion.end and event.up == Vector3.UP
+				and event.collision_transform == Transform3D.IDENTITY,
+				"successful lip event is finalized with exact actual tick endpoints and committed landing")
+			var offset: Vector3 = event.landing - event.start
+			_check(offset.y > 0.001 and offset.y <= 0.301
+				and offset.slide(Vector3.UP).length() <= event.bounds.probe_reach + event.bounds.min_advance
+				and offset.dot(event.intended) > 0.0
+				and event.bounds.capsule_radius == (capsule.shape as CapsuleShape3D).radius,
+				"successful lip event reports actual positive tangent motion and live capsule-derived bounds")
+			var original := motion.duplicate(true)
+			event.bounds["max_step_height"] = 99.0
+			event["landing"] = Vector3.ONE * 999.0
+			motion["start"] = Vector3.ONE * 888.0
+			_check(player.get_step_up_assist_audit().completed_motion == original,
+				"mutating the audit's nested event and bounds leaves the retained actor proof detached")
+			break
+		Input.action_release(&"move_forward")
+		_check(not captured.is_empty(), "real move_forward obtains a successful event before expiry testing")
+		if seated_next:
+			var anchor := Node3D.new()
+			rig.add_child(anchor)
+			anchor.global_transform = player.global_transform
+			_check(player.begin_boarding(player.global_transform, anchor, 0.0) and player.is_seated(),
+				"expiry fixture enters the real seated early-return path")
+		await physics_frame
+		player._physics_process(tick)
+		var next: Dictionary = player.get_step_up_assist_audit().completed_motion
+		_check((next.step_up as Dictionary).is_empty() and next.frame == Engine.get_physics_frames(),
+			"the next %s tick expires the prior successful event" % ("seated" if seated_next else "ordinary non-step"))
+		rig.queue_free()
+		await process_frame
 
 
 func _walk(player: PlayerController, start: Vector3, frames: int) -> Dictionary:
@@ -631,6 +941,140 @@ func _walk(player: PlayerController, start: Vector3, frames: int) -> Dictionary:
 		"final": player.global_position,
 		"travelled": initial.distance_to(player.global_position),
 	}
+
+
+## This is the one frozen raw 3365 -> 3366 Bulwark step, not a search for a
+## pose that fails. Establish contact through the real motor before restoring
+## the captured pose; no test writes the engine's floor flag.
+func _test_bulwark_captured_tangent_contact() -> void:
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var craft := BulwarkHeavyGunship.new()
+	rig.add_child(craft)
+	craft.set_physics_process(false)
+	var captured_basis := Basis(Vector3(1.0, 0.0, 0.0),
+		Vector3(0.0, 0.956117153167725, 0.2929847240448),
+		Vector3(0.0, -0.2929847240448, 0.956117153167725))
+	craft.global_transform = Transform3D(captured_basis,
+		Vector3(52.0, 41.1015090942383, -130.257369995117))
+	var cabin := craft.get_in_flight_cabin_report()
+	var frame := craft.get_moving_interior_component()
+	frame.set_physics_process(false)
+	var player := PLAYER_SCENE.instantiate() as PlayerController
+	rig.add_child(player)
+	player.set_physics_process(false)
+	player.set_control_enabled(false)
+	player.set_camera_active(false)
+	player.global_transform = Transform3D(captured_basis,
+		Vector3(51.3810729980469, 41.8537483215332, -128.268630981445))
+	var registered := frame.register_occupant(player, {"require_inside_bounds": true})
+	var bound := player.set_cabin_containment(craft, cabin.local_bounds, cabin.stand_transform)
+	for _settle in 12:
+		await physics_frame
+		player._apply_gravity(1.0 / 60.0)
+		player._move_in_interior_collision_frame(1.0 / 60.0)
+	var ready := bool(registered.get("registered", false)) and bound and player.is_on_floor()
+	_check(ready, "NOT_REPRODUCED: captured Bulwark fixture first establishes actual prior floor contact")
+	if not ready:
+		rig.queue_free()
+		await process_frame
+		return
+	player.global_transform = Transform3D(captured_basis,
+		Vector3(51.3810729980469, 41.8537483215332, -128.268630981445))
+	frame.reset_frame_tracking(true)
+	var published: Transform3D = PhysicsServer3D.body_get_state(craft.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM)
+	craft.global_position = Vector3(52.0, 41.1379165649414, -130.376174926758)
+	frame.step_frame(1.0 / 60.0, Engine.get_physics_frames() + 1)
+	player.velocity = Vector3(-0.00425872439518571, -1.28913176059723, 4.20691347122192)
+	var up_residue := player.velocity.dot(player.up_direction)
+	var collision_transform := frame.get_occupant_collision_transform(player)
+	ready = player.is_on_floor() and up_residue > 0.0 and is_zero_approx(up_residue) \
+		and not collision_transform.is_equal_approx(Transform3D.IDENTITY) \
+		and (collision_transform * craft.global_transform).is_equal_approx(published) \
+		and player.global_position.is_equal_approx(Vector3(51.3810729980469, 41.8901557922363, -128.387435913086)) \
+		and _bulwark_capsule_floor_contact(player, craft, frame)
+	_check(ready, "NOT_REPRODUCED: exact captured carry, positive tangent residue and full-capsule floor contact precede the sole move")
+	if not ready:
+		rig.queue_free()
+		await process_frame
+		return
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	var retained_floor := player.is_on_floor()
+	var physical_contact := _bulwark_capsule_floor_contact(player, craft, frame)
+	var containment := player.get_cabin_containment_report()
+	ready = physical_contact and containment.contained and containment.recall_count == 0 \
+		and is_equal_approx(player.floor_snap_length, 0.35) and is_equal_approx(player.safe_margin, 0.002) \
+		and is_equal_approx(player.floor_max_angle, 0.872665)
+	_check(ready, "NOT_REPRODUCED: captured result retains actual walkable full-capsule contact, clearance and original collision bounds")
+	if not ready:
+		rig.queue_free()
+		await process_frame
+		return
+	print("BULWARK_CAPTURED_TANGENT_CONTACT: floor=", retained_floor, " local=", craft.to_local(player.global_position),
+		" up_residue=", up_residue, " collision_transform=", collision_transform)
+	_check(retained_floor,
+		"BULWARK_TANGENT_CONTACT_REGRESSION: the captured supported carried capsule retains real floor contact through its positive near-zero tangent step")
+	# Existing Ember input-jump/edge cases and remote-cabin pending-jump and
+	# unsupported-residue cases remain; these exercise this local cabin too.
+	player.velocity = -player.up_direction * player.jump_velocity
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	player.velocity = player.up_direction * player.jump_velocity
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	_check(not player.is_on_floor() and not _bulwark_capsule_floor_contact(player, craft, frame),
+		"a genuine local-cabin jump remains airborne without a physical floor contact query")
+	player.global_position = craft.to_global(Vector3(-0.62,
+		BulwarkHeavyGunship.CABIN_FLOOR_Y + player.floor_snap_length + player.safe_margin, 1.0))
+	player.velocity = Vector3.ZERO
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	player.velocity = Vector3(-0.00425872439518571, -1.28913176059723, 4.20691347122192)
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	_check(not player.is_on_floor() and not _bulwark_capsule_floor_contact(player, craft, frame),
+		"an already-airborne local capsule cannot acquire floor from the same tangent residue")
+	player.global_transform = Transform3D(captured_basis,
+		craft.to_global(Vector3(-0.62, 1.33, 1.0)))
+	player.velocity = -player.up_direction * player.jump_velocity
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	var had_floor := player.is_on_floor()
+	craft.collision_layer = PhysicsLayers.NONE
+	for child in craft.find_children("*", "CollisionObject3D", true, false):
+		(child as CollisionObject3D).collision_layer = PhysicsLayers.NONE
+	await physics_frame
+	player.velocity = Vector3(-0.00425872439518571, -1.28913176059723, 4.20691347122192)
+	player._move_in_interior_collision_frame(1.0 / 60.0)
+	_check(had_floor and not player.is_on_floor() and not _bulwark_capsule_floor_contact(player, craft, frame),
+		"removing the actual Bulwark collision floor cannot retain a prior local floor flag")
+	frame.unregister_occupant(player, false, &"test_teardown")
+	rig.queue_free()
+	await process_frame
+
+
+## Query the actual body and complete authored capsule in the published hull
+## collision frame. The only contact reach/margin is Player.safe_margin.
+func _bulwark_capsule_floor_contact(player: PlayerController, craft: BulwarkHeavyGunship, frame: MovingInteriorFrame) -> bool:
+	var to_collision := frame.get_occupant_collision_transform(player)
+	var up := (to_collision.basis * player.up_direction).normalized()
+	var parameters := PhysicsTestMotionParameters3D.new()
+	parameters.from = to_collision * player.global_transform
+	parameters.motion = -up * player.safe_margin
+	parameters.margin = player.safe_margin
+	parameters.recovery_as_collision = true
+	parameters.max_collisions = 4
+	var result := PhysicsTestMotionResult3D.new()
+	PhysicsServer3D.body_test_motion(player.get_rid(), parameters, result)
+	var floor_contact := false
+	for index in result.get_collision_count():
+		if result.get_collider(index) == craft and result.get_collision_normal(index).dot(up) >= cos(player.floor_max_angle):
+			floor_contact = true
+	var capsule := player.get_node(^"PlayerCollision") as CollisionShape3D
+	var shape_query := PhysicsShapeQueryParameters3D.new()
+	shape_query.shape = capsule.shape
+	shape_query.transform = to_collision * capsule.global_transform
+	shape_query.collision_mask = player.collision_mask
+	shape_query.exclude = [player.get_rid()]
+	shape_query.margin = 0.0
+	var no_penetration := player.get_world_3d().direct_space_state.intersect_shape(shape_query).is_empty()
+	var foot_gap := craft.to_local(player.global_position).y - BulwarkHeavyGunship.CABIN_FLOOR_Y
+	return floor_contact and no_penetration and foot_gap >= 0.0 and foot_gap <= player.safe_margin
 
 
 ## Stage the observed unsupported descending capsule, then resolve contact

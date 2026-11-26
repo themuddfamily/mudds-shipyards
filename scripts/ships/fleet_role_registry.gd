@@ -9,6 +9,8 @@ extends RefCounted
 ## craft owns as its signature. It deliberately has no scene, berth, landing,
 ## combat or lifecycle authority.
 
+const RatedBudgetType := preload("res://scripts/ships/fleet_rated_budget.gd")
+
 const SCHEMA_VERSION := 1
 const MINIMUM_DIFFERING_HANDLING_AXES := 14
 
@@ -20,8 +22,9 @@ const HIGHER_IS_BETTER := [
 const LOWER_IS_BETTER := ["passive_drag", "engine_start_time", "weapon_cooldown"]
 
 ## Every entry is keyed by a stable ShipDefinition ID, not a display string.
-## The signature directions are checked against the complete live roster, so a
-## tuning pass cannot silently turn a role into a strict upgrade.
+## Signature comparisons default to the complete live roster. An explicit
+## same_scale_band scope narrows only that signature, never separation or
+## non-dominance checks.
 const ROLE_CONTRACTS := {
 	&"torrent_provisional": {
 		"role_id": &"torrent_interceptor",
@@ -116,11 +119,99 @@ const ROLE_CONTRACTS := {
 			"maximum_hull": &"maximum",
 		},
 	},
+	&"cinder_light_interceptor": {
+		"role_id": &"cinder_light_interceptor",
+		"role_name": "Light interceptor",
+		"required_tags": [&"small_craft", &"interceptor", &"rapid_response"],
+		"scale_band": &"small",
+		"interior_expected": false,
+		"crew_story": "A fast-response interceptor with the small band's highest rated base speed.",
+		"advantage": "FAST RESPONSE",
+		"weakness": "HIGH DRAG WHEN COASTING",
+		"choice_source_axes": {"advantage": &"maximum_speed", "weakness": &"passive_drag"},
+		"signature_axes": {"maximum_speed": &"maximum"},
+		"signature_scope": &"same_scale_band",
+	},
+	&"cinder_long_range_bomber": {
+		"role_id": &"cinder_long_range_bomber",
+		"role_name": "Long-range bomber",
+		"required_tags": [&"medium_craft", &"bomber", &"ordnance"],
+		"scale_band": &"medium",
+		"interior_expected": false,
+		"crew_story": "A durable bomber that trades turn rate and weapon cadence for hull and braking among Cinder siblings.",
+		"advantage": "TOUGH HULL & BRAKES",
+		"weakness": "SLOW TURN / FIRE",
+		"choice_source_axes": {"advantage": [&"maximum_hull", &"brake_acceleration"], "weakness": [&"yaw_speed_degrees", &"roll_speed_degrees", &"weapon_cooldown"]},
+		"signature_axes": {"maximum_hull": &"maximum", "yaw_speed_degrees": &"minimum", "roll_speed_degrees": &"minimum", "weapon_cooldown": &"maximum"},
+		"signature_scope": &"cinder_siblings",
+		"signature_ship_ids": [&"cinder_cargo_hauler", &"cinder_long_range_bomber", &"cinder_light_interceptor"],
+	},
+	&"cinder_cargo_hauler": {
+		"role_id": &"cinder_cargo_hauler",
+		"role_name": "Cargo hauler",
+		"required_tags": [&"medium_craft", &"cargo_hauler", &"freight"],
+		"scale_band": &"medium",
+		"interior_expected": false,
+		"crew_story": "A sturdy hauler that trades speed and thrust for hull margin over Light and the Cinder siblings' lowest passive drag.",
+		"advantage": "HULL & LOW DRAG",
+		"weakness": "SLOW SPEED / THRUST",
+		"choice_source_axes": {"advantage": [&"maximum_hull", &"passive_drag"], "weakness": [&"maximum_speed", &"thrust_acceleration"]},
+		"signature_axes": {"passive_drag": &"minimum"},
+		"signature_scope": &"cinder_siblings",
+		"signature_ship_ids": [&"cinder_cargo_hauler", &"cinder_long_range_bomber", &"cinder_light_interceptor"],
+	},
 }
+
+
+## Detached handling and optional actual root footprint; role contracts remain independent.
+static func create_rated_budget(definition: ShipDefinition, actual_craft: HeroShip = null, pilot_source: Dictionary = {}, boarding_source: Dictionary = {}, cargo_source: Dictionary = {}) -> FleetRatedBudget:
+	return RatedBudgetType.new(definition, actual_craft, pilot_source, boarding_source, cargo_source)
 
 
 static func get_role_contract(ship_id: StringName) -> Dictionary:
 	return (ROLE_CONTRACTS.get(ship_id, {}) as Dictionary).duplicate(true)
+
+
+## Rated choice facts only; no instance, seat, weapon, or save authority.
+## The full normalized role budget remains open.
+static func get_boarding_choice_facts(definition: ShipDefinition) -> Dictionary:
+	if definition == null:
+		return {}
+	var contract := get_role_contract(definition.get_ship_id())
+	if not contract.has("choice_source_axes"):
+		return {}
+	var profile := definition.get_flight_profile()
+	if definition.get_ship_id() == &"cinder_cargo_hauler":
+		return {
+			"ship_id": definition.get_ship_id(), "role_id": contract.role_id,
+			"advantage": contract.advantage, "weakness": contract.weakness,
+			"source_axes": contract.choice_source_axes,
+			"maximum_speed": profile.maximum_speed,
+			"maximum_hull": definition.get_systems_profile().maximum_hull,
+			"thrust_acceleration": profile.thrust_acceleration,
+			"passive_drag": profile.passive_drag,
+		}.duplicate(true)
+	if definition.get_ship_id() == &"cinder_long_range_bomber":
+		return {
+			"ship_id": definition.get_ship_id(), "role_id": contract.role_id,
+			"advantage": contract.advantage, "weakness": contract.weakness,
+			"source_axes": contract.choice_source_axes,
+			"maximum_speed": profile.maximum_speed,
+			"maximum_hull": definition.get_systems_profile().maximum_hull,
+			"brake_acceleration": profile.brake_acceleration,
+			"yaw_speed_degrees": profile.yaw_speed_degrees,
+			"roll_speed_degrees": profile.roll_speed_degrees,
+			"weapon_cooldown": definition.get_systems_profile().weapon_cooldown,
+		}.duplicate(true)
+	return {
+		"ship_id": definition.get_ship_id(),
+		"role_id": contract.role_id,
+		"advantage": contract.advantage,
+		"weakness": contract.weakness,
+		"source_axes": contract.choice_source_axes,
+		"maximum_speed": profile.get("maximum_speed", 0.0),
+		"passive_drag": profile.get("passive_drag", 0.0),
+	}.duplicate(true)
 
 
 ## Detached discoverability contract for optional multicrew capabilities. This
@@ -271,14 +362,16 @@ static func _validate_non_dominance(profiles: Dictionary, errors: PackedStringAr
 			if first == second:
 				continue
 			if _count_advantages(profiles[first], profiles[second]) == 0:
-				errors.append("%s is a strict upgrade over %s" % [second, first])
+				errors.append("%s is a strict upgrade over %s" % [first, second])
 
 
 static func _validate_signatures(profiles: Dictionary, errors: PackedStringArray) -> void:
 	for ship_id: StringName in ROLE_CONTRACTS:
 		if not profiles.has(ship_id):
 			continue
-		var signatures: Dictionary = ROLE_CONTRACTS[ship_id].signature_axes
+		var contract: Dictionary = ROLE_CONTRACTS[ship_id]
+		var scope: StringName = contract.get("signature_scope", &"global")
+		var signatures: Dictionary = contract.signature_axes
 		for axis: String in signatures:
 			if not profiles[ship_id].has(axis):
 				errors.append("%s signature axis '%s' is not a ShipDefinition axis" % [ship_id, axis])
@@ -287,6 +380,13 @@ static func _validate_signatures(profiles: Dictionary, errors: PackedStringArray
 			var subject := float(profiles[ship_id][axis])
 			for other: StringName in profiles:
 				if other == ship_id:
+					continue
+				if scope == &"same_scale_band" and (
+						not ROLE_CONTRACTS.has(other)
+						or ROLE_CONTRACTS[other].scale_band != contract.scale_band
+				):
+					continue
+				if scope == &"cinder_siblings" and other not in contract.signature_ship_ids:
 					continue
 				var value := float(profiles[other].get(axis, subject))
 				if want_maximum and value >= subject:

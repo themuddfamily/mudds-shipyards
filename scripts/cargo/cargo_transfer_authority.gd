@@ -29,6 +29,7 @@ var _manifest_generation_cursors: Dictionary = {}
 var _committed_transfer_ids: Dictionary = {}
 var _next_receipt_id := 1
 var _emitting_commit_signal := false
+var _running_transfer_precommit := false
 ## A fixed-pair reattach commits both records before notifying observers. Owner
 ## tree exits triggered synchronously by those observers are retained until both
 ## post-state signals finish, then applied before the pair result is returned.
@@ -37,7 +38,8 @@ var _deferred_pair_owner_exits: Array[int] = []
 
 
 func _process(_delta: float) -> void:
-	_prune_disposed_entities()
+	if not _mutation_is_guarded():
+		_prune_disposed_entities()
 
 
 func register_item(definition: CargoItemDefinition) -> Dictionary:
@@ -106,6 +108,66 @@ func register_entity(
 	_emit_manifest_signal(manifest_registered, handle)
 	return _result(true, &"registered", {
 		"handle": handle,
+		"manifest": manifest.get_snapshot(_unit_capacities(), true),
+	})
+
+
+## Moves the existing manifest, including its quantities, to another live owner.
+## This is custody, not an inventory transfer: no receipt or lifecycle signal is
+## emitted. The caller publishes its complete composition after this atomic call.
+## No external callback runs between preflight and commit; all old handles become
+## stale, while receipt IDs and committed-transfer fences remain unchanged.
+func reassign_entity(
+		handle: Dictionary, entity: Node, entity_id: StringName, manifest_id: StringName
+	) -> Dictionary:
+	if not is_inside_tree() or is_queued_for_deletion():
+		return _result(false, &"authority_unavailable")
+	if _mutation_is_guarded():
+		return _result(false, &"reentrant_call")
+	if not is_instance_valid(entity) or not entity.is_inside_tree() or entity.is_queued_for_deletion():
+		return _result(false, &"invalid_entity")
+	if not CargoItemDefinition.is_stable_id(entity_id):
+		return _result(false, &"invalid_entity_id")
+	if not CargoItemDefinition.is_stable_id(manifest_id):
+		return _result(false, &"invalid_manifest_id")
+	var validation := _validate_handle(handle, false)
+	if not bool(validation.get("accepted", false)):
+		return validation
+	var manifest := validation.get("manifest") as CargoManifest
+	var record := validation.get("record", {}) as Dictionary
+	var previous_manifest_id := manifest.manifest_id
+	if _manifest_id_by_entity_id.has(entity_id) and _manifest_id_by_entity_id[entity_id] != previous_manifest_id:
+		return _result(false, &"duplicate_entity")
+	if _records_by_manifest_id.has(manifest_id) and manifest_id != previous_manifest_id:
+		return _result(false, &"duplicate_manifest")
+	var instance_id := entity.get_instance_id()
+	if _manifest_id_by_instance_id.has(instance_id) and _manifest_id_by_instance_id[instance_id] != previous_manifest_id:
+		return _result(false, &"duplicate_entity_instance")
+	var entity_generation := _peek_next_generation(_entity_generation_cursors, entity_id)
+	var manifest_generation := _peek_next_generation(_manifest_generation_cursors, manifest_id)
+	if entity_generation < 0 or manifest_generation < 0:
+		return _result(false, &"generation_exhausted")
+	var previous_handle := _handle_for(manifest)
+	var reference := record.get("entity") as WeakRef
+	var previous_entity := reference.get_ref() as Node if reference != null else null
+	_disconnect_entity_exit(previous_entity, int(record.get("instance_id", 0)))
+	_remove_record(previous_manifest_id)
+	_entity_generation_cursors[entity_id] = entity_generation
+	_manifest_generation_cursors[manifest_id] = manifest_generation
+	manifest.owner_entity_id = entity_id
+	manifest.owner_generation = entity_generation
+	manifest.manifest_id = manifest_id
+	manifest.generation = manifest_generation
+	record["entity"] = weakref(entity)
+	record["instance_id"] = instance_id
+	record["attached"] = true
+	_records_by_manifest_id[manifest_id] = record
+	_manifest_id_by_entity_id[entity_id] = manifest_id
+	_manifest_id_by_instance_id[instance_id] = manifest_id
+	_connect_entity_exit(entity, instance_id)
+	return _result(true, &"custody_reassigned", {
+		"previous_handle": previous_handle,
+		"handle": _handle_for(manifest),
 		"manifest": manifest.get_snapshot(_unit_capacities(), true),
 	})
 
@@ -274,7 +336,8 @@ func transfer(
 	source_handle: Dictionary,
 	destination_handle: Dictionary,
 	item_id: StringName,
-	quantity: int
+	quantity: int,
+	precommit: Callable = Callable()
 	) -> Dictionary:
 	if not is_inside_tree() or is_queued_for_deletion():
 		return _result(false, &"authority_unavailable")
@@ -316,7 +379,40 @@ func transfer(
 	if not add_reason.is_empty():
 		return _result(false, add_reason)
 
-	# Every possible rejection is above this line. Both manifest writes and the
+	# A synchronous durable owner may approve this detached proposal before live
+	# publication. Public mutations are fenced while readable snapshots remain
+	# available. No persistence behavior is installed for ordinary callers.
+	if precommit.is_valid():
+		var proposal := {
+			"transfer_id": transfer_id, "item_id": item_id, "quantity": quantity,
+			"source_handle": _handle_for(source), "destination_handle": _handle_for(destination),
+			"source_quantity_after": source.get_quantity(item_id) - quantity,
+			"destination_quantity_after": destination.get_quantity(item_id) + quantity,
+		}
+		_running_transfer_precommit = true
+		var decision: Variant = precommit.call(proposal.duplicate(true))
+		_running_transfer_precommit = false
+		var source_current := _validate_handle(source_handle, true)
+		var destination_current := _validate_handle(destination_handle, true)
+		if not is_inside_tree() or is_queued_for_deletion() \
+				or not bool(source_current.get("accepted", false)) \
+				or not bool(destination_current.get("accepted", false)) \
+				or source_current.get("manifest") != source or destination_current.get("manifest") != destination:
+			# An external lifecycle callback may have invalidated custody after a
+			# durable commit. Retire every surviving exact member; cold recovery settles
+			# the committed pair, and neither old side can be spent independently.
+			for manifest: CargoManifest in [source, destination]:
+				if _records_by_manifest_id.has(manifest.manifest_id):
+					var record := _records_by_manifest_id[manifest.manifest_id] as Dictionary
+					if record.get("manifest") == manifest:
+						_remove_record(manifest.manifest_id)
+			return _result(false, &"precommit_custody_unavailable")
+		if not decision is Dictionary or not (decision as Dictionary).get("accepted") is bool:
+			return _result(false, &"invalid_precommit_result")
+		if not bool(decision.accepted):
+			return _result(false, StringName(decision.get("reason", &"precommit_refused")))
+
+	# Every possible ordinary rejection is above this line. Both manifest writes and the
 	# duplicate-transfer ledger commit before observers are notified.
 	if not source.commit_remove(item_id, quantity):
 		return _result(false, &"commit_invariant_failed")
@@ -804,6 +900,11 @@ func _validate_handle(handle: Dictionary, require_attached: bool) -> Dictionary:
 		return _result(false, &"stale_entity")
 	if require_attached and not bool(record.get("attached", false)):
 		return _result(false, &"entity_detached")
+	if require_attached:
+		var reference := record.get("entity") as WeakRef
+		var entity := reference.get_ref() as Node if reference != null else null
+		if entity == null or not entity.is_inside_tree() or entity.is_queued_for_deletion():
+			return _result(false, &"entity_detached")
 	return _result(true, &"current", {"manifest": manifest, "record": record})
 
 
@@ -893,7 +994,14 @@ func _prune_disposed_entities() -> void:
 		var record := _records_by_manifest_id.get(manifest_id, {}) as Dictionary
 		var reference := record.get("entity") as WeakRef
 		var entity := reference.get_ref() as Node if reference != null else null
-		if entity != null and not entity.is_queued_for_deletion():
+		# A queued attached owner still owes its ordered tree_exiting callbacks.
+		# Custody reclamation runs there before ordinary retirement. Pruning it
+		# during process would discard its quantities before that handoff; gameplay
+		# already rejects queued owners through attached-handle validation. A
+		# detached record has already consumed that callback and must still prune.
+		if entity != null and (not entity.is_queued_for_deletion() or (
+			entity.is_inside_tree() and bool(record.get("attached", false))
+		)):
 			continue
 		var manifest := record.get("manifest") as CargoManifest
 		var handle := _handle_for(manifest)
@@ -931,7 +1039,7 @@ func _result(accepted: bool, reason: StringName, fields: Dictionary = {}) -> Dic
 
 
 func _mutation_is_guarded() -> bool:
-	return _emitting_commit_signal or _emitting_pair_reattach_signals
+	return _emitting_commit_signal or _emitting_pair_reattach_signals or _running_transfer_precommit
 
 
 func _emit_manifest_signal(target_signal: Signal, handle: Dictionary) -> void:

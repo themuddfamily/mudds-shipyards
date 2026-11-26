@@ -1,6 +1,7 @@
 extends SceneTree
 
 const HudType := preload("res://scripts/ui/hud.gd")
+const Browser := preload("res://scripts/network/network_server_browser.gd")
 
 var _assertions := 0
 var _failures: PackedStringArray = []
@@ -85,6 +86,49 @@ func _run() -> void:
 	_check((hud.get("_server_browser_title") as Label).text == "REFRESHING SERVER LIST"
 		and "WAIT FOR RESULTS OR RETURN" in (hud.get("_server_browser_detail") as Label).text,
 		"production sort controls preserve pending refresh guidance")
+	var disconnect := hud.get("_server_browser_page").find_child("ServerBrowserDisconnectButton", true, false) as Button
+	_check(disconnect != null and disconnect.disabled and disconnect.focus_mode == Control.FOCUS_NONE, "browser Disconnect starts unavailable offline")
+	for state: StringName in [&"connecting", &"reconnecting", &"migrating", &"failed", &"rejected"]:
+		hud.update_network_session_status({"state": state})
+		var snapshot: Dictionary = hud.get("_network_status_presenter").get_snapshot()
+		var action: Dictionary = snapshot.actions.back()
+		_check(not disconnect.disabled and disconnect.focus_mode == Control.FOCUS_ALL
+			and disconnect.text == str(action.label).to_upper(), "browser exposes the presenter's cancel action while %s" % state)
+	var cancel_count := _intents.size()
+	hud.update_network_session_status({"state": &"connecting", "role": &"client"})
+	hud.apply_first_sortie_tutorial_snapshot({"step_id": &"board", "generation": 2, "revision": 1})
+	var cancel_cards := (hud.get("_runtime_status_cards") as Dictionary).duplicate(true)
+	disconnect.pressed.emit()
+	_check(_intents.size() == cancel_count + 1 and _intents.back().payload.action == &"cancel"
+		and _intents.back().payload.snapshot.state == &"connecting"
+		and disconnect.text == "CANCEL CONNECTION" and not disconnect.disabled,
+		"newer tutorial cannot hide browser Cancel Connection or replace its current network intent")
+	_check(hud.get("_runtime_status_cards") == cancel_cards and hud.get("_runtime_status_kind") == &"tutorial",
+		"browser cancel intent preserves retained cards and tutorial foreground")
+	hud.update_network_session_status({"state": &"disconnected"})
+	disconnect.pressed.emit()
+	_check(disconnect.disabled and _intents.size() == cancel_count + 1,
+		"disconnected browser cannot emit a stale cancellation")
+	for role: StringName in [&"server", &"client"]:
+		hud.update_network_session_status({"state": &"connected", "role": role})
+		_check(not disconnect.disabled and disconnect.focus_mode == Control.FOCUS_ALL and disconnect.text == "DISCONNECT", "connected %s can leave from browser" % role)
+	# A newer gameplay card must retain ownership without hiding browser leave.
+	hud.apply_first_sortie_tutorial_snapshot({"step_id": &"board", "generation": 3, "revision": 1})
+	var foreground := StringName(hud.get("_runtime_status_kind"))
+	var cards := (hud.get("_runtime_status_cards") as Dictionary).duplicate(true)
+	_check(foreground == &"tutorial" and not disconnect.disabled, "browser Disconnect survives a newer foreground tutorial")
+	var intent_count := _intents.size()
+	disconnect.pressed.emit()
+	_check(_intents.size() == intent_count + 1 and _intents.back().kind == &"network"
+		and _intents.back().payload.action == &"disconnect"
+		and _intents.back().payload.snapshot.state == &"connected", "browser leave emits the existing network disconnect intent with current presentation")
+	_check(hud.get("_runtime_status_cards") == cards and hud.get("_runtime_status_kind") == foreground, "browser leave intent preserves all retained runtime cards")
+	hud.update_network_session_status({"state": &"disconnected", "end_reason": &"manual_leave"})
+	_check(disconnect.disabled and disconnect.focus_mode == Control.FOCUS_NONE, "shutdown presentation disables browser Disconnect")
+	disconnect.pressed.emit()
+	_check(_intents.size() == intent_count + 1, "offline browser leave cannot emit a stale connected intent")
+
+	_check_independent_host_rows(hud)
 	hud.queue_free()
 	await process_frame
 	if _failures.is_empty():
@@ -104,3 +148,38 @@ func _check(condition: bool, message: String) -> void:
 	_assertions += 1
 	if not condition:
 		_failures.append("FAIL: " + message)
+
+
+func _check_independent_host_rows(hud: Node) -> void:
+	var browser := Browser.new(77, 3)
+	var entries := [
+		{"session_id": &"host_a", "host_peer_id": 7, "title": "Host A", "region_id": &"eu-west", "ping_ms": 42, "player_count": 2, "max_players": 4, "capacity_generation": 4},
+		{"session_id": &"host_b", "host_peer_id": 8, "title": "Host B", "region_id": &"us-east", "ping_ms": 85, "player_count": 1, "max_players": 6, "capacity_generation": 1},
+	]
+	_check(browser.publish_snapshot(77, 1, 10, entries).accepted, "two independent host generations publish to the real directory")
+	_check(hud.apply_server_browser_result({"accepted": true, "rows": browser.query()}), "HUD accepts the real directory's independent host rows")
+	_check_host_occupancy(hud, "2/4 guests", "HUD lists host A generation4 and host B generation1 with exact occupancy")
+	entries[0].capacity_generation = 5
+	entries[0].player_count = 3
+	_check(browser.publish_snapshot(77, 1, 11, entries).accepted, "real directory advances only host A capacity")
+	hud.apply_server_browser_result({"accepted": true, "rows": browser.query()})
+	_check_host_occupancy(hud, "3/4 guests", "advancing host A preserves host B generation1 in the HUD")
+	entries[0].capacity_generation = 4
+	entries[0].player_count = 1
+	_check(browser.publish_snapshot(77, 1, 12, entries).accepted, "real directory delivers an older host A capacity in a fresh snapshot")
+	hud.apply_server_browser_result({"accepted": true, "rows": browser.query()})
+	_check_host_occupancy(hud, "3/4 guests", "stale host A capacity cannot roll back its HUD row or hide host B")
+
+
+func _check_host_occupancy(hud: Node, host_a_occupancy: String, description: String) -> void:
+	var rows := hud.get("_server_browser_rows") as VBoxContainer
+	var host_a: Button
+	var host_b: Button
+	for child in rows.get_children():
+		if child is Button and child.get_meta(&"session_id", &"") == &"host_a":
+			host_a = child as Button
+		if child is Button and child.get_meta(&"session_id", &"") == &"host_b":
+			host_b = child as Button
+	_check(rows.get_child_count() == 2 and host_a != null and host_b != null
+		and host_a.text.contains(host_a_occupancy) and host_b.text.contains("1/6 guests")
+		and not host_a.disabled and not host_b.disabled, description)

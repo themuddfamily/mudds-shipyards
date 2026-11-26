@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/shipyard_world.gd" id="1_world"]
 [ext_resource type="PackedScene" path="res://scenes/world/components/ship_berth.tscn" id="2_berth"]
@@ -14,6 +14,17 @@
 [ext_resource type="Script" path="res://scripts/world/salvage_inspection_station.gd" id="13_salvage_inspection"]
 
 [ext_resource type="Script" path="res://scripts/interaction/ship_service_console.gd" id="14_fabrication_ship_service"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/titan_transport_berth.tscn" id="15_titan_berth"]
+[ext_resource type="PackedScene" path="res://scenes/world/modules/paradox_cruiser_berth.tscn" id="17_paradox_berth"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/predator_detention_transport_berth.tscn" id="16_predator_berth"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/dynamic_gunship_berth.tscn" id="18_dynamic_berth"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/utopia_dropship_berth.tscn" id="19_utopia_berth"]
+
+[ext_resource type="PackedScene" path="res://scenes/world/modules/katana_fighter_berth.tscn" id="20_katana_berth"]
 
 [node name="ShipyardWorld" type="Node3D"]
 script = ExtResource("1_world")
@@ -131,6 +142,27 @@ observation_rear_gate_open = true
 [node name="ObservationLogisticsSpur" parent="." instance=ExtResource("11_observation_spur")]
 position = Vector3(92.5, 0.38, 38)
 rotation = Vector3(0, 1.570796, 0)
+titan_extension_gate_open = true
+
+[node name="TitanConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(130.5, 0.38, 38)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"observation_far_bridge_to_titan_connector"
+
+[node name="TitanTransportBerth" parent="." instance=ExtResource("15_titan_berth")]
+position = Vector3(154, 0.38, 38)
+rotation_degrees = Vector3(0, -90, 0)
+paradox_spur_open = true
+utopia_spur_open = true
+
+[node name="ParadoxConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(135, 0.38, 48.5)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"titan_connector_to_paradox_spur"
+
+[node name="ParadoxCruiserBerth" parent="." instance=ExtResource("17_paradox_berth")]
+position = Vector3(154, 0.38, 90)
+rotation_degrees = Vector3(0, -90, 0)
 
 
 ; A world-owned adapter over the existing starboard/front FabricatorControl.
@@ -169,3 +201,35 @@ cue_half_length = 16.5
 
 [node name="VipReceptionSuite" parent="." instance=ExtResource("9_vip_reception")]
 position = Vector3(-5.15, 4.2, 70.6)
+
+[node name="PredatorConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(39, -0.02, 8.5)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"starboard_node_to_predator_spur"
+
+[node name="PredatorDetentionTransportBerth" parent="." instance=ExtResource("16_predator_berth")]
+position = Vector3(39, -0.02, -30)
+
+[node name="DynamicConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(43, -0.02, 7)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"starboard_node_to_dynamic_spur"
+
+[node name="DynamicGunshipBerth" parent="." instance=ExtResource("18_dynamic_berth")]
+position = Vector3(108, -0.02, -30)
+
+[node name="UtopiaConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(135, 0.38, 37.6)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"titan_connector_to_utopia_spur"
+
+[node name="UtopiaDropshipBerth" parent="." instance=ExtResource("19_utopia_berth")]
+position = Vector3(144, 0.38, -30)
+
+[node name="KatanaConnectorRouteAnchor" type="Marker3D" parent="."]
+position = Vector3(47, -0.02, 8.5)
+metadata/station_hub_route_anchor = true
+metadata/route_support = &"starboard_node_south_edge_to_katana_spur"
+
+[node name="KatanaFighterBerth" parent="." instance=ExtResource("20_katana_berth")]
+position = Vector3(72, -0.02, -30)

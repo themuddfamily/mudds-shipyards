@@ -385,6 +385,11 @@ const PLAYER_SOURCE_IDS := {
 	&"bulwark_heavy_gunship": 1107,
 	&"cinder_light_interceptor": 1108,
 	&"cinder_cargo_hauler": 1109,
+	&"titan_provisional": 1110,
+	&"paradox_provisional": 1111,
+	&"dynamic_provisional": 1112,
+	&"utopia_provisional": 1113,
+	&"katana_provisional": 1114,
 }
 const FLIGHT_PATH_MINIMUM_SPEED := 1.5
 const FLIGHT_PATH_PROJECTION_DISTANCE := 100.0
@@ -394,8 +399,8 @@ const FLIGHT_PATH_SAFE_HORIZONTAL_ASPECT_LIMIT := 0.52
 const FLIGHT_PATH_SAFE_VERTICAL_VIEWPORT_RATIO := 0.18
 const BOARDING_FALLBACK_REACH := 7.0
 const STATION_SEAT_MAX_REACH := 3.25
-# The cabin-adjacent engineer chair requires a deliberate look within 45 degrees.
-const HALYARD_ENGINEER_SEAT_MIN_FACING_DOT := cos(PI / 4.0)
+# Cabin-adjacent engineer chairs require a deliberate look within 45 degrees.
+const CABIN_ENGINEER_SEAT_MIN_FACING_DOT := cos(PI / 4.0)
 const OPPONENT_SOURCE_ID := 2101
 const RANGE_OPPONENT_NETWORK_ID: StringName = &"range_defence_interceptor"
 const STATION_DEFENSE_WEAPON_ID: StringName = &"perimeter_defense_pulse"
@@ -446,6 +451,8 @@ const ZENITH_COMBAT_DRY_FIRE_AUDIO_ID: StringName = TORRENT_COMBAT_DRY_FIRE_AUDI
 const ZENITH_COMBAT_WEAPON_DEFINITION := preload(
 	"res://assets/weapons/zenith_combat_pulse.tres"
 )
+const TITAN_SHIP_ID: StringName = &"titan_provisional"
+const TITAN_COMBAT_ORIGIN_TOLERANCE_METERS := 10.0
 const JOVIAN_SHIP_ID: StringName = &"jovian_provisional"
 const JOVIAN_COMBAT_ORIGIN_TOLERANCE_METERS := 32.0
 const JOVIAN_COMBAT_PRESENTATION_ID: StringName = TORRENT_COMBAT_PRESENTATION_ID
@@ -626,6 +633,8 @@ var nearby_activity_music_adapter: Node
 var halyard_crew_semantic_audio_binding: Node
 var _halyard_crew_semantic_bound := false
 var _last_halyard_crew_event_sequence := -2
+var _halyard_crew_audio_source_instance_id := 0
+var _last_halyard_crew_repair_observation: Dictionary = {}
 var optional_semantic_audio_composition: Node
 var _bomber_payload_ship: CinderLongRangeBomber
 var _bomber_payload_generation := 0
@@ -708,6 +717,9 @@ var _boarding_confirmation_rejected_until_msec := 0
 var _cinder_navigator_ping_hud_composition: RefCounted
 var _cinder_navigator_presentation_ship_generation := 0
 var cargo_transfer_authority: CargoTransferAuthority
+var titan_cargo: TitanCargoCustody
+var _titan_hold_panel: TitanCargoPanel
+var _titan_locker_panel: TitanCargoPanel
 var cargo_delivery_activity: CargoDeliveryActivity
 var _jovian_cargo_session_persistence: JovianCargoSessionPersistence
 var _jovian_cargo_restore_attempted := false
@@ -829,6 +841,10 @@ func get_network_planetary_journey_snapshot() -> Dictionary:
 	return _network_planetary_journey.get_snapshot()
 
 
+func get_network_ember_survey_snapshot() -> Dictionary:
+	return _network_planetary_journey.get_current_ember_survey()
+
+
 func _on_network_planetary_journey_state(packet: Dictionary) -> void:
 	_network_planetary_journey.consume_state(packet)
 
@@ -851,6 +867,9 @@ var _network_remote_projectile_replicator: NetworkRemoteProjectileReplicatorType
 ## authority: both are erased the moment the session that granted them ends.
 var _network_client_boarding_request: Dictionary = {}
 var _network_client_boarding_claim: Dictionary = {}
+## Host boarding-clock boundary of the actual answer that granted this claim.
+## Craft poses use that same clock; an older hull life cannot revoke a new grant.
+var _network_client_boarding_claim_server_tick := -1
 ## Confirmed Ember passengers retain one movement body while the landed Host
 ## owns the caldera lease. These are embodiment contexts, never seat/reward grants.
 const AURORA_COASTAL_WALK_PATH := [Vector3(14, 0, 2), Vector3(33, 0, 2), Vector3(43, 0, -8), Vector3(57, 0, -20), Vector3(68, 0, -17)]
@@ -956,7 +975,16 @@ var _caption_accepted_count := 0
 var _caption_rejected_count := 0
 var _reduced_dynamic_range := false
 
-var phase := Phase.INTRO
+var phase := Phase.INTRO:
+	set(value):
+		phase = value
+		# Hold belongs to one physical FREE_FLIGHT departure. Withdraw its
+		# sources in the same phase transition that removes its fire authority.
+		if value != Phase.FREE_FLIGHT and is_inside_tree():
+			var director := get_node_or_null(^"EncounterScenarios") as EncounterScenarioDirector
+			if is_instance_valid(director) and director.is_running() \
+					and director.get_active_scenario() == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+				director.abort(EncounterScenarioDirector.OUTCOME_WITHDRAWN)
 var destroyed_targets := 0
 var total_targets := 0
 var _near_ship := false
@@ -973,6 +1001,9 @@ var _driving := false
 ## acquires no driving, piloting, berth, or network authority.
 var _station_seated := false
 var _active_station_seat: StationSeat
+## Client rest is presented only from this body's current authoritative posture.
+var _network_client_bunk_rest: Dictionary = {}
+const NETWORK_BUNK_CONFIRMATION_SECONDS := 4.0
 const SOLO_CREW_AVATAR_ID: StringName = &"solo_halyard_passenger"
 var _solo_crew_seat: ShipCrewSeat
 var _solo_crew_ship: HeroShip
@@ -983,11 +1014,26 @@ var _solo_crew_lifetime_hook: Node
 var _solo_crew_lifetime_callback: Callable
 var _solo_crew_seat_id: StringName = &""
 var _solo_crew_role: StringName = &""
+# Captured host scope outlives seat fields until Cinder commits its real clear.
+var _solo_navigator_audio_network_context: Dictionary = {}
+var _client_navigator_audio_adapter: NetworkSessionAdapterType
+var _client_navigator_result_callback: Callable
+var _client_navigator_pending: Dictionary = {}
+const CLIENT_NAVIGATOR_PENDING_LIMIT := 32
+var _client_navigator_audio_callback: Callable
+var _client_navigator_audio_epoch := 0
+var _client_navigator_audio_migration := 0
+var _client_navigator_audio_context: Dictionary = {}
+# Only successful applied commands enter this session history. Retiring a craft
+# source must not make a previously observed publication fresh on cabin re-entry.
+var _client_navigator_audio_seen: Dictionary = {}
+var _client_navigator_audio_presenting_transition := ""
 var _network_engineer_binding: NetworkJovianEngineerBindingType
 var _network_engineer_generation := 0
 var _network_engineer_pending_seat: ShipCrewSeat
 var _network_engineer_client_seat: ShipCrewSeat
 var _network_engineer_pending_elapsed := 0.0
+var _network_halyard_seat_request: Dictionary = {}
 var _network_engineer_request_sequence := 0
 var _network_engineer_selected: StringName = &""
 var _network_engineer_source: LocalShipInputSource
@@ -997,6 +1043,7 @@ var _network_engineer_fire_elapsed := 0.0
 var _network_engineer_stand_requested := false
 var _network_engineer_client_claim := 0
 var _network_engineer_orphan_release: Dictionary = {}
+var _network_halyard_repair_panel_ship: HalyardCrewTransport
 var _network_gunner_fire := false
 var _network_engineer_recovery_local := Transform3D.IDENTITY
 var _solo_gunner_input_elapsed := 0.0
@@ -1054,6 +1101,8 @@ var _tutorial_prompt_seen_commit_serial := 0
 var _transition_busy := false
 var _network_exterior_canopy_ship: HeroShip
 var _network_exterior_canopy_generation := 0
+var _network_exterior_passenger := false
+var _network_exterior_player_id := 0
 var _network_exterior_recovery_pose := Transform3D.IDENTITY
 var _network_exterior_loss_pose := Transform3D.IDENTITY
 ## Every awaited boarding/disembarking coroutine captures this generation. A
@@ -1115,6 +1164,7 @@ var _session_diagnostics_elapsed_physics_seconds := 0.0
 var _session_diagnostics_runtime_mode := 0
 const SESSION_DIAGNOSTICS_RETRY_DELAY_SECONDS := 1.0
 var _session_diagnostics_retry_remaining_seconds := 0.0
+var _session_diagnostics_recovery_retry_remaining_seconds := 0.0
 var _session_diagnostics_persist_pending := false
 var _session_diagnostics_clean_observation_recorded := false
 var _session_recovery_command_status: Dictionary = {}
@@ -1185,6 +1235,9 @@ var _aurora_expedition_persistence_binding: AuroraExpeditionPersistenceBinding
 var _aurora_interrupted_visit_save_status: Dictionary = {}
 var _aurora_interrupted_visit_restore_status: Dictionary = {}
 var _aurora_interrupted_visit_restore_attempted := false
+## Admission is not a durable handoff. Retain the original receipt until its
+## exact live restore has a settled, supported and controllable surface pilot.
+var _surface_visit_pending_retirements: Dictionary = {}
 const AURORA_SHARED_SURVEY_SLOT := "aurora_shared_coastal_survey"
 const AURORA_DECLINED_SHARED_SURVEY_SLOT := AURORA_SHARED_SURVEY_SLOT + "_declined"
 var _aurora_shared_survey_checkpoint_pending := false
@@ -1484,6 +1537,12 @@ func _on_game_flow_tree_exiting() -> void:
 
 
 func _exit_tree() -> void:
+	_boarding_budget_receipts.clear()
+	_boarding_budget_pending.clear()
+	_boarding_budget_pending_scope.clear()
+	_boarding_budget_input.clear()
+	_surface_visit_pending_retirements.clear()
+	_clear_network_halyard_repair_panel()
 	_disconnect_ship_service_consoles()
 	_activity_board_proximity_prompt_rendered = false
 	_capture_pilot_reservation_for_reentry()
@@ -1611,6 +1670,7 @@ func host_network_session(
 	if _planetary_visit_blocks_network_session() and not _network_planetary_journey.can_adopt_restored_surface():
 		return _refuse_network_session_during_planetary_visit(&"server")
 	_network_session_mode = &"server"
+	_withdraw_perimeter_hold_for_network()
 	_network_session_retry_mode = &"server"
 	_set_station_defense_network_presentation_only(false)
 	_set_torpedo_boat_network_presentation_only(false)
@@ -1641,6 +1701,7 @@ func join_network_session(
 	if _planetary_visit_blocks_network_session():
 		return _refuse_network_session_during_planetary_visit(&"client")
 	_network_session_mode = &"client"
+	_withdraw_perimeter_hold_for_network()
 	_network_session_retry_mode = &"client"
 	_set_station_defense_network_presentation_only(true)
 	_set_torpedo_boat_network_presentation_only(true)
@@ -2100,6 +2161,7 @@ func _initialize_cargo_delivery_composition() -> void:
 	if cargo_delivery_activity != null:
 		_restore_cargo_delivery_bindings()
 		_initialize_jovian_cargo_session_persistence()
+		_bind_freight_job_terminals()
 		return
 	_cargo_delivery_source_ship = _find_flyable_ship_by_id(&"jovian_provisional")
 	_cargo_delivery_destination = (
@@ -2170,6 +2232,98 @@ func _initialize_cargo_delivery_composition() -> void:
 	)
 	cargo_delivery_activity.completed.connect(_on_cargo_delivery_owner_completed.bind(cargo_delivery_activity.get_instance_id()))
 	_initialize_jovian_cargo_session_persistence()
+	_bind_freight_job_terminals()
+
+
+func _bind_freight_job_terminals() -> void:
+	if not is_instance_valid(_cargo_delivery_destination):
+		return
+	for terminal in _cargo_delivery_destination.get_freight_job_terminals():
+		terminal.configure(_get_freight_terminal_snapshot.bind(terminal), _request_freight_terminal_job)
+
+
+func _freight_terminal_is_current(terminal: Node) -> bool:
+	return is_inside_tree() and not is_queued_for_deletion() \
+		and is_instance_valid(terminal) and terminal.is_inside_tree() and not terminal.is_queued_for_deletion() \
+		and is_instance_valid(_cargo_delivery_destination) and _cargo_delivery_destination.is_inside_tree() \
+		and not _cargo_delivery_destination.is_queued_for_deletion() and _cargo_delivery_destination.is_module_enabled() \
+		and terminal.is_visible_in_tree() and _cargo_delivery_destination.get_freight_job_terminals().has(terminal)
+
+
+## Reads the existing authority and committed store snapshot. This endpoint is
+## neither another manifest owner nor a manual transfer/reward entry point.
+func _get_freight_terminal_snapshot(terminal: Node) -> Dictionary:
+	if not _freight_terminal_is_current(terminal) or not is_instance_valid(cargo_transfer_authority) or cargo_delivery_activity == null \
+			or not cargo_transfer_authority.is_inside_tree() or cargo_transfer_authority.is_queued_for_deletion() \
+			or not is_instance_valid(_cargo_delivery_source_ship) or not _cargo_delivery_source_ship.is_inside_tree() \
+			or _cargo_delivery_source_ship.is_queued_for_deletion():
+		return {"available": false, "status_text": "OWNER UNAVAILABLE"}
+	var source := cargo_transfer_authority.get_manifest_snapshot(_cargo_delivery_source_handle)
+	var destination := cargo_transfer_authority.get_manifest_snapshot(_cargo_delivery_destination_handle)
+	var available := bool(source.get("attached", false)) and bool(destination.get("attached", false))
+	var source_quantity := cargo_transfer_authority.get_quantity(_cargo_delivery_source_handle, CARGO_DELIVERY_ITEM_ID)
+	var destination_quantity := cargo_transfer_authority.get_quantity(_cargo_delivery_destination_handle, CARGO_DELIVERY_ITEM_ID)
+	var activity := cargo_delivery_activity.get_snapshot()
+	var saved_receipt: Dictionary = {}
+	if _runtime_settings_user_data_store != null:
+		var saved := _runtime_settings_user_data_store.get_snapshot().get("jovian_cargo_session", {}) as Dictionary
+		var rows := saved.get("activities", []) as Array
+		if not rows.is_empty():
+			var progress := (rows[0] as Dictionary).get("progress", {}) as Dictionary
+			var session := progress.get("cargo_session_state", {}) as Dictionary
+			var saved_authority := session.get("authority_state", {}) as Dictionary
+			for receipt: Dictionary in saved_authority.get("committed_transfers", []):
+				if str(receipt.get("transfer_id", "")).begins_with(str(CARGO_DELIVERY_ACTIVITY_ID) + "_g") \
+						and int(receipt.get("receipt_id", 0)) > int(saved_receipt.get("receipt_id", 0)):
+					saved_receipt = receipt.duplicate(true)
+	var status := "%d ABOARD / %d RECEIVED" % [source_quantity, destination_quantity]
+	if not available:
+		status = "OWNER UNAVAILABLE"
+	elif _selected_activity_kind != ACTIVITY_KIND_CARGO_DELIVERY and _activity_selection_locked:
+		status += " / SELECTION LOCKED"
+	elif cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.ACTIVE:
+		status += " / RUN ACTIVE"
+	elif source_quantity < CARGO_DELIVERY_QUANTITY:
+		status += " / HOLD EMPTY"
+	elif cargo_delivery_activity.get_state() in [CargoDeliveryActivity.State.FAILED, CargoDeliveryActivity.State.EXPIRED]:
+		status += " / RESET AT ACTIVITY BOARD"
+	if not saved_receipt.is_empty():
+		status += " / SAVED #%d" % int(saved_receipt.receipt_id)
+	var source_endpoint: bool = terminal.get("endpoint_role") == &"source"
+	return {
+		"available": available,
+		"status_text": status,
+		"owner_handle": (_cargo_delivery_source_handle if source_endpoint else _cargo_delivery_destination_handle).duplicate(true),
+		"source_manifest": source,
+		"destination_manifest": destination,
+		"source_quantity": source_quantity,
+		"destination_quantity": destination_quantity,
+		"activity": activity,
+		"saved_receipt": saved_receipt,
+		"transfer_mode": &"automatic_on_return_landing",
+	}
+
+
+func _request_freight_terminal_job(terminal: Node, actor: Node) -> Dictionary:
+	if actor != player or not _freight_terminal_is_current(terminal) or not terminal.can_interact(actor) \
+			or _piloting or _transition_busy:
+		return {"accepted": false, "reason": &"invalid_freight_interaction"}
+	var state := _get_freight_terminal_snapshot(terminal)
+	var result: Dictionary
+	if not bool(state.get("available", false)):
+		result = {"accepted": false, "reason": &"cargo_owner_unavailable"}
+	elif cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.IDLE and int(state.source_quantity) < CARGO_DELIVERY_QUANTITY:
+		result = {"accepted": false, "reason": &"insufficient_source_quantity"}
+	else:
+		result = select_activity_kind(ACTIVITY_KIND_CARGO_DELIVERY)
+	if is_instance_valid(hud):
+		var detail := "Jovian hold → Freight berth\n%s\nBoard the same Jovian, depart and land home: 2 kits transfer automatically." % str(state.get("status_text", "OWNER UNAVAILABLE"))
+		if not bool(result.get("accepted", false)):
+			detail += "\nRequest refused: " + str(result.get("reason", &"unavailable")).replace("_", " ")
+		elif cargo_delivery_activity.get_state() in [CargoDeliveryActivity.State.COMPLETED, CargoDeliveryActivity.State.FAILED, CargoDeliveryActivity.State.EXPIRED]:
+			detail += "\nUse Activity Board Reset for another run."
+		hud.toast("Jovian fabrication kits // Dispatch" if terminal.get("endpoint_role") == &"source" else "Jovian fabrication kits // Manifest", detail, 7.0)
+	return result.duplicate(true)
 
 
 func _initialize_jovian_cargo_session_persistence() -> void:
@@ -3160,14 +3314,16 @@ func _start_up_activities() -> void:
 	_initialize_minimap_topology()
 	_initialize_planetary_destination_catalog()
 	_initialize_cargo_delivery_composition()
+	_initialize_titan_cargo()
 	_initialize_cinder_convoy_host()
 	_initialize_cinder_race_session()
 	_initialize_caption_presentation()
 	_initialize_live_combat()
 	# Staged Boot builds the world before these shared combat/activity owners
-	# enter the tree. Retry its existing binding after their normal startup so
-	# the physical defense board is ready on both construction paths.
+	# enter the tree. Retry its existing bindings after their normal startup so
+	# the physical defense and Heavy Breach boards are ready on both construction paths.
 	world.call(&"_bind_station_defense_external_owners")
+	world.call(&"_bind_heavy_breach_external_owners")
 	_ensure_station_defense_encounter_bindings()
 	_initialize_cinder_convoy_threat()
 	_sync_fleet_ship_semantic_audio()
@@ -3241,6 +3397,11 @@ func _initialize_session_diagnostics() -> void:
 		_session_diagnostics_record = record
 		_session_diagnostics_persist_pending = false
 		_session_diagnostics_retry_remaining_seconds = 0.0
+		_session_diagnostics_recovery_retry_remaining_seconds = (
+			SESSION_DIAGNOSTICS_RETRY_DELAY_SECONDS
+			if _session_diagnostics_bridge.can_retry_recovery_flush()
+			else 0.0
+		)
 		_session_diagnostics_clean_observation_recorded = false
 
 
@@ -3532,6 +3693,7 @@ func _safe_start_recovery_material_projection(report: Dictionary) -> Dictionary:
 		"restore_reason": (report.get("restore_status", {}) as Dictionary).get("reason", &""),
 		"stable_reason": (report.get("stable_status", {}) as Dictionary).get("reason", &""),
 		"policy_state": policy.get("state", &""),
+		"audio_fallback_available": report.get("audio_fallback_available", false),
 		"graphics_recovery_receipt": (
 			report.get("graphics_recovery_receipt", {}) as Dictionary
 		).duplicate(true),
@@ -3716,7 +3878,7 @@ func _solo_safe_recovery_craft() -> HeroShip:
 		return null
 	var craft := _find_flyable_ship_by_id(StringName(context.craft_id))
 	if not is_instance_valid(craft) or not craft.is_inside_tree() or craft.is_queued_for_deletion() \
-			or craft not in ships or not craft.is_boardable() \
+			or craft not in ships \
 			or String(craft.get_ship_id()) != context.craft_id \
 			or String(craft.get_home_berth_id()) != context.berth_id:
 		return null
@@ -3725,9 +3887,23 @@ func _solo_safe_recovery_craft() -> HeroShip:
 			or berth.get_reservation_owner() != craft:
 		return null
 	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
-	if area == null or not area.is_available_for(player):
+	if craft.get_ship_id() in [&"dynamic_provisional", &"katana_provisional"]:
+		# A sealed Dynamic or Katana at its supported home is a recovery preference,
+		# not boarding permission. Actual entry still requires open access.
+		if context.mode not in ["pilot", "on_foot"] or not is_ancestor_of(craft) \
+				or craft.is_destroyed() or craft.is_piloted() \
+				or not craft.has_method(&"is_access_supported") \
+				or not bool(craft.call(&"is_access_supported")) \
+				or bool(craft.call(&"is_access_motion_active")) \
+				or not HeroShip._landing_transforms_match(craft.global_transform, berth.get_dock_transform()) \
+				or not _ship_owns_exact_occupied_berth(craft, craft.get_home_berth_id()) \
+				or area == null or not area.is_inside_tree() or area.is_queued_for_deletion() \
+				or not area.boarding_enabled or area.get_ship() != craft or area.is_reserved():
+			return null
+		return craft
+	if not craft.is_boardable() or area == null or not area.is_available_for(player):
 		return null
-	if context.mode == "crew" and craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID]:
+	if context.mode == "crew" and craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID, &"titan_provisional", &"paradox_provisional"]:
 		return null
 	if context.mode in ["cabin", "rest", "crew"] and _solo_safe_recovery_cabin(craft).is_empty():
 		return null
@@ -3778,6 +3954,8 @@ func _solo_safe_recovery_description() -> String:
 		return ""
 	var craft := _solo_safe_recovery_craft()
 	if is_instance_valid(craft) and not _network_session_is_live() and not _planetary_visit_blocks_network_session():
+		if craft.get_ship_id() in [&"dynamic_provisional", &"katana_provisional"]:
+			return " Safe recovery returns you on foot at the shipyard. %s remains available at its home berth; saved helm authority and flight position are not restored. Saved activity progress is kept." % craft.get_display_name()
 		if _solo_safe_recovery_context.mode == "pilot":
 			return " Safe recovery boards %s at its home berth; the previous flight position is not restored. Saved activity progress is kept." % craft.get_display_name()
 		if _solo_safe_recovery_context.mode == "crew":
@@ -3882,11 +4060,16 @@ func _capture_solo_safe_recovery_context() -> void:
 				mode = "on_foot"
 				# Cold Main's default Torrent must not replace the last settled
 				# exterior preference merely because the Player is beside its berth.
-				if _solo_safe_recovery_context.get("mode") == "on_foot":
+				if _solo_safe_recovery_context.get("mode") == "on_foot" \
+						or (_solo_safe_recovery_context.get("craft_id") in ["dynamic_provisional", "katana_provisional"] \
+							and _solo_safe_recovery_context.get("mode") == "pilot"):
 					var preferred := _solo_safe_recovery_craft()
 					if is_instance_valid(preferred):
 						context_ship = preferred
 		if not mode.is_empty():
+			# Dynamic and Katana save only a home-craft preference, never helm authority.
+			if context_ship.get_ship_id() in [&"dynamic_provisional", &"katana_provisional"]:
+				mode = "on_foot"
 			context = {"location": "mudds_home_berth", "mode": mode,
 				"craft_id": String(context_ship.get_ship_id()),
 				"berth_id": String(context_ship.get_home_berth_id())}
@@ -3900,6 +4083,11 @@ func _apply_solo_safe_recovery() -> void:
 	var craft := _solo_safe_recovery_craft()
 	if not is_instance_valid(craft) or _network_session_is_live() \
 			or _planetary_visit_blocks_network_session() or _transition_busy:
+		return
+	# Both old pilot records and current on-foot preferences use the supported
+	# station spawn established by normal startup. Their exterior exit
+	# markers lie inside their closed hulls and is not a cold recovery location.
+	if craft.get_ship_id() in [&"dynamic_provisional", &"katana_provisional"]:
 		return
 	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
 	if area == null or not area.is_available_for(player):
@@ -3949,7 +4137,7 @@ func _decline_interrupted_planetary_visits() -> Dictionary:
 	var payload := store.get_snapshot()
 	var has_visits := _aurora_shared_survey_checkpoint_pending
 	for slot in [String(AURORA_EXPEDITION_PERSISTENCE_SLOT), String(RIME_EXPEDITION_PERSISTENCE_SLOT),
-			"cinder_structure_scan_session", "cinder_beacon_session", String(CINDER_MINING_CAPACITY_PERSISTENCE_SLOT),
+			"cinder_structure_scan_session", "cinder_beacon_session", NearbySectorActivitySessionAdapter.ASTEROID_SESSION_SLOT, String(CINDER_MINING_CAPACITY_PERSISTENCE_SLOT),
 			String(EMBER_RELAY_SURVEY_PERSISTENCE_SLOT), String(EMBER_RELAY_SURVEY_PERSISTENCE_SLOT) + "_declined",
 			AURORA_SHARED_SURVEY_SLOT, AURORA_DECLINED_SHARED_SURVEY_SLOT,
 			String(AURORA_EXPEDITION_PERSISTENCE_SLOT) + "_declined", String(RIME_EXPEDITION_PERSISTENCE_SLOT) + "_declined"]:
@@ -4008,6 +4196,19 @@ func _decline_interrupted_planetary_visits() -> Dictionary:
 			checked = CinderBeaconTraversalActivity.validate_persistence_record(next.cinder_beacon_session)
 			if not bool(checked.get("accepted", false)):
 				return checked
+	var asteroid_slot := NearbySectorActivitySessionAdapter.ASTEROID_SESSION_SLOT
+	if next.has(asteroid_slot):
+		var planned := NearbySectorActivitySessionAdapter.plan_asteroid_decline(next[asteroid_slot])
+		if not bool(planned.get("accepted", false)):
+			return planned
+		var entry: Dictionary = next[asteroid_slot].activities[0]
+		if int(entry.state) == CheckpointRouteActivity.State.ACTIVE and is_instance_valid(nearby):
+			var live := nearby.call("get_activity_snapshot", &"asteroid_field_run") as Dictionary
+			if int(live.get("state", -1)) == CheckpointRouteActivity.State.COMPLETED \
+					and int(live.get("generation", -1)) >= int(entry.generation):
+				return {"accepted": false, "reason": &"asteroid_terminal_save_pending"}
+		next[asteroid_slot] = planned.session_record
+	var asteroid_declined : bool = payload.has(asteroid_slot) and next[asteroid_slot] != payload[asteroid_slot]
 	if next.has(String(CINDER_MINING_CAPACITY_PERSISTENCE_SLOT)):
 		var mining := CinderMiningCapacityPersistence.new()
 		mining.configure(store, CINDER_MINING_CAPACITY_PERSISTENCE_SLOT)
@@ -4102,11 +4303,27 @@ func _decline_interrupted_planetary_visits() -> Dictionary:
 			var guarded := beacon_guard.begin_beacon_reset_publication(beacon_before, beacon_reset)
 			if not bool(guarded.get("accepted", false)):
 				return guarded
+		var asteroid_guard: NearbySectorActivityBinding
+		var asteroid_before: Dictionary = {}
+		var asteroid_reset: Dictionary = {}
+		if is_instance_valid(nearby) and asteroid_declined:
+			asteroid_guard = nearby as NearbySectorActivityBinding
+			if not is_instance_valid(asteroid_guard):
+				if is_instance_valid(beacon_guard):
+					beacon_guard.finish_beacon_reset_publication(beacon_before, beacon_reset, false)
+				return {"accepted": false, "reason": &"asteroid_reset_owner_changed"}
+			asteroid_before = asteroid_guard.capture_asteroid_field_session()
+			asteroid_reset = next[asteroid_slot]
+			var guarded := asteroid_guard.begin_asteroid_reset_publication(asteroid_before, asteroid_reset)
+			if not bool(guarded.get("accepted", false)):
+				if is_instance_valid(beacon_guard):
+					beacon_guard.finish_beacon_reset_publication(beacon_before, beacon_reset, false)
+				return guarded
 		var committed := store.commit(next, generation, "decline-planetary-visits-%010d" % (generation + 1))
 		var beacon_published := bool(committed.get("accepted", false))
-		if is_instance_valid(beacon_guard) and not beacon_published and bool(committed.get("published", false)):
+		if (is_instance_valid(beacon_guard) or asteroid_declined) and not beacon_published and bool(committed.get("published", false)):
 			# Directory sync may refuse after publication. Reconcile only the exact
-			# primary outcome, while its live beacon owner is still protected.
+			# primary outcome, while any present reset owners remain protected.
 			var loaded := store.load()
 			var planned: Dictionary = JSON.parse_string(JSON.stringify(next, "", true, true))
 			beacon_published = bool(loaded.get("accepted", false)) \
@@ -4122,13 +4339,26 @@ func _decline_interrupted_planetary_visits() -> Dictionary:
 					beacon_finished = {"accepted": false, "reason": &"beacon_reset_owner_changed"}
 			else:
 				beacon_finished = {"accepted": false, "reason": &"beacon_reset_owner_changed"}
+		var asteroid_finished := {"accepted": true}
+		if is_instance_valid(asteroid_guard):
+			var current := asteroid_guard == _get_nearby_activity_binding() \
+				and asteroid_guard.is_inside_tree() and not asteroid_guard.is_queued_for_deletion()
+			# Even a retained, replaced owner must retire after actual publication.
+			asteroid_finished = asteroid_guard.finish_asteroid_reset_publication(asteroid_before, asteroid_reset, beacon_published)
+			if not current:
+				asteroid_finished = {"accepted": false, "reason": &"asteroid_reset_owner_changed"}
+		elif not asteroid_reset.is_empty():
+			asteroid_finished = {"accepted": false, "reason": &"asteroid_reset_owner_changed"}
 		if not bool(committed.get("accepted", false)):
 			return committed
+		if not bool(asteroid_finished.get("accepted", false)):
+			return asteroid_finished
 		if not bool(beacon_finished.get("accepted", false)):
 			return beacon_finished
 		_runtime_settings_commit_serial = maxi(_runtime_settings_commit_serial, store.get_generation())
 		_sync_production_runtime_settings_state()
 	# Only a successful transaction may retire the pending shared writer.
+	_surface_visit_pending_retirements.clear()
 	_aurora_shared_survey_checkpoint.clear()
 	_aurora_shared_survey_checkpoint_pending = false
 	return {"accepted": true, "reason": &"planetary_visits_declined"}
@@ -4210,7 +4440,9 @@ func _start_fresh_after_interrupted_session() -> Dictionary:
 				{"key": &"beacon_traversal", "id": CinderBeaconTraversalActivity.ACTIVITY_ID,
 					"active": CinderBeaconTraversalActivity.State.ACTIVE},
 				{"key": &"mining", "id": CinderMiningPlatformActivity.ACTIVITY_ID,
-					"active": CinderMiningPlatformActivity.State.ACTIVE}]:
+					"active": CinderMiningPlatformActivity.State.ACTIVE},
+				{"key": &"asteroid_field_run", "id": NearbySectorActivitySessionAdapter.ASTEROID_ACTIVITY_ID,
+					"active": CheckpointRouteActivity.State.ACTIVE}]:
 			var snapshot := binding.call("get_activity_snapshot", activity.key) as Dictionary
 			if int(snapshot.get("state", -1)) == int(activity.active):
 				var reset := _reset_nearby_activity(binding, activity.id)
@@ -4409,6 +4641,25 @@ func _advance_session_diagnostics_physics(delta: float) -> void:
 	if _session_diagnostics_persist_pending \
 			and _session_diagnostics_retry_remaining_seconds <= 0.0:
 		_persist_session_diagnostics_ring()
+	# File publication has its own clock: successful observation-ring saves
+	# must not reset a refused sink's interval or turn it into per-frame I/O.
+	if _session_diagnostics_bridge != null \
+			and _session_diagnostics_bridge.can_retry_recovery_flush():
+		_session_diagnostics_recovery_retry_remaining_seconds = maxf(
+			0.0, _session_diagnostics_recovery_retry_remaining_seconds - delta
+		)
+		if _session_diagnostics_recovery_retry_remaining_seconds <= 0.0:
+			_session_diagnostics_bridge.flush_recovery_event(
+				_session_diagnostics_physics_tick,
+				_session_diagnostics_elapsed_physics_seconds,
+			)
+			_session_diagnostics_recovery_retry_remaining_seconds = (
+				SESSION_DIAGNOSTICS_RETRY_DELAY_SECONDS
+				if _session_diagnostics_bridge.can_retry_recovery_flush()
+				else 0.0
+			)
+	else:
+		_session_diagnostics_recovery_retry_remaining_seconds = 0.0
 	_observe_session_diagnostic_runtime_mode()
 
 
@@ -4491,9 +4742,33 @@ func _process(delta: float) -> void:
 			and not _transition_busy
 			and phase != Phase.IN_FLIGHT_CABIN
 			and not player.is_cabin_containment_active()
+			and not _is_player_within_current_cinder_recall_region()
 		):
 			player.teleport_to(world.get_player_spawn())
 			hud.toast("Regeneration safety recall", "Returned to the central junction", 2.0)
+
+
+## Cinder lies below the yard's recall plane. Its live authored walking region
+## has its own bounded fall backstop, including short airborne stair motion.
+func _is_player_within_current_cinder_recall_region() -> bool:
+	if not is_instance_valid(player) or not player.is_inside_tree() \
+			or player.is_queued_for_deletion() or get_node_or_null(^"Player") != player:
+		return false
+	var berth: ShipBerth = _get_current_cinder_cargo_berth()
+	if berth == null:
+		return false
+	var access: CinderCargoAccess = berth.get_parent() as CinderCargoAccess
+	var structure: Node = access.get_node_or_null(^"Structure")
+	if not is_instance_valid(structure) or not structure.is_inside_tree() \
+			or structure.is_queued_for_deletion() or structure.get_parent() != access:
+		return false
+	var collision: CollisionShape3D = player.get_node_or_null(^"PlayerCollision") as CollisionShape3D
+	if not is_instance_valid(collision) or not collision.is_inside_tree() \
+			or collision.is_queued_for_deletion() or collision.disabled:
+		return false
+	var capsule: CapsuleShape3D = collision.shape as CapsuleShape3D
+	return capsule != null and access.contains_walking_recall_position(
+		player.global_position, capsule.radius, capsule.height, player.floor_snap_length)
 
 
 func _update_debug_overlay() -> void:
@@ -5450,6 +5725,10 @@ func _ensure_ember_surface_loop_host_bound(streaming_ready: bool) -> Dictionary:
 
 
 func _physics_process(delta: float) -> void:
+	if not _boarding_budget_input.is_empty():
+		call_deferred("_retire_boarding_budget_input", int(_boarding_budget_input.serial))
+	if not _boarding_budget_pending.is_empty() and not _boarding_budget_pending_is_current():
+		_boarding_budget_pending.clear()
 	if not _initialized:
 		return
 	# A freed craft is still an Object variant at typed activity boundaries.
@@ -5476,11 +5755,13 @@ func _physics_process(delta: float) -> void:
 		var aurora_sample := _capture_cinder_actor_sample()
 		_planetary_journey.advance_aurora_visit(delta, aurora_sample)
 		_aurora_expedition.physics_tick(delta)
+		_advance_surface_visit_retirement(&"aurora", _aurora_expedition, _aurora_expedition_persistence_binding)
 		return
 	if _rime_expedition.is_active() and not _network_session_is_live():
 		# Rime rides the same surface-visit lane, admitted with Rime's world id.
 		_planetary_journey.advance_aurora_visit(delta, _capture_cinder_actor_sample())
 		_rime_expedition.physics_tick(delta)
+		_advance_surface_visit_retirement(&"rime", _rime_expedition, _rime_expedition_persistence_binding)
 		return
 	if is_instance_valid(network_session) and _network_session_mode == &"server":
 		# Piloted-craft poses ride the same authoritative snapshot as the
@@ -5509,6 +5790,7 @@ func _physics_process(delta: float) -> void:
 	# Client-side: this peer's own on-foot intent for the body the server is
 	# simulating for it, and the bounded correction of its local prediction.
 	_advance_network_remote_body_intent_stream()
+	_advance_network_client_bunk_rest(delta)
 	# Client-side: the helm this peer flies from a ledger pilot seat.
 	_advance_network_remote_helm_stream()
 	# Client-side: the host's authoritative craft poses -- reconcile the craft
@@ -5526,8 +5808,10 @@ func _physics_process(delta: float) -> void:
 		actor_sample = _planetary_journey.advance_aurora_visit(delta, actor_sample).get("actor_sample", actor_sample)
 		if _planetary_journey.get_visit_world_id() == RimeExpeditionType.WORLD_ID:
 			_rime_expedition.physics_tick(delta)
+			_advance_surface_visit_retirement(&"rime", _rime_expedition, _rime_expedition_persistence_binding)
 		else:
 			_aurora_expedition.physics_tick(delta)
+			_advance_surface_visit_retirement(&"aurora", _aurora_expedition, _aurora_expedition_persistence_binding)
 	else:
 		actor_sample = _planetary_journey.advance_world(delta, actor_sample)
 	_network_planetary_journey.after_world_tick()
@@ -5585,14 +5869,25 @@ func _physics_process(delta: float) -> void:
 		return
 	var sampled_ship_position := actor_sample.get("position", Vector3.INF) as Vector3
 	_advance_selected_activity(delta, sampled_ship_position)
-	var telemetry: Dictionary = active_ship.get_telemetry()
-	_decorate_flight_path_telemetry(telemetry)
-	hud.update_ship_telemetry(telemetry)
+	var telemetry := _publish_active_ship_telemetry_to_hud()
 	var engine_state := str(telemetry.get("engine_state", "OFFLINE")).to_upper()
 	if engine_state == "OFFLINE":
 		return
 	# The ship-local positional rig consumes the already sampled ShipCommand and
 	# smoothed throttle. The coordinator performs no raw Input read or global hum.
+
+
+## Present accepted host hull/operation facts only at the HUD boundary. The existing
+## replica owner clears this projection when local authority or lifetime wins.
+func _publish_active_ship_telemetry_to_hud() -> Dictionary:
+	var telemetry: Dictionary = active_ship.get_telemetry()
+	var display: Dictionary = telemetry.duplicate()
+	display.merge(active_ship.get_network_hull_telemetry_presentation(), true)
+	display.merge(active_ship.get_network_operation_telemetry_presentation(), true)
+	display.merge(active_ship.get_network_component_power_telemetry_presentation(), true)
+	_decorate_flight_path_telemetry(display)
+	hud.update_ship_telemetry(display)
+	return telemetry
 
 
 func _advance_bomber_payload_loop(delta: float) -> void:
@@ -6149,10 +6444,19 @@ func get_station_defense_encounter_status() -> Dictionary:
 		"reward_configuration": _station_defense_reward_configuration.duplicate(true),
 		"session_persistence_owned_here": false,
 		"encounter_active": is_instance_valid(content) and content.is_encounter_active(),
+		"launch_arm": _get_station_defense_launch_arm(),
 		"generation": content.get_generation() if is_instance_valid(content) else 0,
 		"reward_authority": false,
 		"activity_authority": false,
 	}.duplicate(true)
+
+
+func _get_station_defense_launch_arm() -> Dictionary:
+	if is_instance_valid(world) and world.has_method(&"get_station_defense_activity_board"):
+		var board := world.get_station_defense_activity_board() as StationDefenseActivityBoard
+		if is_instance_valid(board):
+			return board.get_launch_arm_snapshot()
+	return {"armed": false}
 
 
 func _get_station_defense_content() -> StationDefenseEncounterContent:
@@ -6882,6 +7186,8 @@ func _restore_runtime_bindings_after_reentry() -> void:
 	# the binding honest if the instance was released while detached.
 	_resolve_ground_vehicle()
 	_restore_cargo_delivery_bindings()
+	if is_instance_valid(titan_cargo):
+		titan_cargo.restore_live_binding()
 	_restore_cinder_race_session()
 	if not _cinder_convoy_client_host_suspended:
 		_sync_cinder_convoy_stream_presence()
@@ -7193,9 +7499,27 @@ func _network_local_role_presentation() -> Dictionary:
 			local_peer_id = maxi(1, network_session.multiplayer.get_unique_id())
 		if network_session.has_method(&"get_authoritative_snapshot"):
 			authoritative_snapshot = network_session.get_authoritative_snapshot() as Dictionary
+	# A confirmed crew chair can belong to a different craft than the retained
+	# pilot selection. Resolve its presentation without changing that selection.
+	var presentation_craft: HeroShip = active_ship
+	# A confirmed walking berth is a passenger role even when admission still
+	# remembers the pilot role from before the seat-to-cabin handback.
+	if local_role == &"observer" and phase == Phase.IN_FLIGHT_CABIN \
+			and is_instance_valid(_cabin_ship) and _cabin_ship.is_inside_tree() \
+			and not _cabin_ship.is_queued_for_deletion() \
+			and _network_client_boarding_is_live() and _network_client_boarding_holds(_cabin_ship) \
+			and StringName(_network_client_boarding_claim.get("role", &"")) == &"passenger" \
+			and not StringName(_network_client_boarding_claim.get("seat_id", &"")).is_empty():
+		local_role = &"passenger"
+		presentation_craft = _cabin_ship
+	if not _piloting and _station_seated and is_instance_valid(_network_engineer_client_seat):
+		var crew_craft: HeroShip = _network_engineer_client_seat.get_ship()
+		if is_instance_valid(crew_craft):
+			presentation_craft = crew_craft
+	if is_instance_valid(presentation_craft):
+		craft_name = presentation_craft.get_display_name()
+		craft_id = presentation_craft.get_ship_id()
 	if is_instance_valid(active_ship):
-		craft_name = active_ship.get_display_name()
-		craft_id = active_ship.get_ship_id()
 		if not _piloting and local_role not in [&"engineer", &"gunner", &"passenger"] and is_instance_valid(network_session) and network_session.has_method(&"get_crew_role_snapshot"):
 			var role_snapshot := network_session.get_crew_role_snapshot() as Dictionary
 			var roles := role_snapshot.get("roles", {}) as Dictionary
@@ -7280,6 +7604,20 @@ func _publish_network_session_result(result: Dictionary, role: StringName) -> vo
 
 
 func _on_network_session_started(mode: StringName) -> void:
+	if is_instance_valid(heavy_breach_activity_board):
+		var board_snapshot := heavy_breach_activity_board.call(&"get_snapshot") as Dictionary
+		if StringName(board_snapshot.get("offered_scenario", &"")) == EncounterScenarioDirector.SCENARIO_PAIRED_WING \
+				and bool(board_snapshot.get("sortie_armed", false)):
+			heavy_breach_activity_board.call(&"cancel_solo_wing_for_network")
+			_heavy_breach_sortie_generation = 0
+			if not _piloting:
+				_restore_on_foot_objective()
+		var encounter := get_node_or_null(^"EncounterScenarios") as EncounterScenarioDirector
+		if is_instance_valid(encounter) and encounter.is_running() \
+				and encounter.get_active_scenario() == EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+			encounter.abort(EncounterScenarioDirector.OUTCOME_WITHDRAWN)
+	_disconnect_client_navigator_audio()
+	_sync_client_navigator_audio_lifetime()
 	_sync_lan_discovery_responder(mode)
 	_network_hud_session_epoch += 1
 	_network_hud_session_retired = false
@@ -7339,6 +7677,15 @@ func _on_network_session_started(mode: StringName) -> void:
 
 
 func _on_network_session_stopped(reason: StringName) -> void:
+	_clear_network_halyard_repair_panel()
+	_retire_network_client_bunk_rest()
+	_disconnect_client_navigator_audio()
+	# Stopped-session teardown must not announce the old host claim as a fresh
+	# physical stand when binding detach synchronously clears its ship receipt.
+	if not _solo_navigator_audio_network_context.is_empty():
+		if is_instance_valid(optional_semantic_audio_composition):
+			optional_semantic_audio_composition.clear_local_navigator()
+		_solo_navigator_audio_network_context.clear()
 	# Flush only progress accepted while the prior host/lease was live.
 	_flush_shared_aurora_survey_checkpoint()
 	_network_planetary_journey.detach()
@@ -7406,6 +7753,9 @@ func _on_network_session_stopped(reason: StringName) -> void:
 	_detach_network_ship_authority_composition(reason)
 	_detach_network_halyard_command_bridge()
 	_detach_halyard_crew_semantic_audio()
+	# The Director just retired its router sources; retire matching optional
+	# attachment state so re-entry binds actual sources instead of stale flags.
+	_detach_optional_semantic_audio()
 	# The session is gone, and its role with it: a client whose host dropped
 	# lands, fires and travels on its own again rather than waiting on a host
 	# that is no longer there. RETRY still knows which role to reopen.
@@ -7549,9 +7899,12 @@ func _on_network_migration_result(result: Dictionary) -> void:
 	if _network_session_mode != &"client" or not bool(result.get("accepted", false)) \
 			or not is_instance_valid(network_session):
 		return
+	_clear_network_halyard_repair_panel()
+	_retire_network_client_bunk_rest()
 	var generation := int(
 		network_session.get_migration_snapshot().get("migration_generation", 0)
 	)
+	_sync_client_navigator_audio_lifetime()
 	# Migration retires physical crew claims on the host. Release this
 	# confirmed chair and its borrowed input producer in the same boundary,
 	# before relationship recovery can make the body appear on foot.
@@ -7957,6 +8310,13 @@ func _handle_activity_tutorial_intent(payload: Dictionary) -> void:
 
 
 func _on_server_browser_result(result: Dictionary) -> void:
+	if bool(result.get("accepted", false)) and result.has("snapshot_sequence"):
+		_server_browser_directory_generation = int(result.get(
+			"directory_generation", _server_browser_directory_generation
+		))
+		_server_browser_snapshot_sequence = int(result.snapshot_sequence)
+	if _lan_expiry_publication:
+		return
 	if not is_instance_valid(hud) or not hud.has_method(&"apply_server_browser_result"):
 		return
 	var presentation := result.duplicate(true)
@@ -8002,6 +8362,19 @@ func _handle_server_browser_intent(payload: Dictionary) -> void:
 			_on_server_browser_result(refresh_result)
 		&"join":
 			var session_id := StringName(str(payload.get("session_id", &"")))
+			var lan_endpoint: Dictionary = {}
+			var lan_row := _owns_lan_directory() and is_instance_valid(_lan_discovery) \
+				and _lan_discovery.is_discovered_session(session_id)
+			if lan_row:
+				lan_endpoint = _lan_discovery.get_endpoint(session_id)
+			# A delayed row intent must not fall back to a configured endpoint or
+			# rewrite the role after its LAN observation has expired.
+			if lan_row and lan_endpoint.is_empty():
+				_publish_server_browser_feedback({
+					"accepted": false, "status": &"directory_expired",
+					"message": "Server list expired. Refresh to see current servers.",
+				})
+				return
 			var intent := session.create_join_intent(session_id)
 			if not bool(intent.get("accepted", false)):
 				_publish_network_session_snapshot(
@@ -8012,7 +8385,9 @@ func _handle_server_browser_intent(payload: Dictionary) -> void:
 			_network_session_retry_mode = &"client"
 			_set_torpedo_boat_network_presentation_only(true)
 			_set_standoff_picket_network_presentation_only(true)
-			_apply_lan_endpoint_for_join(session_id)
+			if not lan_endpoint.is_empty():
+				_network_session_address = str(lan_endpoint.address)
+				_network_session_port = int(lan_endpoint.port)
 			var started := session.consume_join_intent(
 				intent.get("intent", {}) as Dictionary,
 				_network_session_address,
@@ -8056,6 +8431,13 @@ var _lan_discovery: NetworkLanDiscoveryType
 var _lan_refresh_request_generation := 0
 var _lan_directory_generation := 0
 var _lan_directory_tick := 0
+var _lan_published_request_id := 0
+var _lan_directory_session_id := 0
+var _lan_published_generation := 0
+var _lan_published_sequence := 0
+var _server_browser_directory_generation := 0
+var _server_browser_snapshot_sequence := 0
+var _lan_expiry_publication := false
 
 
 func get_lan_discovery() -> NetworkLanDiscoveryType:
@@ -8071,6 +8453,7 @@ func _ensure_lan_discovery() -> NetworkLanDiscoveryType:
 	_lan_discovery.name = LAN_DISCOVERY_NODE_NAME
 	add_child(_lan_discovery)
 	_lan_discovery.discovery_completed.connect(_on_lan_discovery_completed)
+	_lan_discovery.listings_expired.connect(_on_lan_listings_expired)
 	return _lan_discovery
 
 
@@ -8101,7 +8484,12 @@ func _on_lan_discovery_completed(request_id: int, entries: Array) -> void:
 	var published: Dictionary = network_session.apply_server_directory_snapshot(
 		_lan_directory_generation, _lan_directory_tick, entries
 	)
-	if not bool(published.get("accepted", false)):
+	if bool(published.get("accepted", false)):
+		_lan_published_request_id = request_id
+		_lan_directory_session_id = network_session.get_instance_id()
+		_lan_published_generation = int(published.get("directory_generation", 0))
+		_lan_published_sequence = int(published.get("snapshot_sequence", 0))
+	else:
 		result = {
 			"accepted": false,
 			"reason": &"directory_unavailable",
@@ -8113,15 +8501,48 @@ func _on_lan_discovery_completed(request_id: int, entries: Array) -> void:
 	_on_server_browser_result(result)
 
 
-## Joining a LAN row connects to the address the host answered from.
-func _apply_lan_endpoint_for_join(session_id: StringName) -> void:
-	if not is_instance_valid(_lan_discovery):
+func _on_lan_listings_expired(request_id: int, session_ids: Array) -> void:
+	# A later manual directory publication or adapter replacement owns its own
+	# records. Cached LAN endpoints cannot remove that newer source's rows.
+	if not _owns_lan_directory() or network_session.is_server() \
+			or request_id != _lan_published_request_id:
 		return
-	var endpoint := _lan_discovery.get_endpoint(session_id)
-	if endpoint.is_empty():
+	var remaining: Array = []
+	var removed := false
+	for entry: Dictionary in network_session.query_server_directory():
+		if StringName(str(entry.get("session_id", &""))) in session_ids:
+			removed = true
+		else:
+			remaining.append(entry)
+	if not removed:
 		return
-	_network_session_address = str(endpoint.get("address", _network_session_address))
-	_network_session_port = int(endpoint.get("port", _network_session_port))
+	_lan_directory_generation += 1
+	_lan_directory_tick += 1
+	# The adapter emits synchronously. Present one terminal result after the
+	# atomic removal, without interrupting a refresh or an active admission.
+	_lan_expiry_publication = true
+	var published: Dictionary = network_session.apply_server_directory_snapshot(
+		_lan_directory_generation, _lan_directory_tick, remaining
+	)
+	_lan_expiry_publication = false
+	if not bool(published.get("accepted", false)):
+		return
+	_lan_published_generation = int(published.get("directory_generation", 0))
+	_lan_published_sequence = int(published.get("snapshot_sequence", 0))
+	if network_session.is_session_active() or _lan_discovery.is_refreshing():
+		return
+	if remaining.is_empty():
+		published["status"] = &"expired"
+		published["reason"] = &"directory_expired"
+		published["retryable"] = true
+	_on_server_browser_result(published)
+
+
+func _owns_lan_directory() -> bool:
+	return is_instance_valid(network_session) and _lan_published_request_id > 0 \
+		and network_session.get_instance_id() == _lan_directory_session_id \
+		and _server_browser_directory_generation == _lan_published_generation \
+		and _server_browser_snapshot_sequence == _lan_published_sequence
 
 
 func _sync_lan_discovery_responder(mode: StringName) -> void:
@@ -8172,6 +8593,8 @@ func _connect_flyable_ship_signals(candidate: HeroShip) -> void:
 		&"projectile_fired",
 		Callable(self, "_on_projectile_fired").bind(candidate)
 	)
+	if candidate.get_ship_id() == &"paradox_provisional":
+		_connect_signal_once(candidate, &"primary_fire_refused", Callable(self,"_on_paradox_primary_refused").bind(candidate))
 	_connect_signal_once(
 		candidate,
 		&"landing_completed",
@@ -8430,21 +8853,31 @@ func _refresh_interaction_targets() -> void:
 func _update_on_foot_flow() -> void:
 	_refresh_interaction_targets()
 	var shared_world := StringName(_network_client_ember_passenger_surface.get("world_id", &""))
-	if shared_world in [AuroraExpeditionType.WORLD_ID, RimeExpeditionType.WORLD_ID] \
+	if shared_world in [&"ember_moon", AuroraExpeditionType.WORLD_ID, RimeExpeditionType.WORLD_ID] \
 			and _network_client_ember_passenger_surface_is_current():
 		var view: Dictionary
 		var shared := get_network_planetary_journey_snapshot()
-		if shared_world == AuroraExpeditionType.WORLD_ID:
+		if shared_world == &"ember_moon":
+			var survey := get_network_ember_survey_snapshot()
+			if not survey.is_empty():
+				var objective := "RETURN BEACON" if survey.get("next_objective_id") == &"ember_return_beacon" else "RELAY TOWER"
+				if int(survey.get("next_checkpoint_index", 0)) == 2:
+					objective = "SURVEY COMPLETE" if bool(survey.get("reward_committed", false)) else "AWAITING HOST REWARD"
+				view = {"objective": "HOST SURVEY %d / %d — %s" % [int(survey.next_checkpoint_index), int(survey.checkpoint_count), objective],
+					"prompt": "HOST SURVEY — CREW OBSERVATION"}
+		elif shared_world == AuroraExpeditionType.WORLD_ID:
 			view = _aurora_expedition.survey.shared_presentation(aurora_streaming_bootstrap.get_loaded_instance(), player,
 				shared.get("aurora_survey", {}) as Dictionary)
 		else:
 			view = _rime_expedition.survey.shared_presentation(rime_streaming_bootstrap.get_loaded_instance(), player,
 				shared.get("rime_survey", {}) as Dictionary, StringName(_network_client_ember_passenger_surface.entity_id))
 		if not view.is_empty():
-			hud.set_objective(view.objective, "AURORA COASTAL OBSERVATION" if shared_world == AuroraExpeditionType.WORLD_ID else "RIME ICE-CORE SURVEY")
+			hud.set_objective(view.objective, "EMBER RELAY SURVEY" if shared_world == &"ember_moon" else ("AURORA COASTAL OBSERVATION" if shared_world == AuroraExpeditionType.WORLD_ID else "RIME ICE-CORE SURVEY"))
 			hud.set_interaction(station_interaction_candidate.get_interaction_prompt() if station_interaction_candidate is ShipCabinHatch else view.prompt)
 			_capture_network_client_aurora_survey_presentation(not station_interaction_candidate is ShipCabinHatch)
 			return
+	if _network_client_aurora_survey_presentation.get("world_id") == &"ember_moon":
+		_clear_network_client_aurora_survey_presentation()
 	_activity_board_proximity_prompt_rendered = false
 	if phase in [Phase.BOARDING, Phase.DISEMBARKING, Phase.FAILED, Phase.RECOVERING]:
 		hud.set_interaction("", false)
@@ -8453,6 +8886,8 @@ func _update_on_foot_flow() -> void:
 		if station_interaction_candidate is ShipCrewSeat:
 			var seat := station_interaction_candidate as ShipCrewSeat
 			var prompt := seat.get_interaction_prompt()
+			if _can_request_network_halyard_cabin_berth(seat):
+				prompt = "[ E ] JOIN CABIN // %s" % seat.get_ship().get_display_name().to_upper()
 			if prompt.is_empty() and _can_reseat_host_remote_crew_seat(seat):
 				prompt = "[ E ] SIT // %s %s" % [seat.get_ship().get_display_name().to_upper(), seat.get_role_label().to_upper()]
 				var owner: CrewSeatRoleAuthority = seat.get_ship().call(&"get_crew_role_authority")
@@ -8953,6 +9388,7 @@ func _consume_active_ship_command(command: ShipCommand) -> void:
 	_last_lifecycle_command_ship_instance_id = ship_instance_id
 	_last_lifecycle_command_stream_id = command.stream_id
 	_last_lifecycle_command_sequence = command.sequence
+	_capture_network_remote_helm_command(command, source)
 	# Confirmed remote helm already carries this edge to the host, even while
 	# local boarding presentation/solo phase lags the authoritative craft.
 	# Show pending feedback without granting local landing or changing phase.
@@ -9013,7 +9449,201 @@ func _consume_cinder_bomber_fire_pressed() -> Dictionary:
 ## authority stream and never mutates ship lifecycle state itself.
 ## HeroShip receives wheel events only while piloted. An exact local engineer
 ## instead queues them into that same retained producer before Player zoom.
+var _boarding_budget_input: Dictionary = {}
+var _boarding_budget_input_serial := 0
+var _boarding_budget_pending: Dictionary = {}
+var _boarding_budget_pending_scope: Dictionary = {}
+var _boarding_budget_receipts: Dictionary = {}
+
+
+func _observe_boarding_budget_input(event: InputEvent) -> void:
+	if not event is InputEventKey:
+		if event.is_action_pressed("interact"):
+			_boarding_budget_input.clear()
+		return
+	var key := event as InputEventKey
+	if key.physical_keycode != KEY_E:
+		if key.is_action_pressed("interact"):
+			_boarding_budget_input.clear()
+		return
+	_boarding_budget_input.clear()
+	if key.pressed and not key.echo and key.is_action_pressed("interact"):
+		_boarding_budget_input_serial += 1
+		_boarding_budget_input = {"serial": _boarding_budget_input_serial, "started_usec": Time.get_ticks_usec()}
+
+
+func _retire_boarding_budget_input(serial: int) -> void:
+	if int(_boarding_budget_input.get("serial", -1)) == serial:
+		_boarding_budget_input.clear()
+
+
+func _take_boarding_budget_input() -> Dictionary:
+	var event := _boarding_budget_input
+	_boarding_budget_input = {}
+	if not Input.is_action_just_pressed("interact") or not Input.is_physical_key_pressed(KEY_E):
+		return {}
+	return event
+
+
+func _boarding_budget_healthy(candidate: HeroShip) -> bool:
+	var telemetry := candidate.get_telemetry()
+	return not candidate.is_destroyed() and float(telemetry.hull) == float(telemetry.maximum_hull) \
+		and int(telemetry.components_failed) == 0 and int(telemetry.components_impaired) == 0 \
+		and float(telemetry.component_integrity) == 1.0
+
+
+func _boarding_budget_default_home(candidate: HeroShip) -> bool:
+	if not is_instance_valid(candidate) or candidate != ship or candidate.get_ship_id() != TORRENT_SHIP_ID \
+			or candidate not in ships or not candidate.is_inside_tree() or candidate.is_queued_for_deletion() \
+			or not is_ancestor_of(candidate) or not is_instance_valid(player) or not is_ancestor_of(player) \
+			or player.is_seated() or candidate.is_piloted() or candidate.is_canopy_open() \
+			or not _network_session_mode.is_empty() or (is_instance_valid(network_session) and network_session.is_session_active()) \
+			or not is_equal_approx(Engine.time_scale, 1.0) or not is_equal_approx(canopy_motion_time, 0.65) \
+			or not is_equal_approx(boarding_motion_time, 1.1) or _launch_registered or _sortie_departed_berth \
+			or not _boarding_budget_healthy(candidate) or str(candidate.get_telemetry().engine_state) != "OFFLINE" \
+			or not candidate.velocity.is_zero_approx() or not is_instance_valid(world):
+		return false
+	var home: ShipBerth = world.get_berth_node(candidate.get_home_berth_id())
+	return home != null and home.get_occupant() == candidate and home.get_reservation_owner() == candidate \
+		and home.get_reserved_ship_id() == candidate.get_ship_id() \
+		and home.has_valid_lease(candidate, home.get_reservation_token(candidate), candidate.get_ship_id()) \
+		and candidate.global_transform.is_equal_approx(home.get_dock_transform()) \
+		and candidate.global_basis.is_equal_approx(candidate.global_basis.orthonormalized()) \
+		and is_equal_approx(candidate.global_basis.determinant(), 1.0)
+
+
+func _begin_boarding_budget_observation(candidate: HeroShip, event: Dictionary, generation: int) -> void:
+	_boarding_budget_pending.clear()
+	if event.is_empty() or not _boarding_budget_default_home(candidate) or candidate.get_component_damage() == null:
+		return
+	var identity := candidate.get_instance_id()
+	var retained: Dictionary = _boarding_budget_receipts.get(identity, {})
+	if not retained.is_empty():
+		if int(retained.lifecycle_generation) == candidate.get_component_damage().get_ledger_generation():
+			return
+		_boarding_budget_receipts.erase(identity)
+	_boarding_budget_pending = {"status": "MEASURED", "source": "ordinary_E_to_settled_pilot",
+		"ship_id": str(candidate.get_ship_id()), "craft_instance_id": identity,
+		"player_instance_id": player.get_instance_id(), "transition_generation": generation,
+		"lifecycle_generation": candidate.get_component_damage().get_ledger_generation(),
+		"started_usec": int(event.started_usec), "settled_usec": 0, "seconds": 0.0,
+		"context": {"home_berth_id": str(candidate.get_home_berth_id()), "closed_canopy": true,
+			"healthy": true, "offline": true, "default_handoff": true, "fresh_home": true, "input": "physical_E"}}
+	var home: ShipBerth = world.get_berth_node(candidate.get_home_berth_id())
+	_boarding_budget_pending_scope = {"home_instance_id": home.get_instance_id(), "lease_token": home.get_reservation_token(candidate),
+		"craft_parent_id": candidate.get_parent().get_instance_id(), "player_parent_id": player.get_parent().get_instance_id()}
+	var lifetime_clear := _clear_boarding_budget_lifetime.bind(identity)
+	if not candidate.tree_exiting.is_connected(lifetime_clear):
+		candidate.tree_exiting.connect(lifetime_clear, CONNECT_ONE_SHOT)
+	var reset_clear := _retire_boarding_budget_reset.bind(identity)
+	if not candidate.component_damage_display_changed.is_connected(reset_clear):
+		candidate.component_damage_display_changed.connect(reset_clear)
+	var destroyed_clear := _boarding_budget_destroyed.bind(identity)
+	if not candidate.destroyed.is_connected(destroyed_clear):
+		candidate.destroyed.connect(destroyed_clear)
+
+
+func _clear_boarding_budget_lifetime(identity: int) -> void:
+	_boarding_budget_receipts.erase(identity)
+	if int(_boarding_budget_pending.get("craft_instance_id", -1)) == identity:
+		_boarding_budget_pending.clear()
+
+
+func _retire_boarding_budget_reset(identity: int) -> void:
+	var candidate := instance_from_id(identity) as HeroShip
+	if not is_instance_valid(candidate) or candidate.get_component_damage() == null:
+		_clear_boarding_budget_lifetime(identity)
+		return
+	var generation := candidate.get_component_damage().get_ledger_generation()
+	var retained: Dictionary = _boarding_budget_receipts.get(identity, {})
+	if (not retained.is_empty() and int(retained.lifecycle_generation) != generation) \
+			or (int(_boarding_budget_pending.get("craft_instance_id", -1)) == identity and int(_boarding_budget_pending.get("lifecycle_generation", -1)) != generation):
+		_clear_boarding_budget_lifetime(identity)
+
+
+func _boarding_budget_destroyed(_position: Vector3, _velocity: Vector3, identity: int) -> void:
+	_clear_boarding_budget_lifetime(identity)
+
+
+func _boarding_budget_home_is_current(candidate: HeroShip) -> bool:
+	if _boarding_budget_pending_scope.is_empty() or not is_instance_valid(candidate) or not is_instance_valid(player) or not is_instance_valid(world):
+		return false
+	var home := instance_from_id(int(_boarding_budget_pending_scope.home_instance_id)) as ShipBerth
+	return is_instance_valid(home) and world.get_berth_node(candidate.get_home_berth_id()) == home \
+		and home.get_occupant() == candidate and home.get_reservation_owner() == candidate \
+		and home.has_valid_lease(candidate, _boarding_budget_pending_scope.lease_token, candidate.get_ship_id()) \
+		and candidate.global_transform.is_equal_approx(home.get_dock_transform()) and candidate.velocity.is_zero_approx() \
+		and candidate.get_parent().get_instance_id() == int(_boarding_budget_pending_scope.craft_parent_id) \
+		and player.get_parent().get_instance_id() == int(_boarding_budget_pending_scope.player_parent_id) \
+		and str(candidate.get_telemetry().engine_state) == "OFFLINE" \
+		and _network_session_mode.is_empty() and (not is_instance_valid(network_session) or not network_session.is_session_active()) \
+		and is_equal_approx(Engine.time_scale, 1.0) and is_equal_approx(canopy_motion_time, 0.65) and is_equal_approx(boarding_motion_time, 1.1)
+
+
+func _boarding_budget_pending_is_current() -> bool:
+	if _boarding_budget_pending.is_empty() or not is_instance_valid(active_ship) or not is_instance_valid(player):
+		return false
+	return int(_boarding_budget_pending.craft_instance_id) == active_ship.get_instance_id() \
+		and int(_boarding_budget_pending.player_instance_id) == player.get_instance_id() \
+		and int(_boarding_budget_pending.transition_generation) == _transition_generation \
+		and _is_transition_current(_transition_generation, active_ship, Phase.BOARDING) \
+		and active_ship.get_component_damage() != null \
+		and int(_boarding_budget_pending.lifecycle_generation) == active_ship.get_component_damage().get_ledger_generation() \
+		and _boarding_budget_home_is_current(active_ship) and _boarding_budget_healthy(active_ship) and _network_session_mode.is_empty() \
+		and str(active_ship.get_telemetry().engine_state) == "OFFLINE" \
+		and is_equal_approx(Engine.time_scale, 1.0) and is_equal_approx(canopy_motion_time, 0.65) and is_equal_approx(boarding_motion_time, 1.1)
+
+
+func _finish_boarding_budget_observation(candidate: HeroShip, generation: int) -> void:
+	if _boarding_budget_pending.is_empty():
+		return
+	var observation := _boarding_budget_pending
+	_boarding_budget_pending = {}
+	if generation != int(observation.transition_generation) or generation != _transition_generation \
+			or phase != Phase.START_ENGINES or _transition_busy or not _piloting or active_ship != candidate \
+			or candidate.is_canopy_open() or not candidate.is_piloted() or not player.is_seated_at(candidate.get_pilot_seat_anchor()) \
+			or int(observation.player_instance_id) != player.get_instance_id() or not _boarding_budget_healthy(candidate) or not _boarding_budget_home_is_current(candidate) \
+			or candidate.get_component_damage() == null or int(observation.lifecycle_generation) != candidate.get_component_damage().get_ledger_generation() \
+			or not _network_session_mode.is_empty() or not is_equal_approx(Engine.time_scale, 1.0):
+		return
+	observation.settled_usec = Time.get_ticks_usec()
+	observation.seconds = float(int(observation.settled_usec) - int(observation.started_usec)) / 1000000.0
+	if FleetRatedBudget.valid_boarding_observation(observation, str(candidate.get_ship_id())):
+		_boarding_budget_receipts[candidate.get_instance_id()] = observation.duplicate(true)
+
+
+## A completed interval survives normal exit so the physical fleet terminal can
+## read it. Reads neither advance timers nor mutate the retained observation.
+func get_boarding_time_budget_source(candidate: HeroShip) -> Dictionary:
+	if not is_inside_tree() or is_queued_for_deletion() or not is_instance_valid(candidate) or candidate != ship or candidate not in ships \
+			or not candidate.is_inside_tree() or candidate.is_queued_for_deletion() or candidate.is_destroyed() \
+			or candidate.get_parent() != self or not is_instance_valid(player) or player.get_parent() != self \
+			or candidate.get_component_damage() == null:
+		return {}
+	var observation: Dictionary = _boarding_budget_receipts.get(candidate.get_instance_id(), {})
+	if observation.is_empty() or int(observation.player_instance_id) != player.get_instance_id() \
+			or int(observation.lifecycle_generation) != candidate.get_component_damage().get_ledger_generation():
+		return {}
+	return observation.duplicate(true)
+
+
+## This one stock kind is composed by Titan custody; no other cargo is inferred.
+func get_cargo_budget_source(candidate: HeroShip) -> Dictionary:
+	if not is_instance_valid(candidate) or candidate.get_ship_id() != &"titan_provisional":
+		return {}
+	if not is_inside_tree() or is_queued_for_deletion() or candidate not in ships \
+			or candidate.get_parent() != self or not is_instance_valid(titan_cargo) \
+			or titan_cargo.get_parent() != self or titan_cargo.ship != candidate \
+			or titan_cargo.authority != cargo_transfer_authority \
+			or titan_cargo.store != _runtime_settings_user_data_store \
+			or titan_cargo.authorize_actor != Callable(self, "_authorize_titan_cargo_actor") \
+			or not is_instance_valid(_titan_locker_panel) or not is_instance_valid(_titan_hold_panel):
+		return {"status": "UNAVAILABLE", "reason": "invalid_custody", "source": "actual_titan_parcel_custody_and_transfer"}
+	return titan_cargo.get_budget_source(candidate, _titan_locker_panel, _titan_hold_panel)
+
+
 func _input(event: InputEvent) -> void:
+	_observe_boarding_budget_input(event)
 	if is_instance_valid(_network_engineer_client_seat) and is_instance_valid(_network_engineer_source) \
 			and event is InputEventMouseButton and event.pressed \
 			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -9045,6 +9675,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		or not is_instance_valid(active_ship)
 	):
 		return
+	# Establish the confirmed client producer before sampling: assigning its peer
+	# authority is itself a source boundary and must precede the admitted edge.
+	_bind_network_client_helm_input_source(active_ship)
 	var source := active_ship.get_command_source()
 	if source != null and source.has_method(&"queue_action_edge"):
 		source.call(
@@ -9239,6 +9872,11 @@ func _on_heavy_breach_board_snapshot_changed(snapshot: Dictionary) -> void:
 	if _heavy_breach_objective_posted \
 			and int(snapshot.get("active_director_generation", 0)) == 0:
 		_heavy_breach_objective_posted = false
+		var terminal := snapshot.get("director", {}) as Dictionary
+		if StringName(terminal.get("scenario", &"")) == EncounterScenarioDirector.SCENARIO_PAIRED_WING \
+				and is_instance_valid(hud):
+			hud.toast("Paired wing %s" % str(terminal.get("outcome", &"ended")).replace("_", " "),
+				"Solo encounter — no credit reward", 3.6)
 		if phase == Phase.FREE_FLIGHT and _piloting and is_instance_valid(hud):
 			hud.set_objective(
 				"Free flight — explore, fight, or return to a compatible registered berth",
@@ -9367,7 +10005,7 @@ func _on_fleet_registry_snapshot_requested(actor: Node) -> void:
 	var snapshot := _build_fleet_registry_snapshot()
 	if is_instance_valid(fleet_registry_console) \
 			and fleet_registry_console.has_method(&"present_fleet_snapshot"):
-		fleet_registry_console.call(&"present_fleet_snapshot", snapshot.duplicate(true))
+		fleet_registry_console.call(&"present_fleet_snapshot", snapshot.duplicate(true), true)
 	if is_instance_valid(hud):
 		var counts := snapshot.get("counts", {}) as Dictionary
 		hud.toast(
@@ -9401,6 +10039,7 @@ func _build_fleet_registry_snapshot() -> Dictionary:
 			"display_name": candidate.get_display_name(),
 			"berth_id": candidate.get_home_berth_id(),
 			"state": state,
+			"rated_budget": FleetRoleRegistry.create_rated_budget(candidate.get_ship_definition(), candidate, get_pilot_weapon_budget_source(candidate), get_boarding_time_budget_source(candidate), get_cargo_budget_source(candidate)).get_snapshot(),
 		})
 	rows.sort_custom(func(first: Dictionary, second: Dictionary) -> bool:
 		return String(first.get("ship_id", "")) < String(second.get("ship_id", ""))
@@ -9478,9 +10117,48 @@ func _present_ship_service_result(result: Dictionary, source: Area3D) -> void:
 	hud.toast("Ship service unavailable", detail, 2.8)
 
 
+func is_perimeter_hold_solo_authorized() -> bool:
+	return _network_session_mode.is_empty() and not _network_session_is_live()
+
+
+func _withdraw_perimeter_hold_for_network() -> void:
+	var director := get_node_or_null(^"EncounterScenarios") as EncounterScenarioDirector
+	if is_instance_valid(director) and director.is_running() \
+			and director.get_active_scenario() == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+		director.abort(EncounterScenarioDirector.OUTCOME_WITHDRAWN)
+
+
 ## The board proves the on-foot range and generation once. It deliberately does
 ## not start combat against the avatar: GameFlow retains that admitted board
 ## generation until a selected production craft physically clears its berth.
+## Paired Wing currently has solo runtime ownership only.
+func is_paired_wing_solo_available() -> bool:
+	return _network_session_mode.is_empty() and not _network_session_is_live()
+
+
+func is_paired_wing_launch_authorized(target: Node3D) -> bool:
+	if not is_paired_wing_solo_available() or phase != Phase.FREE_FLIGHT \
+			or not _piloting or not _sortie_departed_berth \
+			or not _heavy_breach_sortie_is_armed() \
+			or StringName(heavy_breach_activity_board.call(&"get_offered_scenario")) != EncounterScenarioDirector.SCENARIO_PAIRED_WING \
+			or not is_instance_valid(active_ship) or target != active_ship \
+			or not is_instance_valid(combat_authority):
+		return false
+	var source_id := int(PLAYER_SOURCE_IDS.get(active_ship.get_ship_id(), 0))
+	return source_id > 0 and combat_authority.get_source_id(active_ship) == source_id
+
+
+func _board_sortie_title(scenario: StringName) -> String:
+	if scenario == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+		return "Perimeter Hold"
+	match scenario:
+		EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+			return "Paired wing"
+		EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
+			return "Torpedo run"
+	return "Heavy breach"
+
+
 func _arm_heavy_breach_sortie(board: Area3D) -> bool:
 	if (
 		board != heavy_breach_activity_board
@@ -9489,34 +10167,38 @@ func _arm_heavy_breach_sortie(board: Area3D) -> bool:
 		or not board.has_method(&"get_generation")
 		or _selected_activity_is_running()
 		or _other_activity_is_running()
+		or bool(_get_station_defense_launch_arm().get("armed", false))
 		or StringName(
 			_station_defense_nearby_activity_snapshot().get("state_id", &"idle")
 		) == &"active"
 	):
 		if is_instance_valid(hud):
 			hud.toast(
-				"Heavy breach unavailable",
+				"Combat sortie unavailable",
 				"Finish the current activity before arming another sortie",
 				3.0
 			)
+		return false
+	if StringName(board.call(&"get_offered_scenario")) == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD \
+			and not is_perimeter_hold_solo_authorized():
+		if is_instance_valid(hud):
+			hud.toast("Perimeter Hold unavailable", "This contract requires a solo shift", 3.0)
 		return false
 	var generation := int(board.call(&"get_generation"))
 	var result := board.call(&"arm_sortie", player, generation) as Dictionary
 	if not bool(result.get("accepted", false)):
 		if is_instance_valid(hud):
 			hud.toast(
-				"Heavy breach not armed",
+				"Combat sortie not armed",
 				str(result.get("reason", &"board_rejected")).replace("_", " ").capitalize(),
 				3.0
 			)
 		return false
 	_heavy_breach_sortie_generation = int(result.get("sortie_generation", 0))
-	var posted_title := "Heavy breach"
-	if board.has_method(&"get_offered_scenario") and StringName(
-		board.call(&"get_offered_scenario")
-	) == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
-		posted_title = "Torpedo run"
-	_publish_board_sortie_briefing(posted_title == "Torpedo run")
+	var scenario := StringName(board.call(&"get_offered_scenario"))
+	var posted_title := _board_sortie_title(scenario)
+	if scenario in [EncounterScenarioDirector.SCENARIO_HEAVY_BREACH, EncounterScenarioDirector.SCENARIO_TORPEDO_RUN]:
+		_publish_board_sortie_briefing(scenario == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN)
 	if is_instance_valid(hud):
 		hud.set_objective(
 			"Board a combat-capable spacecraft and physically clear its berth",
@@ -9524,7 +10206,9 @@ func _arm_heavy_breach_sortie(board: Area3D) -> bool:
 		)
 		hud.toast(
 			"%s sortie armed" % posted_title,
-			"Choose a craft and launch; the contact will commit after departure",
+			"Solo encounter — no credit reward; launch to meet both contacts"
+				if scenario == EncounterScenarioDirector.SCENARIO_PAIRED_WING
+				else "Choose a craft and launch; the contact will commit after departure",
 			3.6
 		)
 	_sync_activity_hud()
@@ -9539,13 +10223,14 @@ func _cancel_armed_heavy_breach_sortie(board: Area3D) -> bool:
 		or not board.has_method(&"get_generation")
 	):
 		return false
+	var posted_title := _board_sortie_title(StringName(board.call(&"get_offered_scenario")))
 	var result := board.call(
 		&"abort_and_reset", player, int(board.call(&"get_generation"))
 	) as Dictionary
 	if not bool(result.get("accepted", false)):
 		if is_instance_valid(hud):
 			hud.toast(
-				"Heavy breach cancellation rejected",
+				"%s cancellation rejected" % posted_title,
 				str(result.get("reason", &"board_rejected")).replace("_", " ").capitalize(),
 				3.0
 			)
@@ -9554,7 +10239,7 @@ func _cancel_armed_heavy_breach_sortie(board: Area3D) -> bool:
 	if is_instance_valid(hud):
 		_restore_on_foot_objective()
 		hud.toast(
-			"Heavy breach sortie cancelled",
+			"%s sortie cancelled" % posted_title,
 			"The deck board is ready to arm again",
 			3.0
 		)
@@ -9585,14 +10270,15 @@ func _try_launch_armed_heavy_breach() -> bool:
 		or not heavy_breach_activity_board.has_method(&"launch_armed_sortie")
 	):
 		return false
+	var posted_title := _board_sortie_title(StringName(heavy_breach_activity_board.call(&"get_offered_scenario")))
 	var expected_source_id := int(PLAYER_SOURCE_IDS.get(active_ship.get_ship_id(), 0))
 	if expected_source_id <= 0 \
 			or not is_instance_valid(combat_authority) \
 			or combat_authority.get_source_id(active_ship) != expected_source_id:
 		if is_instance_valid(hud):
 			hud.set_objective(
-				"This craft has no Heavy Breach weapon authority — return and launch a combat-capable ship",
-				"HEAVY BREACH SORTIE ARMED"
+				"This craft has no %s weapon authority — return and launch a combat-capable ship" % posted_title,
+				"%s SORTIE ARMED" % posted_title.to_upper()
 			)
 		return false
 	var result := heavy_breach_activity_board.call(
@@ -9604,7 +10290,7 @@ func _try_launch_armed_heavy_breach() -> bool:
 			_heavy_breach_sortie_generation = 0
 		if is_instance_valid(hud):
 			hud.set_objective(
-				"Heavy breach launch interrupted — retain the craft and retry departure coordination"
+				"%s launch interrupted — retain the craft and retry departure coordination" % posted_title
 			)
 		return false
 	_heavy_breach_sortie_generation = 0
@@ -9612,7 +10298,14 @@ func _try_launch_armed_heavy_breach() -> bool:
 	if is_instance_valid(audio) and audio.has_method(&"play_combat_alert"):
 		audio.call(&"play_combat_alert")
 	if is_instance_valid(hud):
-		if StringName(result.get("scenario", &"")) == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
+		if StringName(result.get("scenario", &"")) == EncounterScenarioDirector.SCENARIO_PERIMETER_HOLD:
+			hud.set_objective("Defend the protected core for 90 seconds — keep integrity above 35%", "PERIMETER HOLD")
+		elif StringName(result.get("scenario", &"")) == EncounterScenarioDirector.SCENARIO_PAIRED_WING:
+			hud.set_objective(
+				"Destroy both wing contacts — break suppression and flank; no credit reward",
+				"PAIRED WING"
+			)
+		elif StringName(result.get("scenario", &"")) == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN:
 			hud.set_objective(
 				"Destroy the torpedo boat — break across its torpedoes or shoot them down",
 				"TORPEDO RUN"
@@ -9627,6 +10320,7 @@ func _try_launch_armed_heavy_breach() -> bool:
 
 
 func _on_interact_requested() -> void:
+	var boarding_budget_event := _take_boarding_budget_input()
 	if _aurora_expedition.is_active() and _aurora_expedition.interact():
 		return
 	if _rime_expedition.is_active() and _rime_expedition.interact():
@@ -9650,6 +10344,9 @@ func _on_interact_requested() -> void:
 	if is_instance_valid(_network_engineer_client_seat):
 		_request_network_engineer_stand()
 		return
+	if _network_client_boarding_is_live() and _active_station_seat is ShipBunk:
+		_request_network_client_bunk_rest(_active_station_seat as ShipBunk)
+		return
 	if _station_seated:
 		_stand_from_station_seat()
 		return
@@ -9664,13 +10361,34 @@ func _on_interact_requested() -> void:
 			hud.toast("Shared %s arrival" % ("Rime" if _network_planetary_journey.get_world_id() == RimeExpeditionType.WORLD_ID else "Aurora"), "Aurora landing-pad walking and reboarding are available; shared return to Mudds is unavailable" if _network_planetary_journey.get_world_id() == AuroraExpeditionType.WORLD_ID else "Surface exploration and return are unavailable; cabin walking and chairs remain available", 3.0)
 			return
 		if station_interaction_candidate is ShipCrewSeat:
+			if _can_request_network_halyard_cabin_berth(station_interaction_candidate as ShipCrewSeat):
+				_request_network_halyard_cabin_berth(station_interaction_candidate as ShipCrewSeat)
+				return
 			if _network_session_mode == &"client":
 				_request_network_engineer_seat(station_interaction_candidate as ShipCrewSeat)
 				return
 			_sit_in_solo_crew_seat(station_interaction_candidate as ShipCrewSeat)
 			return
 		if station_interaction_candidate is StationSeat:
+			if _network_client_boarding_is_live() and station_interaction_candidate is ShipBunk:
+				_request_network_client_bunk_rest(station_interaction_candidate as ShipBunk)
+				return
 			_sit_in_station_seat(station_interaction_candidate as StationSeat)
+			return
+		if is_instance_valid(world) \
+				and station_interaction_candidate == world.get_station_defense_activity_board():
+			var defense_board := station_interaction_candidate as StationDefenseActivityBoard
+			# Resolve once per press. A successful pending-report retry must not
+			# fall through to reset or deploy in this same interaction.
+			var defense_action := defense_board.get_physical_interaction_action()
+			var defense_result: Dictionary = {}
+			if defense_action in [&"deploy", &"retry_reward"]:
+				defense_result = _start_physical_station_defense_board()
+			elif defense_action in [&"reset", &"cancel"] and not _heavy_breach_sortie_is_armed():
+				defense_result = _reset_physical_station_defense_board()
+			if bool(defense_result.get("accepted", false)):
+				audio.play_ui_confirm()
+				_sync_activity_hud()
 			return
 		if station_interaction_candidate == heavy_breach_activity_board:
 			var heavy_breach_changed := (
@@ -9693,7 +10411,9 @@ func _on_interact_requested() -> void:
 	# selected here and there is no walk-away-and-back-again cost.
 	if phase == Phase.IN_FLIGHT_CABIN and boarding_candidate != _cabin_ship:
 		return
-	_board_ship(boarding_candidate)
+	if not _boarding_budget_default_home(boarding_candidate):
+		boarding_budget_event.clear()
+	_board_ship(boarding_candidate, boarding_budget_event)
 
 
 ## These fields stage a physical handoff; the existing role ledger remains the
@@ -9745,6 +10465,14 @@ func _release_solo_crew_authority() -> bool:
 			return false
 	if _network_engineer_binding != null and _network_engineer_binding.owns_role_authority(_solo_crew_authority):
 		_network_engineer_binding.next_role_sequence(_solo_crew_authority, _solo_crew_sequence)
+	# Shared network authority survives stand. Generic occupant release drops
+	# its ledger first; Cinder clears on physics, after these seat fields retire.
+	if is_instance_valid(optional_semantic_audio_composition):
+		if _network_engineer_binding != null and _network_engineer_binding.owns_role_authority(_solo_crew_authority):
+			optional_semantic_audio_composition.retire_local_navigator_if_lost()
+		else:
+			optional_semantic_audio_composition.clear_local_navigator()
+			_solo_navigator_audio_network_context.clear()
 	_solo_crew_authority = null
 	_solo_crew_ship = null
 	_solo_crew_sequence = 0
@@ -9786,7 +10514,7 @@ func _release_solo_crew_claim() -> bool:
 ## A freed craft cannot perform the handback, but its retained exact role owner
 ## can still retire this local claim. Never clear another session's body tag.
 func _release_retired_solo_crew_claim(assignment: Dictionary) -> bool:
-	var tag_key := HalyardCrewTransport.HALYARD_CREW_ROLE_OCCUPANT_META if _solo_crew_seat_id in [HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID, &"co_pilot_station"] else HeroShip.SOLO_CREW_ROLE_OCCUPANT_META
+	var tag_key := HalyardCrewTransport.HALYARD_CREW_ROLE_OCCUPANT_META if _solo_crew_seat_id == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID or (_solo_crew_seat_id == &"co_pilot_station" and _solo_crew_role == &"gunner") else HeroShip.SOLO_CREW_ROLE_OCCUPANT_META
 	var metadata := player.get_meta(tag_key, {}) as Dictionary
 	if not metadata.is_empty() and (metadata.get("authority") != _solo_crew_authority \
 			or int(metadata.get("occupant_peer_id", 0)) != 1 or metadata.get("avatar_id") != SOLO_CREW_AVATAR_ID \
@@ -9859,7 +10587,7 @@ func _sit_in_solo_crew_seat(seat: ShipCrewSeat) -> void:
 	var contract := seat.get_role_contract()
 	var retained_host_cabin := _can_reseat_host_remote_crew_seat(seat)
 	if not is_instance_valid(craft) or craft not in ships or (not craft.is_boardable() and not retained_host_cabin) \
-			or craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID] \
+			or craft.get_ship_id() not in [HALYARD_SHIP_ID, BULWARK_SHIP_ID, JOVIAN_SHIP_ID, CINDER_CARGO_SHIP_ID, &"titan_provisional", &"paradox_provisional", &"utopia_provisional"] \
 			or contract.is_empty() or contract.get("seat") != seat.get_seat_anchor() \
 			or (phase == Phase.IN_FLIGHT_CABIN and craft != _cabin_ship) \
 			or player.get_interaction_origin().distance_to(seat.global_position) > STATION_SEAT_MAX_REACH \
@@ -9897,6 +10625,8 @@ func _sit_in_solo_crew_seat(seat: ShipCrewSeat) -> void:
 			roster = _solo_crew_authority.register_jovian_roster()
 		elif craft is CinderCargoHauler:
 			roster = _solo_crew_authority.register_cinder_roster()
+		elif craft.get_ship_id() in [&"titan_provisional", &"paradox_provisional", &"utopia_provisional"]:
+			roster = craft.call(&"register_crew_seat_roster", _solo_crew_authority)
 		else:
 			roster = _solo_crew_authority.register_bulwark_roster()
 		if not bool(roster.get("accepted", false)) \
@@ -9967,8 +10697,12 @@ func _sit_in_solo_crew_seat(seat: ShipCrewSeat) -> void:
 	player.set_station_seated_context(true)
 	player.set_control_enabled(true)
 	_transition_busy = false
+	_bind_solo_navigator_audio_claim()
 	hud.set_mode("cabin", craft.get_display_name())
-	hud.set_objective("%s aboard %s — %s" % [String(_solo_crew_role).capitalize(), craft.get_display_name(), "hold FIRE for siege lance; stand to walk the cabin or take the pilot seat" if _solo_crew_role == &"gunner" else "stand to walk the cabin or take the pilot seat"])
+	if craft.get_ship_id() == &"paradox_provisional" and _solo_crew_role == &"gunner":
+		hud.set_objective("Defensive cannon NOT FITTED // stand to walk the cabin or take the pilot seat")
+	else:
+		hud.set_objective("%s aboard %s — %s" % [String(_solo_crew_role).capitalize(), craft.get_display_name(), "hold FIRE for siege lance; stand to walk the cabin or take the pilot seat" if _solo_crew_role == &"gunner" else "stand to walk the cabin or take the pilot seat"])
 	audio.play_ui_confirm()
 	_capture_solo_safe_recovery_context()
 
@@ -9979,6 +10713,8 @@ func _stand_from_solo_crew_seat() -> void:
 	var seat := _solo_crew_seat
 	var craft := _solo_crew_ship
 	var owner := _solo_crew_authority
+	if craft is UtopiaDropship and not craft.has_clear_local_chair_stand(player,seat):
+		return
 	_reset_solo_gunner_input()
 	_transition_busy = true
 	var generation := _begin_transition_generation()
@@ -10004,7 +10740,20 @@ func _stand_from_solo_crew_seat() -> void:
 	_solo_crew_seat_generation = 0
 	_station_seated = false
 	_transition_busy = false
-	_bind_cabin_occupancy(craft)
+	if _grounded_local_crew_stand_is_supported(craft):
+		# A grounded passenger is ordinary on-foot cabin traffic again. Retain
+		# containment for actual flight; at the owned safe berth it would trap
+		# this standing Player and deny the physical cargo/exit route.
+		_release_cabin_occupancy()
+		_boarding_area.release_reservation(player)
+		_boarding_area = null
+		_clear_boarding_confirmation_reservation()
+		phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+		hud.set_mode("on-foot")
+		hud.set_objective("Explore the shipyard or board another spacecraft")
+		audio.set_on_foot(true)
+	else:
+		_bind_cabin_occupancy(craft)
 	_release_solo_crew_authority()
 	player.set_control_enabled(true)
 	audio.play_ui_confirm()
@@ -10107,6 +10856,7 @@ func _cancel_solo_crew_seat() -> void:
 ## FIRE and engineer component-selection steps are consumed here; flight and
 ## GameFlow edges never leave this crew lane.
 func _update_solo_gunner_input(delta: float) -> void:
+	_sync_solo_navigator_audio_lifetime()
 	if not _solo_gunner_input_is_available():
 		_reset_solo_gunner_input()
 		return
@@ -10130,11 +10880,24 @@ func _update_solo_gunner_input(delta: float) -> void:
 	_solo_gunner_source_profile = source.get_input_profile_generation()
 	var previous_fire := _solo_gunner_fire
 	_solo_gunner_fire = command.fire
+	if _solo_crew_ship.get_ship_id() == &"paradox_provisional":
+		_solo_gunner_input_elapsed = 0.0
+		hud.set_objective("Defensive cannon NOT FITTED // stand [%s] to walk the cabin or take the helm" % hud.get_action_prompt(&"interact"))
+		return
 	if _solo_crew_ship is CinderCargoHauler:
 		if _solo_crew_seat_id == CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID:
 			if command.fire and not previous_fire and _solo_gunner_source_is_current():
 				_solo_crew_sequence = maxi(_solo_crew_sequence, int(_solo_crew_authority.get_last_intent(1, SOLO_CREW_AVATAR_ID).get("request_sequence", 0))) + 1
-				_solo_crew_ship.submit_navigator_ping(1, SOLO_CREW_AVATAR_ID, _solo_crew_sequence)
+				var claim := _solo_navigator_audio_claim()
+				var sequence := _solo_crew_sequence
+				var craft := _solo_crew_ship as CinderCargoHauler
+				var outcome: Dictionary = craft.submit_navigator_ping(1, SOLO_CREW_AVATAR_ID, sequence)
+				if not claim.is_empty() and claim == _solo_navigator_audio_claim() and is_instance_valid(optional_semantic_audio_composition):
+					optional_semantic_audio_composition.present_cinder_local_navigator_result(outcome, claim, sequence)
+				# Presentation observers may synchronously retire this exact claim.
+				if not _solo_gunner_source_is_current() or _solo_crew_ship != craft \
+						or (not claim.is_empty() and claim != _solo_navigator_audio_claim()):
+					return
 			hud.set_objective("Navigator // %s // FIRE [%s] sends route hint // stand [%s] to walk the cabin or take the helm" % ["ROUTE HINT SENT" if not (_solo_crew_ship.get_navigator_ping_snapshot().get("receipt", {}) as Dictionary).is_empty() else "AWAITING ROUTE HINT", hud.call(&"_action_bindings_text", source.fire_action), hud.get_action_prompt(&"interact")])
 			return
 		if command.fire and not bool((_solo_crew_ship.get_loadmaster_manifest_snapshot().get("receipt", {}) as Dictionary).get("ready", false)):
@@ -10303,6 +11066,8 @@ func _submit_solo_gunner_fire() -> Dictionary:
 			or _solo_gunner_source.get_stream_id() != _solo_gunner_source_stream \
 			or _solo_gunner_source.get_input_profile_generation() != _solo_gunner_source_profile:
 		return {"accepted": false, "status": &"gunner_not_seated"}
+	if _solo_crew_ship.get_ship_id() == &"paradox_provisional":
+		return {"accepted": false, "status": &"gunner_weapon_not_fitted"}
 	if not _solo_crew_ship.request_solo_crew_weapon_power(SOLO_CREW_AVATAR_ID, _solo_crew_seat, player):
 		return {"accepted": false, "status": &"gunner_power_unavailable"}
 	var state: Dictionary = _solo_crew_ship.call(&"get_gunner_gameplay_state")
@@ -10403,6 +11168,15 @@ func _update_station_seat_flow() -> void:
 	if not is_instance_valid(_active_station_seat):
 		_recover_from_station_seat()
 		return
+	# A retained station berth can leave the live world without being freed.
+	# Recover from the last supported wake pose before reading detached anchors.
+	if _active_station_seat is StationBunk and (
+		not _active_station_seat.is_inside_tree()
+		or _active_station_seat.is_queued_for_deletion()
+		or _active_station_seat.get_parent().is_queued_for_deletion()
+	):
+		_recover_from_station_seat()
+		return
 	# A sleeping passenger follows the same live hull as the bunk. Keep recovery
 	# in that frame too, so deleting a berth never recalls them to stale space.
 	_station_seat_recovery_transform = _active_station_seat.get_exit_transform()
@@ -10422,6 +11196,9 @@ func _update_station_seat_flow() -> void:
 
 func _sit_in_station_seat(seat: StationSeat) -> void:
 	var rest_ship: HeroShip = (seat as ShipBunk).get_ship() if seat is ShipBunk else null
+	var confirmed_network_rest := _network_client_boarding_is_live() and seat is ShipBunk
+	if confirmed_network_rest and not _network_client_bunk_seat_is_current(seat as ShipBunk):
+		return
 	var cabin_rest := seat is ShipBunk and phase == Phase.IN_FLIGHT_CABIN \
 		and is_instance_valid(rest_ship) and rest_ship == _cabin_ship
 	if (
@@ -10433,14 +11210,20 @@ func _sit_in_station_seat(seat: StationSeat) -> void:
 			not is_instance_valid(rest_ship) or rest_ship.is_destroyed()
 			or (not cabin_rest and not bool(rest_ship.get_telemetry().get("landed", false)))
 		))
-		or player.get_interaction_origin().distance_to(seat.get_entry_transform().origin) \
-			> STATION_SEAT_MAX_REACH
+		or (not confirmed_network_rest and player.get_interaction_origin().distance_to(seat.get_entry_transform().origin) \
+			> STATION_SEAT_MAX_REACH)
 		or not seat.try_reserve(player)
 	):
 		return
 	_transition_busy = true
 	_active_station_seat = seat
 	_station_seat_recovery_transform = seat.get_exit_transform()
+	if seat is StationBunk or confirmed_network_rest:
+		# A retained owner removal must clear the Player's live anchor before
+		# its next physics step, rather than waiting for the idle seat sweep.
+		var on_bunk_exit: Callable = _on_station_bunk_tree_exiting.bind(seat)
+		if not seat.tree_exiting.is_connected(on_bunk_exit):
+			seat.tree_exiting.connect(on_bunk_exit, CONNECT_ONE_SHOT)
 	var generation := _begin_transition_generation()
 	player.set_control_enabled(false)
 	hud.set_interaction("", false)
@@ -10462,6 +11245,7 @@ func _sit_in_station_seat(seat: StationSeat) -> void:
 		or not is_instance_valid(seat)
 		or not seat.is_reserved_for(player)
 		or not player.is_seated()
+		or (confirmed_network_rest and not _network_client_bunk_seat_is_current(seat as ShipBunk))
 	):
 		_recover_from_station_seat()
 		return
@@ -10478,6 +11262,9 @@ func _stand_from_station_seat() -> void:
 		_stand_from_solo_crew_seat()
 		return
 	var seat := _active_station_seat
+	if _network_client_boarding_is_live() and seat is ShipBunk \
+			and not _network_client_bunk_wake_is_current(seat as ShipBunk):
+		return
 	if (
 		_transition_busy
 		or not _station_seated
@@ -10515,8 +11302,15 @@ func _stand_from_station_seat() -> void:
 	audio.play_ui_confirm()
 
 
+func _on_station_bunk_tree_exiting(bunk: StationSeat) -> void:
+	# Main teardown has its own existing cancellation path. If the Player has
+	# already left the tree, leave that path in charge of its detached body.
+	if _active_station_seat == bunk and is_instance_valid(player) and player.is_inside_tree():
+		_recover_from_station_seat()
+
+
 func _set_seat_rest_context(seat: StationSeat, enabled: bool) -> void:
-	if seat is ShipBunk:
+	if seat is ShipBunk or seat is StationBunk:
 		player.set_sleeping_context(enabled)
 		if enabled:
 			if not is_instance_valid(_ship_rest_overlay):
@@ -10527,9 +11321,9 @@ func _set_seat_rest_context(seat: StationSeat, enabled: bool) -> void:
 				runtime_settings.ui_scale if runtime_settings != null else 1.0,
 				runtime_settings.reduced_motion if runtime_settings != null else false
 			)
-			_ship_rest_overlay.begin_rest(
-				(seat as ShipBunk).get_ship().get_display_name(), hud.get_action_prompt(&"interact")
-			)
+			var rest_label: String = (seat as ShipBunk).get_ship().get_display_name() \
+				if seat is ShipBunk else str(seat.get_meta("seat_label", "HABITAT"))
+			_ship_rest_overlay.begin_rest(rest_label, hud.get_action_prompt(&"interact"))
 		else:
 			_end_ship_rest_presentation()
 	else:
@@ -10542,6 +11336,8 @@ func _end_ship_rest_presentation() -> void:
 
 
 func _cancel_station_seat_for_detach() -> void:
+	_refresh_network_client_bunk_recovery_exit(_active_station_seat)
+	_network_client_bunk_rest.clear()
 	_cancel_network_engineer()
 	_cancel_solo_crew_seat()
 	_release_solo_crew_authority()
@@ -10560,6 +11356,7 @@ func _cancel_station_seat_for_detach() -> void:
 
 
 func _recover_from_station_seat() -> void:
+	_refresh_network_client_bunk_recovery_exit(_active_station_seat)
 	_end_ship_rest_presentation()
 	_invalidate_transition_generation()
 	if is_instance_valid(_active_station_seat) and is_instance_valid(player):
@@ -10594,6 +11391,8 @@ func _release_network_exterior_canopy_motion(generation: int = -1) -> void:
 	var owner := _network_exterior_canopy_generation
 	_network_exterior_canopy_ship = null
 	_network_exterior_canopy_generation = 0
+	_network_exterior_passenger = false
+	_network_exterior_player_id = 0
 	if is_instance_valid(craft):
 		craft.release_network_canopy_motion(owner)
 
@@ -10606,14 +11405,17 @@ func _cancel_network_exterior_transition(craft_lost: bool = false) -> void:
 	var craft := _network_exterior_canopy_ship
 	var recovery_pose := _network_exterior_recovery_pose
 	var loss_pose := _network_exterior_loss_pose
+	var passenger_exit := _network_exterior_passenger
+	var player_id := _network_exterior_player_id
 	_release_network_exterior_canopy_motion()
 	_transition_generation += 1
 	_transition_busy = false
 	_piloting = false
-	if is_instance_valid(craft):
+	if is_instance_valid(craft) and not passenger_exit:
 		craft.set_piloted(false)
 		craft.get_camera().current = false
-	if is_instance_valid(player) and is_instance_valid(world):
+	if is_instance_valid(player) and is_instance_valid(world) \
+			and (not passenger_exit or player.get_instance_id() == player_id):
 		var exit_pose: Transform3D = loss_pose if craft_lost or not is_instance_valid(craft) or craft.is_destroyed() else recovery_pose
 		if not craft_lost and is_instance_valid(craft) and craft.is_inside_tree() \
 				and not craft.is_destroyed() and player.is_inside_tree():
@@ -10647,7 +11449,12 @@ func _is_transition_current(
 			or not player.is_inside_tree() or not is_ancestor_of(player):
 		return false
 	var craft := transition_ship as HeroShip
-	if active_ship != craft or craft.is_queued_for_deletion() or not craft.is_inside_tree() \
+	var passenger_exit := expected_phase == Phase.DISEMBARKING and _network_exterior_passenger
+	if passenger_exit and (_network_exterior_canopy_ship != craft \
+			or _network_exterior_canopy_generation != generation \
+			or player.get_instance_id() != _network_exterior_player_id):
+		return false
+	if (active_ship != craft and not passenger_exit) or craft.is_queued_for_deletion() or not craft.is_inside_tree() \
 			or not is_ancestor_of(craft) or craft.is_destroyed():
 		return false
 	if expected_phase == Phase.BOARDING:
@@ -10658,7 +11465,20 @@ func _is_transition_current(
 	return true
 
 
-func _board_ship(candidate: HeroShip = null) -> void:
+## Landed pilot prefabs require their actual reachable helm approach. Paradox's
+## existing supported cabin return keeps its current frame/occupant ownership.
+func _has_current_physical_pilot_approach(candidate: HeroShip) -> bool:
+	if candidate.get_ship_id() == &"paradox_provisional" \
+			and phase == Phase.IN_FLIGHT_CABIN and candidate == _cabin_ship:
+		var frame := candidate.get_node_or_null("MovingInteriorFrame") as MovingInteriorFrame
+		return frame != null and frame.is_occupant_registered(player) \
+			and frame.contains_world_position(player.global_position)
+	if candidate.get_ship_id() in [&"predator_provisional", &"paradox_provisional", &"dynamic_provisional", &"utopia_provisional", &"katana_provisional"]:
+		return candidate.can_board_from_landed_approach(player)
+	return true
+
+
+func _board_ship(candidate: HeroShip = null, boarding_budget_event: Dictionary = {}) -> void:
 	if _transition_busy or not is_inside_tree() or is_queued_for_deletion() \
 			or not is_instance_valid(candidate) or candidate.is_queued_for_deletion() \
 			or not candidate.is_inside_tree() or not is_ancestor_of(candidate) \
@@ -10666,6 +11486,9 @@ func _board_ship(candidate: HeroShip = null) -> void:
 			or player.is_queued_for_deletion() or not is_ancestor_of(player) \
 			or not candidate.is_boardable():
 		_present_boarding_confirmation(&"rejected", candidate, &"craft_unavailable")
+		return
+	if not _has_current_physical_pilot_approach(candidate):
+		_present_boarding_confirmation(&"rejected", candidate, &"physical_helm_approach_required")
 		return
 	var candidate_area := candidate.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
 	if candidate_area != null and not candidate_area.try_reserve(player):
@@ -10700,14 +11523,17 @@ func _board_ship(candidate: HeroShip = null) -> void:
 				2.6
 			)
 		return
-	_board_ship_locally(candidate, candidate_area)
+	_board_ship_locally(candidate, candidate_area, boarding_budget_event)
 
 
 ## Everything boarding a craft does locally, once the seat is this player's to
 ## take: offline play reaches it directly, a host reaches it directly, and a
 ## client reaches it only through the ledger's confirmation.
-func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) -> void:
+func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea, boarding_budget_event: Dictionary = {}) -> void:
 	var preserving_recovery_activity := candidate == _solo_safe_recovery_boarding_ship
+	# Capture the previous active hull before the boarding handoff replaces it.
+	# Taking this same craft home from a current away berth continues its sortie.
+	var continuing_remote_sortie := _is_same_craft_remote_berth_reboarding(candidate)
 	_bind_network_client_helm_input_source(candidate)
 	# Retaking the seat of the craft whose cabin the player is already walking is
 	# an interior movement, not an approach across an apron: there is no hull to
@@ -10715,9 +11541,12 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 	var returning_to_flight_seat := phase == Phase.IN_FLIGHT_CABIN and candidate == _cabin_ship
 	var interior_frame := candidate.get_node_or_null("MovingInteriorFrame") as MovingInteriorFrame
 	var from_landed_interior := not candidate.get_exterior_boarding_waypoints().is_empty() \
-		and interior_frame != null and interior_frame.is_occupant_registered(player) \
+		and interior_frame != null \
+		and (interior_frame.is_occupant_registered(player) or candidate.get_ship_id() == &"titan_provisional") \
 		and interior_frame.contains_world_position(player.global_position)
-	var from_cabin := returning_to_flight_seat or from_landed_interior
+	var from_landed_pilot_approach: bool = candidate.get_ship_id() in [&"predator_provisional", &"paradox_provisional", &"dynamic_provisional", &"utopia_provisional", &"katana_provisional"] \
+		and candidate.can_board_from_landed_approach(player)
+	var from_cabin: bool = returning_to_flight_seat or from_landed_interior or from_landed_pilot_approach
 	if returning_to_flight_seat:
 		_release_cabin_occupancy()
 	# Every route generation is bound to the physical sortie that started it.
@@ -10764,7 +11593,7 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 	_sortie_departed_berth = false
 	_landing_request_active = false
 	_active_landing_berth_id = &""
-	if not preserving_recovery_activity:
+	if not preserving_recovery_activity and not continuing_remote_sortie:
 		_reset_terminal_activity_for_next_sortie()
 	opponent.set_target(active_ship)
 	if hud.has_method("set_ship_identity"):
@@ -10775,6 +11604,7 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 	_transition_busy = true
 	_capture_solo_safe_recovery_context()
 	var transition_generation := _begin_transition_generation()
+	_begin_boarding_budget_observation(candidate, boarding_budget_event, transition_generation)
 	_remember_boarding_confirmation_reservation(
 		candidate_area, player, transition_generation
 	)
@@ -10801,7 +11631,7 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 			active_ship.get_in_flight_cabin_report().get(
 				"stand_transform", active_ship.get_boarding_entry_transform()
 			) as Transform3D
-			if from_cabin
+			if from_cabin and not from_landed_pilot_approach
 			else active_ship.get_boarding_entry_transform()
 		),
 		active_ship.get_pilot_seat_anchor(),
@@ -10848,7 +11678,9 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 			_transition_busy = false
 			_restore_on_foot_objective()
 		return
-	if not from_cabin:
+	# Titan is boarded from a physically walked cabin; unlike the existing
+	# pressurised seat-return route its landed stern access can still be open.
+	if not from_cabin or ((active_ship.get_ship_id() == &"titan_provisional" or from_landed_pilot_approach) and active_ship.is_canopy_open()):
 		audio.play_canopy(false)
 		active_ship.set_canopy_open(false, canopy_motion_time)
 		await active_ship.canopy_motion_finished
@@ -10878,7 +11710,128 @@ func _board_ship_locally(candidate: HeroShip, candidate_area: ShipBoardingArea) 
 	audio.set_on_foot(false)
 	audio.play_ui_confirm()
 	_transition_busy = false
+	_finish_boarding_budget_observation(candidate, transition_generation)
+	_publish_network_crew_role_status()
 	_capture_solo_safe_recovery_context()
+
+
+func _is_same_craft_remote_berth_reboarding(candidate: HeroShip) -> bool:
+	if not is_instance_valid(candidate) or candidate != active_ship \
+			or not candidate.is_inside_tree() or candidate.is_queued_for_deletion() \
+			or not is_ancestor_of(candidate) or candidate.is_destroyed():
+		return false
+	var landing := candidate.get_landing_contract_report()
+	var berth_id := StringName(landing.get("berth_id", &""))
+	if berth_id.is_empty() or berth_id == candidate.get_home_berth_id() \
+			or bool(landing.get("active", false)) \
+			or not bool(candidate.get_telemetry().get("landed", false)) \
+			or not bool(landing.get("contract_accepted", false)) \
+			or not bool(landing.get("strict_dock_acceptance", false)) \
+			or not bool(landing.get("reservation_token_bound", false)):
+		return false
+	# Resolution checks current streamed ownership; the ship's captured identity
+	# and Main's exact occupied lease must both still name that same live berth.
+	var berth := _resolve_berth_node(berth_id)
+	return is_instance_valid(berth) and berth.is_inside_tree() \
+		and not berth.is_queued_for_deletion() \
+		and int(landing.get("berth_instance_id", 0)) == berth.get_instance_id() \
+		and int(landing.get("berth_parent_instance_id", 0)) == berth.get_parent().get_instance_id() \
+		and _ship_owns_exact_occupied_berth(candidate, berth_id)
+
+
+## The first Predator pilot fitout has a supported landed cabin, never moving
+## occupancy. Keep the stern sealed until the standing player operates it.
+func _exit_physical_pilot_into_landed_cabin() -> void:
+	if _transition_busy or not _piloting or not is_instance_valid(active_ship) \
+			or active_ship.get_ship_id() not in [&"predator_provisional", &"paradox_provisional", &"dynamic_provisional", &"utopia_provisional", &"katana_provisional"]:
+		return
+	var craft := active_ship
+	var actor := player
+	var area := _boarding_area
+	var telemetry := craft.get_telemetry()
+	var landing := craft.get_landing_contract_report()
+	var berth_id := StringName(landing.get("berth_id", &""))
+	var berth := _resolve_berth_node(berth_id)
+	if not is_instance_valid(actor) or not actor.is_seated_at(craft.get_pilot_seat_anchor()) \
+			or not craft.is_piloted() or not is_instance_valid(area) \
+			or area.get_ship() != craft or area.get_reservation_token() != actor \
+			or not bool(telemetry.get("landed",false)) \
+			or StringName(telemetry.get("engine_state",&"")) != HeroShip.ENGINE_OFFLINE \
+			or bool(landing.get("active",false)) or not bool(landing.get("strict_dock_acceptance",false)) \
+			or not bool(landing.get("contract_accepted",false)) \
+			or not is_instance_valid(berth) or not berth.is_inside_tree() or berth.is_queued_for_deletion() \
+			or int(landing.get("berth_instance_id",0)) != berth.get_instance_id() \
+			or int(landing.get("berth_parent_instance_id",0)) != berth.get_parent().get_instance_id() \
+			or berth_id != craft.get_home_berth_id() \
+			or not _ship_owns_exact_occupied_berth(craft,berth_id) \
+			or craft.is_canopy_open() or not craft.has_clear_landed_pilot_stand(actor):
+		hud.toast("Exit locked", "Secure the supported home berth and shut down propulsion")
+		return
+	var previous_phase := phase
+	_transition_busy = true
+	var generation := _begin_transition_generation()
+	phase = Phase.DISEMBARKING
+	if craft.get_ship_id() in [&"dynamic_provisional", &"utopia_provisional", &"katana_provisional"]:
+		# Dynamic, Utopia and Katana have only an exterior hatch control. Open the
+		# supported access while this exact pilot is still safely seated, then
+		# revalidate every owner before restoring the physical standing body.
+		audio.play_canopy(true)
+		craft.set_canopy_open(true,canopy_motion_time)
+		await craft.canopy_motion_finished
+		if not _is_transition_current(generation,craft,Phase.DISEMBARKING) \
+				or active_ship != craft or player != actor or _boarding_area != area \
+				or not is_instance_valid(actor) or not actor.is_inside_tree() or actor.is_queued_for_deletion() \
+				or not is_instance_valid(area) or not area.is_inside_tree() or area.is_queued_for_deletion() \
+				or area.get_ship() != craft or area.get_reservation_token() != actor \
+				or not actor.is_seated_at(craft.get_pilot_seat_anchor()) or not craft.is_piloted() \
+				or not craft.is_canopy_open() or craft.is_access_motion_active() \
+				or not craft.is_access_supported() or not craft.has_clear_landed_pilot_stand(actor) \
+				or not _has_exact_physical_landed_exit_contract(craft,berth,berth_id):
+			return
+	# Begin first: a refused normal transition leaves all seated authority intact.
+	if not actor.begin_disembark(craft.get_exit_transform(),disembarking_motion_time,craft):
+		phase = previous_phase
+		_transition_busy = false
+		return
+	craft.set_piloted(false)
+	craft.get_camera().current = false
+	actor.set_camera_active(true)
+	hud.set_interaction("",false)
+	_present_boarding_confirmation(&"disembarking",craft)
+	await actor.disembarking_completed
+	if not _is_transition_current(generation,craft,Phase.DISEMBARKING) \
+			or player != actor or _boarding_area != area \
+			or not is_instance_valid(area) or area.get_reservation_token() != actor:
+		return
+	_piloting = false
+	_observe_session_diagnostic_runtime_mode()
+	_landing_request_active = false
+	actor.set_control_enabled(true)
+	area.release_reservation(actor)
+	_boarding_area = null
+	_clear_boarding_confirmation_reservation()
+	_reboard_blocked_ship = craft
+	phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+	hud.set_mode("on-foot")
+	hud.clear_hero_component_ship()
+	hud.set_objective("Walk down the port ramp and return to the shipyard" if craft.get_ship_id() in [&"dynamic_provisional", &"katana_provisional"] else "Walk to the stern hatch and return to the shipyard")
+	_present_boarding_confirmation(&"approach",craft)
+	audio.set_on_foot(true)
+	audio.play_ui_confirm()
+	_transition_busy = false
+	_capture_solo_safe_recovery_context()
+
+
+func _has_exact_physical_landed_exit_contract(craft: HeroShip, berth: ShipBerth, berth_id: StringName) -> bool:
+	if not is_instance_valid(berth) or not berth.is_inside_tree() or berth.is_queued_for_deletion() \
+			or berth_id != craft.get_home_berth_id() or not _ship_owns_exact_occupied_berth(craft,berth_id):
+		return false
+	var landing := craft.get_landing_contract_report()
+	return not bool(landing.get("active",false)) \
+		and bool(landing.get("strict_dock_acceptance",false)) and bool(landing.get("contract_accepted",false)) \
+		and StringName(landing.get("berth_id",&"")) == berth_id \
+		and int(landing.get("berth_instance_id",0)) == berth.get_instance_id() \
+		and int(landing.get("berth_parent_instance_id",0)) == berth.get_parent().get_instance_id()
 
 
 func _reset_lifecycle_command_cursor() -> void:
@@ -10911,6 +11864,11 @@ func _try_exit_ship() -> void:
 	if str(telemetry.get("engine_state", "ONLINE")).to_upper() != "OFFLINE":
 		hud.toast("Exit waiting", "Release flight controls; propulsion shuts down automatically")
 		return
+	if active_ship.get_ship_id() in [&"predator_provisional", &"dynamic_provisional", &"utopia_provisional", &"katana_provisional"] \
+			or (active_ship.get_ship_id() == &"paradox_provisional" \
+				and bool(active_ship.get_telemetry().get("landed", false))):
+		_exit_physical_pilot_into_landed_cabin()
+		return
 	if not bool(telemetry.get("landed", false)):
 		# Idled offline away from a berth. Whether the seat may be left at all is the
 		# craft's own contract, because only a craft with a bounded walkable cabin
@@ -10919,6 +11877,32 @@ func _try_exit_ship() -> void:
 		return
 	if not _ensure_landed_berth_occupancy(active_ship):
 		hud.toast("Exit locked", "The physical berth must be secured before leaving the seat")
+		return
+	# Titan's helm opens onto its real walkable cabin. Keep the established
+	# seat handoff, then let the player walk to and operate the stern hatch.
+	if active_ship.get_ship_id() == &"titan_provisional":
+		if not active_ship.has_supported_exterior_access():
+			hud.toast("Exit locked", "The stern ramp needs a supported level apron")
+			return
+		var transition_ship := active_ship
+		var transition_player := player
+		var transition_generation := _transition_generation + 1
+		await _leave_seat_into_cabin()
+		if transition_generation == _transition_generation and phase == Phase.IN_FLIGHT_CABIN \
+				and is_inside_tree() and not is_queued_for_deletion() \
+				and is_instance_valid(transition_ship) and transition_ship.is_inside_tree() \
+				and not transition_ship.is_queued_for_deletion() and is_ancestor_of(transition_ship) \
+				and is_instance_valid(transition_player) and player == transition_player \
+				and player.is_inside_tree() and not player.is_queued_for_deletion() and is_ancestor_of(player) \
+				and _cabin_ship == transition_ship and active_ship == transition_ship and not _transition_busy:
+			_release_cabin_occupancy()
+			if is_instance_valid(_boarding_area):
+				_boarding_area.release_reservation(player)
+			_boarding_area = null
+			_clear_boarding_confirmation_reservation()
+			phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+			hud.set_mode("on-foot")
+			hud.set_objective("Walk to the stern hatch and return to the shipyard")
 		return
 	_disembark_ship_to_exterior(active_ship)
 
@@ -11566,6 +12550,7 @@ func _retire_network_client_ember_passenger_surface(await_authority: bool = fals
 func _capture_network_client_aurora_survey_presentation(owns_prompt: bool = false) -> void:
 	_network_client_aurora_survey_presentation = {
 		"hud_id": hud.get_instance_id(), "objective": hud.get("_objective_source_text"),
+		"world_id": _network_client_ember_passenger_surface.get("world_id", &""),
 		"kicker": (hud.get("_objective_kicker") as Label).text,
 	}
 	if owns_prompt:
@@ -11620,8 +12605,11 @@ func _consume_network_ember_passenger_retirement(epoch: int, ship_id: StringName
 
 ## Shared exterior motion after local physical acceptance or a confirmed
 ## remote departure. It owns avatar/camera presentation, never a berth lease.
-func _disembark_ship_to_exterior(transition_ship: HeroShip) -> void:
-	if not is_instance_valid(transition_ship) or active_ship != transition_ship:
+func _disembark_ship_to_exterior(transition_ship: HeroShip, passenger_exit: bool = false) -> void:
+	if not is_instance_valid(transition_ship) \
+			or (not passenger_exit and active_ship != transition_ship) \
+			or (passenger_exit and (not transition_ship is JovianLightFreighter \
+				or not _network_client_boarding_is_live())):
 		return
 	var entry := _get_ship_entry_descriptor(transition_ship)
 	var entry_noun := str(entry.get("noun", "canopy"))
@@ -11629,13 +12617,22 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip) -> void:
 	_transition_busy = true
 	_capture_solo_safe_recovery_context()
 	var transition_generation := _begin_transition_generation()
-	if _network_client_boarding_is_live() and transition_ship.acquire_network_canopy_motion(transition_generation):
+	var canopy_acquired := _network_client_boarding_is_live() \
+		and transition_ship.acquire_network_canopy_motion(transition_generation)
+	if canopy_acquired or passenger_exit:
 		_network_exterior_canopy_ship = transition_ship
 		_network_exterior_canopy_generation = transition_generation
+		_network_exterior_passenger = passenger_exit
+		_network_exterior_player_id = player.get_instance_id()
 		# Main teardown can reach session cleanup after its craft subtree has
 		# left the tree. Retain supported recovery poses before any await.
 		_network_exterior_recovery_pose = player.settle_exit_onto_support(transition_ship.get_exit_transform())
 		_network_exterior_loss_pose = world.get_player_spawn()
+	if passenger_exit:
+		player.set_control_enabled(false)
+		if not canopy_acquired:
+			_cancel_network_exterior_transition()
+			return
 	phase = Phase.DISEMBARKING
 	_present_boarding_confirmation(&"disembarking", transition_ship)
 	hud.set_interaction("", false)
@@ -11646,15 +12643,24 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip) -> void:
 	if not _is_transition_current(transition_generation, transition_ship, Phase.DISEMBARKING):
 		_release_network_exterior_canopy_motion(transition_generation)
 		return
-	_clear_bomber_payload_loop(&"pilot_disembarked")
-	transition_ship.set_piloted(false)
-	transition_ship.get_camera().current = false
+	if not passenger_exit:
+		_clear_bomber_payload_loop(&"pilot_disembarked")
+		transition_ship.set_piloted(false)
+		transition_ship.get_camera().current = false
 	player.set_camera_active(true)
 	var exterior_waypoints := transition_ship.get_exterior_exit_waypoints()
-	if not player.begin_disembark(
-			player.settle_exit_onto_support(transition_ship.get_exit_transform()),
-			disembarking_motion_time,
-			transition_ship if not exterior_waypoints.is_empty() else null, exterior_waypoints):
+	if passenger_exit:
+		# A berth holder starts aft of the pilot's seat-swap reach. Clear the
+		# cockpit jamb before joining the unchanged six-point hatch/stair route.
+		exterior_waypoints.push_front(transition_ship.global_transform \
+			* Transform3D(Basis.IDENTITY, Vector3(-1.10, 0.52, -6.70)))
+	var exit_pose: Transform3D = player.settle_exit_onto_support(transition_ship.get_exit_transform())
+	var motion_started: bool = player.begin_on_foot_exterior_exit(
+		exit_pose, disembarking_motion_time, transition_ship, exterior_waypoints
+	) if passenger_exit else player.begin_disembark(
+		exit_pose, disembarking_motion_time,
+		transition_ship if not exterior_waypoints.is_empty() else null, exterior_waypoints)
+	if not motion_started:
 		if _network_exterior_canopy_generation == transition_generation:
 			_cancel_network_exterior_transition()
 			return
@@ -11666,7 +12672,8 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip) -> void:
 	if not _is_transition_current(transition_generation, transition_ship, Phase.DISEMBARKING):
 		_release_network_exterior_canopy_motion(transition_generation)
 		return
-	_authorize_cinder_cargo_terminal_actor(transition_ship)
+	if not passenger_exit:
+		_authorize_cinder_cargo_terminal_actor(transition_ship)
 	audio.play_canopy(false)
 	transition_ship.set_canopy_open(false, canopy_motion_time)
 	await transition_ship.canopy_motion_finished
@@ -11688,6 +12695,14 @@ func _disembark_ship_to_exterior(transition_ship: HeroShip) -> void:
 	if hud.has_method("clear_hero_component_ship"):
 		hud.clear_hero_component_ship()
 	hud.set_interaction("", false)
+	if passenger_exit:
+		phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+		hud.set_objective("Explore the shipyard or board another spacecraft")
+		hud.toast("Back on the deck", "The session host released your berth aboard %s" % transition_ship.get_display_name())
+		audio.set_on_foot(true)
+		audio.play_ui_confirm()
+		_transition_busy = false
+		return
 	if (
 		transition_ship == ship
 		and not _sandbox_sortie
@@ -12138,10 +13153,13 @@ func _bind_network_client_helm_input_source(craft: HeroShip) -> void:
 	var peer_id := _network_client_peer_id()
 	if peer_id <= 1:
 		return
+	var capture := _capture_network_remote_helm_produced_command.bind(source)
 	_network_client_helm_input_sources[key] = {
 		"craft": craft, "source": source, "authority": source.get_authority_peer_id(),
+		"capture": capture,
 	}
 	source.set_authority_peer_id(peer_id)
+	source.command_produced.connect(capture)
 
 
 func _restore_network_client_helm_input_sources(craft: HeroShip = null) -> void:
@@ -12152,15 +13170,23 @@ func _restore_network_client_helm_input_sources(craft: HeroShip = null) -> void:
 		_network_client_helm_input_sources.erase(key)
 		var source := saved.get("source") as LocalShipInputSource
 		if is_instance_valid(source):
+			var capture: Callable = saved.get("capture", Callable())
+			if capture.is_valid() and source.command_produced.is_connected(capture):
+				source.command_produced.disconnect(capture)
 			source.set_authority_peer_id(int(saved.authority))
 
 
-## Client half: while this peer holds a ledger pilot seat and is flying that
-## craft, its held helm goes to the host every `SEND_INTERVAL_TICKS` physics
-## ticks on the one movement RPC. The local craft keeps flying from the same
-## input as a prediction; the host's copy is the one the crew aboard rides.
-func _advance_network_remote_helm_stream() -> void:
-	if not _network_client_boarding_is_live() \
+## Observe the retained producer before either consumer can overwrite an edge.
+func _capture_network_remote_helm_produced_command(
+	command: ShipCommand, authority_peer_id: int, source: ShipCommandSource
+) -> void:
+	if authority_peer_id == _network_client_peer_id() and is_instance_valid(active_ship) \
+			and active_ship.get_command_source() == source:
+		_capture_network_remote_helm_command(command, source)
+
+
+func _capture_network_remote_helm_command(command: ShipCommand, sampled_source: ShipCommandSource) -> void:
+	if not is_instance_valid(network_session) or not _network_client_boarding_is_live() \
 			or StringName(_network_client_boarding_claim.get("role", &"")) \
 				!= NetworkBoardingIntentType.ROLE_PILOT \
 			or not _piloting or not is_instance_valid(active_ship) \
@@ -12171,10 +13197,15 @@ func _advance_network_remote_helm_stream() -> void:
 	var ship_id := active_ship.get_ship_id()
 	var producer := active_ship.get_command_source()
 	var producer_id := producer.get_instance_id() if is_instance_valid(producer) else 0
-	var producer_stream := producer.get_stream_id() if is_instance_valid(producer) else -1
+	if not is_instance_valid(producer) or not producer.is_enabled_owner() \
+			or producer.is_stream_exhausted():
+		_network_remote_helm = {}
+		return
+	var producer_stream := producer.get_stream_id()
 	if StringName(_network_remote_helm.get("ship_id", &"")) != ship_id \
 			or int(_network_remote_helm.get("producer_id", 0)) != producer_id \
-			or int(_network_remote_helm.get("producer_stream", -1)) != producer_stream:
+			or int(_network_remote_helm.get("producer_stream", -1)) != producer_stream \
+			or int(_network_remote_helm.get("session_id", 0)) != network_session.get_instance_id():
 		# Every (re)started helm stream is a new, higher stream id starting at
 		# sequence zero: a fresh host record accepts any stream, and a record
 		# the host kept from before a local seat-leave accepts a higher one.
@@ -12183,13 +13214,14 @@ func _advance_network_remote_helm_stream() -> void:
 			"ship_id": ship_id, "sequence": 0, "ticks": 0,
 			"stream_id": _network_remote_helm_stream_epoch,
 			"producer_id": producer_id, "producer_stream": producer_stream,
+			"session_id": network_session.get_instance_id(),
 			"sample_sequence": -1, "roll_request_id": 0, "landing_request_id": 0,
 		}
-	# Capture every sampled edge before the lower-rate send gate. Source epochs
-	# revoke unsent edges; repeated polling of one snapshot never adds a press.
-	var command := active_ship.get_last_ship_command()
-	if command != null and command.is_valid() and is_instance_valid(producer) \
-			and producer.is_enabled_owner() and command.stream_id == producer_stream \
+	# Production, FIFO delivery and physics polling share this one cursor. The
+	# producer signal observes commands in order before a later neutral snapshot
+	# can overwrite an edge; no second queue or press counter belongs to a caller.
+	if sampled_source == producer and command != null and command.is_valid() \
+			and command.stream_id == producer_stream \
 			and command.sequence > int(_network_remote_helm.get("sample_sequence", -1)):
 		_network_remote_helm["sample_sequence"] = command.sequence
 		if command.barrel_roll:
@@ -12198,6 +13230,17 @@ func _advance_network_remote_helm_stream() -> void:
 		if command.landing:
 			_network_remote_helm["landing_request_id"] = mini(
 				int(_network_remote_helm.get("landing_request_id", 0)) + 1, ShipCommand.MAX_SAFE_SERIALIZED_INTEGER)
+
+
+## Send the current held helm at the existing physics cadence. The host still
+## owns the craft, lease, clock admission and remote command validation.
+func _advance_network_remote_helm_stream() -> void:
+	var command: ShipCommand = active_ship.get_last_ship_command() if is_instance_valid(active_ship) else null
+	var producer: ShipCommandSource = active_ship.get_command_source() if is_instance_valid(active_ship) else null
+	_capture_network_remote_helm_command(command, producer)
+	if _network_remote_helm.is_empty():
+		return
+	var ship_id := active_ship.get_ship_id()
 	var ticks := int(_network_remote_helm.get("ticks", 0))
 	_network_remote_helm["ticks"] = ticks + 1
 	if ticks % NetworkRemotePilotCommandSourceType.SEND_INTERVAL_TICKS != 0:
@@ -12477,6 +13520,9 @@ func _advance_network_craft_pose_replica(delta: float) -> void:
 		if is_instance_valid(lost) and lost == piloted:
 			_present_network_remote_craft_lost(lost, bool(displayed.get("destruction_started", false)))
 			piloted = null
+		elif is_instance_valid(lost) and _present_network_remote_passenger_craft_lost(
+				lost, latest, bool(displayed.get("destruction_started", false))):
+			pass
 		elif bool(displayed.get("destruction_started", false)) and is_instance_valid(combat_audio) and latest.get("position") is Vector3:
 			combat_audio.play_explosion(latest.get("position") as Vector3, 0)
 	_network_craft_pose_stream.advance_replica(
@@ -12491,6 +13537,8 @@ func _advance_network_craft_pose_replica(delta: float) -> void:
 ## same recall to the deck a host pilot gets.
 func _present_network_remote_craft_lost(craft: HeroShip, play_cue: bool = true) -> void:
 	_restore_network_client_helm_input_sources(craft)
+	# Retire prior-life propulsion prediction, as actual hull destruction does.
+	craft.request_engine_stop(false)
 	var ship_id := craft.get_ship_id()
 	var seat_id := StringName(_network_client_boarding_claim.get("seat_id", &""))
 	_network_client_boarding_claim = {}
@@ -12504,6 +13552,7 @@ func _present_network_remote_craft_lost(craft: HeroShip, play_cue: bool = true) 
 	if not _recovering:
 		_invalidate_transition_generation()
 		_recover_from_destroyed_ship(craft)
+		_publish_network_crew_role_status()
 
 
 func get_network_craft_pose_audit() -> Dictionary:
@@ -13812,6 +14861,9 @@ func _on_network_movement_intent_result(result: Dictionary) -> void:
 
 
 func unbind_network_remote_body() -> Dictionary:
+	_network_halyard_seat_request.clear()
+	_clear_network_halyard_repair_panel()
+	_retire_network_client_bunk_rest()
 	if not _network_client_ember_passenger_surface.is_empty():
 		_retire_network_client_ember_passenger_surface()
 	if _network_remote_body_intent_source == null:
@@ -14118,6 +15170,7 @@ func _network_client_boarding_matches_abandoned(
 				"seat_id": granted_seat,
 				"role": adopted_role,
 			}
+			_network_client_boarding_claim_server_tick = int(result.get("server_tick", -1))
 			_network_client_boarding_audit["claimed_seat_id"] = granted_seat
 			if adopted_role == NETWORK_CABIN_BERTH_ROLE:
 				_restore_network_client_helm_input_sources(_find_flyable_ship_by_id(StringName(abandoned.get("ship_id", &""))))
@@ -14194,6 +15247,7 @@ func _confirm_network_client_boarding(answer: Dictionary = {}) -> void:
 		"seat_id": seat_id,
 		"role": role,
 	}
+	_network_client_boarding_claim_server_tick = int(answer.get("server_tick", -1))
 	_network_client_boarding_audit["claimed_seat_id"] = seat_id
 	if role == NetworkBoardingIntentType.ROLE_PILOT:
 		_bind_network_client_helm_input_source(craft)
@@ -14284,6 +15338,9 @@ func _present_network_client_helm_released(craft: HeroShip) -> void:
 		))
 		_bind_cabin_occupancy(craft)
 	bind_network_remote_body(network_client_boarding_avatar_id(_network_client_peer_id()))
+	# The host's confirmed berth can replace a retained pilot role after the
+	# physical stand has already completed. Refresh that handoff as well.
+	_publish_network_crew_role_status()
 	if is_instance_valid(hud) and is_instance_valid(craft):
 		hud.toast(
 			"Helm handed back",
@@ -14326,6 +15383,7 @@ func _present_network_client_cabin_boarding(craft: HeroShip, area: ShipBoardingA
 		player.set_cabin_containment(craft, cabin.get("local_bounds", AABB()) as AABB, player.global_transform)
 		hud.set_mode("cabin", craft.get_display_name())
 		hud.set_objective("Cabin berth confirmed — the host retains flight authority")
+		_sync_client_navigator_audio_lifetime()
 		return
 	var stand := _network_cabin_berth_transform(
 		craft, StringName(_network_client_boarding_claim.get("seat_id", &"")), player
@@ -14353,6 +15411,8 @@ func _present_network_client_cabin_boarding(craft: HeroShip, area: ShipBoardingA
 	)
 	audio.set_on_foot(true)
 	audio.play_ui_confirm()
+	# A crew command can arrive in the same transport poll as this grant.
+	_sync_client_navigator_audio_lifetime()
 
 
 ## Gives a confirmed berth back to the ledger without ever having presented
@@ -14464,6 +15524,7 @@ func _release_network_client_boarding_presentation(
 		# engine/landed/berth gates after the authority has released the seat.
 		_network_remote_helm = {}
 		_piloting = false
+		_publish_network_crew_role_status()
 		_disembark_ship_to_exterior(craft)
 		return
 	if not was_aboard:
@@ -14472,7 +15533,19 @@ func _release_network_client_boarding_presentation(
 		if _boarding_area == area:
 			_boarding_area = null
 		return
+	# The host's accepted operation sample selects the physical route. An
+	# observer's local flight flags are not authoritative landed/engine state.
+	var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
+	var operation := sample.get("operation_presentation", {}) as Dictionary
+	var physical_passenger_exit := craft is JovianLightFreighter \
+		and not sample.is_empty() and not bool(sample.get("destroyed", false)) \
+		and bool(operation.get("landed", false)) and bool(operation.get("docked", false)) \
+		and not bool(operation.get("landing", true)) \
+		and StringName(operation.get("engine", &"")) == HeroShip.ENGINE_OFFLINE
 	_release_cabin_occupancy()
+	if physical_passenger_exit:
+		_disembark_ship_to_exterior(craft, true)
+		return
 	if is_instance_valid(area):
 		area.release_reservation(player)
 	if _boarding_area == area:
@@ -14813,6 +15886,7 @@ func _leave_seat_into_cabin() -> void:
 	audio.set_on_foot(true)
 	audio.play_ui_confirm()
 	_transition_busy = false
+	_publish_network_crew_role_status()
 
 
 ## Single writer of the cabin occupancy + containment pair. Occupancy is the
@@ -14862,6 +15936,8 @@ func _network_local_cabin_prediction_is_current(body: Variant, craft: Variant, s
 ## or being recovered to the deck, and in neither case should the hull's motion
 ## be imparted to the avatar.
 func _release_cabin_occupancy() -> void:
+	_network_halyard_seat_request.clear()
+	_clear_network_halyard_repair_panel()
 	player.clear_cabin_containment()
 	if is_instance_valid(_cabin_ship) and _cabin_ship.is_inside_tree():
 		var frame := _cabin_ship.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
@@ -14905,10 +15981,41 @@ func _on_engine_state_changed(state: Variant, source_ship: HeroShip = null) -> v
 		pass
 
 
+func _on_paradox_primary_refused(reason: StringName, candidate: HeroShip) -> void:
+	if not is_instance_valid(candidate) or candidate != active_ship:
+		return
+	var text: String = {
+		&"weapon_cooldown": "Primary cycling",
+		&"engine_not_online": "Primary safe // engines offline",
+		&"primary_hull_blocked": "Primary blocked by cruiser hull",
+		&"primary_pilot_required": "Primary requires the current pilot",
+		&"primary_pilot_aim_only": "Primary uses pilot aim only",
+		&"weapon_component_failed": "Primary disabled // service required",
+		&"ship_destroyed": "Primary unavailable // cruiser destroyed",
+	}.get(reason,"Primary unavailable")
+	hud.set_objective(text)
+	if reason != &"weapon_cooldown":
+		var presentation := get_combat_audio_presentation()
+		if is_instance_valid(presentation):
+			presentation.play_dry_fire(candidate.global_position,candidate.get_instance_id())
+
+
 func _on_projectile_fired(origin: Vector3, direction: Vector3, source_ship: HeroShip = null) -> void:
 	var firing_ship := source_ship if is_instance_valid(source_ship) else active_ship
 	if not is_instance_valid(firing_ship) or firing_ship != active_ship:
 		return
+	if firing_ship.get_ship_id() == &"predator_provisional":
+		_last_player_shot_result = {"accepted": false, "resolved": false, "reason": &"unarmed"}
+		return
+	if firing_ship.get_ship_id() in [&"paradox_provisional", &"dynamic_provisional", &"katana_provisional"]:
+		# Only a synchronous emission from this physical pilot may enter combat.
+		# Direct callbacks and crew intent cannot mint another primary shot.
+		if not _piloting or _station_seated or not is_instance_valid(player) \
+				or not player.is_seated_at(firing_ship.get_pilot_seat_anchor()) \
+				or not bool(firing_ship.call("get_primary_pilot_claim_is_current")) \
+				or not bool(firing_ship.call("consume_primary_emission", origin, direction)):
+			_last_player_shot_result = {"accepted": false, "resolved": false, "reason": &"primary_pilot_not_current"}
+			return
 	if _network_session_mode == &"client":
 		# A client receives the server's already-resolved pulse presentation below;
 		# it never reaches CombatResolver or damage authority from local weapon input.
@@ -15635,7 +16742,8 @@ func bind_cinder_cargo_delivery_persistence(binding: Object) -> Dictionary:
 	return binding.call(
 		&"configure_cinder_cargo_delivery_persistence",
 		_runtime_settings_user_data_store,
-		CINDER_CARGO_DELIVERY_PERSISTENCE_SLOT
+		CINDER_CARGO_DELIVERY_PERSISTENCE_SLOT,
+		int(_game_flow_reward_authority.call(&"get_cinder_cargo_paid_generation_floor")) if _game_flow_reward_authority != null else 0
 	) as Dictionary
 
 
@@ -15701,6 +16809,11 @@ func restore_ember_relay_survey_persistence() -> Dictionary:
 func save_interrupted_ember_journey() -> Dictionary:
 	if not _ember_surface_journey_active:
 		return {"accepted": true, "reason": &"ember_active_journey_not_running"}
+	# Partial caldera routes have no durable counter contract. Refuse the whole
+	# save rather than report success while dropping an unpaid errand.
+	var caldera := get_ember_caldera_expedition_report()
+	if StringName(caldera.get("active_activity_id", &"")) != &"":
+		return {"accepted": false, "reason": &"ember_active_caldera_progress_unsupported"}
 	if _runtime_settings_user_data_store == null \
 			or _ember_relay_survey_persistence_binding == null \
 			or not _ember_relay_survey_persistence_binding.has_method(
@@ -15829,6 +16942,8 @@ func save_interrupted_aurora_visit() -> Dictionary:
 			visit,
 			"aurora-active-visit-%s" % str(visit.get("craft_home_berth_id", "")),
 		)
+	if bool(_aurora_interrupted_visit_save_status.get("accepted", false)):
+		_surface_visit_pending_retirements.erase(&"aurora")
 	return _aurora_interrupted_visit_save_status.duplicate(true)
 
 
@@ -15908,9 +17023,8 @@ func retire_shared_aurora_survey_checkpoint() -> Dictionary:
 	return _flush_shared_aurora_survey_checkpoint()
 
 
-## Resumes exactly one recorded Aurora visit, once per `Main`. The receipt is
-## retired only after the resume is accepted, so an interrupted resume stays
-## retryable rather than losing the trip.
+## Resumes exactly one recorded Aurora visit, once per `Main`. Acceptance starts
+## streaming; only the eventual settled physical handoff may retire its receipt.
 func restore_interrupted_aurora_visit() -> Dictionary:
 	if _aurora_interrupted_visit_restore_attempted:
 		return {"accepted": false, "reason": &"aurora_visit_restore_already_attempted"}
@@ -15927,19 +17041,12 @@ func restore_interrupted_aurora_visit() -> Dictionary:
 	var restored := _aurora_expedition.restore_interrupted_visit(
 		loaded.get("visit", {}) as Dictionary
 	)
-	# Retire only behind an accepted resume. A refused one leaves the receipt
-	# where it is, so the trip is still there to hand back next time.
 	var retired := {
 		"accepted": false, "reason": &"aurora_visit_restore_refused",
 	}
 	if bool(restored.get("accepted", false)):
-		retired = _aurora_expedition_persistence_binding.retire_interrupted_visit(
-			int(loaded.get("store_generation", -1)),
-			str(loaded.get("receipt_sha256", "")),
-			"aurora-active-visit-retire-%s" % str(
-				(loaded.get("visit", {}) as Dictionary).get("craft_home_berth_id", "")
-			),
-		)
+		retired = _queue_surface_visit_retirement(&"aurora", _aurora_expedition,
+			_aurora_expedition_persistence_binding, loaded)
 	_aurora_interrupted_visit_restore_status = {
 		"accepted": bool(restored.get("accepted", false)),
 		"reason": restored.get("reason", &"aurora_visit_restore_refused"),
@@ -15947,6 +17054,99 @@ func restore_interrupted_aurora_visit() -> Dictionary:
 		"retire": retired.duplicate(true),
 	}
 	return _aurora_interrupted_visit_restore_status.duplicate(true)
+
+
+## The admission dictionary's identity distinguishes a later visit by the same
+## owner/craft from this restore, without saving or inventing any authority.
+func _queue_surface_visit_retirement(
+		world_id: StringName, owner: RefCounted, binding: RefCounted, loaded: Dictionary,
+	) -> Dictionary:
+	var craft := owner.get("_ship") as HeroShip
+	var home := owner.get("_home") as ShipBerth
+	_surface_visit_pending_retirements[world_id] = {
+		"owner": owner, "binding": binding, "store": _runtime_settings_user_data_store,
+		"world_id": world.get_instance_id(), "player_id": player.get_instance_id(),
+		"player_parent_id": player.get_parent().get_instance_id(),
+		"craft_id": craft.get_instance_id(), "home_id": home.get_instance_id(),
+		"transition_generation": _transition_generation,
+		"admission": owner.get("_last_admission"),
+		"receipt_sha256": String(loaded.get("receipt_sha256", "")),
+		"visit": (loaded.get("visit", {}) as Dictionary).duplicate(true),
+	}
+	return {"accepted": false, "reason": StringName("%s_visit_restore_pending_settlement" % world_id)}
+
+
+## A finite handoff: wait without writes, then inspect the current parent and
+## attempt one exact-receipt CAS. A prepublication refusal leaves the receipt for
+## the next Main; published-but-unsynced results retain UserDataStore semantics.
+## This never becomes a per-frame retry. A recapture owns its new data.
+func _advance_surface_visit_retirement(
+		world_id: StringName, owner: RefCounted, binding: RefCounted,
+	) -> void:
+	if not _surface_visit_pending_retirements.has(world_id):
+		return
+	var pending: Dictionary = _surface_visit_pending_retirements[world_id]
+	var craft := owner.get("_ship") as HeroShip
+	var home := owner.get("_home") as ShipBerth
+	var stale: bool = not is_inside_tree() or is_queued_for_deletion() \
+		or pending.owner != owner or pending.binding != binding \
+		or pending.store != _runtime_settings_user_data_store \
+		or not is_instance_valid(world) or not world.is_inside_tree() or world.is_queued_for_deletion() \
+		or world.get_instance_id() != int(pending.world_id) \
+		or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+		or player.get_instance_id() != int(pending.player_id) \
+		or player.get_parent().get_instance_id() != int(pending.player_parent_id) \
+		or not is_instance_valid(craft) or craft.get_instance_id() != int(pending.craft_id) \
+		or not is_instance_valid(home) or home.get_instance_id() != int(pending.home_id) \
+		or _transition_generation != int(pending.transition_generation) \
+		or not is_same(owner.get("_last_admission"), pending.admission) \
+		or owner.get("state") not in [&"restoring", &"surface", &"landed"]
+	if stale:
+		_surface_visit_pending_retirements.erase(world_id)
+		return
+	var surface_context: Dictionary = owner.get("_restored_surface_context")
+	if not surface_context.is_empty():
+		if not pending.has("surface_context"):
+			pending["surface_context"] = surface_context
+			pending["restored_physics_frame"] = Engine.get_physics_frames()
+			return
+		if not is_same(surface_context, pending.surface_context):
+			_surface_visit_pending_retirements.erase(world_id)
+			return
+	# force_recovery_to_on_foot teleports the capsule. Its old floor flag is
+	# not a support witness; let Player run a real physics step at the new pose.
+	if not pending.has("restored_physics_frame") \
+			or Engine.get_physics_frames() <= int(pending.restored_physics_frame):
+		return
+	if not bool(owner.call(&"restored_surface_host_is_current")) \
+			or not bool(owner.call(&"settled_surface_is_current")) \
+			or owner.get("state") != &"surface" or _transition_busy or _recovering or _piloting \
+			or phase != Phase.APPROACH_SHIP or player.is_sleeping() or player.is_seated() \
+			or not player.is_control_enabled() or not player.is_physics_processing() or not player.is_on_floor() \
+			or player.collision_layer == 0 or player.collision_mask == 0 \
+			or int(player.get("_embodiment_state")) != PlayerController.EmbodimentState.ON_FOOT \
+			or bool(player.get("_boarding_completion_pending")) \
+			or bool(player.get("_disembarking_completion_pending")):
+		return
+	# Remove automatic work before any I/O. Refreshing the observed parent lets
+	# unrelated settings/activity commits coexist, but cannot adopt a newer visit.
+	_surface_visit_pending_retirements.erase(world_id)
+	var current: Dictionary = binding.call(&"load_interrupted_visit")
+	var retired: Dictionary = current.duplicate(true)
+	if bool(current.get("accepted", false)):
+		if String(current.get("receipt_sha256", "")) != String(pending.receipt_sha256) \
+				or current.get("visit", {}) != pending.visit:
+			retired = {"accepted": false, "reason": &"surface_visit_receipt_replaced"}
+		elif _runtime_settings_user_data_store.get_loaded_source() != &"primary":
+			retired = {"accepted": false, "reason": &"surface_visit_store_recovery_required"}
+		else:
+			retired = binding.call(&"retire_interrupted_visit",
+				int(current.get("store_generation", -1)), String(pending.receipt_sha256),
+				"%s-active-visit-retire-%s" % [world_id, String(pending.visit.get("craft_home_berth_id", ""))])
+	if world_id == &"aurora":
+		_aurora_interrupted_visit_restore_status["retire"] = retired.duplicate(true)
+	else:
+		_rime_interrupted_visit_restore_status["retire"] = retired.duplicate(true)
 
 
 ## Detached diagnostics for the interrupted-Aurora-visit bridge.
@@ -16111,6 +17311,49 @@ func _restore_ember_surface_persistence_for_admission() -> Dictionary:
 			_ember_interrupted_journey_restore_status = interrupted.duplicate(true)
 		return interrupted.duplicate(true)
 	return terminal.duplicate(true)
+
+
+## Explicit abandonment declines only this Main's observed Ember receipt.
+## The existing planner preserves earned debt while making unfinished work
+## passive. Ordinary cancellation, shutdown and other worlds never use this.
+func _decline_saved_ember_journey_for_abandon() -> Dictionary:
+	var store := _runtime_settings_user_data_store
+	if store == null:
+		return {"accepted": true, "reason": &"ember_abandon_no_saved_checkpoint"}
+	var payload := store.get_snapshot()
+	var key := String(EMBER_RELAY_SURVEY_PERSISTENCE_SLOT)
+	if not payload.has(key):
+		return {"accepted": true, "reason": &"ember_abandon_no_saved_checkpoint"}
+	if store.get_loaded_source() != &"primary":
+		return {"accepted": false, "reason": &"ember_abandon_store_recovery_required"}
+	var persistence := EmberRelaySurveyPersistenceBinding.new()
+	persistence.configure(store, EMBER_RELAY_SURVEY_PERSISTENCE_SLOT)
+	var planned := persistence.plan_decline(payload)
+	if not bool(planned.get("accepted", false)):
+		return planned
+	var next := planned.get("payload", {}) as Dictionary
+	if next == payload:
+		return {"accepted": true, "reason": &"ember_abandon_no_saved_checkpoint"}
+	var expected_receipt := ""
+	if bool(_ember_interrupted_journey_save_status.get("accepted", false)):
+		expected_receipt = str(_ember_interrupted_journey_save_status.get("receipt_sha256", ""))
+	if expected_receipt.is_empty() and bool(_ember_interrupted_journey_restore_status.get("accepted", false)):
+		expected_receipt = str((_ember_interrupted_journey_restore_status.get("recovery", {}) as Dictionary).get("receipt_sha256", ""))
+	var recovery := (payload[key] as Dictionary).get("completion", {}) as Dictionary
+	if expected_receipt.is_empty() or str(recovery.get("receipt_sha256", "")) != expected_receipt:
+		return {"accepted": false, "reason": &"ember_abandon_checkpoint_changed"}
+	var rejection := _planetary_journey.get_explicit_ember_abandon_rejection()
+	if not rejection.is_empty():
+		return {"accepted": false, "reason": rejection}
+	# UserDataStore's CAS is synchronous and emits no runtime callbacks. The
+	# probed Host/cancel owners therefore remain current until their mutation.
+	var generation := store.get_generation()
+	var committed := store.commit(next, generation, "ember-abandon-checkpoint-%010d" % (generation + 1))
+	committed["ember_checkpoint_declined"] = bool(committed.get("accepted", false))
+	if bool(committed.get("accepted", false)):
+		_runtime_settings_commit_serial = maxi(_runtime_settings_commit_serial, store.get_generation())
+		_sync_production_runtime_settings_state()
+	return committed
 
 
 func get_ember_interrupted_journey_persistence_report() -> Dictionary:
@@ -16563,6 +17806,10 @@ func begin_ember_surface_journey(
 ## forwards the intent: the retained Ember surface binding owns the errand and
 ## the existing reward authority owns the payout.
 func begin_ember_caldera_expedition(activity_id: StringName) -> Dictionary:
+	if _runtime_settings_user_data_store != null:
+		var restored := _restore_paid_ember_caldera_expeditions()
+		if not bool(restored.get("accepted", false)):
+			return restored
 	if not is_instance_valid(ember_surface_loop_production_binding):
 		return {"accepted": false, "reason": &"ember_surface_binding_unavailable"}
 	var started := ember_surface_loop_production_binding.start_caldera_expedition(activity_id)
@@ -16578,6 +17825,29 @@ func abandon_ember_caldera_expedition(
 	return ember_surface_loop_production_binding.abandon_caldera_expedition(
 		activity_id, reason
 	)
+
+
+## Payment is already durable in the shared reward store. Only completion
+## acknowledgements cross into a fresh caldera composition, never live runs.
+func _restore_paid_ember_caldera_expeditions() -> Dictionary:
+	if _runtime_settings_user_data_store == null or _game_flow_reward_authority == null \
+			or not is_instance_valid(ember_surface_loop_production_binding):
+		return {"accepted": false, "reason": &"ember_paid_caldera_authority_unavailable"}
+	var payload := _runtime_settings_user_data_store.get_snapshot()
+	var completed := PackedStringArray()
+	if payload.has(String(GameFlowRewardAuthority.SLOT_ID)):
+		if _runtime_settings_user_data_store.get_loaded_source() != &"primary":
+			return {"accepted": false, "reason": &"ember_paid_caldera_authority_recovery_required"}
+		var record: Variant = payload.get(String(GameFlowRewardAuthority.SLOT_ID))
+		var validation := _game_flow_reward_authority.call(&"validate_record", record) as Dictionary
+		if not bool(validation.get("accepted", false)):
+			return {"accepted": false, "reason": &"ember_paid_caldera_authority_invalid"}
+		var counts := (record as Dictionary).get("reward_counts", {}) as Dictionary
+		for activity_id: StringName in EmberCalderaExpeditionActivity.ACTIVITY_IDS:
+			var spec := EmberCalderaExpeditionActivity.ACTIVITY_SPECS[activity_id] as Dictionary
+			if int(counts.get(String(spec.reward_id), 0)) > 0:
+				completed.append(String(activity_id))
+	return ember_surface_loop_production_binding.acknowledge_paid_caldera_expeditions(completed)
 
 
 func get_ember_caldera_expedition_report() -> Dictionary:
@@ -17197,6 +18467,10 @@ func _register_flyable_ships() -> void:
 			candidate.global_transform = berth_transform
 			candidate.set_piloted(false)
 		ships.append(candidate)
+		if candidate_id == &"dynamic_provisional":
+			candidate.set(&"lifecycle_reset_guard", _authorize_dynamic_reset.bind(candidate))
+		if candidate_id == &"katana_provisional":
+			candidate.set(&"lifecycle_reset_guard", _authorize_katana_reset.bind(candidate))
 		candidate.add_to_group("flyable_ships")
 		_connect_flyable_ship_signals(candidate)
 	ships.sort_custom(func(first: HeroShip, second: HeroShip) -> bool:
@@ -17510,6 +18784,9 @@ func get_live_combat_source_roster_audit() -> Dictionary:
 		{"entity": get_node_or_null("WingSkirmisherWing") as FlankingSkirmisherOpponent, "source_id": 2104},
 		{"entity": get_node_or_null("CourierRunner") as CourierRunnerOpponent, "source_id": 2105},
 		{"entity": get_node_or_null("TorpedoBoat") as TorpedoBoatOpponent, "source_id": 2106},
+		{"entity": get_node_or_null("PerimeterPicket") as StandoffPicketOpponent, "source_id": 2131},
+		{"entity": get_node_or_null("PerimeterScatter") as FlankingSkirmisherOpponent, "source_id": 2132},
+		{"entity": get_node_or_null("PerimeterPress") as ResolverBackedOpponent, "source_id": 2133},
 	]
 	for authored in authored_reinforcements:
 		var reinforcement := authored["entity"] as RangeOpponent
@@ -17659,7 +18936,56 @@ func _combat_registration_matches(
 	return true
 
 
+## Reads the exact registered resolver envelope without registering or firing.
+func get_pilot_weapon_budget_source(candidate: HeroShip) -> Dictionary:
+	if not is_instance_valid(candidate) or candidate not in ships or not candidate.is_inside_tree() \
+			or candidate.is_queued_for_deletion() or candidate.is_destroyed():
+		return {}
+	if not is_instance_valid(combat_authority):
+		return {}
+	var ship_id := candidate.get_ship_id()
+	if ship_id == &"predator_provisional":
+		return {"ship_id": str(ship_id), "status": "UNARMED"}
+	var combat_id := CINDER_BOMBER_WEAPON_ID if ship_id == CINDER_BOMBER_SHIP_ID else _get_player_combat_weapon_id(candidate)
+	if combat_id.is_empty():
+		return {}
+	var expected := _get_player_weapon_profiles(candidate)
+	if expected.is_empty() or not _combat_registration_matches(candidate, int(PLAYER_SOURCE_IDS.get(ship_id, 0)), PLAYER_FACTION, expected):
+		return {}
+	var context_ids := {"combat": combat_id}
+	if candidate == ship:
+		context_ids["tutorial_range"] = RANGE_WEAPON_ID
+	var profiles := {}
+	for context: String in context_ids:
+		var weapon_id: StringName = context_ids[context]
+		var profile := combat_authority.get_weapon_profile(candidate, weapon_id)
+		if profile.is_empty() or profile != expected.get(weapon_id, {}):
+			return {}
+		profiles[context] = {"weapon_id": str(weapon_id), "resolver_profile": profile}
+	var selected := "tutorial_range" if candidate == ship and phase in [Phase.LAUNCH, Phase.TARGET_PRACTICE] else "combat"
+	return {"ship_id": str(ship_id), "status": "SOURCED", "selected_context": selected,
+		"profiles": profiles, "constraints": candidate.get_pilot_weapon_constraints()}.duplicate(true)
+
+
 func _get_player_weapon_profiles(candidate: HeroShip) -> Dictionary:
+	if is_instance_valid(candidate) and candidate.get_ship_id() == &"katana_provisional":
+		if not bool(candidate.get("pilot_weapon_fitted")):
+			return {}
+		var profile := _get_arrow_combat_weapon_profile(candidate)
+		return {ARROW_COMBAT_WEAPON_ID:profile} if not profile.is_empty() else {}
+	if is_instance_valid(candidate) and candidate.get_ship_id() == &"dynamic_provisional":
+		# One adopted pilot pulse only. No generic Torrent or Bulwark crew fitout.
+		var profile := _get_bulwark_combat_weapon_profile(candidate)
+		return {BULWARK_COMBAT_WEAPON_ID:profile} if not profile.is_empty() else {}
+	if is_instance_valid(candidate) and candidate.get_ship_id() == &"predator_provisional":
+		return {}
+	if is_instance_valid(candidate) and candidate.get_ship_id() in [&"paradox_provisional", &"utopia_provisional"]:
+		var definition := candidate.call("get_weapon_definition") as WeaponDefinition
+		var profile := _get_migrated_player_combat_weapon_profile(candidate, definition,
+			JOVIAN_COMBAT_WEAPON_ID, JOVIAN_COMBAT_ORIGIN_TOLERANCE_METERS,
+			JOVIAN_COMBAT_PRESENTATION_ID, JOVIAN_COMBAT_FIRE_AUDIO_ID,
+			JOVIAN_COMBAT_IMPACT_AUDIO_ID, JOVIAN_COMBAT_DRY_FIRE_AUDIO_ID)
+		return {JOVIAN_COMBAT_WEAPON_ID: profile} if not profile.is_empty() else {}
 	var profiles := PLAYER_WEAPON_PROFILES.duplicate(true)
 	if not is_instance_valid(candidate):
 		return profiles
@@ -17687,7 +19013,7 @@ func _get_player_weapon_profiles(candidate: HeroShip) -> Dictionary:
 			return {}
 		profiles[ZENITH_COMBAT_WEAPON_ID] = migrated_profile
 		return profiles
-	if candidate.get_ship_id() == JOVIAN_SHIP_ID:
+	if candidate.get_ship_id() in [JOVIAN_SHIP_ID, TITAN_SHIP_ID]:
 		# Jovian has no legacy override after migration. Invalid modern weapon data
 		# must not borrow another craft's combat envelope.
 		var migrated_profile := _get_jovian_combat_weapon_profile(candidate)
@@ -17745,15 +19071,15 @@ func _get_player_combat_weapon_id(candidate: HeroShip) -> StringName:
 	match candidate.get_ship_id():
 		TORRENT_SHIP_ID:
 			return TORRENT_COMBAT_WEAPON_ID
-		ARROW_SHIP_ID:
+		ARROW_SHIP_ID, &"katana_provisional":
 			return ARROW_COMBAT_WEAPON_ID
 		ZENITH_SHIP_ID:
 			return ZENITH_COMBAT_WEAPON_ID
-		JOVIAN_SHIP_ID:
+		JOVIAN_SHIP_ID, TITAN_SHIP_ID, &"paradox_provisional", &"utopia_provisional":
 			return JOVIAN_COMBAT_WEAPON_ID
 		HALYARD_SHIP_ID:
 			return HALYARD_COMBAT_WEAPON_ID
-		BULWARK_SHIP_ID:
+		BULWARK_SHIP_ID, &"dynamic_provisional":
 			return BULWARK_COMBAT_WEAPON_ID
 		CINDER_LIGHT_INTERCEPTOR_SHIP_ID:
 			return CINDER_LIGHT_INTERCEPTOR_WEAPON_ID
@@ -17807,7 +19133,7 @@ func _get_jovian_combat_weapon_profile(candidate: HeroShip) -> Dictionary:
 		candidate,
 		JOVIAN_COMBAT_WEAPON_DEFINITION,
 		JOVIAN_COMBAT_WEAPON_ID,
-		JOVIAN_COMBAT_ORIGIN_TOLERANCE_METERS,
+		TITAN_COMBAT_ORIGIN_TOLERANCE_METERS if candidate.get_ship_id() == TITAN_SHIP_ID else JOVIAN_COMBAT_ORIGIN_TOLERANCE_METERS,
 		JOVIAN_COMBAT_PRESENTATION_ID,
 		JOVIAN_COMBAT_FIRE_AUDIO_ID,
 		JOVIAN_COMBAT_IMPACT_AUDIO_ID,
@@ -17952,6 +19278,12 @@ func _find_boarding_candidate() -> HeroShip:
 			and boarding_area.is_available_for(player)
 		):
 			continue
+		if not _has_current_physical_pilot_approach(candidate):
+			continue
+		if candidate.get_ship_id() == &"titan_provisional":
+			var frame := candidate.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+			if not is_instance_valid(frame) or not frame.contains_world_position(player.global_position):
+				continue
 		var distance_squared := interaction_origin.distance_squared_to(
 			boarding_area.global_position
 		)
@@ -17978,6 +19310,12 @@ func _find_boarding_candidate() -> HeroShip:
 				continue
 		elif not candidate.is_boardable():
 			continue
+		if not _has_current_physical_pilot_approach(candidate):
+			continue
+		if candidate.get_ship_id() == &"titan_provisional":
+			var frame := candidate.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+			if not is_instance_valid(frame) or not frame.contains_world_position(player.global_position):
+				continue
 		var distance_squared := interaction_origin.distance_squared_to(
 			candidate.get_boarding_position()
 		)
@@ -18027,7 +19365,8 @@ func _find_station_interaction_candidate() -> Node3D:
 		if candidate is ShipCrewSeat and _network_session_is_live() \
 				and not (_network_physical_crew_seat_is_wired(candidate) \
 					and ((_network_session_mode == &"server" and _network_engineer_binding != null) \
-						or (_network_session_mode == &"client" and _network_client_boarding_holds(candidate.get_ship())))):
+						or (_network_session_mode == &"client" and (_network_client_boarding_holds(candidate.get_ship()) \
+							or _can_request_network_halyard_cabin_berth(candidate))))):
 			continue
 		if candidate is ShipBoardingArea:
 			continue
@@ -18039,11 +19378,14 @@ func _find_station_interaction_candidate() -> Node3D:
 			var facing_dot: float = facing.dot(offset / distance)
 			if facing_dot < 0.05:
 				continue
-			# This chair borders the hatch and ordinary walking cabin route.
-			# Only deliberately aiming at it replaces those existing interactions.
-			if candidate is ShipCrewSeat and candidate.get_ship() is HalyardCrewTransport \
-					and candidate.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID \
-					and facing_dot < HALYARD_ENGINEER_SEAT_MIN_FACING_DOT:
+			# These chairs border the hatch and ordinary walking cabin route.
+			# Only deliberately aiming at them replaces those existing interactions.
+			if candidate is ShipCrewSeat \
+					and ((candidate.get_ship() is HalyardCrewTransport \
+						and candidate.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID) \
+						or (candidate.get_ship() is JovianLightFreighter \
+							and candidate.get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID)) \
+					and facing_dot < CABIN_ENGINEER_SEAT_MIN_FACING_DOT:
 				continue
 			# Favour what the player is looking at without making a slightly
 			# off-centre nearby control impossible to use.
@@ -18105,7 +19447,7 @@ func _cabin_cockpit_precedes_crew_seat(seat: ShipCrewSeat, origin: Vector3, faci
 	else:
 		var frame := _cabin_ship.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
 		var containment: Dictionary = player.get_cabin_containment_report()
-		if _network_session_is_live() or (_cabin_ship is not CinderCargoHauler and _cabin_ship is not HalyardCrewTransport) \
+		if _network_session_is_live() or (_cabin_ship is not CinderCargoHauler and _cabin_ship is not HalyardCrewTransport and _cabin_ship is not JovianLightFreighter) \
 				or not is_instance_valid(frame) or not frame.is_occupant_registered(player) \
 				or not bool(containment.get("active", false)) or containment.get("frame") != _cabin_ship \
 				or not is_instance_valid(_boarding_area) or _boarding_area.get_ship() != _cabin_ship \
@@ -18164,11 +19506,15 @@ func _get_landing_assist_report_for_ship(candidate: HeroShip) -> Dictionary:
 		) as Dictionary
 		if not StringName(resident_report.get("selected_berth_id", &"")).is_empty():
 			return resident_report
-		# The station has nothing for this pose. Out at the hulk that is the
-		# expected answer, so ask the one streamed berth before reporting that
-		# there is nowhere to land.
+		# Keep resident and HULK priority, then consult the current physical
+		# cargo berth. Streaming owns its lifetime; no berth is cached here.
 		var hulk_report := _get_station_hulk_landing_assist_report(candidate)
-		return hulk_report if not hulk_report.is_empty() else resident_report
+		if not hulk_report.is_empty():
+			return hulk_report
+		var cargo_report := _get_streamed_berth_landing_assist_report(
+			candidate, _get_current_cinder_cargo_berth()
+		)
+		return cargo_report if not cargo_report.is_empty() else resident_report
 	# Compatibility for marker-only custom worlds. Production always uses the
 	# complete non-mutating ShipBerth capture report above.
 	var berth_id := &""
@@ -18396,6 +19742,30 @@ func _landing_report_has_error(report: Dictionary, error_id: String) -> bool:
 	return errors.has(error_id)
 
 
+## A lost hull cannot satisfy ordinary disembark's supported-berth guard. Its
+## authority retires only the exact remote claims still held on that hull.
+func _release_network_destroyed_ship_boarding(craft: HeroShip) -> void:
+	var session := network_session
+	if _network_session_mode != &"server" or not is_instance_valid(session) \
+			or not session.is_server() or not session.is_session_active() \
+			or not is_instance_valid(craft) or not craft.is_destroyed() \
+			or not ships.has(craft):
+		return
+	var ship_id := craft.get_ship_id()
+	if _find_flyable_ship_by_id(ship_id) != craft:
+		return
+	for occupancy: Dictionary in session.get_boarding_snapshot().get("occupancies", []):
+		if StringName(occupancy.get("ship_id", &"")) != ship_id \
+				or int(occupancy.get("peer_id", 0)) <= 1:
+			continue
+		if session != network_session or not is_instance_valid(session) \
+				or not session.is_server() or not session.is_session_active() \
+				or not is_instance_valid(craft) or not craft.is_destroyed() \
+				or _find_flyable_ship_by_id(ship_id) != craft:
+			return
+		session.release_exact_server_boarding_occupancy(occupancy)
+
+
 func _on_ship_destroyed(
 		world_position: Vector3,
 		_inherited_velocity: Vector3,
@@ -18403,6 +19773,11 @@ func _on_ship_destroyed(
 	) -> void:
 	if not is_instance_valid(source_ship) or not ships.has(source_ship):
 		return
+	if source_ship.get_ship_id() == &"titan_provisional":
+		if is_instance_valid(titan_cargo) and titan_cargo.ship == source_ship:
+			titan_cargo.seal_destroyed_ship()
+		source_ship.call(&"recover_destroyed_local_occupants", world.get_player_spawn())
+	_release_network_destroyed_ship_boarding(source_ship)
 	if source_ship == _network_exterior_canopy_ship:
 		_cancel_network_exterior_transition()
 	_publish_network_damage_state(source_ship, 0.0, true)
@@ -19104,6 +20479,13 @@ func _start_default_free_flight_activity() -> void:
 	# not the generic moment a craft first leaves its berth.
 	if _selected_activity_kind == ACTIVITY_KIND_CONVOY_ESCORT:
 		return
+	# A later cargo departure/reboard is not a request to replay a retained
+	# race result. Only the initial/reset idle race starts automatically;
+	# explicit player start requests keep their existing restart semantics.
+	if _selected_activity_kind == ACTIVITY_KIND_TIMED_RACE and cinder_race_session != null:
+		var race_state := StringName(cinder_race_session.get_presentation_snapshot().get("state_id", &"idle"))
+		if race_state in [&"completed", &"failed"]:
+			return
 	if not _active_activity_id.is_empty():
 		var existing := get_active_activity_snapshot()
 		if bool(existing.get("running", false)):
@@ -19745,11 +21127,15 @@ func _sync_activity_reward_hud() -> void:
 
 func _on_cinder_session_presentation_changed(snapshot: Dictionary) -> void:
 	var fingerprint := _cinder_race_save_fingerprint(snapshot)
-	if not fingerprint.is_empty() \
-			and fingerprint != _cinder_race_session_saved_fingerprint:
+	var state_changed := not fingerprint.is_empty() \
+		and fingerprint != _cinder_race_session_saved_fingerprint
+	if state_changed:
 		save_cinder_race_session()
 	if _selected_activity_kind == ACTIVITY_KIND_TIMED_RACE:
-		_sync_activity_hud()
+		# Countdown/elapsed presentations need a fresh objective, not another
+		# unrelated directory snapshot and persistence rebind. State/gate/result
+		# changes still refresh that directory, including failed-save retries.
+		_sync_activity_hud(state_changed)
 
 
 func _cinder_race_save_fingerprint(snapshot: Dictionary) -> String:
@@ -19774,6 +21160,9 @@ func _on_cinder_session_owner_completed(snapshot: Dictionary, source_instance_id
 	if cinder_race_session != null and cinder_race_session.get_instance_id() == source_instance_id \
 			and bool(cinder_race_session.get_presentation_snapshot().get("attached", false)):
 		_on_cinder_session_completed(snapshot)
+		# Reward handoff saves the terminal fingerprint before the presentation
+		# signal. Its nearby best/result directory still needs this full refresh.
+		_sync_activity_hud()
 
 
 func _on_cinder_session_completed(snapshot: Dictionary) -> void:
@@ -20327,6 +21716,8 @@ func _save_cinder_asteroid_session(binding: Object, prospective_record: Dictiona
 				"reward_authority": false, "granted": false})
 			return binding.call("acknowledge_asteroid_field_reward", payload[slot]) as Dictionary
 		if int(next.generation) < int(old.generation) or int(next.generation) > int(old.generation) + 1 \
+				or (int(next.generation) == int(old.generation) and int(old.state) == CheckpointRouteActivity.State.IDLE \
+					and int(next.state) != CheckpointRouteActivity.State.IDLE) \
 				or (old.reward_requested and not old.reward_granted and record != payload[slot]) \
 				or (int(next.generation) == int(old.generation) \
 					and int(next.progress.next_checkpoint_index) < int(old.progress.next_checkpoint_index)):
@@ -20941,9 +22332,7 @@ func _sync_heavy_breach_activity_hud() -> bool:
 		running_scenario = StringName(snapshot.get("offered_scenario", running_scenario))
 	hud.call(
 		&"set_activity_objective",
-		"Torpedo run"
-			if running_scenario == EncounterScenarioDirector.SCENARIO_TORPEDO_RUN
-			else "Heavy breach",
+		_board_sortie_title(running_scenario),
 		snapshot
 	)
 	return true
@@ -20964,7 +22353,8 @@ func _sync_cinder_cargo_activity_hud() -> bool:
 	var state_id := StringName(cargo.get("state_id", &""))
 	var presentable := state_id == &"active" or (
 		state_id == &"completed"
-		and not bool(cargo.get("delivery_persisted", false))
+		and (not bool(cargo.get("delivery_persisted", false))
+			or bool(cargo.get("reward_retry_available", false)))
 	)
 	if not presentable:
 		return false
@@ -21068,8 +22458,9 @@ func _sync_cinder_asteroid_field_activity_hud() -> bool:
 	return true
 
 
-func _sync_activity_hud() -> void:
-	_sync_nearby_activity_hud()
+func _sync_activity_hud(refresh_nearby: bool = true) -> void:
+	if refresh_nearby:
+		_sync_nearby_activity_hud()
 	if _sync_heavy_breach_activity_hud():
 		return
 	if _sync_cinder_cargo_activity_hud():
@@ -21119,7 +22510,7 @@ func _sync_activity_hud() -> void:
 			&"set_activity_selection_state",
 			_selected_activity_kind,
 			_activity_selection_locked,
-			board_status_reason,
+			_activity_selection_supply_status(board_status_reason),
 			_cinder_family_reset_selection
 		)
 	if hud.has_method(&"set_patrol_branch_selection_state") \
@@ -21157,6 +22548,7 @@ func _sync_nearby_activity_hud() -> void:
 			_detach_nearby_activity_audio()
 			_set_unloaded_nearby_activity_hud()
 			return
+	bind_cinder_cargo_delivery_persistence(binding)
 	if _game_flow_reward_authority != null:
 		_configure_cinder_cargo_reward_handoff(binding)
 		_configure_cinder_structure_scan_reward_handoff(binding)
@@ -21164,7 +22556,6 @@ func _sync_nearby_activity_hud() -> void:
 		_configure_cinder_asteroid_field_reward_handoff(binding)
 	bind_cinder_race_best_persistence(binding)
 	bind_cinder_scan_discovery_persistence(binding)
-	bind_cinder_cargo_delivery_persistence(binding)
 	bind_cinder_mining_capacity_persistence(binding)
 	bind_cinder_convoy_arrival_persistence(binding)
 	_sync_hulk_power_restoration_binding()
@@ -21177,6 +22568,7 @@ func _sync_nearby_activity_hud() -> void:
 		convoy_activity["runtime_rebind_pending"] = convoy_presentation.get("runtime_rebind_pending", false)
 		convoy_activity["resume_craft_display_name"] = convoy_presentation.get("resume_craft_display_name", "")
 	snapshot["binding_available"] = true
+	snapshot["ember_save_context"] = _get_current_ember_save_context()
 	snapshot["hulk_power"] = get_hulk_power_restoration_snapshot()
 	_sync_nearby_activity_audio(snapshot)
 	if hud.has_method(&"set_nearby_activity_snapshot"):
@@ -21191,6 +22583,7 @@ func _set_unloaded_nearby_activity_hud() -> void:
 	hud.call(&"set_nearby_activity_snapshot", {
 		"host": {"activity": convoy_activity} if bool(convoy_activity.get("runtime_rebind_pending", false)) else {},
 		"binding_available": false,
+		"ember_save_context": _get_current_ember_save_context(),
 		"station_defense": _station_defense_nearby_activity_snapshot(),
 		"hulk_power": get_hulk_power_restoration_snapshot(),
 	})
@@ -21205,6 +22598,7 @@ func _station_defense_nearby_activity_snapshot() -> Dictionary:
 	var activity := (host.get("activity", {}) as Dictionary).duplicate(true)
 	if activity.is_empty():
 		return {}
+	activity["sortie_armed"] = bool(_get_station_defense_launch_arm().get("armed", false))
 	activity["presentation_source"] = &"station_defense_encounter_content"
 	activity["activity_authority"] = false
 	activity["combat_authority"] = false
@@ -21247,6 +22641,17 @@ func _initialize_optional_semantic_audio() -> void:
 	else:
 		optional_semantic_audio_composition.set_sources(cinder, planetary_cruise_binding)
 		optional_semantic_audio_composition.set_navigator_generation(navigator_generation)
+	_sync_solo_navigator_audio_lifetime()
+	_sync_client_navigator_audio_lifetime()
+	var local_claim := _solo_navigator_audio_claim()
+	if not local_claim.is_empty():
+		var bound: Dictionary = optional_semantic_audio_composition.set_local_navigator_claim(local_claim)
+		if bool(bound.get("accepted", false)) and _network_session_is_live():
+			_solo_navigator_audio_network_context = {
+				"session": network_session, "binding": _network_engineer_binding,
+				"craft": _solo_crew_ship, "authority": _solo_crew_authority,
+				"migration": int(network_session.get_migration_snapshot().get("migration_generation", 0)),
+			}
 	_sync_cinder_navigator_hud_composition(navigator_generation)
 
 
@@ -21260,17 +22665,310 @@ func _sync_optional_semantic_audio() -> void:
 		optional_semantic_audio_composition.set_navigator_generation(
 			_get_cinder_navigator_presentation_generation()
 		)
+	_sync_solo_navigator_audio_lifetime()
+	_sync_client_navigator_audio_lifetime()
 	_sync_cinder_navigator_hud_composition(
 		_get_cinder_navigator_presentation_generation()
 	)
 
 
+## Client navigator playback consumes only the exact current adapter's applied
+## crew stream. Physical passenger readiness is deliberately not a receipt.
+func _sync_client_navigator_audio_lifetime() -> void:
+	if not is_inside_tree() or _network_session_mode != &"client" \
+			or not _network_session_is_live() or network_session.is_server():
+		_disconnect_client_navigator_audio()
+		return
+	if _client_navigator_audio_adapter != network_session:
+		_disconnect_client_navigator_audio()
+		_client_navigator_audio_adapter = network_session
+	var migration := int(network_session.get_migration_snapshot().get("migration_generation", 0))
+	var rebind := not _client_navigator_audio_callback.is_valid()
+	if migration != _client_navigator_audio_migration:
+		_client_navigator_audio_migration = migration
+		_clear_client_navigator_audio_context()
+		rebind = true
+	var context := _current_client_navigator_audio_context()
+	if context != _client_navigator_audio_context:
+		_clear_client_navigator_audio_context()
+		_client_navigator_audio_context = context
+		rebind = true
+	_retire_client_navigator_requests_if_lost()
+	if rebind:
+		if _client_navigator_result_callback.is_valid() and network_session.navigator_request_result_received.is_connected(_client_navigator_result_callback):
+			network_session.navigator_request_result_received.disconnect(_client_navigator_result_callback)
+		if _client_navigator_audio_callback.is_valid() and network_session.crew_snapshot_applied.is_connected(_client_navigator_audio_callback):
+			network_session.crew_snapshot_applied.disconnect(_client_navigator_audio_callback)
+		_client_navigator_audio_epoch += 1
+		_client_navigator_audio_callback = _on_client_navigator_crew_applied.bind(network_session, _client_navigator_audio_epoch, migration)
+		network_session.crew_snapshot_applied.connect(_client_navigator_audio_callback)
+		_client_navigator_result_callback = _on_client_navigator_request_result.bind(network_session, _client_navigator_audio_epoch, migration)
+		network_session.navigator_request_result_received.connect(_client_navigator_result_callback)
+	if is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.set_client_navigator_context(_client_navigator_audio_context)
+
+
+func _current_client_navigator_audio_context() -> Dictionary:
+	var peer := _network_client_peer_id()
+	if peer <= 1 or _client_navigator_audio_migration <= 0:
+		return {}
+	var offer: Dictionary = network_session.get_server_offer()
+	var admission: Dictionary = offer.get("admission", {})
+	var admitted_peer: Dictionary = admission.get("peer", {})
+	var transport: Dictionary = offer.get("transport", {})
+	var offered_epoch: Dictionary = (offer.get("migration", {}) as Dictionary).get("epoch", {})
+	var current_epoch: Dictionary = network_session.get_migration_snapshot()
+	if admission.get("accepted") != true or int(admitted_peer.get("peer_id", 0)) != peer \
+			or int(admitted_peer.get("peer_generation", 0)) <= 0 \
+			or int(transport.get("peer_id", 0)) != peer \
+			or int(transport.get("peer_generation", 0)) != int(admitted_peer.peer_generation):
+		return {}
+	for key: String in ["package_generation", "session_generation", "migration_generation"]:
+		if int(offered_epoch.get(key, 0)) <= 0 or offered_epoch.get(key) != current_epoch.get(key):
+			return {}
+	var craft: HeroShip = _network_client_remote_helm_ship()
+	if craft == null and phase == Phase.IN_FLIGHT_CABIN and _network_client_boarding_holds(_cabin_ship):
+		craft = _cabin_ship
+	if not craft is CinderCargoHauler or not craft.is_inside_tree() \
+			or craft.is_queued_for_deletion() or craft.is_destroyed():
+		return {}
+	return {"adapter": network_session,
+		"peer": peer, "peer_generation": int(admitted_peer.peer_generation),
+		"session_generation": int(current_epoch.session_generation),
+		"package_generation": int(current_epoch.package_generation),
+		"migration": _client_navigator_audio_migration, "craft": craft,
+		"boarding": _network_client_boarding_claim.duplicate(true)}
+
+
+func _clear_client_navigator_audio_context() -> void:
+	_client_navigator_pending.clear()
+	_client_navigator_audio_context.clear()
+	if is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.clear_client_navigator()
+
+
+func _disconnect_client_navigator_audio() -> void:
+	if is_instance_valid(_client_navigator_audio_adapter) and _client_navigator_result_callback.is_valid() \
+			and _client_navigator_audio_adapter.navigator_request_result_received.is_connected(_client_navigator_result_callback):
+		_client_navigator_audio_adapter.navigator_request_result_received.disconnect(_client_navigator_result_callback)
+	_client_navigator_result_callback = Callable()
+	if is_instance_valid(_client_navigator_audio_adapter) and _client_navigator_audio_callback.is_valid() \
+			and _client_navigator_audio_adapter.crew_snapshot_applied.is_connected(_client_navigator_audio_callback):
+		_client_navigator_audio_adapter.crew_snapshot_applied.disconnect(_client_navigator_audio_callback)
+	_client_navigator_audio_adapter = null
+	_client_navigator_audio_callback = Callable()
+	_client_navigator_audio_epoch += 1
+	_client_navigator_audio_migration = 0
+	_client_navigator_audio_seen.clear()
+	_clear_client_navigator_audio_context()
+
+
+## Pending refusals pin the physical chair separately from accepted receipt
+## ownership, which must survive stand long enough for its matching real clear.
+func _client_navigator_request_claim() -> Dictionary:
+	var context := _client_navigator_audio_context
+	var seat := _network_engineer_client_seat
+	var source := _network_remote_body_intent_source
+	if context.is_empty() or _current_client_navigator_audio_context() != context \
+			or not is_instance_valid(player) or not is_instance_valid(seat) \
+			or not is_instance_valid(source) or not source.is_bound() \
+			or _network_engineer_stand_requested or not _station_seated or _transition_busy \
+			or seat.get_ship() != context.craft or seat.get_seat_id() != CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID \
+			or seat.get_role_contract().is_empty() or not player.is_seated_at(seat.get_seat_anchor()):
+		return {}
+	var view := _network_physical_crew_view()
+	var row := view.get("assignment", {}) as Dictionary
+	if view.get("seated") != true or view.get("ship_id") != context.craft.get_ship_id() \
+			or row.get("seat_id") != seat.get_seat_id() or row.get("role") != &"passenger" \
+			or row.get("avatar_id") != source.get_entity_id() \
+			or int(view.get("entity_generation", 0)) != source.get_entity_generation() \
+			or int(row.get("claim_sequence", 0)) != _network_engineer_client_claim \
+			or int(view.get("migration_generation", 0)) != int(context.migration):
+		return {}
+	return {"context": context.duplicate(), "player": player, "seat": seat, "source": source,
+		"avatar_id": row.avatar_id, "entity_generation": int(view.entity_generation),
+		"seat_generation": int(row.get("seat_generation", 0)), "claim_sequence": int(row.claim_sequence),
+		"binding_generation": int(view.get("binding_generation", 0))}
+
+
+func _retire_client_navigator_requests_if_lost() -> void:
+	if _client_navigator_pending.is_empty():
+		return
+	var claim := _client_navigator_request_claim()
+	for sequence: int in _client_navigator_pending.keys():
+		if _client_navigator_pending[sequence].claim != claim:
+			_client_navigator_pending.erase(sequence)
+	if _client_navigator_pending.is_empty() and is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.clear_client_navigator_results()
+
+
+func _on_client_navigator_request_result(packet: Dictionary, adapter: NetworkSessionAdapterType, epoch: int, migration: int) -> void:
+	if not is_inside_tree() or adapter != network_session or adapter != _client_navigator_audio_adapter \
+			or epoch != _client_navigator_audio_epoch or migration != _client_navigator_audio_migration \
+			or _network_session_mode != &"client" or not _network_session_is_live() or adapter.is_server() \
+			or migration != int(adapter.get_migration_snapshot().get("migration_generation", 0)) \
+			or not packet.get("request") is Dictionary or not packet.get("result") is Dictionary:
+		return
+	var request: Dictionary = packet.request
+	var sequence := int(request.get("request_sequence", 0))
+	var pending: Dictionary = _client_navigator_pending.get(sequence, {})
+	if pending.is_empty() or pending.request != request or pending.claim != _client_navigator_request_claim():
+		_retire_client_navigator_requests_if_lost()
+		return
+	var context: Dictionary = pending.claim.context
+	if int(packet.get("recipient_peer_id", 0)) != int(context.peer) \
+			or int(packet.get("peer_generation", 0)) != int(context.peer_generation) \
+			or int(packet.get("session_generation", 0)) != int(context.session_generation) \
+			or int(packet.get("migration_generation", 0)) != int(context.migration):
+		return
+	# Consume every authentic terminal once, including success and internal
+	# post-mutation failures. Only actual crew commands announce acceptance.
+	_client_navigator_pending.erase(sequence)
+	if packet.result.get("accepted") != false or not is_instance_valid(optional_semantic_audio_composition):
+		return
+	var previous_transition := _client_navigator_audio_presenting_transition
+	_client_navigator_audio_presenting_transition = ("result:%d:%d:%d" % [adapter.get_instance_id(), epoch, sequence]).sha256_text()
+	optional_semantic_audio_composition.present_cinder_client_navigator_result(packet.result, request, context)
+	_client_navigator_audio_presenting_transition = previous_transition
+
+
+func _on_client_navigator_crew_applied(result: Dictionary, adapter: NetworkSessionAdapterType, epoch: int, migration: int) -> void:
+	# A queued callback from a retired adapter, migration or Main cannot acquire
+	# a new source. Never bootstrap this listener from the adapter's cache.
+	if not is_inside_tree() or adapter != network_session or adapter != _client_navigator_audio_adapter \
+			or epoch != _client_navigator_audio_epoch or migration != _client_navigator_audio_migration \
+			or _network_session_mode != &"client" or not _network_session_is_live() \
+			or adapter.is_server() or result.get("accepted") != true \
+			or StringName(result.get("status", &"")) != &"crew_snapshot_applied" \
+			or not result.get("snapshot") is Dictionary:
+		return
+	if migration != int(adapter.get_migration_snapshot().get("migration_generation", 0)):
+		return
+	var snapshot: Dictionary = result.snapshot
+	if int(snapshot.get("migration_generation", 0)) != migration or not snapshot.get("commands") is Array:
+		return
+	if _current_client_navigator_audio_context() != _client_navigator_audio_context:
+		_sync_client_navigator_audio_lifetime()
+		return
+	for value: Variant in snapshot.commands:
+		if adapter != network_session or adapter != _client_navigator_audio_adapter \
+				or epoch != _client_navigator_audio_epoch or migration != _client_navigator_audio_migration \
+				or migration != int(adapter.get_migration_snapshot().get("migration_generation", 0)):
+			return
+		if not value is Dictionary:
+			continue
+		var command: Dictionary = value
+		if StringName(command.get("action", &"")) not in [&"passenger_ping", &"passenger_ping_clear"]:
+			continue
+		var identity: Array = []
+		for field: String in ["action", "migration_generation", "peer_id", "avatar_id", "peer_generation", "seat_id", "seat_generation", "ship_id", "ship_generation", "request_sequence", "server_tick"]:
+			identity.append(command.get(field))
+		var receipt_key := JSON.stringify(identity).sha256_text()
+		if _client_navigator_audio_seen.has(receipt_key):
+			continue
+		_client_navigator_audio_seen[receipt_key] = true
+		if _client_navigator_audio_context.is_empty() or not is_instance_valid(optional_semantic_audio_composition):
+			continue
+		if not _client_navigator_command_is_recipient(command, snapshot):
+			continue
+		var previous_transition := _client_navigator_audio_presenting_transition
+		_client_navigator_audio_presenting_transition = ("%d:%d:%s" % [adapter.get_instance_id(), epoch, receipt_key]).sha256_text()
+		optional_semantic_audio_composition.present_cinder_client_navigator_command(command, _client_navigator_audio_context)
+		_client_navigator_audio_presenting_transition = previous_transition
+
+
+func _client_navigator_command_is_recipient(command: Dictionary, snapshot: Dictionary) -> bool:
+	var context := _client_navigator_audio_context
+	var craft: HeroShip = context.craft
+	if StringName(command.get("action", &"")) not in [&"passenger_ping", &"passenger_ping_clear"] \
+			or StringName(command.get("ship_id", &"")) != craft.get_ship_id() \
+			or StringName(command.get("seat_id", &"")) != CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID \
+			or StringName(command.get("role", &"")) != &"passenger" \
+			or int(command.get("migration_generation", 0)) != int(context.migration):
+		return false
+	if StringName(command.get("action", &"")) == &"passenger_ping_clear":
+		# Only the existing binding's exact known active receipt can accept this;
+		# its physical assignment/role may already be empty in this publication.
+		return true
+	if int(command.get("peer_id", 0)) == int(context.peer):
+		return int(command.get("peer_generation", 0)) == int(context.peer_generation)
+	# Server-filtered same-ship recipients may sit in another authored role;
+	# cabin bodies alone do not establish that role. Use this applied snapshot.
+	var roles: Variant = snapshot.get("roles", [])
+	if roles is Array:
+		for value: Variant in roles:
+			if not value is Dictionary:
+				continue
+			var role: Dictionary = value
+			if int(role.get("peer_id", 0)) == int(context.peer) \
+					and int(role.get("peer_generation", 0)) == int(context.peer_generation) \
+					and StringName(role.get("ship_id", &"")) == craft.get_ship_id() \
+					and int(role.get("ship_generation", 0)) == int(command.get("ship_generation", 0)) \
+					and int(role.get("migration_generation", 0)) == int(context.migration):
+				return true
+	return false
+
+
+func _solo_navigator_audio_claim() -> Dictionary:
+	if not _solo_crew_ship is CinderCargoHauler \
+			or _solo_crew_seat_id != CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID \
+			or not _solo_crew_claim_is_current():
+		return {}
+	if (_network_session_is_live() or not _solo_navigator_audio_network_context.is_empty() \
+			or (_network_engineer_binding != null and _network_engineer_binding.owns_role_authority(_solo_crew_authority))) \
+			and not _host_owns_local_navigator_audio(_solo_crew_ship, _solo_crew_authority):
+		return {}
+	return {"craft": _solo_crew_ship, "authority": _solo_crew_authority,
+		"avatar_id": SOLO_CREW_AVATAR_ID, "seat_generation": _solo_crew_seat_generation,
+		"claim_sequence": int(_solo_crew_authority.get_assignment(1, SOLO_CREW_AVATAR_ID).get("claim_sequence", 0))}
+
+
+func _host_owns_local_navigator_audio(craft: HeroShip, owner: CrewSeatRoleAuthority) -> bool:
+	return _network_session_is_live() and _network_session_mode == &"server" \
+		and network_session.is_server() and _network_engineer_binding != null \
+		and _network_engineer_binding._session == network_session \
+		and _network_engineer_binding.loadmaster != null \
+		and _network_engineer_binding.loadmaster._session == network_session \
+		and _network_engineer_binding.loadmaster._migration == int(network_session.get_migration_snapshot().get("migration_generation", 0)) \
+		and _network_engineer_binding.owns_role_authority(owner) \
+		and _network_engineer_binding.role_authority_for(craft) == owner
+
+
+func _sync_solo_navigator_audio_lifetime() -> void:
+	if not is_instance_valid(optional_semantic_audio_composition):
+		return
+	var scope := _solo_navigator_audio_network_context
+	var lost_scope := _network_session_is_live() if scope.is_empty() else false
+	if not scope.is_empty():
+		lost_scope = not is_instance_valid(scope.get("craft")) \
+			or not is_instance_valid(scope.get("session")) \
+			or scope.get("session") != network_session \
+			or scope.get("binding") != _network_engineer_binding \
+			or not _host_owns_local_navigator_audio(scope.craft, scope.authority)
+		if not lost_scope:
+			lost_scope = int(scope.migration) != int(network_session.get_migration_snapshot().get("migration_generation", 0))
+	if lost_scope:
+		optional_semantic_audio_composition.clear_local_navigator()
+		_solo_navigator_audio_network_context.clear()
+	else:
+		optional_semantic_audio_composition.retire_local_navigator_if_lost()
+
+
+func _bind_solo_navigator_audio_claim() -> void:
+	if not _solo_navigator_audio_claim().is_empty():
+		_initialize_optional_semantic_audio()
+
+
 func _detach_optional_semantic_audio() -> void:
+	_disconnect_client_navigator_audio()
+	_solo_navigator_audio_network_context.clear()
 	if is_instance_valid(optional_semantic_audio_composition):
 		optional_semantic_audio_composition.detach()
 
 
 func _get_cinder_navigator_presentation_generation() -> int:
+	if _network_session_mode == &"client":
+		return 0
 	if _network_ship_authority_composition != null and is_instance_valid(_network_composition_ship) and _network_composition_ship is CinderCargoHaulerType:
 		return _network_ship_generation
 	if _network_engineer_binding != null and _network_engineer_binding.loadmaster != null:
@@ -21342,7 +23040,10 @@ func _forward_cinder_navigator_presentation(
 			):
 		return
 	_sync_cinder_navigator_presentations()
-	if is_instance_valid(optional_semantic_audio_composition):
+	var remote_refusal: bool = result.get("accepted") == false and _network_engineer_binding != null \
+		and _network_engineer_binding.loadmaster != null \
+		and _network_engineer_binding.loadmaster.is_submitting_remote_navigator_request()
+	if is_instance_valid(optional_semantic_audio_composition) and not remote_refusal:
 		optional_semantic_audio_composition.present_cinder_navigator_bridge_result(result)
 	if _cinder_navigator_ping_hud_composition == null \
 			or _cinder_navigator_presentation_ship_generation != navigator_generation:
@@ -21491,32 +23192,54 @@ func _get_cinder_navigator_crew_snapshot(
 func _sync_halyard_crew_semantic_audio() -> void:
 	if not is_instance_valid(halyard_crew_semantic_audio_binding):
 		return
-	if not is_instance_valid(active_ship) or active_ship.get_ship_id() != HALYARD_SHIP_ID \
+	if not is_instance_valid(active_ship) or not active_ship.is_inside_tree() \
+			or active_ship.get_ship_id() != HALYARD_SHIP_ID \
 			or not active_ship.has_method(&"get_crew_role_gameplay_snapshot"):
-		if bool(halyard_crew_semantic_audio_binding.get_snapshot().get("attached", false)):
-			halyard_crew_semantic_audio_binding.detach()
-		_last_halyard_crew_event_sequence = -2
+		_retire_halyard_crew_semantic_audio_source()
 		return
-	if not bool(halyard_crew_semantic_audio_binding.get_snapshot().get("attached", false)):
-		halyard_crew_semantic_audio_binding.attach(
-			int(halyard_crew_semantic_audio_binding.get_snapshot().get("generation", 0))
-		)
+	var source_instance_id := active_ship.get_instance_id()
+	if source_instance_id != _halyard_crew_audio_source_instance_id:
+		_retire_halyard_crew_semantic_audio_source()
+		_halyard_crew_audio_source_instance_id = source_instance_id
+	_initialize_halyard_crew_semantic_audio()
 	var snapshot := active_ship.call(&"get_crew_role_gameplay_snapshot") as Dictionary
 	var event_sequence := int(snapshot.get("authority_event_sequence", -1))
-	if event_sequence == _last_halyard_crew_event_sequence:
+	var repair := snapshot.get("engineer_repair", {}) as Dictionary
+	# Only repair observations participate in this second fence. Cooldown and
+	# stock readouts do not create sound events; role ordering keeps its meaning.
+	var repair_observation := {
+		"status": repair.get("status", &""),
+		"token": repair.get("token", (repair.get("receipt", {}) as Dictionary).get("token", -1)),
+		"component_id": repair.get("component_id", &""),
+		"component_generation": repair.get("component_generation", -1),
+		"progress": repair.get("progress", -1.0),
+	}
+	if event_sequence == _last_halyard_crew_event_sequence \
+			and repair_observation == _last_halyard_crew_repair_observation:
 		return
-	_last_halyard_crew_event_sequence = event_sequence
-	halyard_crew_semantic_audio_binding.present_crew_snapshot(snapshot)
+	var result := halyard_crew_semantic_audio_binding.present_crew_snapshot(snapshot) as Dictionary
+	if bool(result.get("accepted", false)):
+		_last_halyard_crew_event_sequence = event_sequence
+		_last_halyard_crew_repair_observation = repair_observation
+
+
+func _retire_halyard_crew_semantic_audio_source() -> void:
+	if is_instance_valid(halyard_crew_semantic_audio_binding):
+		if _halyard_crew_semantic_bound and is_instance_valid(audio) \
+				and audio.has_method(&"unbind_semantic_audio_source"):
+			audio.call(&"unbind_semantic_audio_source", halyard_crew_semantic_audio_binding, &"crew")
+		if bool(halyard_crew_semantic_audio_binding.get_snapshot().get("attached", false)):
+			halyard_crew_semantic_audio_binding.detach()
+	_halyard_crew_semantic_bound = false
+	_halyard_crew_audio_source_instance_id = 0
+	_last_halyard_crew_event_sequence = -2
+	_last_halyard_crew_repair_observation.clear()
 
 
 func _detach_halyard_crew_semantic_audio() -> void:
-	if is_instance_valid(halyard_crew_semantic_audio_binding):
-		halyard_crew_semantic_audio_binding.detach()
-	if _halyard_crew_semantic_bound and is_instance_valid(audio) \
-			and audio.has_method(&"detach_semantic_audio_sources"):
+	_retire_halyard_crew_semantic_audio_source()
+	if is_instance_valid(audio) and audio.has_method(&"detach_semantic_audio_sources"):
 		audio.call(&"detach_semantic_audio_sources")
-	_halyard_crew_semantic_bound = false
-	_last_halyard_crew_event_sequence = -2
 
 
 func _initialize_nearby_activity_audio() -> void:
@@ -21757,14 +23480,92 @@ func _build_nearby_activity_audio_snapshot(
 	return {}
 
 
+## The HUD holds a detached identity ticket, never save or actor authority.
+## Re-sampling at dispatch fences a pause page retained across a visit change.
+func _get_current_ember_save_context() -> Dictionary:
+	if not _ember_surface_journey_active or _transition_busy \
+			or not is_instance_valid(player) or not player.is_inside_tree() \
+			or player.is_queued_for_deletion() \
+			or not is_instance_valid(ember_surface_loop_host) \
+			or not ember_surface_loop_host.is_inside_tree() \
+			or ember_surface_loop_host.is_queued_for_deletion() \
+			or ember_surface_loop_host.get_phase() != EmberSurfaceLoopHost.Phase.ON_FOOT \
+			or not is_instance_valid(ember_surface_loop_production_binding) \
+			or not ember_surface_loop_production_binding.is_inside_tree() \
+			or ember_surface_loop_production_binding.is_queued_for_deletion() \
+			or not ember_surface_loop_production_binding.is_configured():
+		return {}
+	var host := ember_surface_loop_host.get_return_status_snapshot()
+	var identities := host.get("identities", {}) as Dictionary
+	var binding := ember_surface_loop_production_binding.get_caller_snapshot()
+	var bound_identities := binding.get("identities", {}) as Dictionary
+	if not bool(host.get("attached", false)) \
+			or StringName(host.get("phase_id", &"")) != &"on_foot" \
+			or int(host.get("generation", 0)) < 1 \
+			or int(host.get("attachment_generation", 0)) < 1 \
+			or int(identities.get("player_instance_id", 0)) != player.get_instance_id() \
+			or int(bound_identities.get("host_instance_id", 0)) != ember_surface_loop_host.get_instance_id() \
+			or int(bound_identities.get("player_instance_id", 0)) != player.get_instance_id():
+		return {}
+	var activity: Dictionary = (binding.get("planetary_surface", {}) as Dictionary).get("adapter", {}).get("activity_reward", {}) as Dictionary
+	var session: Object = ember_surface_loop_host.get_travel_session_observation_source()
+	return {
+		"activity_generation": int(activity.get("activity_generation", 0)),
+		"session_instance_id": session.get_instance_id() if is_instance_valid(session) else 0,
+		"world_id": &"ember_moon",
+		"host_instance_id": ember_surface_loop_host.get_instance_id(),
+		"host_generation": int(host.generation),
+		"attachment_generation": int(host.attachment_generation),
+		"player_instance_id": player.get_instance_id(),
+		"binding_instance_id": ember_surface_loop_production_binding.get_instance_id(),
+		"binding_generation": int(binding.get("generation", 0)),
+	}
+
+
+func _save_ember_from_nearby_activity_intent(intent: Dictionary) -> Dictionary:
+	var current := _get_current_ember_save_context()
+	if current.is_empty() or intent.get("ember_save_context", {}) != current:
+		return {"accepted": false, "reason": &"ember_save_context_stale", "status": &"failed_write"}
+	var result: Dictionary
+	if ember_surface_loop_production_binding.has_pending_relay_terminal_publication():
+		var caldera: Dictionary = get_ember_caldera_expedition_report()
+		if StringName(caldera.get("active_activity_id", &"")) != &"":
+			result = {"accepted": false, "reason": &"ember_active_caldera_progress_unsupported"}
+		else:
+			result = ember_surface_loop_production_binding.retry_relay_terminal_publication(current)
+			if bool(result.get("accepted", false)):
+				_runtime_settings_commit_serial = maxi(_runtime_settings_commit_serial, _runtime_settings_user_data_store.get_generation())
+				_sync_production_runtime_settings_state()
+		_ember_interrupted_journey_save_status = result.duplicate(true)
+	else:
+		result = save_interrupted_ember_journey()
+	# The existing persistence receipt keeps its binding_reason and atomic
+	# failure details; the presenter consumes its established status vocabulary.
+	result["status"] = &"saved" if bool(result.get("accepted", false)) \
+		and result.get("binding_reason") in [&"active_journey_saved", &"terminal_publication_saved"] else &"failed_write"
+	return result
+
+
 func _on_hud_nearby_activity_intent_requested(intent: Dictionary) -> void:
 	var activity_id := StringName(str(intent.get("activity_id", &"")))
 	var action := StringName(str(intent.get("reason", &"")))
+	# Presenter intents already carry both fields. Keep legacy reason-only
+	# callers while reconciling the actual Save/Load button protocol.
+	if action == &"save_requested" and StringName(intent.get("action", &"")) == &"save_progress":
+		action = &"save_progress"
+	elif action == &"load_requested" and StringName(intent.get("action", &"")) == &"load_progress":
+		action = &"load_progress"
 	var binding := _get_nearby_activity_binding()
 	if action in [&"save_progress", &"load_progress"]:
-		if not is_instance_valid(binding):
-			return
-		var persistence_result := _handle_nearby_activity_persistence(binding, action, intent)
+		var persistence_result: Dictionary
+		if action == &"save_progress" and (intent.has("ember_save_context") \
+				or not _get_current_ember_save_context().is_empty()):
+			persistence_result = _save_ember_from_nearby_activity_intent(intent)
+		elif is_instance_valid(binding):
+			persistence_result = _handle_nearby_activity_persistence(binding, action, intent)
+		else:
+			persistence_result = {"accepted": false, "reason": &"cinder_reach_unloaded",
+				"status": &"failed_write" if action == &"save_progress" else &"load_failed"}
 		if hud.has_method(&"apply_nearby_activity_persistence_result"):
 			hud.call(&"apply_nearby_activity_persistence_result", persistence_result)
 		return
@@ -21976,7 +23777,8 @@ func _start_nearby_activity(binding: Node, activity_id: StringName) -> Dictionar
 			)
 			if StringName(cargo.get("state_id", &"")) == &"completed" \
 					and int(cargo.get("generation", 0)) > 0 \
-					and not bool(cargo.get("delivery_persisted", false)):
+					and (not bool(cargo.get("delivery_persisted", false)) \
+						or bool(cargo.get("reward_retry_available", false))):
 				var configured := _configure_cinder_cargo_reward_handoff(binding)
 				if not bool(configured.get("accepted", false)):
 					return configured
@@ -22315,6 +24117,22 @@ func _cargo_delivery_phase_id(state: int, next_phase_index: int) -> StringName:
 	return &"outbound" if next_phase_index <= 0 else &"return"
 
 
+func _activity_selection_supply_status(status_reason: StringName) -> StringName:
+	# Read the same authority as departure without probing or starting a run.
+	# Preserve lifecycle locks and rejected-selection feedback.
+	if (
+		_selected_activity_kind == ACTIVITY_KIND_CARGO_DELIVERY
+		and not _activity_selection_locked
+		and status_reason in [&"", &"selected", &"already_selected"]
+		and cargo_transfer_authority != null
+		and cargo_transfer_authority.get_quantity(
+			_cargo_delivery_source_handle, CARGO_DELIVERY_ITEM_ID
+		) < CARGO_DELIVERY_QUANTITY
+	):
+		return &"insufficient_source_quantity"
+	return status_reason
+
+
 func _on_hud_activity_selection_requested(activity_kind: StringName) -> void:
 	var result: Dictionary
 	var repeat_requested := false
@@ -22343,7 +24161,7 @@ func _on_hud_activity_selection_requested(activity_kind: StringName) -> void:
 			&"set_activity_selection_state",
 			_selected_activity_kind,
 			_activity_selection_locked,
-			status_reason,
+			_activity_selection_supply_status(status_reason),
 			_cinder_family_reset_selection
 		)
 
@@ -22549,7 +24367,7 @@ func _recall_pilot_to_deck() -> void:
 
 
 func _replenish_destroyed_ship(destroyed_ship: HeroShip) -> void:
-	if not is_instance_valid(destroyed_ship):
+	if not is_instance_valid(destroyed_ship) or not destroyed_ship.is_destroyed():
 		return
 	var instance_id := destroyed_ship.get_instance_id()
 	if _regeneration_pending.has(instance_id):
@@ -22647,12 +24465,135 @@ func _attempt_pending_regeneration(
 			and not _ship_owns_exact_occupied_berth(pending_ship, berth_id)):
 		_release_ship_berth(pending_ship)
 		return
+	if pending_ship.get_ship_id() == &"titan_provisional" \
+			and (not is_instance_valid(titan_cargo) or titan_cargo.ship != pending_ship \
+			or not titan_cargo.restore_regenerated_ship()):
+		return
 	hud.toast(
 		"Berth regeneration complete",
 		"%s is available again" % pending_ship.get_display_name(),
 		2.2
 	)
 	_regeneration_pending.erase(instance_id)
+
+
+## Dynamic keeps the shared receipt/lease transaction. The candidate's public
+## reset entry point must prove the same production home and actor safety as
+## timer recovery, including a second proof when its receipt actually commits.
+func _authorize_dynamic_reset(spawn_transform: Transform3D, craft: HeroShip) -> bool:
+	if not is_inside_tree() or is_queued_for_deletion() or not is_instance_valid(craft) \
+			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft not in ships \
+			or craft.get_ship_id() != &"dynamic_provisional" \
+			or craft.get_home_berth_id() != &"dynamic_home_berth" \
+			or not is_instance_valid(world) or not world.has_berth(&"dynamic_home_berth"):
+		return false
+	var berth := world.get_berth_node(&"dynamic_home_berth") as ShipBerth
+	if not craft.has_method(&"get_reset_collision_bounds"):
+		return false
+	var reset_bounds: AABB = craft.call(&"get_reset_collision_bounds")
+	if berth == null or not spawn_transform.is_equal_approx(berth.get_dock_transform()) \
+			or not berth.can_accept(craft.get_ship_definition(), craft) \
+			or not berth.contains_oriented_bounds(spawn_transform, reset_bounds) \
+			or not _dynamic_reset_actor_clear(craft, spawn_transform):
+		return false
+	var instance_id := craft.get_instance_id()
+	if craft.is_destroyed():
+		if not _regeneration_attempts_active.has(instance_id) \
+				or not _pending_regeneration_is_current(instance_id, craft) \
+				or Time.get_ticks_msec() < int((_regeneration_pending.get(instance_id, {}) as Dictionary).get("ready_at_msec", 0)):
+			return false
+		# The first preflight precedes acquisition. The existing coordinator sets
+		# this guard only after it has acquired the exact home lease for commit.
+		return not _regeneration_lease_guarded_instance_ids.has(instance_id) \
+			or _ship_owns_exact_occupied_berth(craft, &"dynamic_home_berth")
+	var telemetry := craft.get_telemetry()
+	if _transition_busy or _piloting or _station_seated or _regeneration_pending.has(instance_id) \
+			or not bool(telemetry.get("landed", false)) or craft.velocity.length() > 0.01 \
+			or StringName(telemetry.get("engine_state", &"")) != HeroShip.ENGINE_OFFLINE \
+			or not HeroShip._landing_transforms_match(craft.global_transform, berth.get_dock_transform()) \
+			or not berth.contains_oriented_bounds(craft.global_transform, craft.get_landing_collision_report().local_bounds) \
+			or not _ship_owns_exact_occupied_berth(craft, &"dynamic_home_berth") \
+			or not is_instance_valid(player) or not player.is_inside_tree() \
+			or player.is_queued_for_deletion() or player.is_seated() or player.is_sleeping() \
+			or not player.is_control_enabled() or not player.is_on_floor():
+		return false
+	return true
+
+
+func _dynamic_reset_actor_clear(craft: HeroShip, spawn_transform: Transform3D) -> bool:
+	# Check the real capsule at the destination, including its collision offset.
+	# This also protects a person who walks onto a temporarily empty recovery
+	# berth while its destroyed hull is elsewhere in the world.
+	if not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion():
+		return false
+	var collision := player.get_node_or_null("PlayerCollision") as CollisionShape3D
+	if collision == null or not collision.shape is CapsuleShape3D:
+		return false
+	var capsule := collision.shape as CapsuleShape3D
+	var actor_bounds := AABB(Vector3(-capsule.radius, -capsule.height * 0.5, -capsule.radius),
+		Vector3(capsule.radius * 2.0, capsule.height, capsule.radius * 2.0))
+	actor_bounds = (spawn_transform.affine_inverse() * collision.global_transform) * actor_bounds
+	return not (craft.call(&"get_reset_collision_bounds") as AABB).grow(0.01).intersects(actor_bounds)
+
+
+## Katana keeps the shared receipt/lease transaction. The candidate's public
+## reset entry point must prove the same production home and actor safety as
+## timer recovery, including a second proof when its receipt actually commits.
+func _authorize_katana_reset(spawn_transform: Transform3D, craft: HeroShip) -> bool:
+	if not is_inside_tree() or is_queued_for_deletion() or not is_instance_valid(craft) \
+			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft not in ships \
+			or craft.get_ship_id() != &"katana_provisional" \
+			or not is_instance_valid(combat_authority) or combat_authority.get_source_id(craft) != 1114 \
+			or craft.get_home_berth_id() != &"katana_home_berth" \
+			or not is_instance_valid(world) or not world.has_berth(&"katana_home_berth"):
+		return false
+	var berth := world.get_berth_node(&"katana_home_berth") as ShipBerth
+	if not craft.has_method(&"get_reset_collision_bounds"):
+		return false
+	var reset_bounds: AABB = craft.call(&"get_reset_collision_bounds")
+	if berth == null or not spawn_transform.is_equal_approx(berth.get_dock_transform()) \
+			or not berth.can_accept(craft.get_ship_definition(), craft) \
+			or not berth.contains_oriented_bounds(spawn_transform, reset_bounds) \
+			or not _katana_reset_actor_clear(craft, spawn_transform):
+		return false
+	var instance_id := craft.get_instance_id()
+	if craft.is_destroyed():
+		if not _regeneration_attempts_active.has(instance_id) \
+				or not _pending_regeneration_is_current(instance_id, craft) \
+				or Time.get_ticks_msec() < int((_regeneration_pending.get(instance_id, {}) as Dictionary).get("ready_at_msec", 0)):
+			return false
+		# The first preflight precedes acquisition. The existing coordinator sets
+		# this guard only after it has acquired the exact home lease for commit.
+		return not _regeneration_lease_guarded_instance_ids.has(instance_id) \
+			or _ship_owns_exact_occupied_berth(craft, &"katana_home_berth")
+	var telemetry := craft.get_telemetry()
+	if _transition_busy or _piloting or _station_seated or _regeneration_pending.has(instance_id) \
+			or not bool(telemetry.get("landed", false)) or craft.velocity.length() > 0.01 \
+			or StringName(telemetry.get("engine_state", &"")) != HeroShip.ENGINE_OFFLINE \
+			or not HeroShip._landing_transforms_match(craft.global_transform, berth.get_dock_transform()) \
+			or not berth.contains_oriented_bounds(craft.global_transform, craft.get_landing_collision_report().local_bounds) \
+			or not _ship_owns_exact_occupied_berth(craft, &"katana_home_berth") \
+			or not is_instance_valid(player) or not player.is_inside_tree() \
+			or player.is_queued_for_deletion() or player.is_seated() or player.is_sleeping() \
+			or not player.is_control_enabled() or not player.is_on_floor():
+		return false
+	return true
+
+
+func _katana_reset_actor_clear(craft: HeroShip, spawn_transform: Transform3D) -> bool:
+	# Check the real capsule at the destination, including its collision offset.
+	# This also protects a person who walks onto a temporarily empty recovery
+	# berth while its destroyed hull is elsewhere in the world.
+	if not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion():
+		return false
+	var collision := player.get_node_or_null("PlayerCollision") as CollisionShape3D
+	if collision == null or not collision.shape is CapsuleShape3D:
+		return false
+	var capsule := collision.shape as CapsuleShape3D
+	var actor_bounds := AABB(Vector3(-capsule.radius, -capsule.height * 0.5, -capsule.radius),
+		Vector3(capsule.radius * 2.0, capsule.height, capsule.radius * 2.0))
+	actor_bounds = (spawn_transform.affine_inverse() * collision.global_transform) * actor_bounds
+	return not (craft.call(&"get_reset_collision_bounds") as AABB).grow(0.01).intersects(actor_bounds)
 
 
 func _hold_pending_regeneration(
@@ -22754,7 +24695,20 @@ func _mark_sortie_departed() -> Dictionary:
 		if not berth_id.is_empty() and is_instance_valid(world)
 		else null
 	)
-	var network_release := _release_network_landing_handoff(active_ship, berth)
+	# Capture the live launch witnesses before either network or berth signals
+	# can re-enter the coordinator. A historical sortie flag proves no launch.
+	var departing_ship := active_ship
+	var departing_player := player
+	var departure_token := StringName(_berth_tokens.get(departing_ship.get_instance_id(), &""))
+	var defense_board: StationDefenseActivityBoard = null
+	var defense_content := _get_station_defense_content()
+	if is_instance_valid(world) and world.has_method(&"get_station_defense_activity_board"):
+		defense_board = world.get_station_defense_activity_board() as StationDefenseActivityBoard
+	var defense_generation := defense_content.get_generation() if is_instance_valid(defense_content) else -1
+	var defense_arm_id := int(defense_board.get_launch_arm_snapshot().get("arm_id", 0)) if is_instance_valid(defense_board) else 0
+	var physical_launch := _station_defense_departure_pilot_is_current(departing_ship, departing_player) \
+		and is_instance_valid(berth) and _ship_owns_exact_occupied_berth(departing_ship, berth_id)
+	var network_release := _release_network_landing_handoff(departing_ship, berth)
 	_last_network_landing_handoff_result = network_release.duplicate(true)
 	if not bool(network_release.get("accepted", false)):
 		if is_instance_valid(hud):
@@ -22767,13 +24721,42 @@ func _mark_sortie_departed() -> Dictionary:
 				3.5,
 			)
 		return network_release
-	_release_ship_berth(active_ship)
+	# A synchronous release callback must not redirect this departure to a
+	# replacement craft or consume a newly armed content generation.
+	if not is_instance_valid(departing_ship) or active_ship != departing_ship:
+		return {"accepted": false, "status": &"sortie_departure_unavailable"}
+	physical_launch = physical_launch \
+		and _station_defense_departure_pilot_is_current(departing_ship, departing_player) \
+		and _ship_owns_exact_occupied_berth(departing_ship, berth_id) \
+		and StringName(_berth_tokens.get(departing_ship.get_instance_id(), &"")) == departure_token
+	_release_ship_berth(departing_ship)
 	_sortie_departed_berth = true
+	if physical_launch and _station_defense_departure_pilot_is_current(departing_ship, departing_player) \
+			and is_instance_valid(berth) and berth.is_inside_tree() \
+			and berth.get_occupant() == null and berth.get_reservation_owner() == null \
+			and not berth.has_valid_lease(departing_ship, departure_token, departing_ship.get_ship_id()) \
+			and not _berth_tokens.has(departing_ship.get_instance_id()) \
+			and not _reserved_berth_ids.has(departing_ship.get_instance_id()) \
+			and is_instance_valid(defense_board) and defense_board.is_inside_tree() \
+			and world.get_station_defense_activity_board() == defense_board \
+			and _get_station_defense_content() == defense_content \
+			and is_instance_valid(defense_content) and defense_content.get_generation() == defense_generation:
+		defense_board.launch_armed(departing_player, defense_content, defense_arm_id)
 	return {
 		"accepted": true,
 		"status": &"sortie_departed",
 		"network_release": network_release.duplicate(true),
 	}
+
+
+func _station_defense_departure_pilot_is_current(craft: HeroShip, actor: PlayerController) -> bool:
+	return is_inside_tree() and not is_queued_for_deletion() and _network_session_mode != &"client" \
+		and is_instance_valid(craft) and craft == active_ship and craft.is_inside_tree() \
+		and not craft.is_queued_for_deletion() and not craft.is_destroyed() and craft.is_piloted() and not craft.is_remote_piloted() \
+		and not craft.is_landing_active() and not bool(craft.get_telemetry().get("landed", true)) \
+		and _piloting and not _driving and not _transition_busy \
+		and is_instance_valid(actor) and actor == player and actor.is_inside_tree() \
+		and not actor.is_queued_for_deletion() and actor.is_seated_at(craft.get_pilot_seat_anchor())
 
 
 func _reserve_berth_for_ship(candidate: HeroShip, berth_id: StringName, occupy_now: bool) -> bool:
@@ -22830,12 +24813,9 @@ func _release_ship_berth(candidate: HeroShip) -> void:
 # --- Abandoned station hulk (Phase 8: the sector's one enterable destination) -
 
 
-## Resolves a berth id against the resident station registry first and then the
-## streamed sector. `ShipyardWorld` owns nine physical berths; the abandoned
-## hulk's docking face is a tenth that only exists while its Cinder generation
-## is loaded. Both are ordinary `ShipBerth` nodes and both go through this one
-## resolver, so reservation, occupancy, landing and release stay on exactly one
-## code path instead of growing a parallel docking system for the hulk.
+## Resolves resident berths first, then the current streamed HULK and cargo
+## berths. Every destination uses the same reservation, occupancy and release
+## path; the streamed nodes remain owned by their current Cinder generation.
 func _resolve_berth_node(berth_id: StringName) -> ShipBerth:
 	if berth_id.is_empty():
 		return null
@@ -22844,13 +24824,35 @@ func _resolve_berth_node(berth_id: StringName) -> ShipBerth:
 		if is_instance_valid(resident):
 			return resident
 	var hulk := _get_station_hulk()
-	if not is_instance_valid(hulk):
+	if is_instance_valid(hulk):
+		var streamed := hulk.get_dock_berth()
+		if is_instance_valid(streamed) and streamed.get_berth_id() == berth_id \
+				and streamed.is_inside_tree():
+			return streamed
+	var cargo := _get_current_cinder_cargo_berth()
+	return cargo if cargo != null and cargo.get_berth_id() == berth_id else null
+
+
+## The cargo access is a child of the coordinator's current streamed cluster,
+## outside World's resident berth registry. Refuse retired or moved endpoints
+## rather than retaining a node or installing a second berth registry.
+func _get_current_cinder_cargo_berth() -> ShipBerth:
+	if not is_instance_valid(world) or not world.is_inside_tree() \
+			or world.is_queued_for_deletion():
 		return null
-	var streamed := hulk.get_dock_berth()
-	if is_instance_valid(streamed) and streamed.get_berth_id() == berth_id \
-			and streamed.is_inside_tree():
-		return streamed
-	return null
+	var cluster: NearbySectorCluster = world.get_nearby_sector_cluster()
+	if not is_instance_valid(cluster) or not cluster.is_inside_tree() \
+			or cluster.is_queued_for_deletion():
+		return null
+	var access: CinderCargoAccess = cluster.get_cinder_cargo_access()
+	if not is_instance_valid(access) or not access.is_inside_tree() \
+			or access.is_queued_for_deletion() or not cluster.is_ancestor_of(access):
+		return null
+	var berth: ShipBerth = access.get_berth()
+	if not is_instance_valid(berth) or not berth.is_inside_tree() \
+			or berth.is_queued_for_deletion() or berth.get_parent() != access:
+		return null
+	return berth
 
 
 ## The live hulk, or null. The sector streams, so this is null at the station,
@@ -22869,13 +24871,22 @@ func _get_station_hulk() -> AbandonedStationHulk:
 ## `ShipyardWorld.get_landing_assist_report()` publishes, so the existing
 ## landing path reads one contract whichever berth answered.
 func _get_station_hulk_landing_assist_report(candidate: HeroShip) -> Dictionary:
+	var hulk := _get_station_hulk()
+	return _get_streamed_berth_landing_assist_report(
+		candidate, hulk.get_dock_berth() if is_instance_valid(hulk) else null
+	)
+
+
+## Both streamed destinations use the existing physical full-hull evaluator;
+## selection alone never reserves a lease or grants cargo access.
+func _get_streamed_berth_landing_assist_report(
+	candidate: HeroShip,
+	berth: ShipBerth,
+	) -> Dictionary:
 	if not is_instance_valid(candidate) or candidate.is_destroyed():
 		return {}
-	var hulk := _get_station_hulk()
-	if not is_instance_valid(hulk):
-		return {}
-	var berth := hulk.get_dock_berth()
-	if not is_instance_valid(berth) or not berth.is_inside_tree():
+	if not is_instance_valid(berth) or not berth.is_inside_tree() \
+			or berth.is_queued_for_deletion():
 		return {}
 	var definition := candidate.get_ship_definition()
 	if definition == null or not definition.is_definition_valid() \
@@ -22968,14 +24979,14 @@ func _on_hulk_breaker_engaged(_actor: Node) -> void:
 		_hulk_power_breaker.call(&"set_engaged", true)
 	if bool(_last_hulk_power_result.get("accepted", false)) and is_instance_valid(hud):
 		hud.set_objective(
-			"Hold the gallery while the auxiliary bus comes up",
+			"Auxiliary bus powering up; securing the salvaged cell",
 			"AUXILIARY POWER RESTORING"
 		)
 
 
-## Caller physics delta only, and only while the pilot is actually on foot with
-## the sector loaded. Completion crosses the shared reward adapter, which is
-## what produces the one committed receipt.
+## Caller physics delta only, while the sector remains loaded. Once the breaker
+## is thrown, the bus powers up automatically. Completion crosses the shared
+## reward adapter, which produces the one committed receipt.
 func _advance_hulk_power_restoration(delta: float) -> void:
 	if _hulk_power_activity == null or _hulk_power_activity.is_claimed():
 		return
@@ -23308,10 +25319,18 @@ func _present_runtime_settings_repair_result(result: Dictionary) -> void:
 		if hud.has_method(&"clear_runtime_settings_repair_report"):
 			hud.clear_runtime_settings_repair_report()
 		if hud.has_method(&"set_settings_status"):
-			hud.set_settings_status("SETTINGS BACKUP REPAIRED", true)
+			var begin_status: Dictionary = get_safe_start_recovery_report().get("begin_status", {})
+			var message := "SETTINGS BACKUP REPAIRED"
+			if begin_status.get("reason", &"") == &"store_recovery_required":
+				message += "\nQUIT AND REOPEN THE GAME TO FINISH RECOVERY"
+			hud.set_settings_status(message, true)
 		return
 	if hud.has_method(&"present_runtime_settings_repair_report"):
 		hud.present_runtime_settings_repair_report(get_runtime_settings_repair_report())
+	if result.get("reason", &"") == &"primary_quarantine_failed":
+		if hud.has_method(&"set_settings_status"):
+			hud.set_settings_status("BACKUP REPAIR BLOCKED  //  SAVE FILES PRESERVED", false)
+		return
 	if hud.has_method(&"set_settings_status"):
 		hud.set_settings_status(
 			"BACKUP REPAIR FAILED  //  %s"
@@ -23352,7 +25371,7 @@ func _handle_safe_start_recovery_intent(payload: Dictionary) -> Dictionary:
 	var action := StringName(str(action_value))
 	var generation := generation_value as int
 	var revision := revision_value as int
-	if action not in [&"restore", &"keep_safe"]:
+	if action not in [&"restore", &"keep_safe", &"use_safe_audio"]:
 		return _record_safe_start_recovery_hud_status(
 			false, &"action_unavailable", action, generation, revision, {}
 		)
@@ -23386,6 +25405,20 @@ func _handle_safe_start_recovery_intent(payload: Dictionary) -> Dictionary:
 				"settings_authority": false,
 				"filesystem_authority": false,
 			}
+		)
+	if action == &"use_safe_audio":
+		var applied: Dictionary = _safe_start_production_recovery.apply_audio_recovery_fallback(
+			Callable(self, &"_persist_runtime_settings")
+		)
+		_sync_production_runtime_settings_state()
+		var audio_publication: Dictionary = _publish_safe_start_recovery_status_to_hud(true, true)
+		return _record_safe_start_recovery_hud_status(
+			bool(applied.get("accepted", false)),
+			StringName(applied.get("reason", &"audio_fallback_unavailable")),
+			action,
+			generation,
+			revision,
+			{"audio_result": applied, "publication": audio_publication}
 		)
 	var domain_results := {}
 	var attempted_domains: PackedStringArray = []
@@ -23466,6 +25499,9 @@ func mark_orderly_shutdown() -> Dictionary:
 	var race_session_status := save_cinder_race_session()
 	var patrol_session_status := save_cinder_patrol_session()
 	var convoy_session_status := save_cinder_convoy_session()
+	# Capture the on-foot checkpoint before quit detaches the actors and retires
+	# their live leases. `_exit_tree()` can only refuse detached actor evidence.
+	var ember_journey_status := save_interrupted_ember_journey()
 	var safe_start_status := (
 		_safe_start_production_recovery.mark_orderly_shutdown()
 		if _safe_start_production_recovery != null
@@ -23490,6 +25526,7 @@ func mark_orderly_shutdown() -> Dictionary:
 		"cinder_race_session": race_session_status.duplicate(true),
 		"cinder_patrol_session": patrol_session_status.duplicate(true),
 		"cinder_convoy_session": convoy_session_status.duplicate(true),
+		"ember_journey": ember_journey_status.duplicate(true),
 	}.duplicate(true)
 
 
@@ -23974,6 +26011,9 @@ func _present_boarding_confirmation(
 				"maximum_speed": definition.get_flight_profile().get("maximum_speed", 0.0),
 				"maximum_hull": definition.get_systems_profile().get("maximum_hull", 0.0),
 			}
+			var choice := FleetRoleRegistry.get_boarding_choice_facts(definition)
+			if not choice.is_empty():
+				definition_facts["role_choice"] = choice
 	_boarding_confirmation_hud_composition.apply_snapshot({
 		"state": state,
 		"craft_name": craft.get_display_name() if is_instance_valid(craft) else "CRAFT",
@@ -24096,6 +26136,8 @@ func _ensure_ember_surface_presentations() -> Dictionary:
 	# This is a fresh presence read, not a replacement for attach authentication.
 	if not ember_surface_loop_production_binding.has_planetary_surface_composition():
 		return {"accepted": false, "reason": &"planetary_surface_not_bound"}
+
+	_restore_paid_ember_caldera_expeditions()
 
 	# The authored trailhead offer points are composed with the surface, but
 	# only this owner may answer their presses. Installing the seam here keeps
@@ -24250,6 +26292,11 @@ func get_music_bed() -> StationMusicBed:
 func _update_music_bed_state() -> void:
 	if not is_instance_valid(music_bed):
 		return
+	# Visits retain travel/surface context even when the local actor is on foot
+	# or riding as a passenger. Observe their finite presentation projection only.
+	var visit_music_phase: StringName = _aurora_expedition.get_music_presentation_phase()
+	if visit_music_phase.is_empty():
+		visit_music_phase = _rime_expedition.get_music_presentation_phase()
 	var presentation_state: StringName = &"station"
 	if (
 		phase == Phase.INTERCEPTOR_ENGAGEMENT
@@ -24263,13 +26310,19 @@ func _update_music_bed_state() -> void:
 		or phase == Phase.SHUT_DOWN
 	):
 		presentation_state = &"landing"
+	elif not visit_music_phase.is_empty():
+		presentation_state = visit_music_phase
 	elif _ember_surface_journey_active:
 		# The same retained latch the session diagnostics use for SURFACE. The
 		# flow already owns it; the bed only observes it.
 		presentation_state = &"surface"
 	elif _piloting:
 		presentation_state = &"orbit"
-	music_bed.notify_music_phase(presentation_state)
+	if is_instance_valid(nearby_activity_music_adapter) \
+			and nearby_activity_music_adapter.is_attached():
+		nearby_activity_music_adapter.present_base_phase(presentation_state)
+	else:
+		music_bed.notify_music_phase(presentation_state)
 
 
 # ---------------------------------------------------- combat music layer ----
@@ -24580,6 +26633,7 @@ func _apply_all_runtime_settings() -> void:
 	# the on-foot look preference rather than the flight one.
 	if is_instance_valid(tow_tractor):
 		tow_tractor.mouse_sensitivity = runtime_settings.on_foot_mouse_sensitivity
+		tow_tractor.invert_mouse_y = runtime_settings.invert_on_foot_y
 		tow_tractor.set_camera_fov(runtime_settings.camera_fov, runtime_settings.limit_ultrawide_fov)
 	runtime_settings.apply_audio_settings()
 	_apply_reduced_dynamic_range_setting()
@@ -24757,6 +26811,7 @@ func _apply_opponent_weapon_heat_presentation_profile() -> void:
 	# opponent's heat vent and destruction flash; the picket's lance bolts too.
 	for reinforcement_path: NodePath in [
 		^"StandoffPicket", ^"WingSkirmisherLead", ^"WingSkirmisherWing", ^"CourierRunner",
+		^"PerimeterPicket", ^"PerimeterScatter", ^"PerimeterPress",
 	]:
 		var reinforcement := get_node_or_null(reinforcement_path) as RangeOpponent
 		if is_instance_valid(reinforcement):
@@ -24792,7 +26847,14 @@ func _on_semantic_audio_cue_emitted(
 	world_position: Vector3
 ) -> void:
 	if is_instance_valid(hud) and hud.has_method(&"present_semantic_audio_cue"):
-		hud.call(&"present_semantic_audio_cue", cue_id, source_id, intensity, world_position)
+		if source_id == &"navigator" and cue_id in [&"cinder_navigator_ping_accepted", &"cinder_navigator_ping_cleared", &"cinder_navigator_ping_rejected"] \
+				and not _client_navigator_audio_presenting_transition.is_empty():
+			# Consecutive real accepted commands share one cue, but are distinct
+			# caption transitions. Preserve that identity only during dispatch.
+			hud.call(&"present_semantic_audio_cue", cue_id, source_id, intensity, world_position,
+				{"transition_id": _client_navigator_audio_presenting_transition})
+		else:
+			hud.call(&"present_semantic_audio_cue", cue_id, source_id, intensity, world_position)
 
 
 func _on_setting_change_requested(setting: StringName, value: Variant) -> void:
@@ -24921,6 +26983,8 @@ func _on_runtime_setting_changed(setting: StringName, _value: Variant) -> void:
 			fleet_ship.invert_mouse_y = runtime_settings.invert_ship_y
 	elif setting == &"invert_on_foot_y":
 		player.invert_mouse_y = runtime_settings.invert_on_foot_y
+		if is_instance_valid(tow_tractor):
+			tow_tractor.invert_mouse_y = runtime_settings.invert_on_foot_y
 	elif setting == &"camera_fov" or setting == &"limit_ultrawide_fov":
 		# One seam for both keys: the authored angle and the ultrawide opt-out
 		# are two halves of the same resolved FOV, so either edit re-derives it.
@@ -24964,6 +27028,10 @@ func _on_runtime_setting_changed(setting: StringName, _value: Variant) -> void:
 	elif setting == &"reduced_dynamic_range":
 		_apply_reduced_dynamic_range_setting()
 	elif setting in [&"reduced_flash", &"payload_visual_intensity"]:
+		# The ordinary settings control changes the canonical setting without a
+		# whole-HUD snapshot refresh. Forward it to the retained live cue too.
+		if setting == &"reduced_flash" and is_instance_valid(hud) and hud.has_method(&"set_reduced_flash"):
+			hud.call(&"set_reduced_flash", runtime_settings.reduced_flash)
 		_apply_bomber_payload_presentation_profile()
 		_apply_opponent_weapon_heat_presentation_profile()
 		_apply_combat_effect_reduced_flash()
@@ -25032,7 +27100,8 @@ func _apply_reduced_dynamic_range_setting() -> Dictionary:
 
 
 ## Applies one validated RuntimeSettings profile to InputMap and every retained
-## ship-local transform bank as a single synchronous composition step. All banks
+## ship-local transform bank and the local Player sprint consumer as a single
+## synchronous composition step. All banks
 ## preflight the exact candidate/generation before InputMap or any bank mutates;
 ## replacement then has no signal or await boundary at which the plan can stale.
 ## Exact matches are retained so whole-Main re-entry reclaims process-global
@@ -25106,6 +27175,16 @@ func _apply_runtime_input_bindings_and_options() -> Dictionary:
 			"generation": generation,
 		})
 
+	if is_instance_valid(player) and not player.can_apply_sprint_input_profile(profile):
+		push_error("Runtime input profile rejected by Player sprint consumer")
+		return {
+			"accepted": false,
+			"reason": &"invalid_player_sprint_profile",
+			"source_count": source_ids.size(),
+			"replaced_count": 0,
+			"unchanged_count": unchanged_count,
+		}
+
 	var input_map_result := runtime_settings.apply_input_bindings()
 	if not bool(input_map_result.applied):
 		push_error("Runtime input profile rejected by InputMap")
@@ -25139,6 +27218,10 @@ func _apply_runtime_input_bindings_and_options() -> Dictionary:
 				"unchanged_count": unchanged_count,
 			}
 		replaced_count += 1
+	if is_instance_valid(player):
+		# Preflight and commits above have no signal/await boundary. Detached
+		# settings-only GameFlows intentionally have no Player consumer.
+		player.apply_sprint_input_profile(profile)
 	return {
 		"accepted": true,
 		"reason": &"profile_applied" if replaced_count > 0 else &"profile_reclaimed",
@@ -25230,6 +27313,9 @@ func _persist_runtime_settings(keep_display: bool = false) -> Dictionary:
 func _present_runtime_settings_save_status(status: Dictionary, transaction: StringName) -> void:
 	if not is_instance_valid(hud):
 		return
+	# The same production result owns both dirty-state and player feedback.
+	if hud.has_method(&"present_settings_persistence_result"):
+		hud.call(&"present_settings_persistence_result", status, &"reset" if transaction == &"reset" else &"save")
 	var accepted := bool(status.get("accepted", false))
 	var reason := str(status.get("reason", &"unknown"))
 	if accepted:
@@ -25458,12 +27544,12 @@ func save_interrupted_rime_visit() -> Dictionary:
 			visit,
 			"rime-active-visit-%s" % str(visit.get("craft_home_berth_id", "")),
 		)
+	if bool(_rime_interrupted_visit_save_status.get("accepted", false)):
+		_surface_visit_pending_retirements.erase(&"rime")
 	return _rime_interrupted_visit_save_status.duplicate(true)
 
 
-## Resumes exactly one recorded Rime visit, once per `Main`. The receipt is
-## retired only behind an accepted resume, so an interrupted resume stays
-## retryable.
+## Rime uses the same exact-receipt, settled physical handoff as Aurora.
 func restore_interrupted_rime_visit() -> Dictionary:
 	if _rime_interrupted_visit_restore_attempted:
 		return {"accepted": false, "reason": &"rime_visit_restore_already_attempted"}
@@ -25482,13 +27568,8 @@ func restore_interrupted_rime_visit() -> Dictionary:
 	) as Dictionary
 	var retired := {"accepted": false, "reason": &"rime_visit_restore_refused"}
 	if bool(restored.get("accepted", false)):
-		retired = _rime_expedition_persistence_binding.retire_interrupted_visit(
-			int(loaded.get("store_generation", -1)),
-			str(loaded.get("receipt_sha256", "")),
-			"rime-active-visit-retire-%s" % str(
-				(loaded.get("visit", {}) as Dictionary).get("craft_home_berth_id", "")
-			),
-		)
+		retired = _queue_surface_visit_retirement(&"rime", _rime_expedition,
+			_rime_expedition_persistence_binding, loaded)
 	_rime_interrupted_visit_restore_status = {
 		"accepted": bool(restored.get("accepted", false)),
 		"reason": restored.get("reason", &"rime_visit_restore_refused"),
@@ -25560,6 +27641,69 @@ func _release_confirmed_cinder_navigator_ping(peer: int) -> void:
 		_network_ship_authority_composition.release_peer(peer)
 
 
+## A recovered cabin does not retain its old network grant. At the passenger
+## chair, a current unclaimed client can ask for a new standing berth first.
+## The host ledger still decides; this predicate only offers the interaction.
+func _can_request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> bool:
+	if not _network_client_boarding_is_live() or not network_session.is_session_active() \
+			or phase != Phase.IN_FLIGHT_CABIN or _piloting or _driving or _station_seated or _transition_busy \
+			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+			or not player.is_control_enabled() or player.is_seated() or not player.is_on_floor() \
+			or not _network_client_boarding_claim.is_empty() or not _network_client_boarding_request.is_empty() \
+			or (_network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound()) \
+			or is_instance_valid(_network_engineer_pending_seat) or is_instance_valid(_network_engineer_client_seat) \
+			or not is_instance_valid(seat) or not seat.is_inside_tree() or seat.is_queued_for_deletion() \
+			or not _network_physical_crew_seat_is_wired(seat) or seat.get_role() != &"passenger" \
+			or seat.get_seat_id() != HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID:
+		return false
+	var craft := seat.get_ship() as HalyardCrewTransport
+	if not is_instance_valid(craft) or craft != _cabin_ship or not ships.has(craft) \
+			or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft.is_destroyed():
+		return false
+	var admission := network_session.get_server_offer().get("admission", {}) as Dictionary
+	var peer := admission.get("peer", {}) as Dictionary
+	if admission.get("accepted") != true or int(peer.get("peer_id", 0)) != _network_client_peer_id() \
+			or int(peer.get("peer_generation", 0)) <= 0:
+		return false
+	var contract := seat.get_role_contract()
+	var cabin := craft.get_in_flight_cabin_report()
+	var frame := cabin.get("frame") as MovingInteriorFrame
+	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+	if contract.is_empty() or not bool(cabin.get("supported", false)) \
+			or not is_instance_valid(frame) or not frame.is_inside_tree() or frame.is_queued_for_deletion() \
+			or frame.get_moving_frame() != craft or not frame.is_occupant_registered(player) \
+			or not (cabin.get("local_bounds", AABB()) as AABB).has_point(craft.to_local(player.global_position)) \
+			or player.get_interaction_origin().distance_to(seat.get_entry_transform().origin) > STATION_SEAT_MAX_REACH \
+			or not is_instance_valid(area) or not area.is_inside_tree() or area.is_queued_for_deletion() \
+			or not area.boarding_enabled or area.get_ship() != craft:
+		return false
+	# Use accepted host facts, not this presentation replica's local flight flags.
+	var sample := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
+	var operation := sample.get("operation_presentation", {}) as Dictionary
+	if sample.get("ship_id") != craft.get_ship_id() or bool(sample.get("destroyed", true)) \
+			or not bool(operation.get("landed", false)) or not bool(operation.get("docked", false)) \
+			or bool(operation.get("landing", true)) or operation.get("engine") != HeroShip.ENGINE_OFFLINE:
+		return false
+	var sections := network_session.get_authoritative_snapshot().get("sections", {}) as Dictionary
+	for landing: Dictionary in sections.get("landing", []):
+		if landing.get("entity_id") == craft.get_ship_id():
+			return landing.get("state") == &"landed" and int(landing.get("entity_generation", 0)) > 0 \
+				and int(landing.get("landing_revision", 0)) > 0
+	return false
+
+
+func _request_network_halyard_cabin_berth(seat: ShipCrewSeat) -> Dictionary:
+	if not _can_request_network_halyard_cabin_berth(seat):
+		return {"accepted": false, "status": &"cabin_readmission_unavailable"}
+	var craft := seat.get_ship() as HalyardCrewTransport
+	var area := craft.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+	var berths: Array[StringName] = [network_cabin_berth_seat_id(craft.get_ship_id(), 1)]
+	# Generic cabin boarding means the cockpit. This chair asks only for a berth;
+	# the confirming answer binds a fresh body, never the retired grant or chair.
+	return _begin_network_client_boarding_request(craft, area,
+		NetworkBoardingIntentType.ACTION_BOARD_ANY, NETWORK_CABIN_BERTH_ROLE, berths)
+
+
 func _request_network_engineer_seat(seat: ShipCrewSeat) -> void:
 	if _transition_busy or _station_seated or _piloting or not is_instance_valid(seat) \
 			or not _network_physical_crew_seat_is_wired(seat) \
@@ -25571,10 +27715,103 @@ func _request_network_engineer_seat(seat: ShipCrewSeat) -> void:
 		return
 	_network_engineer_pending_seat = seat
 	_network_engineer_pending_elapsed = 0.0
-	_network_remote_body_intent_source.request_interaction()
+	_network_halyard_seat_request.clear()
+	var interaction_id := _network_remote_body_intent_source.request_interaction()
+	if seat.get_ship() is HalyardCrewTransport and seat.get_role() == &"passenger":
+		var scope := _network_halyard_seat_request_scope()
+		if not scope.is_empty():
+			var view := network_session.get_passenger_replica_snapshot()
+			_network_halyard_seat_request = {"scope": scope, "interaction_request_id": interaction_id,
+				"binding_generation": int(view.get("binding_generation", 0)) if _network_halyard_seat_view_is_current(view, scope) else 0}
+
+
+func _network_halyard_seat_request_scope() -> Dictionary:
+	var seat := _network_engineer_pending_seat
+	var craft := _cabin_ship as HalyardCrewTransport
+	var source := _network_remote_body_intent_source
+	if not is_instance_valid(seat) or not is_instance_valid(craft) or seat.get_ship() != craft \
+		or seat.get_role() != &"passenger" or source == null or not source.is_bound() \
+		or source.get_entity_id() != network_client_boarding_avatar_id(_network_client_peer_id()) \
+		or source.get_entity_generation() <= 0 \
+		or int(source.get_audit().get("stream_id", -1)) < 0 or _network_client_boarding_claim_server_tick < 0 \
+		or not _network_local_cabin_prediction_is_current(player, craft, network_session):
+		return {}
+	var offer := network_session.get_server_offer()
+	var admission := offer.get("admission", {}) as Dictionary
+	var peer := admission.get("peer", {}) as Dictionary
+	var epoch := network_session.get_migration_snapshot()
+	if admission.get("accepted") != true or int(peer.get("peer_id", 0)) != _network_client_peer_id() \
+		or int(peer.get("peer_generation", 0)) <= 0:
+		return {}
+	return {"source_id": source.get_instance_id(), "stream_id": int(source.get_audit().get("stream_id", -1)),
+		"entity_id": source.get_entity_id(), "entity_generation": source.get_entity_generation(),
+		"player_id": player.get_instance_id(), "craft_id": craft.get_instance_id(), "ship_id": craft.get_ship_id(),
+		"session_id": network_session.get_instance_id(), "peer_id": _network_client_peer_id(),
+		"peer_generation": int(peer.peer_generation), "boarding": _network_client_boarding_claim.duplicate(true),
+		"boarding_tick": _network_client_boarding_claim_server_tick,
+		"seat_id": seat.get_seat_id(), "role": seat.get_role(),
+		"epoch": {"package_generation": int(epoch.get("package_generation", 0)),
+			"session_generation": int(epoch.get("session_generation", 0)),
+			"migration_generation": int(epoch.get("migration_generation", 0))}}
+
+
+func _network_halyard_seat_view_is_current(view: Dictionary, scope: Dictionary) -> bool:
+	for field in ["recipient_peer_id", "peer_generation", "binding_generation", "server_tick", "session_generation", "migration_generation"]:
+		if not view.get(field) is int:
+			return false
+	if view.get("ship_id") != scope.ship_id or int(view.get("recipient_peer_id", 0)) != int(scope.peer_id) \
+		or int(view.get("peer_generation", 0)) != int(scope.peer_generation) \
+		or int(view.get("binding_generation", 0)) <= 0 \
+		or int(view.get("server_tick", -1)) < int(scope.boarding_tick):
+		return false
+	for field in ["session_generation", "migration_generation"]:
+		if int(view.get(field, 0)) != int((scope.epoch as Dictionary).get(field, -1)):
+			return false
+	return true
+
+
+func _consume_network_halyard_seat_rejection(view: Dictionary) -> void:
+	if _network_halyard_seat_request.is_empty():
+		return
+	var scope := _network_halyard_seat_request_scope()
+	if scope.is_empty() or scope != _network_halyard_seat_request.get("scope", {}):
+		_network_halyard_seat_request.clear()
+		return
+	if _network_remote_body_intent_source == null \
+		or _network_remote_body_intent_source.get_interaction_request_id() != int(_network_halyard_seat_request.interaction_request_id) \
+		or not _network_halyard_seat_view_is_current(view, scope):
+		return
+	var result := view.get("crew_interaction_result", {}) as Dictionary
+	if result.is_empty() or bool(result.get("accepted", true)) or result.get("status") != &"seat_occupied" \
+		or bool(view.get("seated", false)) or not (view.get("assignment", {}) as Dictionary).is_empty():
+		return
+	for field in ["interaction_request_id", "owner_peer_id", "binding_generation"]:
+		if not result.get(field) is int:
+			return
+	for field in ["stream_id", "entity_id", "entity_generation", "seat_id", "role", "epoch"]:
+		if result.get(field) != scope.get(field):
+			return
+	if int(result.get("interaction_request_id", 0)) != int(_network_halyard_seat_request.interaction_request_id) \
+		or int(result.get("owner_peer_id", 0)) != int(scope.peer_id) \
+		or int(result.get("binding_generation", 0)) <= 0 \
+		or int(view.get("binding_generation", 0)) != int(result.get("binding_generation", 0)):
+		return
+	var pinned_binding := int(_network_halyard_seat_request.get("binding_generation", 0))
+	if pinned_binding > 0 and int(result.binding_generation) != pinned_binding:
+		return
+	_network_halyard_seat_request.clear()
+	_network_engineer_pending_seat = null
+	_present_network_halyard_seat_rejection()
+
+
+func _present_network_halyard_seat_rejection() -> void:
+	hud.toast("Crew seat unavailable", "Another crew member occupies this chair")
 
 
 func _request_network_engineer_stand() -> void:
+	_client_navigator_pending.clear()
+	if is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.clear_client_navigator_results()
 	if _transition_busy or not _station_seated or _network_remote_body_intent_source == null:
 		return
 	_network_engineer_stand_requested = true
@@ -25582,16 +27819,24 @@ func _request_network_engineer_stand() -> void:
 
 
 func _advance_network_engineer(delta: float) -> void:
+	_sync_network_halyard_repair_panel()
+	# Establish/retire the exact client recipient before seated input can
+	# publish its once-only navigator command in this physics step.
+	_sync_client_navigator_audio_lifetime()
 	if _network_engineer_binding != null:
 		_network_engineer_binding.advance(delta)
 	if _network_session_mode != &"client" or not is_instance_valid(network_session):
 		return
 	var view := _network_physical_crew_view()
 	var assignment := view.get("assignment", {}) as Dictionary
+	# Crew views and accepted hatch grants share the host's boarding clock.
+	# A previous admission's cached chair must not interact with a new body.
 	var belongs: bool = not assignment.is_empty() and is_instance_valid(_cabin_ship) and view.get("ship_id") == _cabin_ship.get_ship_id() \
+		and _network_client_boarding_claim_server_tick >= 0 \
+		and int(view.get("server_tick", -1)) >= _network_client_boarding_claim_server_tick \
 		and StringName(assignment.get("avatar_id", &"")) == _network_remote_body_intent_source.get_entity_id() \
 		and int(view.get("entity_generation", 0)) == _network_remote_body_intent_source.get_entity_generation() \
-		and ((assignment.get("role") == &"engineer" and ((assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("seat_id") == HalyardCrewTransport.ENGINEER_SEAT_ID and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"gunner" and ((assignment.get("seat_id") == BulwarkHeavyGunship.GUNNER_SEAT_ID and _cabin_ship is BulwarkHeavyGunship) or (assignment.get("seat_id") == &"co_pilot_station" and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID and _cabin_ship is HalyardCrewTransport) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID] and _cabin_ship is CinderCargoHauler)) \
+		and ((assignment.get("role") == &"engineer" and ((assignment.get("seat_id") == JovianLightFreighter.ENGINEER_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("seat_id") == HalyardCrewTransport.ENGINEER_SEAT_ID and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"gunner" and ((assignment.get("seat_id") == BulwarkHeavyGunship.GUNNER_SEAT_ID and _cabin_ship is BulwarkHeavyGunship) or (assignment.get("seat_id") == &"co_pilot_station" and _cabin_ship is HalyardCrewTransport))) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID and _cabin_ship is HalyardCrewTransport) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") == JovianLightFreighter.COPILOT_SEAT_ID and _cabin_ship is JovianLightFreighter) or (assignment.get("role") == &"passenger" and assignment.get("seat_id") in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID] and _cabin_ship is CinderCargoHauler)) \
 		if _network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound() else false
 	if is_instance_valid(_network_engineer_client_seat):
 		if _network_engineer_client_seat.get_role_contract().is_empty() or not _network_client_boarding_holds(_network_engineer_client_seat.get_ship()):
@@ -25616,10 +27861,62 @@ func _advance_network_engineer(delta: float) -> void:
 	# Consume the authenticated view already received for this live request
 	# before advancing its clock. Otherwise the expiry tick discards a current
 	# confirmation and asks the host to release the chair it just granted.
+	if not _network_halyard_seat_request.is_empty():
+		_consume_network_halyard_seat_rejection(network_session.get_passenger_replica_snapshot())
 	if is_instance_valid(_network_engineer_pending_seat):
 		_network_engineer_pending_elapsed += delta
 		if _network_engineer_pending_elapsed > 4.0:
 			_network_engineer_pending_seat = null
+			_network_halyard_seat_request.clear()
+
+
+## All admitted cabin occupants receive this repair/crew display view, including
+## a walking peer with no engineer assignment. Keep it separate from chair claims.
+func _sync_network_halyard_repair_panel() -> void:
+	var craft := _cabin_ship as HalyardCrewTransport
+	if not is_instance_valid(craft) or not craft.is_inside_tree() or craft.is_queued_for_deletion() \
+			or craft.is_destroyed() or not _network_local_cabin_prediction_is_current(player, craft, network_session):
+		_clear_network_halyard_repair_panel()
+		return
+	if _network_halyard_repair_panel_ship != craft:
+		_clear_network_halyard_repair_panel()
+		_network_halyard_repair_panel_ship = craft
+	var view := network_session.get_engineer_replica_snapshot()
+	var admission := network_session.get_server_offer().get("admission", {}) as Dictionary
+	var peer := admission.get("peer", {}) as Dictionary
+	var epoch := network_session.get_migration_snapshot()
+	var repair: Dictionary = {}
+	var crew_status: Dictionary = {}
+	if _network_remote_body_intent_source != null and _network_remote_body_intent_source.is_bound() \
+			and _network_remote_body_intent_source.get_entity_id() == network_client_boarding_avatar_id(_network_client_peer_id()) \
+			and _network_remote_body_intent_source.get_entity_generation() > 0 \
+			and int(_network_remote_body_intent_source.get_audit().get("stream_id", -1)) >= 0 \
+			and _network_client_boarding_claim_server_tick >= 0 and admission.get("accepted") == true \
+			and view.get("ship_id") == craft.get_ship_id() \
+			and int(view.get("recipient_peer_id", 0)) == _network_client_peer_id() \
+			and int(peer.get("peer_id", 0)) == _network_client_peer_id() \
+			and int(peer.get("peer_generation", 0)) > 0 \
+			and int(view.get("peer_generation", 0)) == int(peer.peer_generation) \
+			and int(view.get("session_generation", 0)) == int(epoch.get("session_generation", 0)) \
+			and int(view.get("migration_generation", 0)) == int(epoch.get("migration_generation", 0)) \
+			and int(view.get("server_tick", -1)) >= _network_client_boarding_claim_server_tick \
+			and int(view.get("binding_generation", 0)) > 0 and int(view.get("revision", 0)) > 0:
+		var assignment := view.get("assignment", {}) as Dictionary
+		if assignment.is_empty() or (assignment.get("avatar_id") == _network_remote_body_intent_source.get_entity_id() \
+				and int(assignment.get("occupant_peer_id", 0)) == _network_client_peer_id() \
+				and int(view.get("entity_generation", 0)) == _network_remote_body_intent_source.get_entity_generation() \
+				and assignment.get("role") == &"engineer" and assignment.get("seat_id") == HalyardCrewTransport.ENGINEER_SEAT_ID):
+			var gameplay := view.get("gameplay", {}) as Dictionary
+			repair = gameplay.get("repair", {}) as Dictionary
+			crew_status = gameplay.get("crew_status", {}) as Dictionary
+	craft.set_network_engineer_repair_presentation(true, repair, crew_status)
+
+
+func _clear_network_halyard_repair_panel() -> void:
+	if is_instance_valid(_network_halyard_repair_panel_ship):
+		_network_halyard_repair_panel_ship.set_network_engineer_repair_presentation(false)
+	_network_halyard_repair_panel_ship = null
+
 
 func _request_network_orphan_crew_release(view: Dictionary, assignment: Dictionary) -> void:
 	# The caller has authenticated this exact current role against the bound
@@ -25640,6 +27937,7 @@ func _request_network_orphan_crew_release(view: Dictionary, assignment: Dictiona
 
 
 func _present_network_engineer_seat(seat: ShipCrewSeat) -> void:
+	_network_halyard_seat_request.clear()
 	var craft := seat.get_ship()
 	if craft != _cabin_ship or not _network_client_boarding_holds(craft):
 		return
@@ -25682,6 +27980,9 @@ func _present_network_engineer_seat(seat: ShipCrewSeat) -> void:
 
 
 func _finish_network_engineer_stand() -> void:
+	_client_navigator_pending.clear()
+	if is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.clear_client_navigator_results()
 	var seat := _network_engineer_client_seat
 	if not is_instance_valid(seat):
 		_cancel_network_engineer()
@@ -25708,6 +28009,10 @@ func _finish_network_engineer_stand() -> void:
 
 
 func _cancel_network_engineer(publish_role_change := true) -> void:
+	_network_halyard_seat_request.clear()
+	_client_navigator_pending.clear()
+	if is_instance_valid(optional_semantic_audio_composition):
+		optional_semantic_audio_composition.clear_client_navigator_results()
 	_network_engineer_orphan_release.clear()
 	_network_engineer_client_claim = 0
 	_network_engineer_pending_seat = null
@@ -25831,19 +28136,43 @@ func _send_network_engineer_intent(view: Dictionary, repair: float) -> Dictionar
 func _send_network_loadmaster_intent(view: Dictionary, action: StringName = &"cargo_manifest_ready") -> Dictionary:
 	var assignment := view.get("assignment", {}) as Dictionary
 	_network_engineer_request_sequence += 1
-	return network_session.send_engineer_intent({
+	var payload := {
 		"action": action, "avatar_id": StringName(assignment.get("avatar_id", &"")),
 		"entity_generation": int(view.get("entity_generation", 0)),
 		"seat_generation": int(assignment.get("seat_generation", 0)), "claim_sequence": int(assignment.get("claim_sequence", 0)),
 		"request_sequence": _network_engineer_request_sequence, "binding_generation": int(view.get("binding_generation", 0)),
 		"migration_generation": int(view.get("migration_generation", 0)), "server_tick": _network_client_boarding_tick_stamp(),
-	})
+	}
+
+	_sync_client_navigator_audio_lifetime()
+	if action == &"navigator_ping":
+		var claim := _client_navigator_request_claim()
+		if not claim.is_empty():
+			var request := payload.duplicate(true)
+			request["ship_id"] = claim.context.craft.get_ship_id()
+			request["seat_id"] = claim.seat.get_seat_id()
+			if _client_navigator_pending.size() >= CLIENT_NAVIGATOR_PENDING_LIMIT:
+				_client_navigator_pending.erase(_client_navigator_pending.keys()[0])
+			_client_navigator_pending[_network_engineer_request_sequence] = {"request": request, "claim": claim}
+	var queued := network_session.send_engineer_intent(payload)
+	if queued.get("accepted") != true:
+		_client_navigator_pending.erase(int(payload.request_sequence))
+	return queued
 
 
 func _network_physical_crew_seat_is_wired(seat: ShipCrewSeat) -> bool:
-	return is_instance_valid(seat) and ((seat.get_ship() is CinderCargoHauler and seat.get_role() == &"passenger" and seat.get_seat_id() in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID]) or (seat.get_ship() is HalyardCrewTransport and ((seat.get_role() == &"passenger" and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) or (seat.get_role() == &"gunner" and seat.get_seat_id() == &"co_pilot_station") or (seat.get_role() == &"engineer" and seat.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID))) or (seat.get_ship() is JovianLightFreighter and seat.get_role() == &"engineer") or (seat.get_ship() is BulwarkHeavyGunship and seat.get_role() == &"gunner"))
+	return is_instance_valid(seat) and ((seat.get_ship() is CinderCargoHauler and seat.get_role() == &"passenger" and seat.get_seat_id() in [CinderCargoHauler.LOADMASTER_STATION_SEAT_ID, CinderCargoHauler.NAVIGATOR_STATION_SEAT_ID]) or (seat.get_ship() is HalyardCrewTransport and ((seat.get_role() == &"passenger" and seat.get_seat_id() == HalyardCrewTransport.LOADMASTER_STATION_SEAT_ID) or (seat.get_role() == &"gunner" and seat.get_seat_id() == &"co_pilot_station") or (seat.get_role() == &"engineer" and seat.get_seat_id() == HalyardCrewTransport.ENGINEER_SEAT_ID))) or (seat.get_ship() is JovianLightFreighter and ((seat.get_role() == &"engineer" and seat.get_seat_id() == JovianLightFreighter.ENGINEER_SEAT_ID) or (seat.get_role() == &"passenger" and seat.get_seat_id() == JovianLightFreighter.COPILOT_SEAT_ID))) or (seat.get_ship() is BulwarkHeavyGunship and seat.get_role() == &"gunner"))
 
 func _network_physical_crew_view() -> Dictionary:
+	if _cabin_ship is JovianLightFreighter:
+		var passenger := network_session.get_passenger_replica_snapshot()
+		var engineer := network_session.get_engineer_replica_snapshot()
+		var requested := _network_engineer_client_seat if is_instance_valid(_network_engineer_client_seat) else _network_engineer_pending_seat
+		# Empty release views still belong to the chair being left. A delayed
+		# other-role snapshot cannot preempt a new pending chair confirmation.
+		if is_instance_valid(requested) and requested.get_ship() == _cabin_ship:
+			return passenger if requested.get_role() == &"passenger" else engineer
+		return passenger if passenger.get("ship_id") == _cabin_ship.get_ship_id() and not (passenger.get("assignment", {}) as Dictionary).is_empty() else engineer
 	if _cabin_ship is HalyardCrewTransport:
 		var passenger := network_session.get_passenger_replica_snapshot()
 		var gunner := network_session.get_gunner_replica_snapshot()
@@ -25889,3 +28218,390 @@ func _send_network_gunner_intent(view: Dictionary, trigger: bool) -> Dictionary:
 		"request_sequence": _network_engineer_request_sequence, "binding_generation": int(view.get("binding_generation", 0)),
 		"migration_generation": int(view.get("migration_generation", 0)), "server_tick": _network_client_boarding_tick_stamp(),
 	})
+
+
+## Ship-bunk requests use the existing body interaction stream. Unlike solo
+## furniture, the local reservation and rest UI wait for the host's actual pose.
+func _request_network_client_bunk_rest(seat: ShipBunk) -> void:
+	if not _network_client_bunk_rest.is_empty() and not _network_client_bunk_scope_is_current():
+		_retire_network_client_bunk_rest()
+	var craft := _cabin_ship
+	var source := _network_remote_body_intent_source
+	if not _network_client_boarding_is_live() or not is_instance_valid(seat) \
+		or not is_instance_valid(craft) or craft.is_destroyed() or seat.get_ship() != craft \
+		or not _network_client_boarding_holds(craft) or phase != Phase.IN_FLIGHT_CABIN \
+		or _transition_busy or _piloting or source == null or not source.is_bound() \
+		or source.get_entity_id() != network_client_boarding_avatar_id(_network_client_peer_id()):
+		return
+	var frame := craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var audit := source.get_audit()
+	var latest := network_session.get_moving_interior_latest_relationship(source.get_entity_id())
+	if not is_instance_valid(frame) or frame.get_moving_frame() != craft \
+		or not frame.is_occupant_registered(player) or not frame._local_prediction_is_current(player) \
+		or not bool(audit.get("opening_confirmed", false)) \
+		or latest.get("entity_id") != source.get_entity_id() \
+		or int(latest.get("entity_generation", 0)) != source.get_entity_generation() \
+		or latest.get("parent_frame_id") != StringName("frame_%s" % craft.get_ship_id()) \
+		or int(latest.get("parent_frame_generation", 0)) <= 0 or int(latest.get("server_tick", -1)) <= 0:
+		return
+	var retained_seat: Variant = _network_client_bunk_rest.get("seat")
+	var owned_seat: ShipBunk
+	if is_instance_valid(retained_seat) and retained_seat is ShipBunk:
+		owned_seat = retained_seat
+	var waking: bool = owned_seat != null and _active_station_seat == owned_seat and player.is_sleeping()
+	if not waking and (player.is_seated() or not seat.is_available() \
+		or player.get_interaction_origin().distance_to(seat.get_entry_transform().origin) > STATION_SEAT_MAX_REACH):
+		return
+	var cursor := maxi(int(latest.server_tick), int(_network_client_bunk_rest.get("last_tick", -1)))
+	var sleep_tick := int(_network_client_bunk_rest.get("sleep_tick", -1))
+	_network_client_bunk_rest = {
+		"session_id": network_session.get_instance_id(), "source_id": source.get_instance_id(),
+		"player_id": player.get_instance_id(), "craft_id": craft.get_instance_id(), "frame_id": frame.get_instance_id(),
+		"peer_id": _network_client_peer_id(), "entity_id": source.get_entity_id(), "entity_generation": source.get_entity_generation(),
+		"stream_id": int(audit.get("stream_id", -1)), "parent_frame_id": latest.parent_frame_id,
+		"frame_generation": int(latest.parent_frame_generation),
+		"migration_generation": int(network_session.get_migration_snapshot().get("migration_generation", 0)),
+		"claim": _network_client_boarding_claim.duplicate(true), "seat": owned_seat,
+		"pending": true, "pending_elapsed": 0.0,
+		"request_state": MovingInteriorRelationshipType.STATE_WALKING if waking else MovingInteriorRelationshipType.STATE_SLEEPING,
+		"request_tick": maxi(cursor, maxi(source.get_last_client_tick(), int(audit.get("observed_server_tick", -1)))),
+		"last_tick": cursor, "sleep_tick": sleep_tick,
+	}
+	source.request_interaction() # Same-frame latching deduplicates the ordinary input sampler.
+
+
+func _network_client_bunk_scope_is_current() -> bool:
+	if _network_client_bunk_rest.is_empty() or not is_inside_tree() or is_queued_for_deletion() \
+		or not _network_client_boarding_is_live() or not _network_session_is_live() \
+		or not is_instance_valid(network_session) or network_session.is_server() \
+		or network_session.get_instance_id() != int(_network_client_bunk_rest.session_id) \
+		or _network_client_peer_id() != int(_network_client_bunk_rest.peer_id) \
+		or not is_instance_valid(player) or player.get_instance_id() != int(_network_client_bunk_rest.player_id) \
+		or not is_instance_valid(_cabin_ship) or _cabin_ship.is_destroyed() \
+		or _cabin_ship.get_instance_id() != int(_network_client_bunk_rest.craft_id) \
+		or phase != Phase.IN_FLIGHT_CABIN or not _network_client_boarding_holds(_cabin_ship) \
+		or _network_client_boarding_claim != _network_client_bunk_rest.claim \
+		or _network_remote_body_intent_source == null or not _network_remote_body_intent_source.is_bound() \
+		or _network_remote_body_intent_source.get_instance_id() != int(_network_client_bunk_rest.source_id) \
+		or _network_remote_body_intent_source.get_entity_id() != _network_client_bunk_rest.entity_id \
+		or _network_remote_body_intent_source.get_entity_generation() != int(_network_client_bunk_rest.entity_generation) \
+		or int(_network_remote_body_intent_source.get_audit().get("stream_id", -1)) != int(_network_client_bunk_rest.stream_id) \
+		or int(network_session.get_migration_snapshot().get("migration_generation", 0)) != int(_network_client_bunk_rest.migration_generation):
+		return false
+	var frame := _cabin_ship.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	var seat: Variant = _network_client_bunk_rest.get("seat")
+	if seat != null and (not is_instance_valid(seat) or not seat.is_inside_tree() or seat.is_queued_for_deletion()):
+		return false
+	return is_instance_valid(frame) and frame.is_inside_tree() and not frame.is_queued_for_deletion() \
+		and frame.get_instance_id() == int(_network_client_bunk_rest.frame_id) and frame.get_moving_frame() == _cabin_ship \
+		and frame.is_occupant_registered(player) and frame._local_prediction_is_current(player)
+
+
+func _network_client_bunk_relationship() -> Dictionary:
+	if not _network_client_bunk_scope_is_current():
+		return {}
+	var latest := network_session.get_moving_interior_latest_relationship(_network_client_bunk_rest.entity_id)
+	var pose: Variant = latest.get("frame_local_transform")
+	if latest.get("entity_id") != _network_client_bunk_rest.entity_id \
+		or int(latest.get("entity_generation", 0)) != int(_network_client_bunk_rest.entity_generation) \
+		or latest.get("parent_frame_id") != _network_client_bunk_rest.parent_frame_id \
+		or int(latest.get("parent_frame_generation", 0)) != int(_network_client_bunk_rest.frame_generation) \
+		or int(latest.get("server_tick", -1)) <= 0 or not pose is Transform3D \
+		or not pose.origin.is_finite() or not pose.basis.is_finite():
+		return {}
+	return latest
+
+
+func _network_client_bunk_for_pose(pose: Transform3D) -> ShipBunk:
+	var selected: ShipBunk
+	for node in _cabin_ship.find_children("*", "Area3D", true, false):
+		var seat := node as ShipBunk
+		if seat == null or seat.get_ship() != _cabin_ship or not seat.is_inside_tree() or seat.is_queued_for_deletion():
+			continue
+		var rest := _cabin_ship.global_transform.affine_inverse() * seat.get_seat_anchor().global_transform
+		if rest.origin.distance_to(pose.origin) <= 0.05 and rest.basis.is_equal_approx(pose.basis):
+			if selected != null:
+				return null # Ambiguous authored geometry cannot grant a local reservation.
+			selected = seat
+	return selected
+
+
+func _network_client_bunk_seat_is_current(seat: ShipBunk) -> bool:
+	var latest := _network_client_bunk_relationship()
+	return not latest.is_empty() and _network_client_bunk_rest.get("seat") == seat \
+		and int(latest.server_tick) == int(_network_client_bunk_rest.last_tick) \
+		and int(latest.server_tick) > int(_network_client_bunk_rest.request_tick) \
+		and int(latest.get("occupancy_state", -1)) == MovingInteriorRelationshipType.STATE_SLEEPING \
+		and _network_client_bunk_for_pose(latest.frame_local_transform as Transform3D) == seat
+
+
+func _network_client_bunk_wake_is_current(seat: ShipBunk) -> bool:
+	var latest := _network_client_bunk_relationship()
+	return not latest.is_empty() and _network_client_bunk_rest.get("seat") == seat \
+		and _active_station_seat == seat and int(latest.server_tick) == int(_network_client_bunk_rest.last_tick) \
+		and int(latest.server_tick) > int(_network_client_bunk_rest.sleep_tick) \
+		and int(latest.get("occupancy_state", -1)) == MovingInteriorRelationshipType.STATE_WALKING
+
+
+func _advance_network_client_bunk_rest(delta: float) -> void:
+	if _network_client_bunk_rest.is_empty():
+		return
+	if not _network_client_bunk_scope_is_current():
+		_retire_network_client_bunk_rest()
+		return
+	if bool(_network_client_bunk_rest.pending):
+		_network_client_bunk_rest.pending_elapsed = float(_network_client_bunk_rest.pending_elapsed) + delta
+		if float(_network_client_bunk_rest.pending_elapsed) >= NETWORK_BUNK_CONFIRMATION_SECONDS:
+			_network_client_bunk_rest.pending = false
+			if is_instance_valid(hud):
+				hud.toast("Rest request not confirmed", "The session host has not confirmed a rest change. You can try again.", 3.0)
+	var latest := _network_client_bunk_relationship()
+	if latest.is_empty() or int(latest.server_tick) <= int(_network_client_bunk_rest.last_tick):
+		return
+	_network_client_bunk_rest.last_tick = int(latest.server_tick)
+	if _transition_busy or int(latest.server_tick) <= int(_network_client_bunk_rest.request_tick):
+		return
+	var state := int(latest.get("occupancy_state", -1))
+	if state == MovingInteriorRelationshipType.STATE_SLEEPING:
+		var seat := _network_client_bunk_for_pose(latest.frame_local_transform as Transform3D)
+		if seat == null:
+			return
+		if int(_network_client_bunk_rest.request_state) == state:
+			_network_client_bunk_rest.pending = false
+		_network_client_bunk_rest.sleep_tick = int(latest.server_tick)
+		if _active_station_seat == seat and player.is_sleeping():
+			return
+		if _active_station_seat == _network_client_bunk_rest.get("seat") and _active_station_seat != null:
+			_recover_from_station_seat()
+		_network_client_bunk_rest.seat = seat
+		_sit_in_station_seat(seat)
+	elif state == MovingInteriorRelationshipType.STATE_WALKING:
+		var seat := _network_client_bunk_rest.get("seat") as ShipBunk
+		if seat != null and _active_station_seat == seat and _station_seated:
+			_network_client_bunk_rest.pending = false
+			_stand_from_station_seat()
+
+
+## A moving bunk may retire during its admission animation, before the ordinary
+## seated update has refreshed the cached world-space wake pose.
+func _refresh_network_client_bunk_recovery_exit(seat: Variant) -> void:
+	if not is_instance_valid(seat) or not seat is ShipBunk \
+		or _network_client_bunk_rest.get("seat") != seat or _active_station_seat != seat \
+		or not seat.is_inside_tree():
+		return
+	var craft: HeroShip = seat.get_ship()
+	var anchor: Variant = seat.get("_exit_anchor")
+	if not is_instance_valid(craft) or not craft.is_inside_tree() or craft.is_queued_for_deletion() or craft.is_destroyed() \
+		or craft.get_instance_id() != int(_network_client_bunk_rest.get("craft_id", 0)) \
+		or not is_instance_valid(anchor) or not anchor is Node3D or not anchor.is_inside_tree() \
+		or not seat.is_ancestor_of(anchor):
+		return
+	var current_exit: Transform3D = seat.get_exit_transform()
+	if current_exit.origin.is_finite() and current_exit.basis.is_finite():
+		_station_seat_recovery_transform = current_exit
+
+
+func _retire_network_client_bunk_rest() -> void:
+	var seat: Variant = _network_client_bunk_rest.get("seat")
+	_refresh_network_client_bunk_recovery_exit(seat)
+	_network_client_bunk_rest.clear()
+	if is_instance_valid(seat) and seat is ShipBunk and _active_station_seat == seat:
+		_recover_from_station_seat()
+
+
+## A passenger's replica hull never owns damage or regeneration. Only a current
+## authoritative loss of the craft holding this Player's actual cabin grant may
+## retire that presentation and reuse the ordinary on-foot embodiment reset.
+func _present_network_remote_passenger_craft_lost(craft: HeroShip, sample: Dictionary, play_cue: bool = true) -> bool:
+	if not _network_client_boarding_is_live() or not _network_session_is_live() \
+		or not is_inside_tree() or not is_instance_valid(player) or not player.is_inside_tree() \
+		or not is_instance_valid(craft) or craft != _cabin_ship or phase != Phase.IN_FLIGHT_CABIN \
+		or _piloting or _driving or not _network_client_boarding_holds(craft) \
+		or StringName(_network_client_boarding_claim.get("role", &"")) != NETWORK_CABIN_BERTH_ROLE \
+		or String(_network_client_boarding_claim.get("seat_id", &"")).is_empty():
+		return false
+	var source := _network_remote_body_intent_source
+	var frame := craft.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+	if source == null or not source.is_bound() \
+		or source.get_entity_id() != network_client_boarding_avatar_id(_network_client_peer_id()) \
+		or source.get_entity_generation() <= 0 or int(source.get_audit().get("stream_id", -1)) < 0 \
+		or not is_instance_valid(frame) or not frame.is_inside_tree() or frame.is_queued_for_deletion() \
+		or frame.get_moving_frame() != craft or not frame.is_occupant_registered(player) \
+		or not frame._local_prediction_is_current(player) or player.get_cabin_containment_report().get("frame") != craft:
+		return false
+	var current := _network_craft_pose_stream.latest_sample(craft.get_ship_id())
+	var presentation := craft.get_network_damage_presentation_audit().get("state", {}) as Dictionary
+	var clock := _network_craft_pose_stream.get_clock()
+	if current.is_empty() or sample != current or StringName(sample.get("ship_id", &"")) != craft.get_ship_id() \
+		or not bool(sample.get("destroyed", false)) or not bool(sample.get("pose_active", true)) \
+		or int(sample.get("entity_generation", 0)) <= 0 or int(sample.get("pose_tick", -1)) <= 0 \
+		or _network_client_boarding_claim_server_tick < 0 \
+		or int(sample.pose_tick) < _network_client_boarding_claim_server_tick \
+		or (clock >= 0.0 and clock - float(sample.pose_tick) > NetworkRemoteCraftPoseStreamType.STALE_SAMPLE_TICKS) \
+		or not bool(presentation.get("destroyed", false)) \
+		or int(presentation.get("generation", 0)) != int(sample.entity_generation) \
+		or int(presentation.get("tick", -1)) != int(sample.pose_tick):
+		return false
+	# Retire only chair/rest state owned by this exact cabin. A foreign local
+	# transition cannot be cleared merely because some other hull was lost.
+	if is_instance_valid(_network_engineer_client_seat) and _network_engineer_client_seat.get_ship() != craft:
+		return false
+	if is_instance_valid(_network_engineer_pending_seat) and _network_engineer_pending_seat.get_ship() != craft:
+		return false
+	if is_instance_valid(_active_station_seat) \
+		and (not _active_station_seat is ShipBunk or (_active_station_seat as ShipBunk).get_ship() != craft):
+		return false
+	var ship_id := craft.get_ship_id()
+	var seat_id := StringName(_network_client_boarding_claim.seat_id)
+	var held_role := StringName(_network_client_boarding_claim.role)
+	_invalidate_transition_generation()
+	if _network_client_boarding_request.get("craft") == craft:
+		_abandon_network_client_boarding_request()
+		_refuse_network_client_boarding(&"craft_lost")
+	_network_client_boarding_claim = {}
+	_network_client_boarding_claim_server_tick = -1
+	_network_client_boarding_audit["claimed_seat_id"] = &""
+	_network_client_boarding_audit["remote_craft_losses"] = int(_network_client_boarding_audit.get("remote_craft_losses", 0)) + 1
+	_cancel_network_engineer(false)
+	if int(_network_client_bunk_rest.get("craft_id", 0)) == craft.get_instance_id():
+		_retire_network_client_bunk_rest()
+	if is_instance_valid(_active_station_seat) and _active_station_seat is ShipBunk \
+		and (_active_station_seat as ShipBunk).get_ship() == craft:
+		_recover_from_station_seat()
+	unbind_network_remote_body()
+	_release_cabin_occupancy()
+	_send_network_client_boarding_release(ship_id, seat_id, held_role)
+	_recall_pilot_to_deck()
+	phase = Phase.COMPLETE if _guided_activity_complete else Phase.APPROACH_SHIP
+	_transition_busy = false
+	if play_cue and is_instance_valid(combat_audio):
+		combat_audio.play_explosion(craft.global_position, craft.get_instance_id())
+	if is_instance_valid(hud):
+		hud.set_objective("Return to the shipyard fleet when ready", "CREW SAFE RECOVERY")
+		hud.toast("Crew safe recovery", "%s was lost. Returned to the shipyard deck." % craft.get_display_name(), 3.0)
+	_publish_network_crew_role_status()
+	return true
+
+
+## Candidate-local compact panels and exact finite pair; no freight mission or
+## specialist crew capability is installed by this composition.
+func _initialize_titan_cargo() -> void:
+	if is_instance_valid(titan_cargo):
+		return
+	var craft := get_node_or_null("TitanMediumTransport") as HeroShip
+	if not is_instance_valid(craft) or not is_instance_valid(cargo_transfer_authority):
+		return
+	var berth := world.get_berth_node(&"titan_home_berth") as ShipBerth
+	if berth == null:
+		return
+	var locker := Node3D.new()
+	locker.name = "TitanSupplyLocker"
+	world.add_child(locker)
+	locker.global_transform = berth.get_dock_transform() * Transform3D(Basis.IDENTITY, Vector3(3.4, 0, 14.3))
+	# Its own supported stern-apron pedestal stays clear of the central ramp
+	# (x +/-1.2), station approach at x1.9 and open hatch sweep.
+	var pedestal := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.8, 1.0, 0.6)
+	pedestal.mesh = box
+	pedestal.position.y = 0.5
+	locker.add_child(pedestal)
+	var pedestal_body := StaticBody3D.new()
+	pedestal_body.name = "LockerPedestalBody"
+	pedestal_body.collision_layer = PhysicsLayers.WORLD
+	pedestal_body.collision_mask = 0
+	locker.add_child(pedestal_body)
+	var pedestal_collision := CollisionShape3D.new()
+	var pedestal_shape := BoxShape3D.new()
+	pedestal_shape.size = box.size
+	pedestal_collision.shape = pedestal_shape
+	pedestal_collision.position = pedestal.position
+	pedestal_body.add_child(pedestal_collision)
+	titan_cargo = TitanCargoCustody.new()
+	titan_cargo.name = "TitanCargoCustody"
+	add_child(titan_cargo)
+	titan_cargo.custody_committed.connect(_on_titan_cargo_committed)
+	craft.set(&"cargo_custody_guard", Callable(titan_cargo, "is_available"))
+	craft.set(&"cargo_launch_guard", Callable(titan_cargo, "can_launch"))
+	craft.set(&"lifecycle_reset_guard", _authorize_titan_regeneration.bind(craft))
+	_titan_hold_panel = TitanCargoPanel.new()
+	_titan_hold_panel.name = "TitanHoldPanel"
+	_titan_hold_panel.custody = titan_cargo
+	_titan_hold_panel.position = Vector3(-1.2, 1.6, 5.2)
+	craft.add_child(_titan_hold_panel)
+	_titan_locker_panel = TitanCargoPanel.new()
+	_titan_locker_panel.name = "TitanLockerPanel"
+	_titan_locker_panel.custody = titan_cargo
+	_titan_locker_panel.loading = true
+	_titan_locker_panel.position = Vector3(0, 1.15, 0)
+	locker.add_child(_titan_locker_panel)
+	titan_cargo.initialize(cargo_transfer_authority, _runtime_settings_user_data_store, craft, locker, _authorize_titan_cargo_actor)
+
+
+func _authorize_titan_regeneration(spawn_transform: Transform3D, craft: HeroShip) -> bool:
+	return is_instance_valid(craft) and craft in ships and craft.is_destroyed() \
+		and _regeneration_attempts_active.has(craft.get_instance_id()) \
+		and _pending_regeneration_is_current(craft.get_instance_id(), craft) \
+		and Time.get_ticks_msec() >= int((_regeneration_pending.get(craft.get_instance_id(), {}) as Dictionary).get("ready_at_msec", 0)) \
+		and is_instance_valid(titan_cargo) and titan_cargo.ship == craft \
+		and world.has_berth(&"titan_home_berth") \
+		and spawn_transform.is_equal_approx(world.get_berth_transform(&"titan_home_berth")) \
+		and titan_cargo.preflight_regeneration()
+
+func _on_titan_cargo_committed(context: Variant, generation: int) -> void:
+	if context is Dictionary:
+		_solo_safe_recovery_context = context.duplicate(true)
+	_solo_safe_recovery_observed_store_generation = generation
+	_runtime_settings_commit_serial = maxi(_runtime_settings_commit_serial, generation)
+	_sync_production_runtime_settings_state()
+
+func _authorize_titan_cargo_actor(actor: Node, panel: Node3D, loading: bool) -> Dictionary:
+	if not is_inside_tree() or is_queued_for_deletion() or actor != player or not is_instance_valid(player) \
+			or not player.is_inside_tree() or player.is_queued_for_deletion() or not is_ancestor_of(player) \
+			or _network_session_is_live() or _transition_busy or _piloting or _station_seated \
+			or player.is_seated() or player.is_sleeping() or not player.is_control_enabled() \
+			or not player.is_on_floor() or phase not in [Phase.APPROACH_SHIP, Phase.COMPLETE]:
+		return {"accepted": false, "reason": &"supported_on_foot_player_required"}
+	if panel != (_titan_locker_panel if loading else _titan_hold_panel) \
+			or not is_instance_valid(panel) or not panel.is_inside_tree() or panel.is_queued_for_deletion():
+		return {"accepted": false, "reason": &"wrong_panel"}
+	if player.get_interaction_origin().distance_to(panel.global_position) > TitanCargoPanel.MAX_REACH:
+		return {"accepted": false, "reason": &"out_of_range"}
+	var craft := titan_cargo.ship
+	var berth := world.get_berth_node(&"titan_home_berth") as ShipBerth
+	var telemetry := craft.get_telemetry()
+	if berth == null or berth.get_occupant() != craft or berth.get_reservation_owner() != craft \
+			or not bool(telemetry.get("landed", false)) or craft.is_destroyed() \
+			or StringName(telemetry.get("engine_state", &"")) != HeroShip.ENGINE_OFFLINE:
+		return {"accepted": false, "reason": &"own_landed_offline_berth_required"}
+	return {"accepted": true, "reason": &"authorized"}
+
+
+func _grounded_local_crew_stand_is_supported(craft: HeroShip) -> bool:
+	if not is_inside_tree() or is_queued_for_deletion() or _network_session_is_live() \
+			or not is_instance_valid(craft) or not craft.is_inside_tree() or craft.is_queued_for_deletion() \
+			or craft.get_ship_id() not in [&"titan_provisional", &"paradox_provisional", &"utopia_provisional"] or craft != _cabin_ship or craft != active_ship \
+			or craft not in ships or craft.is_destroyed() or (not craft.is_boardable() and craft.get_ship_id() != &"paradox_provisional") or _piloting \
+			or not is_instance_valid(player) or not player.is_inside_tree() or player.is_queued_for_deletion() \
+			or not is_ancestor_of(player) or player.is_seated() or player.is_sleeping() \
+			or not is_instance_valid(_boarding_area) or _boarding_area.get_ship() != craft \
+			or _boarding_area.get_reservation_token() != player:
+		return false
+	var telemetry := craft.get_telemetry()
+	var home: StringName = &"utopia_home_berth" if craft is UtopiaDropship else (&"paradox_home_berth" if craft.get_ship_id() == &"paradox_provisional" else &"titan_home_berth")
+	var utopia_home: bool = craft is UtopiaDropship and craft.is_local_chair_access_supported()
+	var berth := world.get_berth_node(home) as ShipBerth
+	if berth == null or (craft.get_ship_id() == &"paradox_provisional" and craft.is_piloted()) or berth.get_occupant() != craft or berth.get_reservation_owner() != craft \
+			or not bool(telemetry.get("landed", false)) \
+			or StringName(telemetry.get("engine_state", &"")) != HeroShip.ENGINE_OFFLINE \
+			or (not utopia_home and (not craft.has_method(&"has_supported_exterior_access") or not craft.call(&"has_supported_exterior_access"))):
+		return false
+	var up := craft.global_basis.y.normalized()
+	var query := PhysicsRayQueryParameters3D.create(player.global_position + up * 0.2,
+		player.global_position - up * 0.25, PhysicsLayers.WORLD | PhysicsLayers.SHIP)
+	query.exclude = [player.get_rid()]
+	query.collide_with_areas = false
+	var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
+	var collider := hit.get("collider") as Node
+	return is_instance_valid(collider) and (collider == craft or craft.is_ancestor_of(collider)) \
+		and (hit.get("normal", Vector3.ZERO) as Vector3).normalized().dot(up) >= cos(player.floor_max_angle)

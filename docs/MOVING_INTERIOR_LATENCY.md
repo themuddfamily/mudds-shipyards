@@ -20,6 +20,247 @@ opens real ENet sockets, so it has to take that lane. (The existing
 `tests/network/moving_interior_latency_test.gd` is a different, data-only
 regression over `NetworkMovingInteriorLatencyValidator` and is unchanged.)
 
+## Finite profile contract — NET-PROFILES-DEFINE, 2026-10-18
+
+Definition only, inspected on source51cc486e6. No new runtime or test result is
+claimed. Parent26 and the original independent-process/endurance gates stay open.
+The following existing checks have different scope and must not be combined into
+an unsupported whole-session latency claim.
+
+| Existing check | Exact profile and owner | What it establishes / limit |
+| --- | --- | --- |
+| `tests/network_moving_interior_latency_test.gd`, PROFILES | clean:0ms/0 jitter/0 loss/60 rounds; lan:80ms±20/0 loss/180; regional:200ms±60/0 loss/90; intercontinental:350ms±120/2% configured random loss/90; stall:80ms±20/0 loss/150 rounds,90 stalled ticks | One-way simulated relationship-stream delays at60Hz; seeded drop/delivery scheduling and natural reordering. Five profiles run together; these are not five independent process journeys or RTT settings. |
+| Same test, TransportShim.enqueue/pump | Only server-published moving-interior relationships and release tombstones are held/dropped, then returned to the authority RPC | Real loopback ENet, production Main/Halyard and two adapters in one engine. No impairment of helm, boarding, handshake, combat or all session traffic. Stall drops this stream for1.5 simulated seconds; it does not stop host physics. |
+| `tests/network/moving_interior_latency_test.gd` | Caller-supplied100 snapshots, two omitted;100ms±6ms arrivals against20ms jitter/2% loss policy | Data-only validator regression. No socket, Main, body or actual delayed packet. |
+| `tests/network/network_authority_three_process_test.gd` and `network_authority_peer.gd` | Three OS processes,24s harness deadline. Server injects50 command sequence slots with30–50ms waits, omits17, withholds23 then submits it late after100ms | Production command acceptance/order and broad authority lifecycle. The logged100ms RTT/2% loss/20ms jitter label is not a measured whole-ENet link profile: commands in this loop enter the server's command consumer directly. Preserve the test; do not count the label as network shaping. |
+| `tests/network_remote_pilot_helm_test.gd`, default long-stall route | Actual host Main/craft physics stop for600 continuing client steps before roll and before landing; existing2s action deadlines | Independent helm recovery and ownership/clock checks. A simulation stall is separate from stream packet loss and from native hardware performance. Earlier checkpoint results retain their sources; no unchanged parked retry selected. |
+
+The sweep's existing invariants remain fixed: reconstruction≤0.0005m, bounded
+0.25s extrapolation at the authored walking speed,8m teleport threshold, live
+cabin containment, monotonic generation/cursors, fresh reconnect/retirement and
+correct release. Wire acceptance/authority and budget owners remain production
+NetworkEnetSessionAdapter and existing relationship/replica components; the shim
+has no gameplay authority. Profile names are existing regression parameters,
+not a newly declared supported geographical service guarantee.
+
+Existing bounded commands, for a separately selected frozen-source check in a
+private profile (not run by this definition):
+
+```bash
+# Retain the default300s suite cap and network lane; headless/Dummy.
+tools/release/run_test_matrix.sh --godot /tmp/mudds-tools/godot-4.7.1/godot \
+  --audio-driver Dummy --mode headless --jobs 1 \
+  --scope tests/network_moving_interior_latency_test.gd
+
+tools/release/run_test_matrix.sh --godot /tmp/mudds-tools/godot-4.7.1/godot \
+  --audio-driver Dummy --mode headless --jobs 1 \
+  --scope tests/network/network_authority_three_process_test.gd
+```
+
+The physical helm route is classified input-only. Its existing full default
+command must run on private Xvfb with explicit x11/Dummy and input cleanup;
+headless command injection is not a replacement. No host-stall rerun is selected.
+
+Remaining parent acceptance is finite by outcome, not by multiplying these tests:
+
+1. **Dedicated baseline:** retain SERVER-BASELINE and its frozen ordinary crew,
+   flight and recovery contract. Halyard BOARD is parked; moving cabin and
+   authority stop remain gated. This definition does not reopen them.
+2. **Impaired independent session:** server plus two independently scheduled
+   clients must exercise the original100ms RTT/2% loss/jitter/reorder scenario
+   on the actual relevant transport, with measured applied timing/drop/reorder
+   and original authority/lifecycle limits. No existing command above implements
+   that complete route. Reuse the existing process/session owners; select a
+   bounded executable scenario only after its ordinary baseline is available.
+   Do not add a validator or reinterpret direct consumer delays as this delivery.
+3. **Thirty-minute endurance:** original continuous30min, two-client moving
+   interior route, declared profile, zero authority divergence/duplicate seats/
+   unbounded queues/leaks and existing publication budgets. Exact end-to-end
+   driver is still NET-ENDURANCE-DEFINE, gated by the stable baseline. A570-tick
+   sweep or synthetic1800-second clock advance cannot close it.
+
+No new gameplay repair is justified by this source definition. Capacity remains
+an owner decision; native-platform/device/GPU gates keep their existing status.
+Stop here: no additional profile family, schema, acceptance relaxation or run.
+
+## Endurance execution handoff — proposed limits, 2026-10-25
+
+**NET-ENDURANCE-DEFINE remains blocked on the proposed values below.** These are
+reviewable engineering proposals, not recovered original limits, owner approval
+or passing evidence. The original30 minutes/server+two clients/100ms RTT/2%loss
+remain fixed. No shorter run, command-consumer injection, synthetic clock advance
+or stream-only shim substitutes for the independent whole-session requirement.
+
+Current readiness: the original source Halyard BOARD/seven-MOVING route and named
+lifecycle cases now have accepted isolated-process results recorded in the
+[canonical backlog](ROADMAP_BACKLOG.md#multiplayer-children); the older parked
+baseline wording above describes the2026-10-18 definition only. Wider baseline
+and final-capacity requirements remain open. There is still **no executable
+endurance command**. The nearest ordinary process/physical-input seam is
+`tests/network/halyard_network_passenger_route_test.gd`; the short authority
+three-process test is a process-owner anchor, not its ordinary replacement.
+
+A read-only availability probe on2026-10-25 successfully created a disposable
+user+network namespace, enabled its private loopback and applied `netem delay
+50ms 10ms loss2%`. JSON confirmed50ms delay/10ms jitter/2%loss and zero queued
+packets; the qdisc was deleted and the child exited0. No game or traffic was run.
+This proves local isolated shaping is available, not an achieved game-link profile.
+Do not apply impairment to the user's interfaces or connection.
+
+### Literal proposed settings requiring an owner choice
+
+| Field | Proposed fixed value / action |
+| --- | --- |
+| Participants | Three independent real Main processes: host, clientA Halyard pilot, clientB physical cabin passenger; original ordinary BOARD+seven-MOVING prefix, same Players/adapters/craft, default input mappings. This is the original two-client case, not a release-capacity declaration. |
+| Continuous interval |60s moving warm-up, then **1,800 actual wall seconds** of moving-cabin play. No accelerated time/fixed-step substitute. Cabin walk/turn/sleep-wake and helm actions reuse existing ordinary consumers; no placement, damage or ownership injection. |
+| Isolated topology | Fresh outer user+network namespace; private host/A/B namespaces and virtual links. Every relevant game UDP packet crosses the impaired links; no fallback loopback shortcut. Remove all owned links/namespaces/processes on exit. |
+| Delay/jitter | Each direction nominal50ms with independent uniform±10ms jitter, giving nominal100ms RTT with±20ms total range before scheduling overhead. Seeds101/102/103 for host/A/B link scheduling. |
+| Loss/reordering |2% random packet loss **per direction**, correlation0; explicit5% reordering, correlation0. These directional semantics are proposed, not inferred from the old log label. |
+| Applied-profile measurement | Separate monotonic UDP probes and actual qdisc packet/drop counters; at least10,000 classified packets per shaped peer over the run. Proposed achieved-loss range1.5–2.5% per shaped direction; median probe RTT80–120ms and p95≤150ms. Retain measured reorder count/depth; require at least one actual reordered packet. Failure to measure is not a pass. |
+| Stream stall | Once at continuousT+900s, drop the already-published relationship stream for90 authored ticks, using its existing transport-only hook. No editing/creating packets or relationship authority. |
+| Host-physics stalls | After the full continuous interval, reuse the existing two stops of host Main/craft physics for600 continuing client steps: before fresh roll, then before landing. Network transport continues. Preserve the original2s action deadlines after recovery. Do not substitute OS-wide process suspension. |
+| Existing relationship invariants | Reconstruction≤0.0005m against the received frame/pose, extrapolation≤0.25s,8m frame-local teleport threshold, live authored cabin/floor containment, monotonic generation/cursors and exact claim/entity/authority agreement. Do not compare unaligned live world poses as if network delay were zero. |
+| Existing hard/caller limits | Preserve12,000 encoded bytes/relationship packet; movement pending≤8/entity; jitter buffer≤16 packets/8-tick gap; existing command cadence and180-behind/30-ahead boarding/helm and60-behind/6-ahead on-foot admission bounds. These are existing production limits, not new global clock tolerances. |
+| Publication and aggregate traffic | Preserve normal8 snapshots/24,000 bytes per10 ticks/recipient as coalescing thresholds. Proposed allowance: forced transition/critical excess≤64KiB per10 ticks/recipient, counted separately; total game UDP egress across all three peers≤2MiB in each1s bucket, including forced traffic. No silent critical-traffic exclusion. |
+| Backlog/drain | Proposed qdisc limit256 packets/peer; retain native/application queue byte/count observations. Existing application capacities above stay fixed. Following final ordinary shutdown, all owned pending/session/recipient queues must reach zero within2s; never reinterpret active heartbeat traffic as a failed post-shutdown drain. |
+| Mapped tick drift | Proposed p99≤6 ticks/max≤30 ticks against the current accepted host anchor outside the explicit stall/recovery windows. Never compare raw clocks from differently started processes. Existing per-action deadlines remain independent pass conditions. |
+| Equivalent-phase resources | Compare after warm-up and atT+600/1200/1800 in the same engine-online/awake/unseated-or-same-seat phase after2s neutral settling; sample every5s. Proposed zero positive live-node/object/resource/orphan-count delta after quiescence, zero duplicate/unowned gameplay entities/claims at every sample, RSS≤baseline+64MiB and≤4GiB per process. Use equivalent-phase20s median windows after settling; strictly rising RSS medians atT+600<T+1200<T+1800 fail even below the allowance. Every production pending/entity/recipient/cache store must stay within its declared bound and clear when retired. Test receipts must be streamed/bounded so the observer does not create the measured growth. |
+| Completion and cleanup | Original physical home/strict dock/OFFLINE, exit/reboard or role return as required by the existing baseline, all three actual OS exits0 and owned namespace/display/input cleanup. No disappearance of a peer counts as successful completion. |
+| Time and stop | Proposed dedicated outer2,400s command, preserving original local Main/UI/boarding/action/landing/cleanup limits. First unexpected failure stops; preserve source/profile/raw result and cumulative cost. No automatic retry, shorter interval or relaxed threshold. |
+
+The new tolerances/distributions/stall schedule/aggregate and resource ceilings
+are a **proposal**, not a change to existing production behavior or accepted
+results. Owner may adopt these exact values or specify replacements. Until then,
+NET-ENDURANCE is NOT_RUN and no acceptance result is selected. Numerical settings
+must not be selected after observing a run.
+
+After the choice, implement two bounded capabilities through existing owners:
+(1) isolated whole-link impairment around the existing independent process route;
+(2) the real-duration opt-in and continuous source/phase observations in that
+ordinary route. Only then freeze the exact executable command and run the full
+original interval. There is no new validator, schema family or parallel roadmap.
+A pass would qualify this named source/profile; required packaged/native/final
+capacity and other baseline cases remain separate.
+
+<a id="impaired-independent-baseline-capability"></a>
+
+## Isolated whole-link baseline — concrete missing capability
+
+**Shared owner: NET-ENDURANCE-DEFINE; first consumer: SERVER-BASELINE.** Source
+6b6a144e7. This binds the missing launcher/ordinary short-case fields without
+reopening the completed five-profile source survey. Original full300s Jovian
+route/360s supervisor and original1800s endurance remain separate. No impaired
+launcher/caller or shaped gameplay result exists today.
+Definition selection16:18:14UTC2026-10-27,20minutes through16:38:14UTC including
+one bounded launch-source review, two-document edits/checks/commit/push/cleanup;
+no engine, namespace, network probe, branch/worktree or parked retry selected.
+
+**Required input.** User adopts or replaces the existing proposal's shared
+isolated-topology, delay/jitter, directional-loss/reordering, applied-measurement,
+aggregate-traffic, backlog/drain and mapped-tick limits. Record literal values
+beside that existing table; an unanswered row stays BLOCKED input. Baseline uses
+those accepted shared rows, original two-client Jovian actors and existing hard
+production limits. It does not depend on completion of NET-ENDURANCE, its60s
+warm-up/1800s duration/T+900 stream stall/post-interval600-step stalls or T+600/
+1200/1800 resource comparisons. Those remain endurance obligations. Capacity
+choice is separate. No substitute baseline profile/default is silently adopted.
+
+**One short baseline case.** Reuse the entire accepted Jovian return/redepart
+source path with ordinary inputs: physical boarding, departure, strict home,
+passenger exit/reboard, pilot exit/reclaim, retired-stream refusal and renewed
+flight/brake. Same headless authority and original two independent clients/
+Players/craft, all original assertions/local limits. Apply shaping from the
+first relevant network packet through terminal session traffic; do not multiply
+other lifecycle cases by the impairment profile.
+
+**Missing implementation and ownership.** New executable
+`tools/release/run_impaired_jovian_baseline.py` plus its one focused Python test;
+existing Halyard passenger route `_spawn_peer`/explicit option propagation and
+Jovian boarding caller endpoint parsing/real HUD Manual Join. The return and
+flight actions stay the existing consumers. Reuse `suite_process.py` unchanged
+as outer independent owner/subreaper; no new validator, versioned record family
+or unrelated production networking redesign.
+
+Current actor boundary is Halyard `_spawn_peer`: its complete Xvfb/shell wrapper
+owns actual Godot PID/exit and uses private XDG/TMP with `env -i`. Roles are
+host/client/client_b, shared receipt directory, port26000+coordinatorPID%15000.
+All currently inherit one network namespace; Jovian Manual Join hardcodes
+127.0.0.1. An external wrapper around the coordinator alone cannot shape separate
+peers. Add explicit argv for the owned role launcher/run directory and nonloopback
+host endpoint; parse/remove options before positional role arguments. No shell
+command string or inherited environment hook may supply the actor launcher.
+Preserve default loopback routes and the existing actual-exit receipts.
+
+The new launcher owns a fresh outer user+network namespace/router and three
+inner role namespaces with three veth pairs, private addresses/routes and no
+host-network attachment. Keep namespace lifetime process/FD-owned; do not create
+persistent namespace handles under the host's `/run/netns`. One egress qdisc per role endpoint shapes each game
+packet exactly once in its direction. Applying50ms at both ends of a veth would
+not implement50ms one-way. Enter the role namespace before its complete existing
+wrapper, including private Xvfb; keep filesystem receipt barriers and profiles
+owned, with actual headless/Dummy host and x11/Dummy clients.
+
+**Observable PASS.** Actual actor PIDs occupy three distinct network namespaces,
+separate from router/coordinator and original host; source/endpoint/port/routes/
+interfaces establish the intended nonloopback path. Every relevant ENet UDP
+packet, including handshake/retransmission traffic, crosses the appropriate
+private qdisc; no loopback shortcut. Independent monotonic UDP probes and actual
+qdisc packet/drop counters plus independently measured reorder count/depth
+satisfy the adopted applied-measurement rows
+(including their sample minimum/tolerances), inside unchanged300/360s limits.
+Probe/game traffic is classified separately; probe sequence/timing establishes
+reorder count/depth, not qdisc requeues. An ENet RTT getter or configured
+command alone is insufficient. Retain raw counts/timing and baseline game logs,
+not a second synthetic “latency pass.”
+
+Observe existing moving-interior budget snapshots/replication counters, jitter/
+queue and session-quality state alongside actor/claim/source receipts. Preserve
+12,000-byte packet, movement pending8/entity, jitter16/8-tick limits and normal
+8-snapshot/24,000-byte per10tick/recipient coalescing behavior; account for forced
+critical traffic separately under adopted aggregate limits. Map clocks to the
+accepted host anchor for adopted drift; do not compare raw actor frame numbers.
+Final pending/session/recipient drain must meet the adopted limit. Long-interval
+resource-growth qualification stays with endurance; this case preserves source
+store capacities and exact retirement instead of inventing short-soak medians.
+
+PASS requires every original Jovian endpoint, terminal handshake, all three
+actual OS0 and zero diagnostics. On success, failure, timeout and interruption,
+release input, reap actors/displays and remove all owned links/namespaces/FDs;
+retain actual exit statuses even when nonzero. Cleanup must not modify host
+interfaces/routes or personal profiles. Require exactly one proposed
+`IMPAIRED_JOVIAN_BASELINE_OK` only after all those gates; it is not a present marker.
+Wrong namespace/path, unmeasured profile, missed original endpoint, over-budget
+queue/traffic/drift, diagnostic, nonzero exit or failed cleanup/deadline fails.
+
+**Proposed interface, not executable today:**
+
+```sh
+python3 tools/release/run_impaired_jovian_baseline.py --godot /tmp/mudds-tools/godot-4.7.1/godot --source /ABS/FROZEN/SOURCE --profile /ABS/ADOPTED-PARAMETERS.json --output /ABS/EXCLUSIVE/results
+```
+
+The profile is literal adopted input with explicit units/directions; the future
+consumer validates required fields and refuses partial/ambiguous parameters.
+No generated approval/provenance layer is needed. The wrapper invokes existing
+return script with `--postdock-redepart --dedicated-headless-authority`, carrying
+only explicit role/endpoint options through the inherited launcher. Its360s
+outer budget includes topology setup/teardown around the300s route; no deadline
+resets or larger cap. Freeze clean source/imported cache, approved parameter
+values, exclusive output root, exact commands and absolute deadline before any
+qualification attempt. No game or namespace is launched by this definition.
+
+One implementation selection owns code/focused checks/review/one selected
+qualification/cleanup within≤90min, with one correction and first-unexpected-
+failure stop. Meaningful focused checks cover rejected/malformed profile or
+role/address options, correct namespace/argv construction and failure/interruption
+cleanup. A private UDP path test can prove launcher behavior in its stated test
+parameters; it cannot approve the proposed game profile. Actual baseline run
+remains gated on the shared owner input; missing source code remains Codex work.
+The later1800s ordinary driver consumes this same launcher rather than cloning it.
+Source review GO after preserving the accepted ordinary caller and separating
+reorder measurement from qdisc counters. All337 roadmap identities/order, four
+owner links, actual launch/endpoint seams, fixed source limits and whitespace
+checks pass; no implementation, engine, network setup or qualification occurred.
+
 ## Immediate post-stall actions checkpoint — 2026-10-08
 
 Checkpoint `d448e3f` fixes the reproduced immediate-action gap in `d49bde8`:
@@ -380,8 +621,12 @@ snapshot is not one of a stream, it is the statement that the pilot is now in th
 pilot seat, and a busy cabin that coalesces it leaves the pilot drawn standing in
 mid-cabin on every other client until they get up again. `CRITICAL` means the
 snapshot is sent in the window it was published in instead of being parked. It
-never raises the byte ceiling, never bypasses the packet-size limit and grants no
-authority; a flood of critical snapshots is a flood of ordinary packets. The new
+may exceed the normal snapshot-count and byte thresholds for a generation
+transition or critical secured pose; those forced sends remain counted in the
+audit. It never bypasses the hard12,000-byte encoded packet-size limit or grants
+authority. The normal24,000-byte/8-snapshot window is therefore a coalescing
+threshold, not an absolute bound on all critical traffic. Aggregate wire and
+forced-excess acceptance limits must be declared separately. The new
 suite measures both halves in one busy-cabin leg: with two occupants at 60 Hz the
 budget really does coalesce (32 snapshots in one measured run), the walking body
 is the one that falls behind, and the secured body's worst observed lag is one

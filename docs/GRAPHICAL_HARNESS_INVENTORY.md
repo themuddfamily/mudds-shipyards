@@ -87,6 +87,25 @@ this evidence. Raw stage log, native samples and logging patch remain in
 `artifacts/caption-production-driver-diagnostic/`; the original timeout and
 pending production-HUD source/image declarations remain unchanged.
 
+A later original station-operations capture diagnostic on clean `418f3fe16`
+confirms a worker executing Mesa NIR optimization during graphics-pipeline
+creation while Main waits. Matching driver symbols and a captured source hash
+identify two identical dumped modules as Godot 4.7.1's built-in Forward+
+color-pass ubershader: eight uint push constants, no specialization constants,
+clustered bindings and built-in lighting constants agree. The scene material
+owner is unknown. The engine has no project setting to disable its fallback
+ubershader; the already-default pipeline cache only permits compatible later
+reuse. No custom shader rewrite or capture quality change is justified.
+The symbolized and dump runs retain FAIL124 at the original 300s cap,
+0/7 PNGs, unchanged source/cache/index/status, and complete actor/display/lane
+closure. These are station diagnostics, not production-caption acceptance or
+native GPU qualification. Raw results are under
+`/srv/mudds-work/station-shader-identity-20261017/` and
+`/srv/mudds-work/station-spirv-dump-20261017/`. Engine references:
+[clustered push constants/bindings](https://github.com/godotengine/godot/blob/4.7.1-stable/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl),
+[fallback pipeline selection](https://github.com/godotengine/godot/blob/4.7.1-stable/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp),
+[cache setting](https://github.com/godotengine/godot/blob/4.7.1-stable/doc/classes/ProjectSettings.xml).
+
 The unchanged original freighter harness completed all four 1280×720 views
 within its original 300-second cap on clean frozen source and import cache,
 under private Xvfb x11 / Dummy / Forward+ Vulkan llvmpipe with fresh private XDG
@@ -139,6 +158,86 @@ threshold, and manifest contract is documented in
 stages remain pending and no human pixel review is claimed.
 
 On 2026-10-17, `6cf94bd39` updates the station-operations runner to the exact nine-craft/nine-berth production roster. Its one original-cap Forward+ llvmpipe attempt times out at 300 seconds before initial render settling, with no PNGs; source/index/status/import-cache guards remain unchanged. The roster assertions are not reached. The registry stays pending for this harness. Raw run: `/srv/mudds-work/station-operations-capture-20261017/`.
+
+## Canonical status reconciliation — 2026-10-25
+
+The thirteen existing capture rows in ROADMAP_BACKLOG.md now retain the actual
+stage boundary rather than uniformly saying a frozen candidate/harness is
+missing. This is reuse of recorded results, not new capture or pixel review.
+Caption-presenter06d22013a, freightere159ac3c5 and freight-berth689e2ed0e have
+verified machine stages and documented original-resolution agent inspections.
+Their current/final-candidate and excluded/unperformed human stages remain
+separate. Do not repeat those unchanged accepted source views by default.
+
+Other preserved output does not imply a current complete set: berth feedback
+has historical9 versus current18; hero cell12 versus18; scenes27 at1280x720
+versus current2560x1440; varied encounters has17of18 and lacks
+`plate_04b_scatter_fan.png`. Player-motioned359040c has a recorded source-specific
+nine-frame inspection, but the current artifact directory still needs exact
+source/run and diagnostic binding. Cinder's historical24-frame inspection also
+lacks the current registry source/image handoff. Those gaps are distinct from
+missing images or an unimplemented capture harness.
+
+The2026-11-05 bounded player-motion check verifies all nine retained PNGs against
+`artifacts/player_motion/evidence_manifest.json`:exact filenames,2560×1440,
+byte counts and SHA256 all match. The capture script hash matchesed359040c,but
+the Player controller hash does not. The documented run locations contain no
+original complete raw log/source-import guard record or exact inspected-image
+binding. [Exact hashes and search boundary](history/ROADMAP_DELIVERIES.md#player-motion-retained-binding-stop-20261105).
+No source/image registry declaration or historical inspection is upgraded by
+this partial match;actual source/run artifacts remain required. No render ran.
+
+Combat's retained seven2560x1440 PNGs and transactional manifest are published,
+but its raw log prints `WARNING: 7 RIDs of type "Texture" were leaked.` at1483,
+after its success sentinel, plus a prior superuser warning. This is not a
+strict zero-diagnostic PASS. On 2026-10-25 the exact pinned guarded editor was
+rebuilt successfully in an owned data-volume cache. Its ONE unchanged combat
+capture fails the original 300 s limit (exit 124/300.847 s), 0/7 images and no marker.
+The last checkpoint is Main instantiation; attachment/startup/render settling
+before the next viewport check is not further localized. No new pixel review
+or orderly reflection-cleanup qualification occurred. Capture stays PARKED
+until a causal correction and bounded review; no longer cap or unchanged retry.
+[Actual build, failed capture and cleanup](history/ROADMAP_DELIVERIES.md#reflection-editor-cache-and-combat-stop-20261025).
+Historical Zenith also records the seven-texture
+post-sentinel warning. Caption-production and station-operations retain their
+original300s environment failures and0-images outcomes; no unchanged rerun or
+quality/deadline reduction is justified. Actual diagnostic resolution requires
+its own supported source/environment cause before a new frozen run.
+
+Registry metadata is unchanged: human `ready` is not `reviewed`, and no human
+review or current-common-candidate qualification has been manufactured. All
+original13sets/143PNGs and their exact source/size/inventory requirements remain.
+
+## Torrent hero-cell original-cap stop — 2026-10-26
+
+The current18-frame hero-cell set remains pending/PARKED after its first unchanged
+attempt on frozen2f333b0e4. Exact retained guarded editor7b46e60…34c5f7d,
+authenticated owned Xvfb with loopback client, Dummy audio, Forward+ Vulkan,
+2560×1440/TAA/2×MSAA and pinned llvmpipe retain the original300s cap. The engine
+reports Vulkan1.4.305/llvmpipe(LLVM19.1.7,256bits)/X11 and correct window/viewport.
+It exits124 at the cap: wrapper301.322925s/guard302.135270s, no marker and0/18PNG.
+The last log checkpoint is pilot instantiation; the later attachment/lifecycle/
+frame/physics/control/source-component interval remains unlocalized. No art,
+pixel, ROI, shader-cause, clean-shutdown/reflection-fix, human or native-performance
+result is established. No original-resolution inspection was possible.
+
+Source/index/tree/complete cache and engine/ICD/library pins match before/after;
+all nine recorded owned identities are absent and owned X lock is removed.
+Registry fields remain unchanged pending; no canonical images or replacement
+playable build is published. [Raw records, frozen contract and exact reopening](history/ROADMAP_DELIVERIES.md#torrent-hero-cell-original-cap-timeout-20261026).
+No unchanged retry, probe, patch, deadline increase or quality reduction is
+selected. A supported cause/correction or environment change and independent
+cumulative-priority review must precede reopening this same18-frame goal.
+This failure does not authorize another heavy capture as a substitute.
+
+A later controlled warm-cache continuation was selected conditionally, using
+only the exact102-file/5400444-byte Mesa cache from that failed run. Its private
+import passed20.944s, but setup missed the reviewed18:30UTC renderer-launch cutoff.
+The wrapper refused before Godot Popen; no second rendering invocation occurred.
+The cache effect remains NOT_TESTED, all18 images/inspection remain missing and
+registry stages stay pending unchanged. Independent timing review upheld PARK
+under the same18:01:07UTC/45min/hard18:46:07; no further window/retry is selected.
+[Exact preparation and retained input](history/ROADMAP_DELIVERIES.md#hero-warm-cache-preparation-cutoff-20261026).
 
 ## Current required capture commands
 

@@ -475,6 +475,7 @@ var _server_browser_player_name: LineEdit
 var _server_browser_results_scroll: ScrollContainer
 var _server_browser_rows: VBoxContainer
 var _server_browser_actions: HBoxContainer
+var _server_browser_disconnect: Button
 var _server_browser_filter_controls: Dictionary = {}
 var _server_browser_filter_summary: Label
 var _server_browser_sort_controls: Dictionary = {}
@@ -500,9 +501,13 @@ var _activity_selection_status_reason: StringName = &""
 var _nearby_activity_presenter: RefCounted
 var _bomber_payload_presenter: RefCounted
 var _nearby_activity_page: Control
+var _nearby_activity_scroll: ScrollContainer
 var _nearby_activity_rows: VBoxContainer
+var _nearby_activity_focus_reveal_pending := false
 var _nearby_activity_feedback: Label
 var _nearby_activity_snapshot: Dictionary = {}
+var _ember_save_feedback_context: Dictionary = {}
+var _ember_save_feedback_view: Dictionary = {}
 var _last_nearby_convoy_semantic_transition := ""
 var _nearby_convoy_semantic_transition_serial := 0
 var _planetary_cruise_button: Button
@@ -520,6 +525,8 @@ var _planetary_destination_buttons: Dictionary = {}
 var _planetary_destination_snapshot: Dictionary = {}
 var _settings_page: Control
 var _settings_scroll: ScrollContainer
+var _settings_scroll_request_pending: bool = false
+var _settings_scroll_request_target: Control
 var _settings_controls: Dictionary = {}
 var _settings_value_labels: Dictionary = {}
 const _CONTROLLER_GLYPH_FAMILY_KEY := &"controller_glyph_family"
@@ -603,6 +610,10 @@ var _enemy_status_label: Label
 var _damage_flash: ColorRect
 var _damage_direction: Label
 var _damage_tween: Tween
+var _damage_cue_duration := 0.0
+## A converted cue keeps its one existing hold even if the preference is toggled
+## off and on again. Only a new hit starts a new lifetime.
+var _damage_cue_holding := false
 var _toast_panel: PanelContainer
 var _toast_title: Label
 var _toast_detail: Label
@@ -631,6 +642,8 @@ var _toast_serial := 0
 var _toast_important_serial := 0
 var _toast_deferred: Dictionary = {}
 var _toast_tween: Tween
+var _toast_timeline_duration := 0.0
+var _toast_motion_holding := false
 ## A focused suite supplies a tiny CPU image here so it can prove the complete
 ## F2-to-file path without depending on a GPU-backed test viewport. Production
 ## always reads the actual viewport texture below.
@@ -890,6 +903,8 @@ func _on_viewport_gui_focus_changed(control: Control) -> void:
 		_pause_reentry_focus_target = control
 		if _settings_page != null and _settings_page.visible and _settings_page.is_ancestor_of(control):
 			_settings_focus_target = control
+			if is_instance_valid(_settings_scroll) and _settings_scroll.is_ancestor_of(control):
+				_request_settings_scroll(control)
 		if _server_browser_page != null and _server_browser_page.visible and _server_browser_page.is_ancestor_of(control):
 			_server_browser_focus_target = control
 
@@ -1232,7 +1247,7 @@ func _refresh_mode_readouts() -> void:
 			_mode_label.text = "ON FOOT  //  ABOARD %s" % _state_location
 		_:
 			_mode_label.text = "ON FOOT  //  %s" % _state_location
-	_mode_label.modulate = _c(CAUTION) if piloting else _c(NOMINAL)
+	_set_label_palette_role(_mode_label, CAUTION if piloting else NOMINAL)
 	_telemetry_panel.visible = piloting
 	if _hero_component_hud_binding != null:
 		_hero_component_hud_binding.set_presenting(piloting)
@@ -1349,7 +1364,11 @@ func _action_prompts(actions: Array[StringName]) -> String:
 				stick = "Left Stick"
 			elif token.contains(".right_stick."):
 				stick = "Right Stick"
-			if shared_stick.is_empty():
+			# Every resolved prompt must name a direction on the same stick.
+			# A leading button/key must prevent later axes from hiding it.
+			if stick.is_empty():
+				shared_stick = "mixed"
+			elif shared_stick.is_empty():
 				shared_stick = stick
 			elif shared_stick != stick:
 				shared_stick = "mixed"
@@ -1370,14 +1389,21 @@ func _look_prompt() -> String:
 
 func _view_distance_prompts() -> String:
 	var view := _action_prompts([&"toggle_ship_camera_view"])
-	var distance := (
-		_action_prompts([&"camera_distance_out"])
-		if InputGlyphResolverType.GAMEPAD_FAMILIES.has(
-			_input_glyph_resolver.get_preferred_device_family()
-		)
-		else "Mouse Wheel"
-	)
-	return "%s / %s" % [view, distance]
+	var controller_active := _controller_prompt_active()
+	var distance := PackedStringArray()
+	# HeroShip also accepts wheel events directly, independently of the
+	# remappable action bindings. Keep that live desktop alternative visible.
+	if not controller_active:
+		distance.append("Mouse Wheel")
+	for action: StringName in [&"camera_distance_in", &"camera_distance_out"]:
+		var resolved: Dictionary = _runtime_input_glyph_presenter.resolve_action(action)
+		var family: StringName = resolved.get("device_family", &"unknown")
+		var matches_device := InputGlyphResolverType.GAMEPAD_FAMILIES.has(family) if controller_active else family in [&"keyboard", &"mouse"]
+		if bool(resolved.get("valid", false)) and matches_device:
+			var text := str(resolved.get("text", "Unbound Input"))
+			if text not in distance:
+				distance.append(text)
+	return "%s / %s" % [view, " / ".join(distance) if not distance.is_empty() else "Unbound Input"]
 
 
 ## The embodiment the HUD is currently presenting. Exposed so a regression can
@@ -1466,12 +1492,18 @@ func set_activity_objective(display_name: String, snapshot: Dictionary) -> void:
 					"%.0fm" % activation_distance if activation_distance >= 0.0 else "--"
 				)
 			&"active":
-				activity_text = "CONVOY  L%d/%d  %s  %s" % [
-					mini(next_index + 1, checkpoint_count),
-					checkpoint_count,
-					"%.0fm" % escort_distance if escort_distance >= 0.0 else "--",
-					_format_activity_time(current_time),
-				]
+				if bool(snapshot.get("runtime_rebind_pending", false)):
+					var craft_name := str(snapshot.get("resume_craft_display_name", "the saved escort craft")).strip_edges()
+					if craft_name.is_empty():
+						craft_name = "the saved escort craft"
+					activity_text = "CONVOY  SAVED ESCORT PAUSED  //  Board %s, launch and return to Cinder Reach to resume" % craft_name
+				else:
+					activity_text = "CONVOY  L%d/%d  %s  %s" % [
+						mini(next_index + 1, checkpoint_count),
+						checkpoint_count,
+						"%.0fm" % escort_distance if escort_distance >= 0.0 else "--",
+						_format_activity_time(current_time),
+					]
 			&"completed":
 				activity_text = "CONVOY  ARRIVED  %s  %d/%d" % [
 					_format_activity_time(current_time),
@@ -2084,10 +2116,10 @@ func update_ship_telemetry(data: Dictionary) -> void:
 	_throttle_label.text = "THROTTLE  //  %s" % (
 		"REVERSE" if throttle < -0.04 else ("FORWARD" if throttle > 0.04 else "NEUTRAL")
 	)
-	_throttle_label.modulate = _c(CAUTION) if throttle < -0.04 else _c(MUTED)
+	_set_label_palette_role(_throttle_label, CAUTION if throttle < -0.04 else MUTED)
 	_hull_bar.value = clampf(hull / maximum_hull, 0.0, 1.0) * 100.0
 	_render_damage_status_label()
-	_damage_status_label.modulate = _damage_status_color(damage_status)
+	_set_label_palette_role(_damage_status_label, _damage_status_role(damage_status))
 	set_engine_state(str(data.get("engine_state", "OFFLINE")))
 	if _flight_cue_layer != null:
 		_flight_cue_layer.update_from_telemetry(data)
@@ -2242,8 +2274,9 @@ func _present_bound_hero_component_report(report: Dictionary) -> void:
 	_component_status_label.text = str(presentation.get("text", ""))
 	_component_status_label.visible = bool(presentation.get("visible", false)) and _state_mode == MODE_PILOTING
 	var wording := StringName(presentation.get("wording", &"nominal"))
-	_component_status_label.modulate = _c(DANGER) if wording in [&"critical", &"failed"] else (
-		_c(CAUTION) if wording == &"degraded" else _c(MUTED)
+	_set_label_palette_role(
+		_component_status_label,
+		DANGER if wording in [&"critical", &"failed"] else (CAUTION if wording == &"degraded" else MUTED)
 	)
 
 
@@ -2423,6 +2456,8 @@ func _weapon_component_heat_pips(stage: StringName, heat: float) -> String:
 func _weapon_readiness_text(status: StringName) -> String:
 	return str({
 		&"ready": "READY",
+		&"unarmed": "UNARMED",
+		&"primary_not_fitted": "NOT FITTED",
 		&"cooldown": "CYCLING",
 		&"overheated": "OVERHEAT",
 		&"offline": "SAFE",
@@ -2607,9 +2642,9 @@ func set_engine_state(state: String) -> void:
 	_state_engine = normalized
 	_engine_label.text = "ENGINE  //  " + normalized
 	match normalized:
-		"ONLINE": _engine_label.modulate = _c(NOMINAL)
-		"STARTING": _engine_label.modulate = _c(CAUTION)
-		_: _engine_label.modulate = _c(DANGER)
+		"ONLINE": _set_label_palette_role(_engine_label, NOMINAL)
+		"STARTING": _set_label_palette_role(_engine_label, CAUTION)
+		_: _set_label_palette_role(_engine_label, DANGER)
 
 
 func set_target_count(destroyed: int, total: int) -> void:
@@ -2624,7 +2659,7 @@ func set_target_lock_state(state: StringName, target_name: String = "") -> void:
 	if not is_instance_valid(_reticle_state_label):
 		return
 	_reticle_state_label.text = "%s  %s" % [presentation.marker, presentation.label]
-	_reticle_state_label.modulate = _c(presentation.role)
+	_set_label_palette_role(_reticle_state_label, StringName(presentation.role))
 
 
 static func get_target_lock_presentation(state: StringName, target_name: String = "") -> Dictionary:
@@ -2660,6 +2695,7 @@ func flash_damage(intensity: float = 1.0, direction: Vector2 = Vector2.ZERO) -> 
 	var strength := clampf(intensity, 0.2, 1.0)
 	if is_instance_valid(_damage_tween):
 		_damage_tween.kill()
+	_damage_tween = null
 	_damage_flash.color = Color(0.95, 0.08, 0.035, get_damage_flash_alpha() * strength)
 	_damage_flash.modulate = Color.WHITE
 	var normalized_direction := direction.normalized() if not direction.is_zero_approx() else Vector2.UP
@@ -2677,25 +2713,41 @@ func flash_damage(intensity: float = 1.0, direction: Vector2 = Vector2.ZERO) -> 
 	_damage_direction.rotation = normalized_direction.angle() + PI * 0.5
 	_damage_direction.modulate = Color(1.0, 1.0, 1.0, strength)
 	_damage_direction.visible = true
-	_damage_tween = create_tween()
 	if _reduced_motion:
-		# Reduced motion keeps the direction of the hit legible but removes the
-		# animated full-screen luminance sweep: the cue simply holds, then clears.
-		_damage_tween.tween_interval(REDUCED_MOTION_HOLD_SECONDS)
-		_damage_tween.tween_callback(func() -> void:
-			_damage_flash.modulate = Color.TRANSPARENT
-			_damage_direction.modulate = Color.TRANSPARENT
-			_damage_direction.visible = false
-			_damage_tween = null
-		)
+		_hold_damage_cue(REDUCED_MOTION_HOLD_SECONDS)
 		return
+	_damage_cue_holding = false
+	_damage_cue_duration = DAMAGE_DIRECTION_FADE_SECONDS
+	_damage_tween = create_tween()
 	_damage_tween.set_parallel(true)
 	_damage_tween.tween_property(_damage_flash, "modulate", Color.TRANSPARENT, DAMAGE_FLASH_FADE_SECONDS)
 	_damage_tween.tween_property(_damage_direction, "modulate", Color.TRANSPARENT, DAMAGE_DIRECTION_FADE_SECONDS)
-	_damage_tween.chain().tween_callback(func() -> void:
-		_damage_direction.visible = false
-		_damage_tween = null
-	)
+	_damage_tween.chain().tween_callback(_clear_damage_cue)
+
+
+func _clear_damage_cue() -> void:
+	_damage_flash.modulate = Color.TRANSPARENT
+	_damage_direction.modulate = Color.TRANSPARENT
+	_damage_direction.visible = false
+	_damage_tween = null
+	_damage_cue_duration = 0.0
+	_damage_cue_holding = false
+
+
+func _hold_damage_cue(seconds: float) -> void:
+	if is_instance_valid(_damage_tween):
+		_damage_tween.kill()
+	_damage_tween = null
+	_damage_cue_duration = seconds
+	_damage_cue_holding = true
+	if seconds <= 0.0:
+		_clear_damage_cue()
+		return
+	# Keep the current flash modulation and directional information unchanged.
+	# There is no luminance/opacity animation during this bounded hold.
+	_damage_tween = create_tween()
+	_damage_tween.tween_interval(seconds)
+	_damage_tween.tween_callback(_clear_damage_cue)
 
 
 ## An `important` toast (a reward receipt or failure the player must read) holds
@@ -2709,6 +2761,9 @@ func toast(title: String, detail: String = "", duration: float = 3.2, important:
 		return
 	if is_instance_valid(_toast_tween):
 		_toast_tween.kill()
+	_toast_tween = null
+	_toast_timeline_duration = 0.0
+	_toast_motion_holding = false
 	_toast_serial += 1
 	var serial := _toast_serial
 	_toast_important_serial = serial if important else 0
@@ -2727,11 +2782,35 @@ func toast(title: String, detail: String = "", duration: float = 3.2, important:
 				_finish_toast()
 		)
 		return
+	var fade_in := get_toast_fade_seconds()
+	var fade_out := get_toast_fade_seconds()
+	_toast_timeline_duration = fade_in + duration + fade_out
 	_toast_tween = create_tween()
 	_toast_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	_toast_tween.tween_property(_toast_panel, "modulate", Color.WHITE, get_toast_fade_seconds())
+	_toast_tween.tween_property(_toast_panel, "modulate", Color.WHITE, fade_in)
 	_toast_tween.tween_interval(duration)
-	_toast_tween.tween_property(_toast_panel, "modulate", Color.TRANSPARENT, get_toast_fade_seconds())
+	_toast_tween.tween_property(_toast_panel, "modulate", Color.TRANSPARENT, fade_out)
+	_toast_tween.tween_callback(func() -> void:
+		if serial == _toast_serial:
+			_toast_tween = null
+			_finish_toast()
+	)
+
+
+func _hold_active_toast() -> void:
+	if _toast_motion_holding or not is_instance_valid(_toast_tween) \
+			or not _toast_tween.is_valid() or not _toast_panel.visible:
+		return
+	# Read the normal tween's actual elapsed time before replacing it. The hold
+	# uses the same scaled clock and pause policy, without restarting its lifetime.
+	var remaining := maxf(0.0, _toast_timeline_duration - _toast_tween.get_total_elapsed_time())
+	var serial := _toast_serial
+	_toast_tween.kill()
+	_toast_panel.modulate = Color.WHITE
+	_toast_motion_holding = true
+	_toast_tween = create_tween()
+	_toast_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_toast_tween.tween_interval(remaining)
 	_toast_tween.tween_callback(func() -> void:
 		if serial == _toast_serial:
 			_toast_tween = null
@@ -2740,6 +2819,8 @@ func toast(title: String, detail: String = "", duration: float = 3.2, important:
 
 
 func _finish_toast() -> void:
+	_toast_timeline_duration = 0.0
+	_toast_motion_holding = false
 	_toast_panel.visible = false
 	_toast_important_serial = 0
 	if _toast_deferred.is_empty():
@@ -2947,7 +3028,7 @@ func set_settings_status(text: String, success: bool = true) -> void:
 	if _settings_status_label == null:
 		return
 	_settings_status_label.text = text
-	_settings_status_label.modulate = _c(NOMINAL_SOFT) if success else _c(DANGER)
+	_set_label_palette_role(_settings_status_label, NOMINAL_SOFT if success else DANGER)
 	_settings_status_label.visible = not text.is_empty()
 
 
@@ -3101,7 +3182,7 @@ func present_runtime_settings_repair_report(report: Dictionary) -> bool:
 	):
 		_settings_repair_confirmation = str(status.get("confirmation", ""))
 		_settings_repair_title.text = "SETTINGS BACKUP RECOVERY AVAILABLE"
-		_settings_repair_title.modulate = _c(CAUTION)
+		_set_label_palette_role(_settings_repair_title, CAUTION)
 		_settings_repair_detail.text = (
 			"A verified backup can replace the unreadable primary settings file. "
 			+ "Nothing will be repaired until you confirm and the settings owner completes the request."
@@ -3114,6 +3195,13 @@ func present_runtime_settings_repair_report(report: Dictionary) -> bool:
 		_show_settings_repair_failure(
 			"NEWER SETTINGS DATA PRESERVED",
 			"These settings belong to a newer game version. They were not changed or downgraded."
+		)
+		return true
+	if reason == &"primary_quarantine_failed":
+		_show_settings_repair_failure(
+			"SETTINGS RECOVERY BLOCKED",
+			"The damaged save and verified backup were retained. "
+			+ "Recovery could not safely preserve the damaged copy, so replacement was blocked."
 		)
 		return true
 	if bool(status.get("repair_authority_cleared", false)) or reason in [
@@ -3144,7 +3232,7 @@ func present_runtime_settings_repair_report(report: Dictionary) -> bool:
 
 func _show_settings_repair_failure(title: String, detail: String) -> void:
 	_settings_repair_title.text = title
-	_settings_repair_title.modulate = _c(DANGER)
+	_set_label_palette_role(_settings_repair_title, DANGER)
 	_settings_repair_detail.text = detail
 	_settings_repair_confirm_button.visible = false
 	_settings_repair_confirm_button.disabled = true
@@ -3159,6 +3247,15 @@ func _request_settings_repair_confirmation() -> void:
 ## Caller detach and state reset share this clearing seam. The retained report
 ## and token are deep-detached presentation state and carry no authority.
 func clear_runtime_settings_repair_report() -> void:
+	var restore_settings_focus := (
+		is_inside_tree()
+		and not is_queued_for_deletion()
+		and is_instance_valid(_settings_page)
+		and not _settings_page.is_queued_for_deletion()
+		and _settings_page.is_visible_in_tree()
+		and is_instance_valid(_settings_repair_confirm_button)
+		and _settings_repair_confirm_button.has_focus()
+	)
 	_settings_repair_report.clear()
 	_settings_repair_confirmation = ""
 	if is_instance_valid(_settings_repair_panel):
@@ -3167,6 +3264,14 @@ func clear_runtime_settings_repair_report() -> void:
 		_settings_repair_confirm_button.visible = false
 		_settings_repair_confirm_button.disabled = true
 	_configure_settings_repair_focus(false)
+	# Retiring the focused repair action must leave controller navigation on
+	# a usable Options action. Another control's focus belongs to that control.
+	if restore_settings_focus:
+		var save := _settings_page.find_child("SettingsSaveButton", true, false) as Button
+		if is_instance_valid(save) and not save.is_queued_for_deletion() \
+				and save.is_visible_in_tree() and not save.disabled \
+				and save.focus_mode != Control.FOCUS_NONE:
+			save.grab_focus()
 
 
 func _configure_settings_repair_focus(active: bool) -> void:
@@ -3724,10 +3829,36 @@ func get_effective_ui_scale() -> float:
 
 func set_reduced_motion(enabled: bool) -> void:
 	_reduced_motion = enabled
+	if not enabled:
+		return
+	_hold_active_damage_cue()
+	_hold_active_toast()
+
+
+func _hold_active_damage_cue() -> void:
+	if _damage_cue_holding or not is_instance_valid(_damage_tween) \
+			or not _damage_tween.is_valid() or not _damage_direction.visible:
+		return
+	var remaining := maxf(0.0, _damage_cue_duration - _damage_tween.get_total_elapsed_time())
+	_cap_active_damage_flash()
+	_hold_damage_cue(minf(REDUCED_MOTION_HOLD_SECONDS, remaining))
+
+
+func _cap_active_damage_flash() -> void:
+	if not is_instance_valid(_damage_flash):
+		return
+	# Preserve the current modulation, including an already-faded flash. Lowering
+	# only its colour alpha cannot brighten it or restart either animated fade.
+	var colour := _damage_flash.color
+	if _damage_flash.modulate.a > 0.0:
+		colour.a = minf(colour.a, REDUCED_DAMAGE_FLASH_ALPHA / _damage_flash.modulate.a)
+	_damage_flash.color = colour
 
 
 func set_reduced_flash(enabled: bool) -> void:
 	_reduced_flash = enabled
+	if enabled:
+		_cap_active_damage_flash()
 	_refresh_bomber_payload_help()
 
 
@@ -4523,8 +4654,8 @@ func get_accessibility_report() -> Dictionary:
 		"caution_color": _c(CAUTION),
 		"danger_color": _c(DANGER),
 		"muted_color": _c(MUTED),
-		"engine_label_color": _engine_label.modulate if is_instance_valid(_engine_label) else Color.WHITE,
-		"hull_label_color": _damage_status_label.modulate if is_instance_valid(_damage_status_label) else Color.WHITE,
+		"engine_label_color": _engine_label.get_theme_color("font_color") * _engine_label.modulate if is_instance_valid(_engine_label) else Color.WHITE,
+		"hull_label_color": _damage_status_label.get_theme_color("font_color") * _damage_status_label.modulate if is_instance_valid(_damage_status_label) else Color.WHITE,
 		"reduced_motion": _reduced_motion,
 		"reduced_flash": _reduced_flash,
 		"damage_flash_alpha": get_damage_flash_alpha(),
@@ -4538,17 +4669,6 @@ func get_accessibility_report() -> Dictionary:
 
 
 func _refresh_state_tints() -> void:
-	if is_instance_valid(_mode_label):
-		_mode_label.modulate = _c(CAUTION) if _state_piloting else _c(NOMINAL)
-	if is_instance_valid(_engine_label):
-		match _state_engine:
-			"ONLINE": _engine_label.modulate = _c(NOMINAL)
-			"STARTING": _engine_label.modulate = _c(CAUTION)
-			_: _engine_label.modulate = _c(DANGER)
-	if is_instance_valid(_throttle_label):
-		_throttle_label.modulate = _c(CAUTION) if _state_throttle_reverse else _c(MUTED)
-	if is_instance_valid(_damage_status_label):
-		_damage_status_label.modulate = _damage_status_color(_state_damage)
 	if is_instance_valid(_enemy_health_bar):
 		_enemy_health_bar.modulate = _c(DANGER) if _state_enemy_breaking else _c(CAUTION)
 	_refresh_planetary_cruise_row()
@@ -4633,6 +4753,9 @@ func _build_intro() -> void:
 
 	var corner := MarginContainer.new()
 	corner.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	# The title and both stacked actions exceed the authored minimum height.
+	# Keep their bottom margin when the container grows to fit its contents.
+	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	corner.offset_left = 72.0
 	corner.offset_right = 690.0
 	corner.offset_top = -410.0
@@ -4677,6 +4800,8 @@ func _build_intro() -> void:
 	start.add_theme_font_size_override("font_size", 16)
 	start.add_theme_color_override("font_color", INK)
 	start.add_theme_color_override("font_hover_color", INK)
+	start.add_theme_color_override("font_focus_color", INK)
+	start.add_theme_color_override("font_pressed_color", INK)
 	start.add_theme_stylebox_override("normal", _fill_box(NOMINAL, 4))
 	start.add_theme_stylebox_override("hover", _fill_box(NOMINAL_SOFT, 4))
 	start.add_theme_stylebox_override("pressed", _fill_box(CAUTION, 4))
@@ -5077,7 +5202,20 @@ func _build_bomber_status_panel() -> void:
 
 
 func update_network_session_status(snapshot: Dictionary) -> void:
-	_render_runtime_status(_network_status_presenter.present_snapshot(snapshot), &"network")
+	var previous := _network_status_presenter.get_snapshot()
+	var presentation := _network_status_presenter.present_snapshot(snapshot)
+	_render_runtime_status(presentation, &"network")
+	# Rejected fenced receipts retain the presenter's previous snapshot. They
+	# must not replay old session copy over a newer browser validation message.
+	# Legacy unfenced receipts remain caller-owned updates on every publication.
+	var fenced := snapshot.has("session_id") or snapshot.has("generation") \
+		or snapshot.has("sequence") or snapshot.has("event_sequence")
+	if not presentation.has("error") and (
+		presentation != previous or not fenced
+	):
+		if is_instance_valid(_server_browser_feedback):
+			_server_browser_feedback.text = str(presentation.get("message", ""))
+	_update_server_browser_disconnect()
 
 
 func update_crew_role_status(snapshot: Dictionary) -> void:
@@ -5320,6 +5458,8 @@ func request_safe_start_recovery_action(
 			intent = _safe_start_status_presenter.request_restore(generation, revision)
 		&"keep_safe":
 			intent = _safe_start_status_presenter.request_keep_safe(generation, revision)
+		&"use_safe_audio":
+			intent = _safe_start_status_presenter.request_use_safe_audio(generation, revision)
 		_:
 			return {
 				"accepted": false,
@@ -6083,9 +6223,18 @@ func _build_nearby_activity_page() -> void:
 	)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(subtitle)
+	# Keep status and persistence actions fixed while the ten retained activity
+	# rows scroll within the authored page height.
+	_nearby_activity_scroll = ScrollContainer.new()
+	_nearby_activity_scroll.name = "NearbyActivityScroll"
+	_nearby_activity_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_nearby_activity_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_nearby_activity_scroll.follow_focus = true
+	stack.add_child(_nearby_activity_scroll)
 	_nearby_activity_rows = VBoxContainer.new()
 	_nearby_activity_rows.add_theme_constant_override("separation", 4)
-	stack.add_child(_nearby_activity_rows)
+	_nearby_activity_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_nearby_activity_scroll.add_child(_nearby_activity_rows)
 	_nearby_activity_feedback = _label("No progress result received.", 10, MUTED)
 	_nearby_activity_feedback.name = "NearbyActivityPersistenceFeedback"
 	_nearby_activity_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -6140,11 +6289,20 @@ func _build_planetary_destination_page() -> void:
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stack.add_child(subtitle)
+	# The live roster includes worlds and nearby sector sites. Keep the header
+	# and Back fixed while allowing every retained card to remain reachable.
+	var scroll := ScrollContainer.new()
+	scroll.name = "PlanetaryDestinationScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	stack.add_child(scroll)
 	_planetary_destination_rows = VBoxContainer.new()
 	_planetary_destination_rows.name = "PlanetaryDestinationRows"
 	_planetary_destination_rows.add_theme_constant_override("separation", 10)
+	_planetary_destination_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_planetary_destination_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stack.add_child(_planetary_destination_rows)
+	scroll.add_child(_planetary_destination_rows)
 	var waiting := _label("NAVIGATION CATALOG OFFLINE", 12, MUTED)
 	waiting.name = "PlanetaryDestinationWaitingLabel"
 	waiting.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -6343,7 +6501,7 @@ func _update_planetary_destination_row(card: Control, row: Dictionary) -> void:
 	) as Label
 	if is_instance_valid(status):
 		status.text = "STATUS  //  %s" % str(row.get("status_text", "UNAVAILABLE"))
-		status.modulate = _c(border_role)
+		_set_label_palette_role(status, border_role)
 	var action := card.find_child(
 		"PlanetaryDestinationAction_%s" % destination_id, true, false
 	) as Button
@@ -6352,6 +6510,26 @@ func _update_planetary_destination_row(card: Control, row: Dictionary) -> void:
 		action.disabled = not bool(row.get("action_enabled", false))
 		action.focus_mode = Control.FOCUS_NONE if action.disabled else Control.FOCUS_ALL
 		_planetary_destination_buttons[destination_id] = action
+
+
+## Retained status labels must change their registered role so later palette
+## changes repaint the current state. Modulation would multiply two colours.
+func _set_label_palette_role(status: Label, role: StringName) -> void:
+	status.modulate = Color.WHITE
+	# Telemetry repeats the same role every physics tick. The registry already
+	# repaints palette changes, so only a role transition needs a lookup.
+	if status.get_meta(&"hud_palette_role", &"") == role:
+		return
+	for entry: Dictionary in _palette_targets:
+		if (
+			entry.get("kind") == &"theme_color"
+			and entry.get("node") == status
+			and entry.get("property") == &"font_color"
+		):
+			entry["role"] = role
+			_apply_palette_target(entry)
+			status.set_meta(&"hud_palette_role", role)
+			return
 
 
 ## A sector-site row asks GameFlow for that place's briefing card. The HUD owns
@@ -6666,6 +6844,12 @@ func set_nearby_activity_snapshot(snapshot: Dictionary) -> Dictionary:
 	if _nearby_activity_presenter == null:
 		_nearby_activity_presenter = NearbySectorActivityPresenterType.new()
 	var view: Dictionary = _nearby_activity_presenter.call("present", _nearby_activity_snapshot)
+	var ember_context := snapshot.get("ember_save_context", {}) as Dictionary
+	if not ember_context.is_empty() and ember_context == _ember_save_feedback_context:
+		view["persistence_feedback"] = _ember_save_feedback_view.duplicate(true)
+	else:
+		_ember_save_feedback_context.clear()
+		_ember_save_feedback_view.clear()
 	_render_nearby_activity_view(view)
 	var binding_available := bool(snapshot.get("binding_available", true))
 	for button_name in ["NearbyActivitySaveButton", "NearbyActivityLoadButton"]:
@@ -6673,12 +6857,15 @@ func set_nearby_activity_snapshot(snapshot: Dictionary) -> Dictionary:
 			button_name, true, false
 		) as Button
 		if persistence_button != null:
-			persistence_button.disabled = not binding_available
-	if not binding_available and is_instance_valid(_nearby_activity_feedback):
+			var ember_save_available: bool = button_name == "NearbyActivitySaveButton" \
+				and not (snapshot.get("ember_save_context", {}) as Dictionary).is_empty()
+			persistence_button.disabled = not (binding_available or ember_save_available)
+	if not binding_available and is_instance_valid(_nearby_activity_feedback) \
+			and (snapshot.get("ember_save_context", {}) as Dictionary).is_empty():
 		_nearby_activity_feedback.text = (
 			"CINDER REACH IS OUT OF STREAMING RANGE  //  LAUNCH TOWARD ITS MARKER TO LOAD FIELD ACTIVITIES"
 		)
-		_nearby_activity_feedback.modulate = _c(CAUTION)
+		_set_label_palette_role(_nearby_activity_feedback, CAUTION)
 	_present_nearby_convoy_semantic_transition(view)
 	return view
 
@@ -6724,6 +6911,10 @@ func apply_nearby_activity_persistence_result(result: Dictionary) -> Dictionary:
 	if _nearby_activity_presenter == null:
 		_nearby_activity_presenter = NearbySectorActivityPresenterType.new()
 	var view: Dictionary = _nearby_activity_presenter.call("present_persistence_result", result)
+	var ember_context := _nearby_activity_snapshot.get("ember_save_context", {}) as Dictionary
+	if not ember_context.is_empty():
+		_ember_save_feedback_context = ember_context.duplicate(true)
+		_ember_save_feedback_view = (view.get("persistence_feedback", {}) as Dictionary).duplicate(true)
 	_render_nearby_activity_view(view)
 	return view
 
@@ -6757,10 +6948,51 @@ func _render_nearby_activity_view(view: Dictionary) -> void:
 				(retained_rows[retained_id] as Control).queue_free()
 	if _nearby_activity_feedback != null:
 		_nearby_activity_feedback.text = str((view.get("persistence_feedback", {}) as Dictionary).get("text", ""))
+	_request_nearby_activity_focus_reveal()
+
+
+func _request_nearby_activity_focus_reveal() -> void:
+	if _nearby_activity_focus_reveal_pending or not is_inside_tree() or is_queued_for_deletion() \
+			or not is_instance_valid(_nearby_activity_page) \
+			or _nearby_activity_page.is_queued_for_deletion() \
+			or not _nearby_activity_page.is_visible_in_tree():
+		return
+	_nearby_activity_focus_reveal_pending = true
+	# A retained focused button emits no focus-entered signal when its row moves.
+	# Wait for container sorting, then inspect the current focus rather than
+	# capturing a node that the player may already have left.
+	get_tree().process_frame.connect(_reveal_nearby_activity_focus, CONNECT_ONE_SHOT)
+
+
+func _reveal_nearby_activity_focus() -> void:
+	_nearby_activity_focus_reveal_pending = false
+	if not is_inside_tree() or is_queued_for_deletion() \
+			or not is_instance_valid(_nearby_activity_page) \
+			or _nearby_activity_page.is_queued_for_deletion() \
+			or not _nearby_activity_page.is_visible_in_tree() \
+			or not is_instance_valid(_nearby_activity_rows) \
+			or _nearby_activity_rows.is_queued_for_deletion() \
+			or not _nearby_activity_rows.is_visible_in_tree() \
+			or not is_instance_valid(_nearby_activity_scroll) \
+			or _nearby_activity_scroll.is_queued_for_deletion() \
+			or not _nearby_activity_scroll.is_visible_in_tree():
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	if not is_instance_valid(focused) or focused.is_queued_for_deletion() \
+			or not focused.is_visible_in_tree() or not _nearby_activity_rows.is_ancestor_of(focused):
+		return
+	var row := focused
+	while row.get_parent() != _nearby_activity_rows:
+		row = row.get_parent() as Control
+		if row == null or row.is_queued_for_deletion():
+			return
+	_nearby_activity_scroll.ensure_control_visible(row)
 
 
 func clear_nearby_activity_snapshot() -> void:
 	_nearby_activity_snapshot.clear()
+	_ember_save_feedback_context.clear()
+	_ember_save_feedback_view.clear()
 	if _nearby_activity_feedback != null:
 		_nearby_activity_feedback.text = "No progress result received."
 	if _nearby_activity_rows != null:
@@ -6785,6 +7017,7 @@ func show_nearby_activity_page() -> void:
 	var first := _first_nearby_activity_focus_target()
 	if first != null:
 		first.grab_focus()
+	_request_nearby_activity_focus_reveal()
 
 
 func _first_nearby_activity_focus_target() -> Control:
@@ -6838,27 +7071,30 @@ func apply_nearby_activity_action_result(
 		))
 	):
 		_nearby_activity_feedback.text = "%s  //  REWARD FILED" % title
-		_nearby_activity_feedback.modulate = _c(NOMINAL_SOFT)
+		_set_label_palette_role(_nearby_activity_feedback, NOMINAL_SOFT)
+	elif accepted and activity_id == &"station_defense" and reason == &"launch_armed":
+		_nearby_activity_feedback.text = "STATION DEFENSE  //  ARMED  //  BOARD A CRAFT AND DEPART"
+		_set_label_palette_role(_nearby_activity_feedback, NOMINAL_SOFT)
 	elif accepted:
 		_nearby_activity_feedback.text = "%s  //  %s" % [
 			title,
 			"STARTED" if action == &"start_requested" else "RESET",
 		]
-		_nearby_activity_feedback.modulate = _c(NOMINAL_SOFT)
+		_set_label_palette_role(_nearby_activity_feedback, NOMINAL_SOFT)
 	elif activity_id == &"station_defense" and reason in [
 		&"out_of_range", &"on_foot_required", &"invalid_actor_or_content",
 	]:
 		_nearby_activity_feedback.text = (
 			"STATION DEFENSE  //  REPORT ON FOOT TO THE MARKED DECK BOARD"
 		)
-		_nearby_activity_feedback.modulate = _c(CAUTION)
+		_set_label_palette_role(_nearby_activity_feedback, CAUTION)
 	else:
 		_nearby_activity_feedback.text = "%s NOT %s  //  %s" % [
 			title,
 			"STARTED" if action == &"start_requested" else "RESET",
 			str(reason).replace("_", " ").to_upper(),
 		]
-		_nearby_activity_feedback.modulate = _c(CAUTION)
+		_set_label_palette_role(_nearby_activity_feedback, CAUTION)
 	return true
 
 
@@ -6883,6 +7119,7 @@ func _add_nearby_activity_row(card: Dictionary) -> void:
 		button.focus_mode = Control.FOCUS_ALL
 		button.disabled = not bool(card.get("actions_enabled", true))
 		button.pressed.connect(_forward_nearby_activity_intent.bind(action, activity_id))
+		button.focus_entered.connect(_request_nearby_activity_focus_reveal)
 		row.add_child(button)
 	if activity_id == &"cinder_hulk_power_restoration":
 		var briefing := _menu_button("BRIEFING", MUTED)
@@ -6890,6 +7127,7 @@ func _add_nearby_activity_row(card: Dictionary) -> void:
 		briefing.disabled = not bool(card.get("briefing_available", false))
 		briefing.tooltip_text = "Show the hulk's existing destination briefing."
 		briefing.pressed.connect(_request_hulk_activity_briefing)
+		briefing.focus_entered.connect(_request_nearby_activity_focus_reveal)
 		row.add_child(briefing)
 	_nearby_activity_rows.add_child(row)
 
@@ -6933,6 +7171,9 @@ func _forward_nearby_activity_intent(action: StringName, activity_id: StringName
 		intent = _nearby_activity_presenter.call("reset_intent", activity_id)
 	elif action == &"save":
 		intent = _nearby_activity_presenter.call("save_progress_intent")
+		var ember_context := _nearby_activity_snapshot.get("ember_save_context", {}) as Dictionary
+		if not ember_context.is_empty():
+			intent["ember_save_context"] = ember_context.duplicate(true)
 	else:
 		intent = _nearby_activity_presenter.call("load_progress_intent")
 	if action in [&"select", &"reset"]:
@@ -7100,11 +7341,16 @@ func _build_server_browser_page() -> void:
 	manual_join.name = "ServerBrowserManualJoinButton"
 	manual_join.pressed.connect(request_server_browser_manual_join)
 	_server_browser_actions.add_child(manual_join)
+	_server_browser_disconnect = _menu_button("DISCONNECT", NOMINAL_SOFT)
+	_server_browser_disconnect.name = "ServerBrowserDisconnectButton"
+	_server_browser_disconnect.pressed.connect(_request_server_browser_disconnect)
+	_server_browser_actions.add_child(_server_browser_disconnect)
 	var back := _menu_button("BACK", MUTED)
 	back.name = "ServerBrowserBackButton"
 	back.pressed.connect(_on_server_browser_back_pressed)
 	_server_browser_actions.add_child(back)
 	_configure_server_browser_focus_order(refresh, host, manual_join, back)
+	_update_server_browser_disconnect()
 	_server_browser_page.visible = false
 
 
@@ -7200,6 +7446,62 @@ func _configure_server_browser_focus_order(
 		control.focus_mode = Control.FOCUS_ALL
 		control.focus_neighbor_top = control.get_path_to(ordered[maxi(0, index - 1)])
 		control.focus_neighbor_bottom = control.get_path_to(ordered[mini(ordered.size() - 1, index + 1)])
+
+
+func _update_server_browser_disconnect() -> void:
+	if not is_instance_valid(_server_browser_disconnect):
+		return
+	var session_action := _server_browser_session_action(_network_status_presenter.get_snapshot())
+	var available := not session_action.is_empty()
+	_server_browser_disconnect.text = str(session_action.get("label", "Disconnect")).to_upper()
+	var had_focus := _server_browser_disconnect.has_focus()
+	_server_browser_disconnect.disabled = not available
+	_server_browser_disconnect.focus_mode = Control.FOCUS_ALL if available else Control.FOCUS_NONE
+	var manual := _server_browser_actions.get_node("ServerBrowserManualJoinButton") as Button
+	var back := _server_browser_actions.get_node("ServerBrowserBackButton") as Button
+	var next := _server_browser_disconnect if available else back
+	manual.focus_neighbor_bottom = manual.get_path_to(next)
+	back.focus_neighbor_top = back.get_path_to(_server_browser_disconnect if available else manual)
+	_server_browser_disconnect.focus_neighbor_top = _server_browser_disconnect.get_path_to(manual)
+	_server_browser_disconnect.focus_neighbor_bottom = _server_browser_disconnect.get_path_to(back)
+	var action_order: Array[Control] = [
+		_server_browser_actions.get_node("ServerBrowserRefreshButton") as Control,
+		_server_browser_actions.get_node("ServerBrowserHostButton") as Control,
+		manual,
+	]
+	if available:
+		action_order.append(_server_browser_disconnect)
+	action_order.append(back)
+	for index in action_order.size():
+		var action := action_order[index]
+		action.focus_neighbor_left = action.get_path_to(action_order[maxi(0, index - 1)])
+		action.focus_neighbor_right = action.get_path_to(action_order[mini(action_order.size() - 1, index + 1)])
+	if not available:
+		if _server_browser_focus_target == _server_browser_disconnect:
+			_server_browser_focus_target = back
+		if had_focus and back.is_visible_in_tree():
+			back.grab_focus()
+
+
+func _request_server_browser_disconnect() -> void:
+	var presentation := _network_status_presenter.get_snapshot()
+	var action := _server_browser_session_action(presentation)
+	if not action.is_empty():
+		presentation_intent_requested.emit(&"network", {"action": action.id, "snapshot": presentation})
+
+
+func _server_browser_session_action(presentation: Dictionary) -> Dictionary:
+	if presentation.has("error"):
+		return {}
+	var retry: Dictionary = {}
+	for action: Dictionary in presentation.get("actions", []):
+		if not bool(action.get("focusable", false)):
+			continue
+		if action.get("id", &"") in [&"cancel", &"disconnect"]:
+			return action
+		if action.get("id", &"") == &"retry":
+			retry = action
+	return retry
 
 
 func _show_server_browser_page() -> void:
@@ -7669,10 +7971,10 @@ func _build_settings_page() -> void:
 	_add_option_setting(display_group, &"display_resolution", "Resolution", ["1280 × 720", "1600 × 900", "1920 × 1080", "2560 × 1440"], 2)
 	_add_option_setting(display_group, &"vsync_mode", "VSync", ["Off", "On", "Adaptive"], 1)
 
-	var network_group := _settings_group(left_column, "MULTIPLAYER", "Defaults for the server browser; joining remains caller-owned.")
+	var network_group := _settings_group(left_column, "MULTIPLAYER", "Choose your name and connection defaults. Guest capacity excludes the host.")
 	_add_text_setting(network_group, &"multiplayer_display_name", "Display name", "Pilot")
 	_add_spin_setting(network_group, &"network_default_port", "Default host/join port", 1, 65535, 1, 27101)
-	_add_spin_setting(network_group, &"multiplayer_max_players", "Host player capacity", 1, 32, 1, 8)
+	_add_spin_setting(network_group, &"multiplayer_max_players", "Guest capacity", 1, 32, 1, 8)
 
 	var audio_group := _settings_group(right_column, "AUDIO MIX", "Independent linear volume controls.")
 	_add_slider_setting(audio_group, &"master_volume", "Master", 0.0, 1.0, 0.01, 1.0)
@@ -8055,7 +8357,20 @@ func _scroll_to_input_binding(control: Control) -> void:
 ## capture and pause-focus restoration can schedule this at the same time as a
 ## whole HUD subtree is being retired, so the callback owns the liveness check.
 func _request_settings_scroll(control: Control) -> void:
-	_ensure_settings_control_visible.call_deferred(control)
+	# Focus tracking, binding capture and re-entry can all request the same
+	# row before container sorting updates its position after a scroll change.
+	_settings_scroll_request_target = control
+	if _settings_scroll_request_pending:
+		return
+	_settings_scroll_request_pending = true
+	_flush_settings_scroll_request.call_deferred()
+
+
+func _flush_settings_scroll_request() -> void:
+	var target: Control = _settings_scroll_request_target
+	_settings_scroll_request_pending = false
+	_settings_scroll_request_target = null
+	_ensure_settings_control_visible(target)
 
 
 func _ensure_settings_control_visible(control: Control) -> void:
@@ -8075,9 +8390,20 @@ func _ensure_settings_control_visible(control: Control) -> void:
 		or not control.is_inside_tree()
 		or not control.is_visible_in_tree()
 		or not _settings_page.is_ancestor_of(control)
+		or not _settings_scroll.is_ancestor_of(control)
+		or get_viewport().gui_get_focus_owner() != control
 	):
 		return
-	_settings_scroll.ensure_control_visible(control)
+	# Round overflow outwards in scroll-local units: native focus following can
+	# truncate a fractional delta and leave a scaled row partially clipped.
+	var relative: Transform2D = _settings_scroll.get_global_transform().affine_inverse() * control.get_global_transform()
+	var rect: Rect2 = relative * Rect2(Vector2.ZERO, control.size)
+	var correction: int = 0
+	if rect.position.y < 0.0:
+		correction = floori(rect.position.y)
+	elif rect.end.y > _settings_scroll.size.y:
+		correction = ceili(rect.end.y - _settings_scroll.size.y)
+	_settings_scroll.scroll_vertical += correction
 
 
 func _binding_button(text: String) -> Button:
@@ -8233,6 +8559,11 @@ func _attempt_input_rebind(action: StringName, candidate: Dictionary) -> void:
 	set_settings_status("CONFLICT  //  CHOOSE REPLACE OR CANCEL", false)
 	_binding_conflict_replace_button.grab_focus()
 	_refresh_all_binding_rows()
+	# Focus-follow runs before the newly visible panel's containers finish
+	# sorting. Reveal the focused choice again after that layout has settled.
+	get_tree().process_frame.connect(
+		_request_settings_scroll.bind(_binding_conflict_replace_button), CONNECT_ONE_SHOT
+	)
 
 
 func _replace_pending_input_conflict() -> void:
@@ -9300,7 +9631,7 @@ func set_patrol_branch_selection_state(
 			"ROUTE NOT CHANGED  //  "
 			+ str(status_reason).replace("_", " ").to_upper()
 		)
-		_activity_selection_status_label.modulate = _c(DANGER)
+		_set_label_palette_role(_activity_selection_status_label, DANGER)
 	return true
 
 
@@ -9503,19 +9834,22 @@ func _refresh_activity_selection_page(status_reason: StringName) -> void:
 	}.get(_activity_selection_kind, String(_activity_selection_kind).to_upper()) as String
 	if _activity_selection_locked and status_reason == &"repeat_ready":
 		_activity_selection_status_label.text = "READY  //  REPEAT " + selected_text
-		_activity_selection_status_label.modulate = _c(NOMINAL_SOFT)
+		_set_label_palette_role(_activity_selection_status_label, NOMINAL_SOFT)
 	elif _activity_selection_locked:
 		_activity_selection_status_label.text = "LOCKED  //  CURRENT SORTIE ALREADY STARTED"
-		_activity_selection_status_label.modulate = _c(CAUTION)
+		_set_label_palette_role(_activity_selection_status_label, CAUTION)
+	elif status_reason == &"insufficient_source_quantity":
+		_activity_selection_status_label.text = "UNAVAILABLE  //  INSUFFICIENT FABRICATION KITS"
+		_set_label_palette_role(_activity_selection_status_label, CAUTION)
 	elif status_reason in [&"", &"selected", &"already_selected"]:
 		_activity_selection_status_label.text = "READY  //  " + selected_text
-		_activity_selection_status_label.modulate = _c(NOMINAL_SOFT)
+		_set_label_palette_role(_activity_selection_status_label, NOMINAL_SOFT)
 	else:
 		_activity_selection_status_label.text = (
 			"NOT CHANGED  //  "
 			+ str(status_reason).replace("_", " ").to_upper()
 		)
-		_activity_selection_status_label.modulate = _c(DANGER)
+		_set_label_palette_role(_activity_selection_status_label, DANGER)
 
 
 func _refresh_patrol_branch_choices() -> void:
@@ -9696,7 +10030,11 @@ func _set_help_text(rows: Array) -> void:
 		_help_next_button.focus_mode = Control.FOCUS_ALL
 		_help_next_button.pressed.connect(_next_help_page)
 		navigation.add_child(_help_next_button)
-		_help_close_button = _menu_button("CLOSE", NOMINAL)
+		# Preserve the help action's local hover/pressed fills, including its
+		# accepted high-contrast presentation.
+		_help_close_button = _menu_button("CLOSE", NOMINAL, 0.70, 0.65)
+		_tint_theme_color(_help_close_button, &"font_hover_color", PRIMARY)
+		_tint_theme_color(_help_close_button, &"font_pressed_color", PRIMARY)
 		_help_close_button.name = "HelpCloseButton"
 		_help_close_button.tooltip_text = "Close controls help"
 		_help_close_button.focus_mode = Control.FOCUS_ALL
@@ -9850,10 +10188,10 @@ func _c(role: StringName) -> Color:
 	return _palette.get(role, _palette[PaletteType.ROLE_PRIMARY]) as Color
 
 
-func _damage_status_color(damage_status: String) -> Color:
+func _damage_status_role(damage_status: String) -> StringName:
 	if damage_status in ["CRITICAL", "DESTROYED"]:
-		return _c(DANGER)
-	return _c(CAUTION) if damage_status == "DAMAGED" else _c(MUTED)
+		return DANGER
+	return CAUTION if damage_status == "DAMAGED" else MUTED
 
 
 func _damage_status_accessible_text(damage_status: String) -> String:
@@ -10035,21 +10373,25 @@ func _bar(role: StringName) -> ProgressBar:
 	return bar
 
 
-func _menu_button(text: String, role: StringName) -> Button:
+func _menu_button(
+	text: String, role: StringName, hover_darken := 0.75, pressed_darken := 0.70
+) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size.y = 48.0
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.add_theme_font_size_override("font_size", 13)
 	_tint_theme_color(button, &"font_color", PRIMARY)
+	_tint_theme_color(button, &"font_hover_color", PRIMARY)
+	_tint_theme_color(button, &"font_pressed_color", PRIMARY)
 	button.add_theme_stylebox_override("normal", _box(Color("142536"), 4, 1, Color("315367")))
-	var hover := _fill_box(role, 4, 0.55)
+	var hover := _fill_box(role, 4, hover_darken)
 	hover.border_width_left = 1
 	hover.border_width_top = 1
 	hover.border_width_right = 1
 	hover.border_width_bottom = 1
 	_register_palette_target({"kind": &"box_border", "box": weakref(hover), "role": role, "darken": 0.0})
-	var pressed := _fill_box(role, 4, 0.35)
+	var pressed := _fill_box(role, 4, pressed_darken)
 	pressed.border_width_left = 1
 	pressed.border_width_top = 1
 	pressed.border_width_right = 1

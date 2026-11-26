@@ -52,6 +52,8 @@ const CLI_REFLECTION_REENTRY := &"--reflection-reentry-check"
 const CLI_IN_WORLD_STAGE := "--in-world-interruption-stage="
 const CLI_IN_WORLD_CONTEXT := "--in-world-interruption-context="
 const CLI_IN_WORLD_ACTIVITY := "--in-world-interruption-activity="
+const CLI_SETTINGS_STAGE := "--settings-restart-stage="
+const CLI_SETTINGS_ROOT := "--settings-restart-private-root="
 
 ## Frames to present before any expensive work starts. Two, because the first
 ## one is where the loading screen's Controls take their layout.
@@ -90,6 +92,7 @@ var _display_settings_report: Dictionary = {}
 var _startup_graphics_profile := RuntimeSettings.DEFAULT_GRAPHICS_PROFILE
 var _early_cli_exit_code := 0
 var _reflection_reentry_requested := false
+var _dedicated_server_requested: bool = false
 ## The scene resource load has one explicit owner. Keeping this handle on Boot
 ## lets `_exit_tree()` join it even if Boot is cancelled while the worker is in
 ## ResourceLoader, so no thread or returned Resource can outlive the scene that
@@ -101,7 +104,54 @@ var _startup_textures: Array[Texture2D] = []
 
 
 func _ready() -> void:
-	var command_line := OS.get_cmdline_args()
+	var command_line: PackedStringArray = startup_command_line()
+	# Terminal information remains independent of every gameplay launch mode.
+	var early_cli_mode: StringName = cli_mode(command_line)
+	if early_cli_mode == &"support_export":
+		_run_early_support_export(cli_support_export_path(command_line))
+		return
+	if not early_cli_mode.is_empty():
+		print(format_cli_output(early_cli_mode))
+		call_deferred("_quit_after_cli_output")
+		return
+	var dedicated: Dictionary = dedicated_server_request(command_line,
+		DisplayServer.get_name(), AudioServer.get_driver_name())
+	if bool(dedicated.requested):
+		if not bool(dedicated.accepted):
+			print("DEDICATED_SERVER_REJECTED: explicit bounded arguments, headless display and Dummy audio required")
+			_early_cli_exit_code = 2
+			call_deferred("_quit_after_cli_output")
+			return
+		_dedicated_server_requested = true
+		var dedicated_script: GDScript = load("res://scripts/network/dedicated_server_runtime.gd") as GDScript
+		if dedicated_script == null or not dedicated_script.can_instantiate():
+			print("DEDICATED_SERVER_FAILED: runtime unavailable")
+			_early_cli_exit_code = 1
+			call_deferred("_quit_after_cli_output")
+			return
+		var dedicated_runtime: Node = dedicated_script.new() as Node
+		dedicated_runtime.name = "DedicatedServerRuntime"
+		dedicated_runtime.set(&"port", int(dedicated.port))
+		dedicated_runtime.set(&"max_clients", int(dedicated.max_clients))
+		dedicated_runtime.set(&"exit_after_guests", int(dedicated.exit_after_guests))
+		add_child(dedicated_runtime)
+		startup_completed.connect(Callable(dedicated_runtime, &"on_startup_completed"))
+	var preferences := settings_restart_probe_request(command_line, DisplayServer.get_name(),
+		AudioServer.get_driver_name(), _has_private_settings_restart_profile(command_line))
+	if bool(preferences.requested):
+		if not bool(preferences.accepted):
+			print("SETTINGS_RESTART_REJECTED: " + str(preferences.reason))
+			_early_cli_exit_code = 2
+			call_deferred("_quit_after_cli_output")
+			return
+		# Admit before any normal Boot/Main settings load or persistence. The
+		# native game executes its own packaged probe; no external script is used.
+		var preferences_probe := load("res://scripts/diagnostics/runtime_settings_restart_probe.gd").new() as Node
+		preferences_probe.name = "RuntimeSettingsRestartProbe"
+		preferences_probe.set("stage", preferences.stage)
+		preferences_probe.set("private_root", preferences.private_root)
+		add_child(preferences_probe)
+		startup_completed.connect(preferences_probe.on_startup_completed)
 	var reflection := reflection_reentry_probe_request(command_line, DisplayServer.get_name(),
 		AudioServer.get_driver_name(), RenderingServer.get_current_rendering_method(),
 		_has_private_reflection_profile(), int(ProjectSettings.get_setting_with_override("debug/settings/profiler/max_timestamp_query_elements")))
@@ -138,16 +188,9 @@ func _ready() -> void:
 			return
 		var observer := load("res://scripts/diagnostics/native_sortie_observer.gd").new() as Node
 		observer.name = "NativeSortieObserver"
+		observer.set("_ember", "--native-sortie-observer=ember" in command_line)
 		add_child(observer)
 		startup_completed.connect(observer.on_startup_completed)
-	var early_cli_mode := cli_mode(command_line)
-	if early_cli_mode == &"support_export":
-		_run_early_support_export(cli_support_export_path(command_line))
-		return
-	if not early_cli_mode.is_empty():
-		print(format_cli_output(early_cli_mode))
-		call_deferred("_quit_after_cli_output")
-		return
 	if "--frame-capture" in command_line:
 		var capture := load("res://scripts/diagnostics/frame_capture.gd").new() as Node
 		capture.name = "FrameCapture"
@@ -195,6 +238,72 @@ func _quit_after_cli_output() -> void:
 	get_tree().quit(_early_cli_exit_code)
 
 
+## Godot keeps arguments following `--` in a separate array. Both forms remain
+## supported for existing startup checks and the exported dedicated interface.
+static func startup_command_line() -> PackedStringArray:
+	var arguments: PackedStringArray = OS.get_cmdline_args()
+	arguments.append_array(OS.get_cmdline_user_args())
+	return arguments
+
+
+static func dedicated_server_request(
+		args: PackedStringArray, display_name: String, audio_name: String
+	) -> Dictionary:
+	var requested: bool = false
+	var selectors: int = 0
+	var values: Dictionary = {}
+	var malformed: bool = false
+	var conflicting: bool = false
+	for argument: String in args:
+		if argument.begins_with("--dedicated-server"):
+			requested = true
+			selectors += 1
+			malformed = malformed or argument != "--dedicated-server"
+		elif argument.begins_with("--network-port") or argument.begins_with("--network-max-clients") \
+				or argument.begins_with("--exit-after-guests"):
+			requested = true
+			var key: String = argument.get_slice("=", 0)
+			if key not in ["--network-port", "--network-max-clients", "--exit-after-guests"] \
+					or argument.count("=") != 1 or values.has(key):
+				malformed = true
+				continue
+			var digits: String = argument.get_slice("=", 1)
+			if digits.is_empty() or digits.lstrip("0").length() > 5:
+				malformed = true
+				continue
+			for index: int in digits.length():
+				if digits.unicode_at(index) < 48 or digits.unicode_at(index) > 57:
+					malformed = true
+			values[key] = digits.to_int()
+		elif argument in [CLI_STARTUP_CHECK, CLI_VERSION, CLI_SUPPORT_INFO, CLI_SUPPORT_EXPORT,
+				"--help", "-h"] or argument.begins_with("--frame-capture") \
+				or argument.begins_with("--reflection-reentry") \
+				or argument.begins_with("--native-sortie") \
+				or argument.begins_with("--in-world-interruption") \
+				or argument.begins_with("--settings-restart"):
+			conflicting = true
+	if not requested:
+		return {"requested": false, "accepted": false}
+	var selected_port: int = int(values.get("--network-port", 0))
+	var capacity: int = int(values.get("--network-max-clients", 0))
+	var guests: int = int(values.get("--exit-after-guests", 0))
+	var accepted: bool = not malformed and not conflicting and selectors == 1 \
+		and selected_port >= 1 and selected_port <= 65535 and capacity >= 1 and capacity <= 32 \
+		and (not values.has("--exit-after-guests") or (guests >= 1 and guests <= capacity)) \
+		and display_name == "headless" and audio_name == "Dummy"
+	return {"requested": true, "accepted": accepted,
+		"port": selected_port, "max_clients": capacity, "exit_after_guests": guests}
+
+
+func _finish_checked_startup_failure(reason: String) -> void:
+	if _dedicated_server_requested:
+		print("DEDICATED_SERVER_FAILED: " + reason)
+		get_tree().quit(1)
+	elif CLI_STARTUP_CHECK in startup_command_line():
+		print("STARTUP_MENU_READY_FAILED: " + reason)
+		get_tree().quit(1)
+
+
 ## Returns the one supported early-start information mode, or an empty name.
 ## Unknown arguments remain the ordinary game startup path. If both supported
 ## flags are present, the more detailed support report wins deterministically.
@@ -209,6 +318,92 @@ static func cli_mode(args: PackedStringArray) -> StringName:
 
 
 ## Read-only telemetry is lazy and available only to the owned silent X11 driver.
+## Shared preference qualification is an opt-in native release capability.
+## The parser is pure; the runtime caller supplies the checked private profile.
+static func settings_restart_probe_request(
+		args: PackedStringArray, display_name: String, audio_name: String,
+		private_profile: bool = false
+	) -> Dictionary:
+	var requested := false
+	var stages: Array[String] = []
+	var roots: Array[String] = []
+	var malformed := false
+	for argument in args:
+		if not argument.begins_with("--settings-restart"):
+			continue
+		requested = true
+		if argument.begins_with(CLI_SETTINGS_STAGE):
+			stages.append(argument.trim_prefix(CLI_SETTINGS_STAGE))
+		elif argument.begins_with(CLI_SETTINGS_ROOT):
+			roots.append(argument.trim_prefix(CLI_SETTINGS_ROOT))
+		else:
+			malformed = true
+	if not requested:
+		return {"requested": false, "accepted": false}
+	var rejected := {"requested": true, "accepted": false, "reason": &"unsafe_settings_restart_probe"}
+	if (
+		malformed or stages.size() != 1 or roots.size() != 1
+		or stages[0] not in ["writer", "reader", "reset-reader"]
+		or display_name != "headless" or audio_name != "Dummy" or not private_profile
+	):
+		return rejected
+	var profile := roots[0]
+	if (
+		not profile.is_absolute_path() or profile == "/" or profile.ends_with("/")
+		or profile.simplify_path() != profile
+	):
+		return rejected
+	for argument in args:
+		if (
+			argument in [CLI_STARTUP_CHECK, CLI_VERSION, CLI_SUPPORT_INFO, CLI_SUPPORT_EXPORT,
+				CLI_REFLECTION_REENTRY, "--frame-capture", "--help", "--script", "-s", "--path", "--main-pack"]
+			or argument.begins_with("--support-export=")
+			or argument.begins_with("--in-world-interruption")
+			or argument.begins_with("--native-sortie-observer")
+			or argument.begins_with("--script=") or argument.begins_with("-s=")
+			or argument.begins_with("--path=") or argument.begins_with("--main-pack=")
+		):
+			return rejected
+	return {"requested": true, "accepted": true, "stage": stages[0], "private_root": profile}
+
+
+func _has_private_settings_restart_profile(args: PackedStringArray) -> bool:
+	var profile := OS.get_environment("MUDDS_PRIVATE_SETTINGS_RESTART_ROOT")
+	var requested_roots: Array[String] = []
+	for argument in args:
+		if argument.begins_with(CLI_SETTINGS_ROOT):
+			requested_roots.append(argument.trim_prefix(CLI_SETTINGS_ROOT))
+	if requested_roots.size() != 1 or requested_roots[0] != profile:
+		return false
+	if (
+		profile.is_empty() or not profile.is_absolute_path() or profile == "/"
+		or profile.ends_with("/") or profile.simplify_path() != profile
+	):
+		return false
+	# Directory access never creates a path. Reject symlinks before normal Boot
+	# can load or initialize player data; the driver independently verifies uid,
+	# mode0700 and canonical descendants when creating this owned profile.
+	var paths: Array[String] = [profile, OS.get_user_data_dir()]
+	for variable in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"]:
+		var path := OS.get_environment(variable)
+		if (
+			not path.is_absolute_path() or path.simplify_path() != path
+			or not path.begins_with(profile + "/")
+		):
+			return false
+		paths.append(path)
+	if not OS.get_user_data_dir().simplify_path().begins_with(profile + "/"):
+		return false
+	for path in paths:
+		var parent := "/"
+		for component in path.trim_prefix("/").split("/", false):
+			var directory := DirAccess.open(parent)
+			if directory == null or directory.is_link(component):
+				return false
+			parent = parent.path_join(component)
+	return true
+
+
 static func native_sortie_request(args: PackedStringArray, display_name: String, audio_driver_name: String, private_input_owned: bool = false) -> Dictionary:
 	var count := 0
 	for argument in args:
@@ -216,11 +411,12 @@ static func native_sortie_request(args: PackedStringArray, display_name: String,
 			count += 1
 	if count == 0:
 		return {"requested": false, "accepted": false}
-	var accepted := count == 1 and ("--native-sortie-observer" in args or "--native-sortie-observer=sandbox-walk" in args or "--native-sortie-observer=sandbox" in args) \
+	var accepted := count == 1 and ("--native-sortie-observer=aurora-outbound" in args or "--native-sortie-observer=station-flash" in args or "--native-sortie-observer=crew-recovery" in args or "--native-sortie-observer=zenith-torrent-handback" in args or "--native-sortie-observer=zenith-return-reuse" in args or "--native-sortie-observer=patrol-relay-home" in args or "--native-sortie-observer=race-home" in args or "--native-sortie-observer=heavy-breach" in args or "--native-sortie-observer=courier-withdraw-distance" in args or "--native-sortie-observer=courier-escorted-withdrawal" in args or "--native-sortie-observer=courier-withdraw-phase" in args or "--native-sortie-observer=courier-escape" in args or "--native-sortie-observer=courier-intercept" in args or "--native-sortie-observer=hauler-supply" in args or "--native-sortie-observer=cinder-supply" in args or "--native-sortie-observer=arrow-return-reuse" in args or "--native-sortie-observer=torrent-return-reuse" in args or "--native-sortie-observer=torrent-damaged-return" in args or "--native-sortie-observer=torrent-arrow-handoff" in args or "--native-sortie-observer" in args or "--native-sortie-observer=sandbox-walk" in args or "--native-sortie-observer=sandbox" in args or "--native-sortie-observer=hulk-arrival" in args or "--native-sortie-observer=hulk-breaker" in args or "--native-sortie-observer=hulk-home" in args or "--native-sortie-observer=ember" in args or "--native-sortie-observer=habitat-loop" in args or "--native-sortie-observer=habitat-restart" in args or "--native-sortie-observer=life-tow" in args or "--native-sortie-observer=life-gantry" in args or "--native-sortie-observer=life-arm" in args or "--native-sortie-observer=life-patrol" in args or "--native-sortie-observer=beacon-entry" in args or "--native-sortie-observer=beacon-settlement" in args or "--native-sortie-observer=beacon-home" in args) \
 		and display_name.to_lower() == "x11" and audio_driver_name == "Dummy" and private_input_owned
 	for argument in args:
 		if argument in ["--version", "--help", "--support-info", "--support-export", "--startup-check", "--frame-capture", "--reflection-reentry-check"] \
-				or argument.begins_with("--in-world-interruption-"):
+				or argument.begins_with("--in-world-interruption-") \
+			or argument.begins_with("--settings-restart"):
 			accepted = false
 	return {"requested": true, "accepted": accepted}
 
@@ -242,12 +438,12 @@ static func in_world_probe_request(args: PackedStringArray, display_name: String
 		return {"requested": false, "accepted": false}
 	var rejected := {"requested": true, "accepted": false, "reason": &"unsafe_in_world_probe"}
 	if stages.size() != 1 or stages[0] not in ["arm", "resume"] \
-			or contexts.size() > 1 or (not contexts.is_empty() and contexts[0] not in ["pilot", "cabin", "rest", "crew", "engineer"]) \
-			or activities.size() > 1 or (not activities.is_empty() and activities[0] not in ["convoy", "beacon", "mining", "stationdefense", "scan", "hulk", "ember"]):
+			or contexts.size() > 1 or (not contexts.is_empty() and contexts[0] not in ["pilot", "cabin", "rest", "crew", "engineer", "on_foot", "docking", "exit", "exit_refused"]) \
+			or activities.size() > 1 or (not activities.is_empty() and activities[0] not in ["convoy", "beacon", "mining", "stationdefense", "scan", "hulk", "ember", "ember-abandon", "breach"]):
 		return rejected
 	var activity := activities[0] if not activities.is_empty() else "convoy"
 	var context := contexts[0] if not contexts.is_empty() else "pilot"
-	if activity in ["beacon", "mining", "stationdefense", "scan", "hulk", "ember"] and context != "pilot":
+	if activity in ["beacon", "mining", "stationdefense", "scan", "hulk", "ember", "ember-abandon", "breach"] and context != "pilot":
 		return rejected
 	if context == "engineer":
 		if display_name != "X11" and display_name != "x11":
@@ -258,8 +454,11 @@ static func in_world_probe_request(args: PackedStringArray, display_name: String
 		return rejected
 	# Engine options are consumed before OS.get_cmdline_args(). Inspect the
 	# actual driver rather than accepting a user argument claiming Dummy audio.
-	if audio_driver_name != "Dummy" or CLI_STARTUP_CHECK in args or "--frame-capture" in args or not cli_mode(args).is_empty():
+	if audio_driver_name != "Dummy" or CLI_STARTUP_CHECK in args or "--frame-capture" in args or "--help" in args or not cli_mode(args).is_empty():
 		return rejected
+	for argument in args:
+		if argument.begins_with("--settings-restart"):
+			return rejected
 	return {"requested": true, "accepted": true, "stage": stages[0], "recovery_context": context, "activity": activity}
 
 
@@ -271,7 +470,8 @@ static func reflection_reentry_probe_request(args: PackedStringArray, display_na
 		and audio_name == "Dummy" and renderer == "forward_plus" and private_profile and capacity == 4096
 	for argument in args:
 		if argument in [CLI_STARTUP_CHECK, "--frame-capture", CLI_VERSION, CLI_SUPPORT_INFO, CLI_SUPPORT_EXPORT] \
-			or argument.begins_with("--in-world-interruption-"):
+			or argument.begins_with("--in-world-interruption-") \
+			or argument.begins_with("--settings-restart"):
 			accepted = false
 	return {"requested": true, "accepted": accepted}
 
@@ -382,9 +582,7 @@ func run_startup() -> Node:
 		_finish_startup(startup_generation)
 		# Like the other failure branches: a package check must fail, not hang
 		# until the harness deadline.
-		if CLI_STARTUP_CHECK in OS.get_cmdline_args():
-			print("STARTUP_MENU_READY_FAILED: main scene unavailable")
-			tree.quit(1)
+		_finish_checked_startup_failure("main scene unavailable")
 		return null
 
 	# Resolving GameFlow/ShipyardWorld while this script compiles pulls their
@@ -397,9 +595,7 @@ func run_startup() -> Node:
 			"MUDDS SHIPYARDS", "Startup interrupted", 1, 1
 		)
 		_finish_startup(startup_generation)
-		if CLI_STARTUP_CHECK in OS.get_cmdline_args():
-			print("STARTUP_MENU_READY_FAILED: startup handoff unavailable")
-			tree.quit(1)
+		_finish_checked_startup_failure("startup handoff unavailable")
 		return null
 	var handoff: RefCounted = handoff_script.new()
 	_main = packed.instantiate()
@@ -430,9 +626,7 @@ func run_startup() -> Node:
 				"MUDDS SHIPYARDS", "Startup interrupted", 1, 1
 			)
 			_finish_startup(startup_generation)
-			if CLI_STARTUP_CHECK in OS.get_cmdline_args():
-				print("STARTUP_MENU_READY_FAILED: incomplete shipyard construction")
-				tree.quit(1)
+			_finish_checked_startup_failure("incomplete shipyard construction")
 			return null
 		_note_stage("construction", "Shipyard ready")
 
@@ -462,7 +656,7 @@ func run_startup() -> Node:
 	startup_completed.emit(_main)
 	if _reflection_reentry_requested:
 		_check_retained_reflection_reentry.call_deferred(startup_generation)
-	elif CLI_STARTUP_CHECK in OS.get_cmdline_args():
+	elif CLI_STARTUP_CHECK in startup_command_line():
 		_check_presented_menu.call_deferred(startup_generation)
 	return _main
 
@@ -588,6 +782,16 @@ func _reflection_probe_finish(accepted: bool, reason: String) -> void:
 static func is_title_menu_ready(main: Node) -> bool:
 	if not is_instance_valid(main) or not main.is_inside_tree():
 		return false
+	# The production HUD retains the actual Begin Shift control. Read its live
+	# state without scanning the entire world on every diagnostic physics tick.
+	var hud := main.get_node_or_null(^"HUD")
+	if is_instance_valid(hud):
+		var start: Variant = hud.get(&"_intro_start_button")
+		if not is_instance_valid(start) or not start is Button:
+			return false
+		return hud.is_ancestor_of(start) \
+			and start.text.begins_with("BEGIN SHIFT") \
+			and start.is_visible_in_tree() and not start.disabled
 	for button: Button in main.find_children("*", "Button", true, false):
 		if button.text.begins_with("BEGIN SHIFT"):
 			return button.is_visible_in_tree() and not button.disabled

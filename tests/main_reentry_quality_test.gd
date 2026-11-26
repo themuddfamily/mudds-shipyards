@@ -4,6 +4,22 @@ const MAIN_SCENE := preload("res://scenes/main.tscn")
 const Layers := preload("res://scripts/core/physics_layers.gd")
 
 const REENTRY_CYCLE_COUNT := 3
+const EXPECTED_FLEET_IDS: Array[StringName] = [
+	&"arrow_provisional", &"bulwark_heavy_gunship", &"cinder_cargo_hauler",
+	&"cinder_light_interceptor", &"cinder_long_range_bomber", &"dynamic_provisional",
+	&"halyard_new_design", &"jovian_provisional", &"katana_provisional",
+	&"paradox_provisional", &"predator_provisional", &"titan_provisional",
+	&"torrent_provisional", &"utopia_provisional", &"zenith_b7_observed",
+]
+const EXPECTED_PLAYER_SOURCE_IDS := {
+	&"torrent_provisional": 1101, &"arrow_provisional": 1102,
+	&"jovian_provisional": 1103, &"zenith_b7_observed": 1104,
+	&"halyard_new_design": 1105, &"cinder_long_range_bomber": 1106,
+	&"bulwark_heavy_gunship": 1107, &"cinder_light_interceptor": 1108,
+	&"cinder_cargo_hauler": 1109, &"titan_provisional": 1110,
+	&"paradox_provisional": 1111, &"dynamic_provisional": 1112,
+	&"utopia_provisional": 1113, &"katana_provisional": 1114,
+}
 
 var _failures := PackedStringArray()
 var _assertions := 0
@@ -60,6 +76,10 @@ func _run() -> void:
 
 	await _test_pre_guide_freeplay_fire_contract(game, authority, pulse, opponent, fleet)
 	await _test_whole_main_reentry(game, world, audio, authority, resolver, pulse, opponent, fleet)
+	if not _failures.is_empty():
+		await _clean_up(game)
+		_finish()
+		return
 	await _test_destroyed_source_impact_ordering(game, pulse, fleet)
 	await _clean_up(game)
 	await _test_queued_main_reentry_restore()
@@ -67,6 +87,8 @@ func _run() -> void:
 	_finish()
 
 
+# The outer coroutine owns pause restoration even when setup or a comparison
+# returns early. The original replay/resource fixture remains the inner case.
 func _test_whole_main_reentry(
 	game: GameFlow,
 	world: Node3D,
@@ -76,6 +98,26 @@ func _test_whole_main_reentry(
 	pulse: PulseWeaponPresentation,
 	opponent: Node3D,
 	fleet: Array[HeroShip]
+	) -> void:
+	var prior_pause: bool = paused
+	var component_cut: Dictionary = {}
+	await _test_whole_main_reentry_paused(game, world, audio, authority, resolver,
+		pulse, opponent, fleet, component_cut)
+	paused = prior_pause
+	if not prior_pause and _failures.is_empty() and bool(component_cut.get("ready", false)):
+		await _observe_normal_component_repair(component_cut)
+
+
+func _test_whole_main_reentry_paused(
+	game: GameFlow,
+	world: Node3D,
+	audio: AudioDirector,
+	authority: LiveCombatAuthority,
+	resolver: CombatResolver,
+	pulse: PulseWeaponPresentation,
+	opponent: Node3D,
+	fleet: Array[HeroShip],
+	component_cut: Dictionary
 	) -> void:
 	var world_owner := world as ShipyardWorld
 	var opponent_ship := opponent as RangeOpponent
@@ -172,6 +214,48 @@ func _test_whole_main_reentry(
 		"a re-entered Main-owned Damageable accepts fresh reset and direct damage"
 	)
 
+	# This is a declared staged source cut, not combat or ordinary access proof.
+	# Keep the original six-direct combat roster; census the complete live fleet
+	# independently, after the accepted replay target/request setup above.
+	var all_craft: Array[HeroShip] = game.get_flyable_ships()
+	var roster: Dictionary = game.get_live_combat_source_roster_audit()
+	var all_craft_ids: Array[StringName] = []
+	for craft: HeroShip in all_craft:
+		all_craft_ids.append(craft.get_ship_id())
+	all_craft_ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
+	print("MAIN_REENTRY_FLEET_CENSUS: craft_ids=", all_craft_ids,
+		" player_rows=", roster.get("player_sources", []),
+		" actual_source_count=", roster.get("actual_source_count", 0))
+	var census_valid: bool = all_craft.size() == 15 and all_craft_ids == EXPECTED_FLEET_IDS \
+		and _settled_roster_is_exact(roster)
+	if not census_valid:
+		print("MAIN_REENTRY_FLEET_CENSUS_FAILURE: craft_count=", all_craft.size(),
+			" craft_count_exact=", all_craft.size() == 15,
+			" craft_ids_exact=", all_craft_ids == EXPECTED_FLEET_IDS,
+			" player_count=", roster.get("expected_player_source_count", 0),
+			" expected_source_count=", roster.get("expected_source_count", 0),
+			" actual_source_count=", roster.get("actual_source_count", 0),
+			" roster_valid=", roster.get("valid", false),
+			" roster_errors=", roster.get("errors", PackedStringArray()),
+			" settled_roster_exact=", _settled_roster_is_exact(roster))
+	_check(census_valid, "component cut uses the exact fifteen-craft/fourteen-player/eighteen-source composition")
+	if not census_valid:
+		return
+	paused = true
+	var lod_hauler := _ship_by_id(all_craft, &"cinder_cargo_hauler") as CinderCargoHauler
+	var lod_bomber := _ship_by_id(all_craft, &"cinder_long_range_bomber") as CinderLongRangeBomber
+	var lod_jovian := _ship_by_id(all_craft, &"jovian_provisional") as JovianLightFreighter
+	_check(lod_jovian != null, "Jovian LOD cut resolves the exact production craft")
+	_check(lod_bomber != null, "Bomber LOD cut resolves the exact production craft")
+	_check(lod_hauler != null, "Hauler LOD cut resolves the exact production craft")
+	if lod_hauler == null or lod_bomber == null or lod_jovian == null:
+		return
+	_test_craft_lod_epoch(lod_hauler, "healthy settled initial epoch", game, world_owner, authority)
+	_test_craft_lod_epoch(lod_bomber, "healthy settled initial epoch", game, world_owner, authority)
+	_test_craft_lod_epoch(lod_jovian, "healthy settled initial epoch", game, world_owner, authority)
+	if not _prepare_component_cut(game, world_owner, authority, all_craft, component_cut):
+		return
+
 	var hero_receipt_id := 91001
 	var opponent_receipt_id := 91002
 	var world_receipt_id := 91003
@@ -244,6 +328,13 @@ func _test_whole_main_reentry(
 	var expected_destroyed_targets := game.destroyed_targets
 	var expected_active_ship := game.active_ship
 	var expected_world_built := bool(world.get("_built"))
+	# Torrent's original deferred 6.5 damage and every original queue are now
+	# staged. The baseline is measured here, never assumed to be 0.9H.
+	for entry: Dictionary in component_cut["entries"]:
+		entry["baseline"] = _component_cut_snapshot(entry)
+		print("MAIN_COMPONENT_BASELINE: ", entry["ship_id"], " ", entry["baseline"])
+	component_cut["ready"] = true
+
 	var fixed_tree_ids := _descendant_instance_ids(game)
 	var fixed_audio_player_ids := _instance_ids_by_name(
 		audio.find_children("*", "AudioStreamPlayer", true, false)
@@ -263,6 +354,9 @@ func _test_whole_main_reentry(
 
 		parent.remove_child(game)
 		await process_frame
+		if not _compare_component_cut(game, component_cut, authority, cycle, false):
+			return
+
 		var detached_audio := audio.get_synthesis_report()
 		var opponent_replay_rejected := true
 		var world_replay_rejected := true
@@ -325,14 +419,20 @@ func _test_whole_main_reentry(
 		await physics_frame
 		await process_frame
 		await _await_settled_roster(game)
+		if not _compare_component_cut(game, component_cut, authority, cycle, true):
+			return
+		_test_craft_lod_epoch(lod_hauler, "retained Main epoch %d" % (cycle + 1), game, world_owner, authority)
+		_test_craft_lod_epoch(lod_bomber, "retained Main epoch %d" % (cycle + 1), game, world_owner, authority)
+		_test_craft_lod_epoch(lod_jovian, "retained Main epoch %d" % (cycle + 1), game, world_owner, authority)
+
 		var restored_audio := audio.get_synthesis_report()
 		var restored_resource_ids := restored_audio.resource_instance_ids as Dictionary
 		var unique_resource_ids := {}
 		for instance_id in restored_resource_ids.values():
 			unique_resource_ids[int(instance_id)] = true
 		_check(
-			resolver.get_registered_source_count() == 13
-			and int(authority.get("_registrations_by_instance").size()) == 13
+			resolver.get_registered_source_count() == 18
+			and int(authority.get("_registrations_by_instance").size()) == 18
 			and authority.get_source_id(torrent) == 1101
 			and authority.get_source_id(arrow) == 1102
 			and authority.get_source_id(jovian) == 1103
@@ -340,8 +440,8 @@ func _test_whole_main_reentry(
 			and authority.get_source_id(halyard) == 1105
 			and authority.get_source_id(bulwark) == 1107
 			and authority.get_source_id(opponent) == GameFlow.OPPONENT_SOURCE_ID
-			and bool(game.get_live_combat_source_roster_audit().get("valid", false)),
-			"re-entry cycle %d restores the settled exact thirteen-source production roster" % (cycle + 1)
+			and _settled_roster_is_exact(game.get_live_combat_source_roster_audit()),
+			"re-entry cycle %d restores the settled exact eighteen-source production roster" % (cycle + 1)
 		)
 		_check(
 			bool(restored_audio.resources_ready)
@@ -460,6 +560,280 @@ func _test_whole_main_reentry(
 	)
 
 
+# All references come from the settled composition. Snapshot helpers only read
+# existing objects; in particular they never ensure a role or component owner.
+func _prepare_component_cut(
+	game: GameFlow, world: ShipyardWorld, authority: LiveCombatAuthority,
+	craft: Array[HeroShip], cut: Dictionary
+	) -> bool:
+	var entries: Array[Dictionary] = []
+	var identities: Dictionary = {}
+	cut["player"] = game.player
+	cut["entries"] = entries
+	if not _component_player_is_unclaimed(game):
+		_check(false, "component cut starts on foot without transition or role claim")
+		return false
+	for ship: HeroShip in craft:
+		var model: ShipComponentDamage = ship.get_component_damage()
+		var home: ShipBerth = world.get_berth_node(ship.get_home_berth_id())
+		var area: ShipBoardingArea = ship.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+		var role: CrewSeatRoleAuthority = null
+		if ship.has_method(&"get_crew_role_authority"):
+			role = ship.call(&"get_crew_role_authority") as CrewSeatRoleAuthority
+		var entry: Dictionary = {"ship": ship, "ship_id": ship.get_ship_id(),
+			"model": model, "home": home, "area": area, "role": role,
+			"source_id": authority.get_source_id(ship), "player": game.player, "game": game}
+		var valid: bool = model != null and model.is_configured() and home != null \
+			and area != null and ship.ship_definition != null \
+			and ship.get("_pilot_seat_anchor") != null and ship.get_rid().is_valid() \
+			and not ship.find_children("*", "CollisionShape3D", true, false).is_empty() \
+			and not identities.has(ship.get_ship_id()) \
+			and (int(entry["source_id"]) == 0 if ship.get_ship_id() == &"predator_provisional" else int(entry["source_id"]) > 0) \
+			and _connection_count(model, &"component_state_changed", Callable(ship, "_on_component_state_changed")) == 1 \
+			and _connection_count(model, &"component_repair_committed", Callable(ship, "_on_component_repair_committed")) == 1
+		_check(valid, "component cut resolves unique existing model/home/boarding/source: %s" % ship.get_ship_id())
+		if not valid:
+			return false
+		identities[ship.get_ship_id()] = true
+		entries.append(entry)
+		if not _capture_null_role_discovery(entry):
+			return false
+		if not _component_entry_is_quiescent(entry):
+			_check(false, "component cut has healthy settled unclaimed own-home craft: %s" % ship.get_ship_id())
+			return false
+		var hit: Vector3 = Vector3.INF
+		for component: Dictionary in model.get_component_states():
+			if StringName(component["id"]) == &"port_wing":
+				hit = ship.to_global(component["local_position"] as Vector3)
+		var hull_before: float = float(ship.get("_hull"))
+		_check(hit.is_finite() and is_equal_approx(hull_before, ship.maximum_hull),
+			"component cut begins healthy with actual port-wing anchor: %s" % ship.get_ship_id())
+		if not hit.is_finite() or not is_equal_approx(hull_before, ship.maximum_hull):
+			return false
+		ship.apply_damage(ship.maximum_hull * 0.1, hit, Vector3.ZERO)
+		var hit_accepted: bool = is_equal_approx(float(ship.get("_hull")), hull_before - ship.maximum_hull * 0.1) \
+			and model.get_component_integrity(&"port_wing") < 1.0
+		_check(hit_accepted, "located staged .1H hit reaches actual hull and port ledger: %s" % ship.get_ship_id())
+		if not hit_accepted:
+			return false
+	return true
+
+
+func _component_player_is_unclaimed(game: GameFlow) -> bool:
+	if not is_instance_valid(game.player):
+		return false
+	var solo_authority: CrewSeatRoleAuthority = game.get("_solo_crew_authority") as CrewSeatRoleAuthority
+	return (solo_authority == null or (solo_authority.get_snapshot().get("assignments", []) as Array).is_empty()) \
+		and game.player.get("_seat_anchor") == null and not bool(game.player.call(&"is_seated")) \
+		and not bool(game.player.call(&"is_station_seated")) \
+		and not bool(game.get("_piloting")) and not bool(game.get("_station_seated")) \
+		and not bool(game.get("_transition_busy")) \
+		and not bool(game.get("_ground_transition_active")) \
+		and not bool(game.get("_landing_request_active")) \
+		and StringName(game.get("_active_activity_id")).is_empty() \
+		and game.get("network_session") == null \
+		and StringName(game.get("_solo_crew_role")).is_empty() \
+		and game.get("_solo_crew_ship") == null and game.get("_solo_crew_seat") == null
+
+
+func _component_entry_is_quiescent(entry: Dictionary) -> bool:
+	var ship: HeroShip = entry["ship"] as HeroShip
+	var home: ShipBerth = entry["home"] as ShipBerth
+	var area: ShipBoardingArea = entry["area"] as ShipBoardingArea
+	var role: CrewSeatRoleAuthority = entry["role"] as CrewSeatRoleAuthority
+	var player: Node = entry["player"] as Node
+	var game: GameFlow = entry["game"] as GameFlow
+	if not is_instance_valid(ship) or not is_instance_valid(home) \
+			or not is_instance_valid(area) or not is_instance_valid(player):
+		return false
+	var at_home: bool = not ship.is_inside_tree() or ship.global_transform.is_equal_approx(home.get_dock_transform())
+	return at_home and not player.has_meta(ship.get_solo_crew_occupant_metadata_key()) \
+		and StringName(ship.get("_planetary_cruise_state")) == HeroShip.PLANETARY_CRUISE_STATE_INACTIVE \
+		and bool(ship.get("_landed")) and not ship.is_destroyed() \
+		and not ship.is_landing_active() and not ship.is_piloted() \
+		and not ship.is_remote_piloted() and ship.velocity.is_zero_approx() \
+		and not area.is_reserved() and area.get_reservation_token() == null \
+		and (role == null or (role.get_snapshot().get("assignments", []) as Array).is_empty()) \
+		and home.get_occupant() == ship and home.get_reservation_owner() == ship \
+		and home.get_reserved_ship_id() == ship.get_ship_id() \
+		and not home.get_reservation_token(ship).is_empty() \
+		and (game.get("_berth_tokens") as Dictionary).get(ship.get_instance_id(), &"") == home.get_reservation_token(ship) \
+		and (game.get("_reserved_berth_ids") as Dictionary).get(ship.get_instance_id(), &"") == ship.get_home_berth_id()
+
+
+func _component_cut_snapshot(entry: Dictionary) -> Dictionary:
+	var ship: HeroShip = entry["ship"] as HeroShip
+	if not is_instance_valid(ship):
+		return {"ship": 0}
+	var model: ShipComponentDamage = ship.get_component_damage()
+	var home: ShipBerth = entry["home"] as ShipBerth
+	var area: ShipBoardingArea = entry["area"] as ShipBoardingArea
+	if not is_instance_valid(model) or not is_instance_valid(home) or not is_instance_valid(area):
+		return {"ship": ship.get_instance_id(), "model": _retained_id(model),
+			"home": _retained_id(home), "boarding": _retained_id(area)}
+	var shapes: Array[Dictionary] = []
+	for node: Node in ship.find_children("*", "CollisionShape3D", true, false):
+		var shape: CollisionShape3D = node as CollisionShape3D
+		var owner: CollisionObject3D = shape.get_parent() as CollisionObject3D
+		shapes.append({"node": shape.get_instance_id(), "resource": _retained_id(shape.shape),
+			"transform": shape.transform, "disabled": shape.disabled,
+			"owner": _retained_id(owner), "layers": owner.collision_layer if owner != null else 0,
+			"mask": owner.collision_mask if owner != null else 0})
+	var actual_role: CrewSeatRoleAuthority = null
+	if ship.has_method(&"get_crew_role_authority"):
+		actual_role = ship.call(&"get_crew_role_authority") as CrewSeatRoleAuthority
+	return {"ship": ship.get_instance_id(), "transform": ship.transform,
+		"definition": _retained_id(ship.ship_definition),
+		"body_rid": ship.get_rid(), "model": _retained_id(model),
+		"hull": float(ship.get("_hull")), "ledger": model.get_ledger_snapshot(),
+		"revision": model.get_revision(), "generation": model.get_ledger_generation(),
+		"states": model.get_component_states(), "elapsed": float(ship.get("_elapsed")),
+		"shapes": shapes, "seat": _retained_id(ship.get("_pilot_seat_anchor") as Object),
+		"boarding": area.get_instance_id(), "boarding_transform": area.transform,
+		"boarding_reserved": area.is_reserved(), "boarding_token": area.get_reservation_token(),
+		"role": _retained_id(actual_role),
+		"assignments": actual_role.get_snapshot().get("assignments", []) if actual_role != null else [],
+		"piloted": ship.is_piloted(), "remote_piloted": ship.is_remote_piloted(),
+		"home": home.get_instance_id(), "home_id": ship.get_home_berth_id(),
+		"home_occupant": _retained_id(home.get_occupant()),
+		"home_owner": _retained_id(home.get_reservation_owner()),
+		"home_ship_id": home.get_reserved_ship_id(), "home_token": home.get_reservation_token(ship),
+		"component_connections": _component_connection_snapshot(model),
+		"null_role_discovery": _null_role_discovery_snapshot(entry)}
+
+
+# These two discovery spheres belong to the null-role Cinder station owners,
+# not physical hull collision. Their existing clear_for_detach() retires them.
+# This does not qualify an active role or require discovery to become available.
+func _capture_null_role_discovery(entry: Dictionary) -> bool:
+	var bindings: Array[Dictionary] = []
+	entry["null_role_discovery"] = bindings
+	var ship: HeroShip = entry["ship"] as HeroShip
+	if not ship is CinderCargoHauler:
+		return true
+	var hauler: CinderCargoHauler = ship as CinderCargoHauler
+	var paths: Array[NodePath] = [
+		NodePath("WalkableInterior/LoadmasterCabin/LoadmasterStationInteraction"),
+		NodePath("WalkableInterior/LoadmasterCabin/NavigatorStationInteraction"),
+	]
+	var owners: Array[Area3D] = [hauler.get_loadmaster_interaction(), hauler.get_navigator_interaction()]
+	var valid: bool = hauler.get_crew_role_authority() == null
+	for index: int in paths.size():
+		var owner: Area3D = owners[index]
+		var shape: CollisionShape3D = owner.get_node_or_null("InteractionShape") as CollisionShape3D if is_instance_valid(owner) else null
+		valid = valid and is_instance_valid(owner) and is_instance_valid(shape) \
+			and ship.get_node_or_null(paths[index]) == owner \
+			and not bool(owner.call(&"is_available")) \
+			and owner.collision_layer == PhysicsLayers.INTERACTABLE_AREA_LAYER and owner.collision_mask == 0
+		bindings.append({"path": paths[index], "owner": owner, "shape": shape})
+	valid = valid and bindings.size() == 2 and owners[0] != owners[1]
+	_check(valid, "null-role Cinder discovery binds exactly the retained Loadmaster/Navigator interaction spheres, both unavailable")
+	return valid
+
+
+func _null_role_discovery_snapshot(entry: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for binding: Dictionary in entry["null_role_discovery"]:
+		var owner: Area3D = binding["owner"] as Area3D
+		var shape: CollisionShape3D = binding["shape"] as CollisionShape3D
+		result.append({"path": binding["path"], "owner": _retained_id(owner),
+			"shape": _retained_id(shape),
+			"available": bool(owner.call(&"is_available")) if is_instance_valid(owner) else true})
+	return result
+
+
+func _expected_component_cut_snapshot(entry: Dictionary) -> Dictionary:
+	var expected: Dictionary = (entry["baseline"] as Dictionary).duplicate(true)
+	var bindings: Array = entry["null_role_discovery"]
+	if bindings.is_empty():
+		return expected
+	var hauler: CinderCargoHauler = entry["ship"] as CinderCargoHauler
+	if bindings.size() != 2 or not is_instance_valid(hauler) or hauler.get_crew_role_authority() != null:
+		return {}
+	var matches: int = 0
+	for binding: Dictionary in bindings:
+		var owner: Area3D = binding["owner"] as Area3D
+		var shape: CollisionShape3D = binding["shape"] as CollisionShape3D
+		if not is_instance_valid(owner) or not is_instance_valid(shape) \
+				or shape.get_parent() != owner or hauler.get_node_or_null(binding["path"]) != owner \
+				or bool(owner.call(&"is_available")):
+			return {}
+		for row: Dictionary in expected["shapes"]:
+			if int(row["node"]) == shape.get_instance_id() and int(row["owner"]) == owner.get_instance_id():
+				row["disabled"] = true
+				matches += 1
+	# Every other raw shape field and the complete authority snapshot are still
+	# compared. Raw initial enabled bits remain in the printed baseline unchanged.
+	return expected if matches == 2 else {}
+
+
+func _retained_id(value: Object) -> int:
+	return value.get_instance_id() if is_instance_valid(value) else 0
+
+
+func _component_connection_snapshot(model: ShipComponentDamage) -> Array[String]:
+	var result: Array[String] = []
+	for signal_info: Dictionary in model.get_signal_list():
+		var signal_name: StringName = signal_info["name"]
+		for connection: Dictionary in model.get_signal_connection_list(signal_name):
+			var callback: Callable = connection["callable"]
+			result.append("%s:%d:%s:%d" % [signal_name, callback.get_object_id(),
+				callback.get_method(), int(connection["flags"])])
+	result.sort()
+	return result
+
+
+func _compare_component_cut(
+	game: GameFlow, cut: Dictionary, authority: LiveCombatAuthority, cycle: int, live: bool
+	) -> bool:
+	var player_valid: bool = paused and game.player == cut["player"] and _component_player_is_unclaimed(game)
+	_check(player_valid, "component cycle %d live=%s retains the same unclaimed on-foot Player" % [cycle + 1, live])
+	var valid: bool = player_valid
+	for entry: Dictionary in cut["entries"]:
+		var ship: HeroShip = entry["ship"] as HeroShip
+		var actual: Dictionary = _component_cut_snapshot(entry)
+		var expected: Dictionary = _expected_component_cut_snapshot(entry)
+		var matches: bool = not expected.is_empty() and actual == expected and _component_entry_is_quiescent(entry) \
+			and ship.is_inside_tree() == live \
+			and authority.get_source_id(ship) == (int(entry["source_id"]) if live else 0)
+		print("MAIN_COMPONENT_CYCLE: ", cycle + 1, " live=", live,
+			" ship=", entry["ship_id"], " actual=", actual)
+		_check(matches, "component cycle %d live=%s retains actual ledger/hull/shape/empty claims/home/source: %s" \
+			% [cycle + 1, live, entry["ship_id"]])
+		valid = valid and matches
+	_check(valid, "component cycle %d live=%s passes all retained-authority comparisons with zero paused repair advancement" % [cycle + 1, live])
+	return valid
+
+
+func _observe_normal_component_repair(cut: Dictionary) -> void:
+	# Every craft stayed landed, intact and not landing during the cut. Observe
+	# actual completed production ticks; do not advance the ledger from the test.
+	for frame: int in 12:
+		await physics_frame
+		for entry: Dictionary in cut["entries"]:
+			if not _component_entry_is_quiescent(entry):
+				_check(false, "normal repair keeps every craft eligible on physics observation %d" % frame)
+				return
+	for entry: Dictionary in cut["entries"]:
+		var ship: HeroShip = entry["ship"] as HeroShip
+		var model: ShipComponentDamage = ship.get_component_damage()
+		var before: Dictionary = entry["baseline"]
+		var elapsed: float = float(ship.get("_elapsed")) - float(before["elapsed"])
+		var valid: bool = elapsed > 0.0 and model == entry["model"] \
+			and model.get_ledger_generation() == int(before["generation"]) \
+			and model.get_revision() > int(before["revision"]) \
+			and is_equal_approx(float(ship.get("_hull")), float(before["hull"]))
+		for component: Dictionary in before["states"]:
+			var expected: float = minf(1.0, float(component["integrity"]) + model.repair_rate_per_second * elapsed)
+			valid = valid and is_equal_approx(model.get_component_integrity(StringName(component["id"])), expected)
+		print("MAIN_COMPONENT_NORMAL_REPAIR: ", entry["ship_id"], " eligible_elapsed=", elapsed,
+			" before=", before["states"], " actual=", model.get_component_states(),
+			" revision=", model.get_revision(), " generation=", model.get_ledger_generation())
+		_check(valid, "normal production repair matches actual eligible elapsed without hull heal or generation reset: %s" % entry["ship_id"])
+		if not valid:
+			return
+
+
 func _test_queued_main_reentry_restore() -> void:
 	var game := MAIN_SCENE.instantiate() as GameFlow
 	_check(game != null, "queued-reentry fixture instantiates a second production Main")
@@ -473,8 +847,9 @@ func _test_queued_main_reentry_restore() -> void:
 	var resolver := game.get_combat_resolver() as CombatResolver
 	var parent := game.get_parent()
 	_check(
-		resolver != null and resolver.get_registered_source_count() == 13,
-		"queued-reentry fixture begins with the settled thirteen-source combat registry"
+		resolver != null and resolver.get_registered_source_count() == 18
+		and _settled_roster_is_exact(game.get_live_combat_source_roster_audit()),
+		"queued-reentry fixture begins with the settled eighteen-source combat registry"
 	)
 	if resolver == null or parent == null:
 		await _clean_up(game)
@@ -769,14 +1144,29 @@ func _direct_combat_fleet(fleet: Array[HeroShip]) -> Array[HeroShip]:
 	return result
 
 
+func _settled_roster_is_exact(audit: Dictionary) -> bool:
+	if not bool(audit.get("valid", false)) \
+			or int(audit.get("expected_player_source_count", 0)) != 14 \
+			or int(audit.get("expected_source_count", 0)) != 18 \
+			or int(audit.get("actual_source_count", 0)) != 18:
+		return false
+	var rows: Array = audit.get("player_sources", []) as Array
+	if rows.size() != 14:
+		return false
+	var actual_player_source_ids: Dictionary = {}
+	for row: Dictionary in rows:
+		var ship_id := StringName(row.get("ship_id", &""))
+		if actual_player_source_ids.has(ship_id) or not bool(row.get("exact", false)):
+			return false
+		actual_player_source_ids[ship_id] = int(row.get("source_id", 0))
+	return actual_player_source_ids == EXPECTED_PLAYER_SOURCE_IDS
+
+
 func _await_settled_roster(game: GameFlow) -> Dictionary:
 	var audit: Dictionary = {}
 	for _attempt in 120:
 		audit = game.get_live_combat_source_roster_audit()
-		if bool(audit.get("valid", false)) \
-				and int(audit.get("expected_player_source_count", 0)) == 9 \
-				and int(audit.get("expected_source_count", 0)) == 13 \
-				and int(audit.get("actual_source_count", 0)) == 13:
+		if _settled_roster_is_exact(audit):
 			return audit
 		await process_frame
 	return audit
@@ -903,7 +1293,10 @@ func _audio_timers_stopped(audio: AudioDirector) -> bool:
 
 func _clean_up(game: Node) -> void:
 	if is_instance_valid(game):
-		game.queue_free()
+		if game.is_inside_tree():
+			game.queue_free()
+		else:
+			game.free()
 	await process_frame
 	await process_frame
 	await process_frame
@@ -925,3 +1318,153 @@ func _finish() -> void:
 	else:
 		print("MAIN_REENTRY_QUALITY_TEST_FAILED: ", ", ".join(_failures))
 		quit(1)
+
+
+func _test_craft_lod_epoch(craft, epoch: String, game: GameFlow, world: ShipyardWorld, authority: LiveCombatAuthority) -> void:
+	var before := {"craft": _lod_retained_snapshot(craft), "external": _lod_main_external(craft, game, world, authority)}
+	var source_id: int = (craft.get_command_source()).get_instance_id()
+	for item: Array in [[20.0, 0], [120.0, 0], [120.001, 1], [110.0, 1], [100.0, 1], [99.999, 0]]:
+		craft.update_exterior_lod_distance(float(item[0]))
+		var report: Dictionary = craft.get_exterior_lod_report()
+		var actual := {"craft": _lod_retained_snapshot(craft), "external": _lod_main_external(craft, game, world, authority)}
+		var difference := _lod_first_difference(before, actual)
+		if not difference.is_empty():
+			print("MAIN_CRAFT_LOD_FIRST_DIFFERENCE: craft=", craft.get_ship_id(), " epoch=", epoch, " distance=", item[0], " ", difference)
+		_check(report.valid and report.active_lod == int(item[1]) and difference.is_empty()
+			and craft.get_command_source().get_instance_id() == source_id,
+			"%s complete exterior switch retains exact owned resources and authority within %s at %s" % [craft.get_ship_id(), epoch, item[0]])
+
+
+# Snapshot actual owned resources, not duplicate-returning definition getters.
+# Prime normal lazy discovery before walking IDs so the first comparison has
+# exactly the same ownership universe as all later ones.
+func _lod_retained_snapshot(craft) -> Dictionary:
+	craft.get_command_source()
+	craft.get_weapon_component_emitter_snapshot()
+	craft.get_exterior_lod_report()
+	var resources: Dictionary = {}
+	var nodes: Array[Dictionary] = []
+	var shared: Array = craft.get("_exterior_lod_shared")
+	for node: Node in [craft] + craft.find_children("*", "", true, false):
+		var row := {"id": node.get_instance_id(), "parent": node.get_parent().get_instance_id() if node.get_parent() != null else 0,
+			"children": node.get_child_count()}
+		if node is Node3D:
+			row["transform"] = (node as Node3D).transform
+		if node is GeometryInstance3D and shared.has(node as GeometryInstance3D):
+			row["shared_visible"] = (node as GeometryInstance3D).visible
+		if node is Camera3D:
+			row["cull_mask"] = (node as Camera3D).cull_mask
+		if node is Light3D:
+			row["energy"] = (node as Light3D).light_energy
+			row["light_visible"] = (node as Light3D).visible
+		if node is GeometryInstance3D:
+			row["layers"] = (node as GeometryInstance3D).layers
+		if node is CollisionObject3D:
+			row["rid"] = (node as CollisionObject3D).get_rid()
+			row["layer"] = (node as CollisionObject3D).collision_layer
+			row["mask"] = (node as CollisionObject3D).collision_mask
+		if node is CollisionShape3D:
+			row["disabled"] = (node as CollisionShape3D).disabled
+		nodes.append(row)
+		for property: Dictionary in node.get_property_list():
+			if int(property.usage) & PROPERTY_USAGE_STORAGE:
+				_lod_collect_resource_ids(node.get(property.name), resources)
+	_lod_collect_resource_ids(craft.ship_definition, resources)
+	if craft is CinderCargoHauler:
+		_lod_collect_resource_ids(craft.get("_weapon_definition"), resources)
+	var source: ShipCommandSource = craft.get_command_source()
+	return {"nodes": nodes, "resources": resources, "source": source.get_instance_id(),
+		"stream": source.get_stream_id(), "sequence": source.get_next_sequence(),
+		"anchors": _lod_craft_anchors(craft),
+		"jovian": _lod_jovian_state(craft) if craft is JovianLightFreighter else {},
+		"payload": craft.get_payload_authority_snapshot() if craft is CinderLongRangeBomber else {},
+		"payload_owner": craft.get("_payload_authority").get_instance_id() if craft is CinderLongRangeBomber else 0,
+		"definition": craft.ship_definition.get_instance_id(), "hull": craft.get("_hull"),
+		"ledger": craft.get_component_damage().get_ledger_snapshot(),
+		"generation": craft.get_component_damage().get_ledger_generation()}
+
+
+func _lod_collect_resource_ids(value: Variant, ids: Dictionary) -> void:
+	if value is Resource and not value is Script:
+		var resource := value as Resource
+		var id := resource.get_instance_id()
+		if ids.has(id):
+			return
+		ids[id] = resource.get_class()
+		if resource is Mesh:
+			for surface in (resource as Mesh).get_surface_count():
+				_lod_collect_resource_ids((resource as Mesh).surface_get_material(surface), ids)
+		for property: Dictionary in resource.get_property_list():
+			if int(property.usage) & PROPERTY_USAGE_STORAGE:
+				_lod_collect_resource_ids(resource.get(property.name), ids)
+	elif value is Array:
+		for item: Variant in value:
+			_lod_collect_resource_ids(item, ids)
+	elif value is Dictionary:
+		for item: Variant in value.values():
+			_lod_collect_resource_ids(item, ids)
+
+
+func _lod_first_difference(expected: Variant, actual: Variant, path: String = "owned") -> String:
+	if typeof(expected) != typeof(actual):
+		return "%s expected=%s actual=%s" % [path, str(expected), str(actual)]
+	if expected is Dictionary:
+		if expected.size() != actual.size():
+			return "%s.size expected=%s actual=%s" % [path, expected.size(), actual.size()]
+		for key: Variant in expected:
+			if not actual.has(key):
+				return "%s[%s] expected=%s actual=MISSING" % [path, key, str(expected[key])]
+			var difference := _lod_first_difference(expected[key], actual[key], "%s[%s]" % [path, key])
+			if not difference.is_empty():
+				return difference
+	elif expected is Array:
+		if expected.size() != actual.size():
+			return "%s.size expected=%s actual=%s" % [path, expected.size(), actual.size()]
+		for index in expected.size():
+			var difference := _lod_first_difference(expected[index], actual[index], "%s[%d]" % [path, index])
+			if not difference.is_empty():
+				return difference
+	elif expected != actual:
+		return "%s expected=%s actual=%s" % [path, str(expected), str(actual)]
+	return ""
+
+
+func _lod_main_external(craft, game: GameFlow, world: ShipyardWorld, authority: LiveCombatAuthority) -> Dictionary:
+	var home := world.get_berth_node(craft.get_home_berth_id())
+	var area := craft.get_node("ShipBoardingArea") as ShipBoardingArea
+	var role = craft.get_crew_role_authority() if craft is CinderCargoHauler or craft is JovianLightFreighter else null
+	return {"world": world.get_instance_id(), "player": game.player.get_instance_id(),
+		"source": authority.get_source_id(craft), "source_count": game.get_combat_resolver().get_registered_source_count(),
+		"home": home.get_instance_id(), "home_id": craft.get_home_berth_id(),
+		"home_occupant": _retained_id(home.get_occupant()), "home_owner": _retained_id(home.get_reservation_owner()),
+		"home_ship_id": home.get_reserved_ship_id(), "home_token": home.get_reservation_token(craft),
+		"berth_token": (game.get("_berth_tokens") as Dictionary).get(craft.get_instance_id()),
+		"boarding_reserved": area.is_reserved(), "boarding_token": area.get_reservation_token(),
+		"role": _retained_id(role), "claims": role.get_snapshot() if role != null else {},
+		"pilot": craft.is_piloted(), "remote_pilot": craft.is_remote_piloted()}
+
+
+func _lod_craft_anchors(craft) -> Array:
+	if craft is CinderLongRangeBomber:
+		return craft.get_payload_hardpoints().map(func(anchor: Marker3D) -> int: return anchor.get_instance_id())
+	if craft is CinderCargoHauler:
+		return craft.get_cargo_transfer_anchors().map(func(anchor: Marker3D) -> int: return anchor.get_instance_id())
+	var anchors: Array = []
+	for node: Node in craft.find_children("*", "Marker3D", true, false):
+		anchors.append({"id": node.get_instance_id(), "transform": (node as Marker3D).transform})
+	return anchors
+
+
+func _lod_jovian_state(craft: JovianLightFreighter) -> Dictionary:
+	var role := craft.get_crew_role_authority()
+	return {"role": _retained_id(role), "claims": role.get_snapshot() if role != null else {},
+		"engineer": craft.get_engineer_repair_network_snapshot(),
+		"console": craft.get_engineer_console_presentation_snapshot(),
+		"work": craft.get_engineer_repair_presentation_snapshot(),
+		"audio": craft.get_engineer_repair_audio_snapshot(),
+		"copilot": craft.get_copilot_navigation_state(),
+		"copilot_audio": craft.get_copilot_navigation_audio_snapshot(),
+		"damage_cue": craft.get_engine_damage_cue_snapshot(),
+		"door": craft.get("_canopy_open"), "stairs": craft.get("_pilot_stair_fold"),
+		"ramp": craft.get("_cargo_ramp_close_fraction"),
+		"weapon": craft.get_weapon_component_emitter_snapshot()}

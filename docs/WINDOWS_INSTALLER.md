@@ -8,7 +8,58 @@ by default; optional signing is described in
 [Windows code signing](WINDOWS_CODE_SIGNING.md). A green verification does not
 grant distribution rights or replace the human gates that remain open.
 
-## Latest local installer `ca0afc4` — 2026-10-17
+## Latest local installer `7876ebc`, builder `17a1118` — 2026-10-27
+
+The unsigned [setup](../builds/windows/MuddsShipyards-7876ebc-installer-17a1118-setup.exe),
+[exported uninstaller](../builds/windows/MuddsShipyards-7876ebc-installer-17a1118-setup.exe.uninstall.exe)
+and [notes](../builds/windows/MuddsShipyards-7876ebc-installer-17a1118-notes.txt)
+use the same accepted game7876ebc8da434987700f128483d4e67098cd7319. Builder
+17a11183a3a586f1749a748bf233478d88a4259f exports the finalized uninstaller after
+optional signing, before NSIS embeds it. This adds an actual release artifact;
+no gameplay change or native Windows run is claimed.
+
+Both existing suites pass33 executable tests/one PowerShell skip in4.911s,
+including real exported PE/version/hash, collision refusal, copy-failure cleanup
+and mock-signer ordering. One actual NSIS3.11 build exits0/log0 in81.969s under
+600. Setup88,254,367bytes/SHA256
+`a3e996b44450e7d1e6289e4d190200b4cbde1e5f48b363b009cbfc2188b07c21`;
+uninstaller117,593bytes/SHA256
+`a8b290423bed44ae90b251af60b4e9571c16acb0a624157e3764158e6672ac3a`.
+Both actual PE version resources match0.12.0.0/0.12.0+7876ebc and have no certificate
+table. Existing source EXE/ZIP/previous setup/result/checksum/notes retain exact
+bytes; extracted staged game equals the full accepted EXE. 7-Zip still reports
+BadCmd13/no standalone member; finalizer export supplies this new uninstaller.
+Native install/uninstall, actual trusted signing and final-candidate gates stay
+NOT_RUN/open. Earlier installers without this sidecar retain their own limits.
+
+## Earlier local installer `7876ebc` — source-version repair, 2026-10-27
+
+The unsigned [setup](../builds/windows/MuddsShipyards-7876ebc-setup.exe) and
+[notes](../builds/windows/MuddsShipyards-7876ebc-installer-notes.txt) package the
+unchanged game source `7876ebc8da434987700f128483d4e67098cd7319`. Its game EXE
+and checkpoint ZIP retain their accepted bytes. Builder source is
+`770f5b522b8550a7ff95d95ff86af44bac0b63e4`; this is a packaging repair, not a
+new gameplay checkpoint.
+
+Installer version now comes from the exported commit rather than mutable
+checkout configuration. The focused regression first reproduces both wrong
+version cases and two invalid-override admissions, then the existing suite
+passes17 executable tests/one PowerShell-only skip in2.927s. One actual NSIS3.11-1
+compile finishes82.201s under600s, exit0/empty compiler log. Setup is88,194,974
+bytes/SHA256 `dc7f6347fe24cfb7c74bc57bf36dfcf2b95a52e6ec3d058ee4b19056cdd5061a`.
+
+Actual extracted staged member `MuddsShipyards.exe.pending` equals the original
+184,847,240-byte game byte-for-byte/SHA256
+`c7971980c02da0f5527615acdb5c58a9fd58dca27dafbb1d05a30787e84f89df`.
+PE fixed version0.12.0.0/ProductVersion0.12.0+7876ebc and absent certificate table
+match the actual unsigned artifact. Draft extraction command's installed basename
+was corrected once after source review to the NSIS staged basename; the same
+artifact was inspected without rebuilding. 7-Zip exits0 with its existing
+`BadCmd=13` limitation and does not expose standalone uninstall.exe. Its identity
+and native Windows execution stay NOT_RUN; trusted signing/final candidate and
+all original release gates remain open.
+
+## Earlier local installer `ca0afc4` — 2026-10-17
 
 The unsigned [setup](../builds/windows/MuddsShipyards-ca0afc4-setup.exe) and
 [notes](../builds/windows/MuddsShipyards-ca0afc4-installer-notes.txt) package exact
@@ -799,13 +850,17 @@ verification result below is no longer a publication destination.
 tools/release/build_windows_installer.sh builds/windows/MuddsShipyards-<sha7>.exe
 ```
 
-Requirements: `makensis` (NSIS 3; `apt-get install nsis` on the WSL side), a
+Requirements: `makensis` (NSIS 3.08 or newer; `apt-get install nsis` on the WSL side), a
 source executable named by `export_windows_candidate.sh`, and a repository
 whose history contains the seven-character revision in that name (the full
 commit is resolved from it; `MUDDS_INSTALLER_FULL_COMMIT` overrides the lookup
-for installers built outside the source worktree). The product version comes
-from `project.godot` `config/version`. The build does not need a clean
-worktree because it only consumes an already exported artifact.
+for installers built outside the source worktree). Both lookup modes require
+an actual commit in that repository history with the filename prefix. The
+product version comes from **that exported commit's** `project.godot`
+`config/version`, even when the current checkout is newer or dirty. Missing
+source history/project configuration or an invalid version fails before compiler
+or signing. The build does not need a clean worktree; it consumes the already
+exported artifact and immutable source-version configuration.
 
 Outputs beside the source executable (or at the optional second argument):
 
@@ -815,10 +870,80 @@ Outputs beside the source executable (or at the optional second argument):
   source and installer SHA-256/bytes, build label `<version>+<sha7>`, source
   commit, `signing: unsigned`, `native_verification: NOT_RUN`).
 - `…-setup.exe.makensis.log`.
+- `…-setup.exe.uninstall.exe`: the exact complete compiler-generated uninstaller,
+  copied after optional signing and before embedding; its path, size and SHA256
+  are `uninstaller`, `uninstaller_bytes` and `uninstaller_sha256` in the same
+  schema1 installer result. A pre-existing file or symlink is refused before
+  signing/compilation. Copy failure prevents a successful build result.
 
 `makensis` runs with `-WX`, so its insecure-filename warning is fatal: a bare
 `setup.exe` output name is refused because Windows loads compatibility shims
 into processes with that name.
+
+## Final installer identity — INSTALL-WIN-FINAL
+
+This gate compares one frozen Windows export with its NSIS package. It does
+not require owner-excluded native Windows execution. Codex owns the candidate
+and tool bindings below; `PACKAGE-FINAL` supplies the actual accepted game bytes.
+`SIGN-FINAL` separately owns trusted signing and the final signed-byte hashes.
+A checkpoint build may prove the builder operation without closing final release.
+
+Before a run, record full exported source commit, its seven-character filename
+prefix, commit `project.godot` version, exact EXE path/hash/size, builder and NSI
+commit, NSIS version, fresh installer/output directory and isolated extraction
+directory. Output installer/log/result/checksum paths must not exist. Use the
+existing600s compilation limit; record actual exit and unfiltered compiler log.
+No game invocation is required for artifact extraction.
+
+From the recorded builder checkout, with `GAME_EXE`, `INSTALLER` and `EXTRACT`
+bound to those absolute paths:
+
+```bash
+env -u MUDDS_INSTALLER_SIGN -u MUDDS_INSTALLER_FULL_COMMIT \
+  timeout 600 tools/release/build_windows_installer.sh "$GAME_EXE" "$INSTALLER"
+7z x -y "-o$EXTRACT" "$INSTALLER"
+sha256sum "$GAME_EXE" "$EXTRACT/MuddsShipyards.exe.pending" "$INSTALLER" \
+  "$INSTALLER.uninstall.exe"
+```
+
+Pass requires compilation exit0/no warnings; `.installer-result.json` has
+`installer_kind=nsis-per-user`, exact source commit, that commit's product
+version and `<version>+<sha7>` build label, actual source/installer SHA256 and
+sizes. `.sha256` must identify the actual installer. Extracted
+`MuddsShipyards.exe.pending` must be byte-for-byte equal to the exported source;
+NSIS embeds that staged name and renames it to `MuddsShipyards.exe` only during
+actual installation. Source
+EXE and existing checkpoint ZIP remain unchanged. Inspect actual installer PE
+version strings against the committed product version, not just the result JSON.
+The installed runtime paths authored by the NSI are `MuddsShipyards.exe`,
+`source-commit.txt` and `uninstall.exe`; version/build/source fields and registry
+metadata use those same defines. Script source alone does not prove native
+installation or uninstaller execution.
+
+**Standalone uninstaller identity uses the compiler export.** The builder now
+retains `<setup>.uninstall.exe`; compare its actual size/SHA256 and PE version
+against the existing result and committed product version. The optional signing
+hook runs first; the final export hook copies the complete resulting file. No
+subsequent finalizer may mutate that input. NSIS rereads that file for embedding,
+and this complete-file mode writes its decompressed bytes during installation.
+This is the supported [NSIS export mechanism](https://nsis.sourceforge.io/Signing_an_Uninstaller_externally),
+with final-byte handling confirmed in the pinned
+[3.11 compiler](https://raw.githubusercontent.com/kichik/nsis/v311/Source/build.cpp),
+[hook registration](https://raw.githubusercontent.com/kichik/nsis/v311/Source/scriptpp.cpp)
+and [runtime writer](https://raw.githubusercontent.com/kichik/nsis/v311/Source/exehead/exec.c).
+
+The destination is supplied through inherited environment, staged privately and
+published exclusively after successful compilation. Existing result schema1 gains
+only the three actual artifact fields; signed builds also verify the exported
+sidecar and retain `uninstaller_signing_result`. This adds no trust claim.
+
+7-Zip still cannot expose the standalone uninstaller from the historical setup
+and reports `BadCmd=13`; the new compiler export resolves identity for newly
+built packages without pretending extraction succeeded. Earlier setups with no
+retained sidecar keep that limitation. Native install/uninstall execution remains
+owner-excluded/NOT_RUN, while actual signatures/trust and final signed bytes
+remain SIGN-FINAL. Missing final candidate or missing/mismatched new sidecar
+prevents full INSTALL-WIN-FINAL closure. No Windows executable is run to export it.
 
 ## What the installer does
 

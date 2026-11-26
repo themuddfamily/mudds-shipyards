@@ -57,6 +57,14 @@ func _init() -> void:
 
 
 func _run() -> void:
+	if OS.get_cmdline_user_args().has("--cargo-walking-recall"):
+		await _run_cargo_walking_recall()
+		_finish()
+		return
+	if OS.get_cmdline_user_args().has("--cargo-landing"):
+		await _run_cargo_landing()
+		_finish()
+		return
 	var game := MAIN_SCENE.instantiate() as GameFlow
 	_check(game != null, "production Main instantiates with the Cinder streaming composition")
 	if game == null:
@@ -98,6 +106,587 @@ func _run() -> void:
 	await _test_deferred_quality_sync_currentness()
 	await _test_queued_binding_boundaries()
 	_finish()
+
+
+## Focused staged floor/recall integration, not an ordinary flight proof. The
+## real streaming tick builds Cinder, Player physics establishes real support,
+## then Main's actual presentation process decides whether to recall it.
+func _run_cargo_walking_recall() -> void:
+	var game := MAIN_SCENE.instantiate() as GameFlow
+	var store := Store.new(STORE_PATH, MemoryFilesystem.new()) as UserDataStore
+	_check(game.configure_runtime_settings_persistence(store,
+		"memory://cinder-walking-recall-legacy.cfg"), "walking recall isolates Main persistence")
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	await process_frame
+	var player := game.get_node(^"Player") as PlayerController
+	var world := game.get_node(^"ShipyardWorld") as ShipyardWorld
+	var binding := game.get_node(^"CinderStreamingProductionBinding") as CinderStreamingProductionBinding
+	var bootstrap := game.get_node(^"CinderStreamingBootstrap") as CinderStreamingBootstrap
+	var ship := _cargo_landing_ship(game, &"jovian_provisional")
+	game.runtime_settings.graphics_profile = RuntimeSettings.GraphicsProfile.LOW
+	world.apply_visual_quality(NearbySectorCluster.DetailQuality.LOW)
+	game.active_ship = ship
+	ship.set_piloted(true)
+	ship.global_position = LOCATION.get_anchor_position() + Vector3(0.0, 0.0, 499.9)
+	var previous_tick := int(binding.get_snapshot().get("physics_tick_count", -1))
+	await _wait_for_binding_tick(binding, previous_tick)
+	await _wait_for_cluster(bootstrap)
+	var cluster := bootstrap.get_loaded_instance() as NearbySectorCluster
+	_check(cluster != null, "walking recall loads real Cinder through actual actor tracking")
+	if cluster == null:
+		await _cleanup(game)
+		return
+	var access := cluster.get_cinder_cargo_access()
+	var structure := access.get_node(^"Structure")
+	var deck := access.to_global(CinderCargoAccess.BERTH_EXIT_LOCAL)
+	var terminal_floor := access.to_global(CinderCargoAccess.DESTINATION_TERMINAL_PLAYER_APPROACH_LOCAL)
+	# Keep the actual docked hull beside the exit: the native floor-flag
+	# transient occurs during ordinary walking beside this physical Jovian.
+	game.call(&"_release_ship_berth", ship)
+	game.set("_piloting", true)
+	game.set("_sortie_departed_berth", true)
+	game.phase = GameFlow.Phase.FREE_FLIGHT
+	_cargo_landing_stage_capture(ship, access.get_berth())
+	game.call(&"_try_request_landing")
+	var landing_deadline := Time.get_ticks_msec() + 120000
+	while ship.is_landing_active() and Time.get_ticks_msec() < landing_deadline:
+		await physics_frame
+		await process_frame
+	var dock_report := ship.get_landing_contract_report()
+	var docked: bool = (bool(ship.get_telemetry().get("landed", false))
+		and bool(dock_report.get("strict_dock_acceptance", false))
+		and access.get_berth().get_occupant() == ship
+		and game.phase == GameFlow.Phase.SHUT_DOWN)
+	_check(docked, "walking recall fixture docks the real Jovian through normal GameFlow landing and actual physics")
+	if not docked:
+		await _cleanup(game)
+		return
+	ship.set_piloted(false)
+	game.set("_piloting", false)
+	game.phase = GameFlow.Phase.APPROACH_SHIP
+	var player_id := player.get_instance_id()
+	for point: Vector3 in [deck, terminal_floor]:
+		var settled: bool = await _cargo_recall_stage_player(game, player, point, true)
+		var support := _cargo_recall_support(player, access)
+		_check(settled and player.is_on_floor() and is_instance_valid(support)
+			and structure.is_ancestor_of(support) and world.to_local(player.global_position).y < -24.0,
+			"actual original Player physics establishes current Cinder Structure floor below yard recall boundary")
+		if not settled or not is_instance_valid(support) or not structure.is_ancestor_of(support):
+			await _cleanup(game)
+			return
+		game.set_process(true)
+		await process_frame
+		await process_frame
+		var retained: bool = (player.get_instance_id() == player_id
+			and player.global_position.distance_to(point) < 0.20 and player.is_on_floor())
+		print("CINDER_CARGO_WALKING_RECALL: ", {"expected_floor": point,
+			"actual": player.global_position, "support": str(support.get_path()), "retained": retained})
+		_check(retained, "actual Main process preserves supported walking on the current Cinder cargo floor")
+		if not retained:
+			await _cleanup(game)
+			return
+
+	await _cargo_recall_stage_player(game, player, deck, true)
+	game.set_process(true)
+	var walking: Dictionary = await _cargo_recall_walk_route(access, player)
+	print("CINDER_CARGO_WALKING_TRANSIENT: ", walking)
+	_check(bool(walking.get("reached", false)) and bool(walking.get("supported_floor_transient", false)) and bool(walking.get("airborne_without_support", false)),
+		"actual Main preserves complete Cinder out-and-back walking, including physical airborne descent and supported arrivals")
+	if not bool(walking.get("reached", false)) or not bool(walking.get("supported_floor_transient", false)) or not bool(walking.get("airborne_without_support", false)):
+		await _cleanup(game)
+		return
+
+	# A loaded sector does not exempt an actor outside the actual walkable
+	# footprint, even at the same height as its deck.
+	await _cargo_recall_stage_player(game, player, deck + Vector3(50.0, 0.0, 0.0), false)
+	_check(not bool(game.call(&"_is_player_within_current_cinder_recall_region")),
+		"a loaded Cinder sector grants no protection outside its walking footprint")
+	game.set_process(true)
+	await process_frame
+	await process_frame
+	_check(player.global_position.distance_to(world.get_player_spawn().origin) < 0.20,
+		"falling outside the current cargo footprint still recalls to the yard")
+	await _cargo_recall_stage_player(game, player, deck, true)
+
+	# A supported actor outside this Main is not the current local Player.
+	game.set_process(false)
+	var player_owner := player.owner
+	player.reparent(root)
+	_check(not bool(game.call(&"_is_player_within_current_cinder_recall_region")),
+		"a detached Player cannot inherit the current Cinder support exemption")
+	player.reparent(game)
+	player.owner = player_owner
+
+	# Real current geometry still exists while reparented, but it belongs to no
+	# current streamed access and must not suppress the existing fall backstop.
+	await _cargo_recall_stage_player(game, player, deck, true)
+	var access_parent := access.get_parent()
+	access.reparent(game)
+	game.set_process(true)
+	await process_frame
+	await process_frame
+	_check(player.global_position.distance_to(world.get_player_spawn().origin) < 0.20,
+		"physically supported reparented access cannot suppress yard safety recall")
+	access.reparent(access_parent)
+
+	await _cargo_recall_stage_player(game, player, deck + Vector3(0.0, -8.0, 0.0), false)
+	_check(not player.is_on_floor(), "unsupported Cinder fall fixture has no actual floor")
+	game.set_process(true)
+	await process_frame
+	await process_frame
+	_check(player.global_position.distance_to(world.get_player_spawn().origin) < 0.20,
+		"a real unsupported fall below current Cinder still recalls to the yard")
+
+	await _cargo_recall_stage_player(game, player, deck, true)
+	game.set_physics_process(false)
+	ship.global_position = LOCATION.get_anchor_position() + Vector3(0.0, 0.0, 650.1)
+	for _tick in 31:
+		binding.physics_tick_from_caller_sample(1.0 / 60.0, _ship_sample(ship))
+	_check(bootstrap.get_loaded_instance() == null,
+		"production fade and unload retire the supported floor's current attachment")
+	game.set_process(true)
+	await process_frame
+	await process_frame
+	_check(player.global_position.distance_to(world.get_player_spawn().origin) < 0.20,
+		"queued or unloaded Cinder floor cannot retain the support exemption")
+	game.set_physics_process(true)
+
+	await _cargo_recall_stage_player(game, player, world.to_global(Vector3(0.0, -25.0, 0.0)), false)
+	game.set_process(true)
+	await process_frame
+	await process_frame
+	_check(player.global_position.distance_to(world.get_player_spawn().origin) < 0.20,
+		"original below-yard unsupported station fall still recalls")
+	await _cleanup(game)
+
+
+## Same production movement actions as the access walking fixture, dispatched
+## as real input events. The docked hull, Player and recall guard keep ticking;
+## no pose, velocity, floor flag or authority is written during the segment.
+func _cargo_recall_walk_route(access: CinderCargoAccess, player: PlayerController) -> Dictionary:
+	# A marker at a tread boundary shares the capsule's arrival footprint with
+	# the next authored step. Admit only one actual solver step plus its margin.
+	var arrival_height := float(player.get_step_up_assist_audit().get("max_step_height", 0.0)) + player.safe_margin
+	var local_points := access.get_route_local_points()
+	var targets: Array[Vector3] = []
+	for point: Vector3 in local_points:
+		targets.append(access.to_global(point))
+	for index in range(local_points.size() - 1, -1, -1):
+		targets.append(access.to_global(local_points[index]))
+	var structure := access.get_node(^"Structure")
+	var yaw := player.get_node(^"%CameraYaw") as Node3D
+	var transient := false
+	var airborne_without_support := false
+	var maximum_step := 0.0
+	var previous := player.global_position
+	var previous_tick := Engine.get_physics_frames()
+	var first_transient: Dictionary = {}
+	var visited: Array[Dictionary] = []
+	var failure: Dictionary = {}
+	for index in targets.size():
+		var target := targets[index]
+		var reached := false
+		for _frame in 210:
+			var remaining_offset := (target - player.global_position).slide(Vector3.UP)
+			var distance := remaining_offset.length()
+			var speed := player.velocity.slide(Vector3.UP).length()
+			var commanded := player.sprint_speed if distance > 3.0 else player.walk_speed
+			var stopping := speed * speed / (2.0 * player.ground_deceleration) \
+				+ maxf(speed, commanded) / 60.0 + 0.10
+			var moving: bool = distance > 0.30 and (speed <= 0.35 or distance > stopping)
+			var desired := remaining_offset.normalized() if moving else Vector3.ZERO
+			var forward := (-yaw.global_basis.z).slide(Vector3.UP).normalized()
+			var right := forward.cross(Vector3.UP).normalized()
+			var sideways := desired.dot(right)
+			var ahead := desired.dot(forward)
+			_cargo_recall_walk_action(&"move_left", maxf(-sideways, 0.0))
+			_cargo_recall_walk_action(&"move_right", maxf(sideways, 0.0))
+			_cargo_recall_walk_action(&"move_back", maxf(-ahead, 0.0))
+			_cargo_recall_walk_action(&"move_forward", maxf(ahead, 0.0))
+			_cargo_recall_walk_action(&"sprint_boost", 1.0 if moving and distance > 3.0 else 0.0)
+			Input.flush_buffered_events()
+			await physics_frame
+			await process_frame
+			var step := player.global_position.distance_to(previous)
+			maximum_step = maxf(maximum_step, step)
+			var elapsed_ticks := maxi(1, Engine.get_physics_frames() - previous_tick)
+			previous_tick = Engine.get_physics_frames()
+			var motion: Dictionary = player.get_step_up_assist_audit().get("completed_motion", {})
+			var support := _cargo_recall_support(player, access)
+			var supported: bool = is_instance_valid(support) and structure.is_ancestor_of(support)
+			var sample := {"direction": "outbound" if index < local_points.size() else "reverse",
+				"index": index if index < local_points.size() else targets.size() - 1 - index,
+				"target": target, "actual": player.global_position, "step": step,
+				"floor": player.is_on_floor(), "support": str(support.get_path()) if is_instance_valid(support) else "",
+				"completed_motion": motion}
+			if step > 9.2 * float(elapsed_ticks) / 60.0 * 1.25 + 0.02:
+				var event: Dictionary = motion.get("step_up", {})
+				var bounds: Dictionary = event.get("bounds", {})
+				var offset := player.global_position - previous
+				var intended: Vector3 = event.get("intended", Vector3.ZERO)
+				var completed_step: bool = (not event.is_empty()
+					and int(event.get("frame", -1)) == int(motion.get("frame", -2))
+					and Engine.get_physics_frames() - int(event.get("frame", -3)) in [0, 1]
+					and int(event.get("player_id", 0)) == player.get_instance_id()
+					and event.get("start") == motion.get("start") and motion.get("start") == previous
+					and event.get("landing") == motion.get("end") and motion.get("end") == player.global_position
+					and offset.y > 0.0 and offset.y <= 0.301
+					and offset.slide(Vector3.UP).length() <= float(bounds.get("probe_reach", 0.0)) + float(bounds.get("min_advance", 0.0))
+					and offset.slide(Vector3.UP).dot(intended) > 0.0)
+				if not completed_step:
+					failure = sample
+					failure["reason"] = &"motion_limit_without_completed_step"
+					break
+			# Descending a real tread can be briefly airborne. Main must allow
+			# that motion; each arrival still requires fresh physical support.
+			if not player.is_on_floor() and not supported:
+				airborne_without_support = true
+			previous = player.global_position
+			if not player.is_on_floor():
+				transient = true
+				if first_transient.is_empty():
+					first_transient = {"frame": Engine.get_physics_frames(), "position": player.global_position,
+						"support": str(support.get_path()) if is_instance_valid(support) else "", "velocity": player.velocity}
+			if (target - player.global_position).slide(Vector3.UP).length() <= 0.30 \
+					and absf(target.y - player.global_position.y) <= arrival_height \
+					and player.velocity.slide(Vector3.UP).length() <= 0.35 and player.is_on_floor() and supported:
+				reached = true
+				visited.append(sample)
+				break
+			if _frame == 209:
+				failure = sample
+				failure["reason"] = &"waypoint_deadline"
+		for action: StringName in [&"move_left", &"move_right", &"move_back", &"move_forward", &"sprint_boost"]:
+			_cargo_recall_walk_action(action, 0.0)
+		Input.flush_buffered_events()
+		await physics_frame
+		await process_frame
+		if not reached:
+			break
+		# The neutral release above is another real completed physics tick;
+		# keep the next step event adjacent to its actual starting body pose.
+		previous = player.global_position
+		previous_tick = Engine.get_physics_frames()
+	return {"reached": visited.size() == targets.size(), "supported_floor_transient": transient,
+		"airborne_without_support": airborne_without_support,
+		"first_transient": first_transient, "visited": visited, "failure": failure,
+		"actual": player.global_position, "maximum_step": maximum_step}
+
+
+func _cargo_recall_walk_action(action: StringName, strength: float) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = strength > 0.02
+	event.strength = strength if event.pressed else 0.0
+	Input.parse_input_event(event)
+
+
+func _cargo_recall_stage_player(game: GameFlow, player: PlayerController,
+	point: Vector3, require_floor: bool) -> bool:
+	game.set_process(false)
+	player.teleport_to(Transform3D(Basis.IDENTITY, point + Vector3.UP * 0.03))
+	player.set_control_enabled(true)
+	for _tick in (30 if require_floor else 3):
+		await physics_frame
+		await process_frame
+		if require_floor and player.is_on_floor():
+			return true
+	return not require_floor
+
+
+func _cargo_recall_support(player: PlayerController, access: CinderCargoAccess) -> Node:
+	var excluded: Array[RID] = []
+	var berth := access.get_berth()
+	var occupant := berth.get_occupant() as HeroShip
+	if is_instance_valid(occupant) and occupant.is_inside_tree() \
+			and not occupant.is_queued_for_deletion() and player.get_parent().is_ancestor_of(occupant) \
+			and berth.get_reservation_owner() == occupant:
+		excluded.append(occupant.get_rid())
+	var structure := access.get_node(^"Structure")
+	var parameters := PhysicsTestMotionParameters3D.new()
+	parameters.from = player.global_transform
+	parameters.motion = Vector3.DOWN * player.floor_snap_length
+	parameters.margin = player.safe_margin
+	parameters.recovery_as_collision = true
+	parameters.max_collisions = 32
+	parameters.exclude_bodies = excluded
+	var result := PhysicsTestMotionResult3D.new()
+	PhysicsServer3D.body_test_motion(player.get_rid(), parameters, result)
+	for index in result.get_collision_count():
+		var collider := result.get_collider(index) as Node
+		if is_instance_valid(collider) and collider.is_inside_tree() \
+				and not collider.is_queued_for_deletion() and structure.is_ancestor_of(collider) \
+				and result.get_collision_normal(index).dot(Vector3.UP) >= cos(player.floor_max_angle):
+			return collider
+	return null
+
+
+## Focused Main regression, not an ordinary outbound journey: only the initial
+## flight/capture context is staged. Landing admission, leases and every motion
+## after the one request belong to GameFlow, HeroShip and ShipBerth.
+func _run_cargo_landing() -> void:
+	var game := MAIN_SCENE.instantiate() as GameFlow
+	var store := Store.new(STORE_PATH, MemoryFilesystem.new()) as UserDataStore
+	_check(game.configure_runtime_settings_persistence(store,
+		"memory://cinder-cargo-landing-legacy.cfg"), "cargo landing isolates Main persistence")
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	await process_frame
+	var binding := game.get_node_or_null(^"CinderStreamingProductionBinding") as CinderStreamingProductionBinding
+	var bootstrap := game.get_node_or_null(^"CinderStreamingBootstrap") as CinderStreamingBootstrap
+	var jovian := _cargo_landing_ship(game, &"jovian_provisional")
+	var torrent := game.get_guided_ship()
+	_check(binding != null and bootstrap != null and jovian != null and torrent != null,
+		"cargo landing uses production Main, streaming binding and original craft")
+	if binding == null or bootstrap == null or jovian == null or torrent == null:
+		await _cleanup(game)
+		return
+	var home_id := jovian.get_home_berth_id()
+	var home_report := game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary
+	_check(home_report.get("selected_berth_id") == home_id,
+		"resident home berth selection remains available before streaming")
+	game.runtime_settings.graphics_profile = RuntimeSettings.GraphicsProfile.LOW
+	game.world.apply_visual_quality(NearbySectorCluster.DetailQuality.LOW)
+	game.call(&"_release_ship_berth", jovian)
+	game.active_ship = jovian
+	game.set("_piloting", true)
+	game.set("_sortie_departed_berth", true)
+	game.phase = GameFlow.Phase.FREE_FLIGHT
+	jovian.set_piloted(true)
+	jovian.set("_landed", false)
+	jovian.global_position = LOCATION.get_anchor_position() + Vector3(0.0, 0.0, 499.9)
+	var before_tick := int(binding.get_snapshot().get("physics_tick_count", -1))
+	await _wait_for_binding_tick(binding, before_tick)
+	await _wait_for_cluster(bootstrap)
+	var cluster := bootstrap.get_loaded_instance() as NearbySectorCluster
+	_check(cluster != null, "actual GameFlow actor-tracking physics loads Cinder")
+	if cluster == null:
+		await _cleanup(game)
+		return
+	var access := cluster.get_cinder_cargo_access()
+	var berth := access.get_berth()
+	var berth_id := berth.get_berth_id()
+	_cargo_landing_stage_capture(jovian, berth)
+	var capture := _cargo_landing_capture(jovian, berth)
+	_check(berth.is_inside_tree() and not berth.is_queued_for_deletion()
+		and berth_id == &"cinder_cargo_jovian_berth"
+		and berth.get_reservation_owner() == null and berth.get_occupant() == null
+		and berth.can_accept(jovian.get_ship_definition(), jovian)
+		and bool(capture.get("assist_capture_accepted", false)),
+		"live unreserved streamed cargo berth accepts actual Jovian full-hull capture")
+	var preview_before := berth.audit()
+	var preview := game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary
+	var selected: bool = (preview.get("selected_berth_id") == berth_id
+		and bool(preview.get("assist_capture_accepted", false)))
+	print("CINDER_CARGO_LANDING_PREVIEW: ", {"direct_capture": capture, "game_flow": preview})
+	_check(selected, "GameFlow landing preview selects the current streamed Cinder cargo berth")
+	# Stop at the causal baseline failure; no request or further fixture changes
+	# can hide missing discovery behind a direct berth reservation.
+	if not selected:
+		await _cleanup(game)
+		return
+	_check(game.call(&"_resolve_berth_node", berth_id) == berth,
+		"GameFlow resolves the exact current cargo berth")
+	_check(preview_before == berth.audit()
+		and bool(preview.get("preview_non_mutating", false)),
+		"cargo preview preserves physical reservation and occupancy")
+
+	# Compatibility and out-of-volume refusal use the original physical owner.
+	var torrent_pose := torrent.global_transform
+	torrent.global_transform = jovian.global_transform
+	var incompatible := game.call(&"_get_landing_assist_report_for_ship", torrent) as Dictionary
+	_check(not berth.can_accept(torrent.get_ship_definition(), torrent)
+		and incompatible.get("selected_berth_id", &"") != berth_id,
+		"incompatible Torrent cannot acquire the cargo berth")
+	var hulk_berth := cluster.get_station_hulk_berth()
+	torrent.global_transform = hulk_berth.get_assist_capture_transform()
+	var hulk_report := game.call(&"_get_landing_assist_report_for_ship", torrent) as Dictionary
+	_check(hulk_report.get("selected_berth_id") == hulk_berth.get_berth_id()
+		and game.call(&"_resolve_berth_node", hulk_berth.get_berth_id()) == hulk_berth,
+		"existing streamed HULK selection and exact resolver remain intact")
+	torrent.global_transform = torrent_pose
+	jovian.global_position += Vector3(100.0, 0.0, 0.0)
+	var outside := game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary
+	_check(not bool(_cargo_landing_capture(jovian, berth).get("assist_capture_accepted", true))
+		and outside.get("selected_berth_id", &"") != berth_id,
+		"out-of-capture Jovian receives no cargo landing selection")
+	_cargo_landing_stage_capture(jovian, berth)
+	var hauler := _cargo_landing_ship(game, &"cinder_cargo_hauler")
+	_check(hauler != null, "production compatible Hauler is present for exclusive lease refusal")
+	if hauler == null:
+		await _cleanup(game)
+		return
+	# Only a negative availability fixture: GameFlow owns this competing lease;
+	# the positive landing below never calls try_reserve or occupy directly.
+	var busy_reserved := bool(game.call(&"_reserve_berth_for_ship", hauler, berth_id, false))
+	var busy := game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary
+	_check(busy_reserved and berth.get_reservation_owner() == hauler
+		and busy.get("selected_berth_id", &"") != berth_id,
+		"another current craft's exclusive cargo lease refuses Jovian preview")
+	game.call(&"_release_ship_berth", hauler)
+
+	var berth_parent := berth.get_parent()
+	berth.reparent(game)
+	_check(game.call(&"_resolve_berth_node", berth_id) == null
+		and (game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary).get(
+			"selected_berth_id", &"") != berth_id,
+		"a live cargo berth moved outside its current access cannot be resolved or selected")
+	berth.reparent(berth_parent)
+	var old_cluster_id := cluster.get_instance_id()
+	var old_berth_ref: WeakRef = weakref(berth)
+	# Reuse the existing exact caller-tick fade/retirement fixture. The normal
+	# initial load above and the new generation below still use real tracking.
+	game.set_physics_process(false)
+	jovian.global_position = LOCATION.get_anchor_position() + Vector3(0.0, 0.0, 650.1)
+	for _tick in 31:
+		binding.physics_tick_from_caller_sample(1.0 / 60.0, _ship_sample(jovian))
+	_check(bootstrap.get_loaded_instance() == null
+		and game.call(&"_resolve_berth_node", berth_id) == null,
+		"retired queued Cinder generation cannot resolve its cargo berth")
+	game.set_physics_process(true)
+	await process_frame
+	await process_frame
+	_check(old_berth_ref.get_ref() == null, "unload frees the old cargo berth")
+	jovian.global_position = LOCATION.get_anchor_position() + Vector3(0.0, 0.0, 499.9)
+	before_tick = int(binding.get_snapshot().get("physics_tick_count", -1))
+	await _wait_for_binding_tick(binding, before_tick)
+	await _wait_for_cluster(bootstrap)
+	cluster = bootstrap.get_loaded_instance() as NearbySectorCluster
+	_check(cluster != null and cluster.get_instance_id() != old_cluster_id,
+		"actual tracking loads one replacement Cinder generation")
+	if cluster == null:
+		await _cleanup(game)
+		return
+	berth = cluster.get_cinder_cargo_access().get_berth()
+	_cargo_landing_stage_capture(jovian, berth)
+	preview = game.call(&"_get_landing_assist_report_for_ship", jovian) as Dictionary
+	_check(game.call(&"_resolve_berth_node", berth_id) == berth
+		and preview.get("selected_berth_id") == berth_id
+		and bool(preview.get("assist_capture_accepted", false)),
+		"replacement generation resolves and selects only its new current cargo berth")
+	if not _failures.is_empty():
+		await _cleanup(game)
+		return
+
+	print("CINDER_CARGO_LANDING_REQUEST: staged flight/capture only; no pose, velocity or lease writes follow")
+	var race_started := game.request_activity_start(GameFlow.DEFAULT_FREE_FLIGHT_ACTIVITY_ID)
+	_check(bool(race_started.get("accepted", false))
+		and game.call(&"_fail_active_activity", &"returned_to_shipyard"),
+		"cargo journey retains a real failed race before its unrelated remote landing")
+	game.call(&"_try_request_landing")
+	_check(jovian.is_landing_active() and bool(game.get("_landing_request_active"))
+		and game.get("_active_landing_berth_id") == berth_id
+		and berth.get_reservation_owner() == jovian,
+		"normal GameFlow request ingress reserves the cargo berth and starts physical assist")
+	var deadline := Time.get_ticks_msec() + 120000
+	while jovian.is_landing_active() and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	var landed := jovian.get_landing_contract_report()
+	var tokens := game.get("_berth_tokens") as Dictionary
+	var ids := game.get("_reserved_berth_ids") as Dictionary
+	var token := StringName(tokens.get(jovian.get_instance_id(), &""))
+	_check(game.phase == GameFlow.Phase.SHUT_DOWN
+		and bool(jovian.get_telemetry().get("landed", false))
+		and bool(landed.get("contract_accepted", false))
+		and bool(landed.get("strict_dock_acceptance", false))
+		and landed.get("berth_id") == berth_id
+		and ids.get(jovian.get_instance_id()) == berth_id
+		and not token.is_empty() and berth.has_valid_lease(jovian, token, jovian.get_ship_id())
+		and berth.get_occupant() == jovian and berth.get_reservation_owner() == jovian
+		and jovian.get_home_berth_id() == home_id,
+		"actual physics commits strict cargo dock, exact GameFlow token and occupied lease without changing home")
+	print("CINDER_CARGO_LANDING_FINAL: ", landed)
+	if _failures.is_empty():
+		await _test_same_craft_cargo_reboarding(game, jovian, berth, store)
+	await _cleanup(game)
+
+
+func _test_same_craft_cargo_reboarding(game: GameFlow, craft: HeroShip,
+	berth: ShipBerth, store: UserDataStore) -> void:
+	# The fixture above acquired this exact remote lease through actual landing
+	# physics. Stage only the exterior approach, then use the real local boarding
+	# transition, including its synchronous next-sortie reset dispatch.
+	var idle_deadline := Time.get_ticks_msec() + 10000
+	while craft.get_telemetry().get("engine_state", "") != "OFFLINE" \
+			and Time.get_ticks_msec() < idle_deadline:
+		await physics_frame
+		await process_frame
+	_check(craft.get_telemetry().get("engine_state", "") == "OFFLINE",
+		"remote reboarding waits for the real neutral engine shutdown")
+	game.set_process(false)
+	game.set_physics_process(false)
+	craft.set_piloted(false)
+	game.set("_piloting", false)
+	game.phase = GameFlow.Phase.APPROACH_SHIP
+	game.player.teleport_to(craft.get_boarding_entry_transform())
+	game.player.set_control_enabled(true)
+	var area := craft.get_node(^"ShipBoardingArea") as ShipBoardingArea
+	var reserved := area.try_reserve(game.player)
+	_check(reserved and berth.get_occupant() == craft,
+		"remote reboarding reserves the actual same-craft hatch with its occupied cargo lease intact")
+	if not reserved:
+		return
+	var retained := game.cinder_race_session.get_presentation_snapshot()
+	var saved := _cargo_reboarding_protected_payload(store)
+	var saved_generation := store.get_generation()
+	game.call(&"_board_ship_locally", craft, area)
+	_check(game.cinder_race_session.get_presentation_snapshot() == retained
+		and store.get_generation() >= saved_generation and _cargo_reboarding_protected_payload(store) == saved,
+		"actual remote same-craft boarding preserves the retained failed race and protected persisted payload")
+	var deadline := Time.get_ticks_msec() + 20000
+	while game.phase == GameFlow.Phase.BOARDING and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	var seated: bool = game.phase == GameFlow.Phase.START_ENGINES \
+		and game.player.is_seated_at(craft.get_pilot_seat_anchor()) \
+		and bool(game.get("_piloting")) and game.active_ship == craft
+	_check(seated, "actual remote same-craft boarding completes on the production pilot seat")
+	if not seated:
+		return
+	# Invoke the normal departure callback after the actual boarding path; testing
+	# this callback alone would miss a terminal reset during the earlier handoff.
+	game.phase = GameFlow.Phase.FREE_FLIGHT
+	game.call(&"_start_default_free_flight_activity")
+	_check(retained.get("state_id", &"") == &"failed"
+		and retained.get("failure_reason", &"") == &"returned_to_shipyard"
+		and int(retained.get("session_generation", -1)) == 1
+		and game.cinder_race_session.get_presentation_snapshot() == retained
+		and store.get_generation() >= saved_generation and _cargo_reboarding_protected_payload(store) == saved,
+		"remote reboarding then departure retains failed race generation one and every protected saved slot")
+
+
+func _cargo_reboarding_protected_payload(store: UserDataStore) -> Dictionary:
+	var payload := store.get_snapshot()
+	# Match the ordinary route's existing lifecycle exclusions: real boarding
+	# legitimately changes recovery/diagnostic context. Race, settings, cargo,
+	# rewards and every other domain slot remain protected exactly.
+	for slot: String in ["solo_safe_recovery", "crash_recovery", "session_diagnostics", "safe_start_recovery"]:
+		payload.erase(slot)
+	return payload
+
+
+func _cargo_landing_ship(game: GameFlow, ship_id: StringName) -> HeroShip:
+	for craft: HeroShip in game.ships:
+		if craft.get_ship_id() == ship_id:
+			return craft
+	return null
+
+
+func _cargo_landing_stage_capture(ship: HeroShip, berth: ShipBerth) -> void:
+	var dock := berth.get_dock_transform()
+	ship.global_transform = Transform3D(dock.basis, dock.origin + Vector3.UP * 3.0)
+	ship.velocity = Vector3.ZERO
+	ship.set("_landed", false)
+
+
+func _cargo_landing_capture(ship: HeroShip, berth: ShipBerth) -> Dictionary:
+	var collision := ship.get_landing_collision_report()
+	return berth.evaluate_assist_capture_candidate(ship.global_transform,
+		collision.get("local_bounds", AABB()) as AABB, ship.velocity, ship.landing_maximum_speed)
 
 
 func _test_composition_startup_and_player_tracking(

@@ -1,1091 +1,6342 @@
 # Development roadmap
 
-Use the remaining checklist below to choose work. Detailed content status is in [COMPLETION_SCOPE.md](docs/COMPLETION_SCOPE.md); completed delivery history remains in Git and the existing build notes. The unfinished requirements, design specifications, implementation steps and acceptance gates below retain their original wording except for the owner-requested exclusions stated below.
-
-## Current status
-
-The project is a playable development alpha. All ten phase exit gates remain open, subject to the exclusions below.
-
-At the owner’s request, native Windows execution/validation and human playtesting/review are no longer mandatory completion gates.
-
-Completed foundations include the core walk/board/fly/fight/land/recover loop, station modules, nine current craft, combat and nearby activities, three authored planetary destinations, multiplayer/crew foundations, persistence and build tooling. Their remaining content and acceptance work is still listed below.
-
-**GitHub CI budget hold — 2026-10-14:** GitHub Actions is disabled repository-wide and CodeQL default setup is off at the owner’s request. No hosted workflows may be enabled or dispatched without an explicit owner request. Roadmap implementation and appropriate local checks continue; unperformed hosted and applicable native-hardware gates remain open.
-
-Native Windows execution remains on hold while the Avast alert is unresolved. Do not bypass antivirus protection. Appropriate local Linux checks and read-only Windows package inspection may continue; they do not establish native Windows, GPU, controller, audible or human acceptance.
-
-**Matching local installer and Linux recovery — 2026-10-17 (`ca0afc4`):** The ca0 Windows checkpoint has a matching local unsigned [installer](builds/windows/MuddsShipyards-ca0afc4-setup.exe) and [notes](builds/windows/MuddsShipyards-ca0afc4-installer-notes.txt). The exact-source NSIS builder passes ten existing checks and compiles in 82.433s under its 600s cap; Linux extraction verifies the exact unchanged game EXE, compiled build identity and unsigned PE metadata. Archive inspection does not expose the standalone uninstaller; native Windows installation/recovery and trusted signing remain NOT_RUN. The matching archive-extracted Linux ELF passes four genuine owned SIGKILL/restart convoy cases: pilot (57.291s), cabin (64.794s), bunk rest (65.343s) and seated crew (64.872s). Each proves unchanged durable boundary, receipts 1→2 once, one crash event, clean shutdown markers and source/cache/artifact/profile/process closure. Bunk rest and crew cases prove actual sleeping/seated states before interruption and awake, supported, usable Halyard cabin recovery afterwards. Setup is scripted; continuation uses real safe-home boarding or cabin walking/pilot retake followed by the existing escort-motion fixture. Ordinary controls, original airborne pose restoration, other activities/docking/planetary recovery and graphical desktop/native GPU/device acceptance remain open. Raw installer work: `/srv/mudds-work/windows-installer-ca0afc4-20261017/`; Linux results: `/srv/mudds-work/linux-native-recovery-ca0afc4-20261017/results/{pilot,cabin,rest,crew}/`. No earlier full FAIL is erased and no phase gate closes.
-
-**Latest playable checkpoint — Cargo Reset and scan checkpoint retry — 2026-10-17 (`dcf786aa9`, `418f3fe16`):** A cold legacy completed Jovian cargo save with unset reward flags can now use the ordinary Cargo HUD choice and Reset without inventing a reward. Genuine unpaid debt, cargo quantities/transfer ledger, failed-write rollback and later exactly-once credits remain protected. The corrected full cargo integration passes 124 assertions in 268.228s under its original 300s cap; its contract passes 58 more. The initial test selected the restored Race owner; that actual five-failure run remains retained, and the corrected fixture explicitly chooses Cargo before Reset. Separately, scan checkpoint attempts retain the existing half-second physics interval after storage refusal, preventing per-tick retries; completion still forces its durable save before payment. The new scan checks fail on the old code and pass after the fix, including unchanged refused-write disk data, continuing live progress and cold recovery of the original 1.5s progress. The full scan suite still times out at its original 300s cap after 91 printed passes (300225ms, exit124), with only the supervisor timeout. These pre-integration runs use separate base033 worktrees plus the respective exact patches, not a common full-candidate qualification. Fresh clean combined `418f3fe1638e0d76187dfec27fbf96d522dbf130` privacy/cargo-contract/scan-presentation checks pass 229 assertions with unchanged source/cache and zero diagnostics. Raw source checks: `/srv/mudds-work/scan-checkpoint-retry-validation-20261017/`, `/srv/mudds-work/legacy-cargo-reset-validation-20261017/`, and `artifacts/checkpoint-418f3fe/focused-source/combined-source/`. Matching clean-source [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-418f3fe-notes.txt) and [Linux ELF/archive notes](builds/linux/MuddsShipyards-418f3fe-linux-notes.txt) now identify the latest playable checkpoint. Three strict silent startups and 229 focused package assertions pass. The actual Windows embedded payload, exercised through the Linux engine with exact-source external harnesses, passes the full Cargo integration (124 assertions, 256.149s); full Scan still times out at its unchanged 300s cap after 96 printed passes, with only the supervisor timeout. All 1,515 Windows/Linux payload entries match; exactly the compiled GameFlow and cargo persistence entries change against e085. Trusted PE code, ZIP integrity, archived ELF bytes/modes and source/cache guards verify. Earlier Guided and recovery results do not qualify this candidate. Package results: `artifacts/checkpoint-418f3fe/`. Wider qualification and all phase gates remain open.
-
-**Earlier playable checkpoint and Guided acceptance — 2026-10-17 (`e085a95`):** [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-e085a95-notes.txt) and [Linux ELF/archive notes](builds/linux/MuddsShipyards-e085a95-linux-notes.txt) identify the clean-source legacy Convoy Reset repair and actual package checks. The exact Linux ELF now passes the existing original Guided route in three fresh processes/profiles: 49.825 / 49.774 / 50.721s. Ordinary OS XTest → private X11 → Godot Input → default sampler completes walking, boarding, launch, target practice, interceptor combat, return, landing, the original 91 neutral shutdown frames and same-player physical exit. All three have zero diagnostics, unchanged tuning/source/cache/artifacts, released inputs, reaped actors and removed profiles. Rendering is disabled with Dummy audio; native GPU/devices/audio/human acceptance stays NOT_RUN. Guided3/3 is complete on this package; full Gate C still needs Sandbox and Settings/re-entry, broader recovery and all phase gates remain open. Raw runs: `/srv/mudds-work/e085-guided-acceptance-20261017/`.
-
-**Legacy Convoy reset repair — 2026-10-17:** A restored legacy completed Convoy with both reward flags unset can now use Reset to save IDLE and unlock activity selection. This retires an ambiguous old completion without inventing a reward; a genuine requested-but-unpaid completion remains protected. Existing one-generation, escort identity, entity epoch and transactional write-before-publication fences remain. Independent semantic review found no blocker. The existing real-Main regression now covers refused-write atomicity, unchanged legacy flags, unpaid-debt refusal, fresh-Main selectable IDLE and a later genuine Convoy paying once. During the original-cap source run, the legacy record is observed as saved generation 6 IDLE, then the new run as generation 7 COMPLETED with four Convoy receipts versus three before reset. The full suite nevertheless remains FAIL at its original 300s cap before terminal completion; no terminal assertion total or whole-suite pass is claimed. Raw source run: `/srv/mudds-work/legacy-convoy-reset-20261017-validation/`. Matching clean-source [Windows EXE/ZIP](builds/windows/MuddsShipyards-e085a95-notes.txt) and [Linux ELF/archive](builds/linux/MuddsShipyards-e085a95-linux-notes.txt) checkpoints now pass three strict silent startups and 233 printed/reported privacy/activity/host assertions. All 1,515 Windows/Linux entries agree, with only the compiled Convoy persistence entry changed against ca0; PE code, archive bytes/modes, ZIP integrity and source/cache guards pass. The actual Windows-payload full session still FAILS at 300.167s with no completion marker and only the supervisor timeout; its retained legacy generation 7 completion contains four Convoy receipts plus one race receipt, consistent with one new payment after reset. Broader recovery/full-matrix qualification and all phase gates remain open.
-
-**Current native Linux Sandbox acceptance — 2026-10-17 (`ca0afc4`):** The unchanged original full Sandbox driver and packaged observer exercise OS XTest → isolated X11 → Godot Input → default sampler on the exact native ELF, with Dummy audio and rendering disabled. All 54 route waypoints and eight initial craft excursions complete, followed by a 120 m/s deliberate interceptor impact, same-player recall and exact occupied home-berth regeneration. The original 300s whole-route cap still expires during `recovery_walk`, before craft reuse (306.231s including driver cleanup); full Sandbox acceptance remains FAIL. Zero game diagnostics; inputs release and all owned actors/profile/display close, source/cache/artifacts remain unchanged, and both runtime lanes release. No deadline, route, tuning, settlement or radius changed. This does not establish rendered, native GPU, physical-device or human acceptance. Raw run: `/srv/mudds-work/ca0-sandbox-acceptance-20261017/`; exact result SHA-256 `bae2f45b08a1a44f593a0c76f3cb1c73870bdd3a1685858afde4c154790c73c8`.
-
-**Station operations capture repair — 2026-10-17 (`6cf94bd39`):** The required runner now checks the exact nine current craft and their nine distinct physical home berths, including Bulwark and the three Cinder docks; the former five-craft constants rejected the implemented fleet. One-to-one berth ownership, exact starting transforms, activity budgets, seven original views and the 300-second cap remain unchanged. The actual isolated x11 / Forward+ llvmpipe capture exits 124 at that cap (302.860s including cleanup), before its initial render settle completes, with no PNGs. Renderer setup and Main instantiation pass, but the subsequent roster/image checks are not reached. Source, index, status and import cache remain byte-identical; owned processes close and lanes release. No registry promotion, graphical acceptance, native GPU or human review is claimed. Raw run: `/srv/mudds-work/station-operations-capture-20261017/`. A separate timing-only diagnostic on `7fc6d9ac5` plus a retained scratch patch locates the wait after Main attachment (18.856s) and the first process-frame resumption (3.534s); the next frame never resumes before the same 300s cap. Worker CPU activity does not distinguish shader compilation from other native frame work. No startup-stager change or capture promotion follows from that diagnosis.
-
-**Latest completed full regression — 2026-10-17:** The unfiltered 1,045-suite matrix finished **FAIL: 1,034 PASS / 11 FAIL**, with 41,861 recorded passing assertions, on frozen clean `f85957f862c0e4841fc549cb3f65a59db747457b`, the exact source of the retained rounded-stock Windows/Linux checkpoint. Run `20261017T064722Z-f85957f-full` used three workers, original 300-second/default and declared longer deadlines, private Xvfb x11/software Vulkan, Dummy audio and no exclusions or accepted-risk waivers. Editor/import passed; all 1,045 unique result rows and log hashes verify, all 11,579 source entries match and the import cache is stable. Eight suites timed out (Bulwark registration, cargo delivery, Cinder convoy/patrol/race save-restore, Ember surface presentation, durable scan recovery and session resume); Rime pad walking, Emberline network retry and light-overlap census also failed. The original disembarkation, Halyard network passenger and Annex service-console routes now pass on this source. Emberline child logs show late-peer startup consuming about 44 seconds before its original 45-second wait expires; this does not establish a networking defect. The lighting measurement mismatch reproduces byte-identically on both its own freeze source and the qualification source under the pinned environment; postfreeze production changes do not explain it, and the historical expected rows/environment remain unresolved. Canonical result SHA-256: `5e3f0f27e1b1cf6e2b7b87f3c7ddb453542ae5144c03528724d7f825016550c3`. Artifacts: `artifacts/test-matrix/20261017T064722Z-f85957f-full/`. Earlier full failures remain retained; current-source qualification and all ten phase gates remain open. Hosted CI remains disabled.
-
-**Authoritative snapshot getter CPU — 2026-10-17:** The existing getter avoids a second deep copy after its section copier has already detached every array and nested record; scalar envelope metadata remains fresh on each call. Retained authority, lifecycle, transport and publication receipt copies remain unchanged. Five focused source suites pass 119 assertions, including genuine ENet streams, telemetry/composition, nested mutation isolation and publication freshness, with zero diagnostics and stable source/cache guards. Sixteen alternating configured 120-call batches reduce median getter CPU 40.445 -> 22.572ms (44.19%, 16/16 faster), with 61 complete value/byte comparisons passing outside timed loops. This measures the getter only, not whole publication, frame rate, startup or full journeys. Matching clean `ca0afc449efc547de0d6049ac94ea2c876d14e2d` Windows/Linux checkpoints are now available: [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-ca0afc4-notes.txt), [Linux ELF/archive notes](builds/linux/MuddsShipyards-ca0afc4-linux-notes.txt). A fresh exact-source five-suite run passes 119 assertions; the actual Windows payload passes those suites plus startup privacy (278 assertions). All 1,515 payload entries match; trusted PE code, ZIP integrity and archive executable bytes/modes verify. Three strict silent startup probes pass with exit 0, one readiness marker and zero diagnostics. Full regression on ca0afc4 is NOT_RUN. A subsequent isolated original Rime pad-controls suite on exact ca0afc4 remains FAIL at its unchanged 300-second cap (exit 124, 300,213ms, stable source/cache). The first `rime_session` scenario completes, including the formerly failing return walk in 17,283ms / 472 physics ticks under the unchanged 18-second limit and eight-sample settlement; the second `rime_scene` scenario reaches its outbound walk before the suite cap. This serialized check cannot establish a causal speedup against the three-worker full run. The completed f85957f full FAIL remains retained and no phase gate closes. Raw Rime run: `/srv/mudds-work/snapshot-rime-flow-20261017/results/ca0-rime-pad-flow-20261017/`. Raw focused checks: `artifacts/test-matrix/20261017T090903Z-snapshot-copy-focused/`; benchmark: `/srv/mudds-work/snapshot-validation-20261017/owner.log`.
-
-**Rounded stock construction checkpoint — 2026-10-17 (`f85957f86`):** The shared stateless builder resolves each face's grid points/normals once, retaining triangle/UV order, tangents and mesh ownership. All surface-array bytes, formats, primitives and bounds match the original factory across 70 cases; 16 alternating 120-mesh batches reduce median factory CPU 69.232 -> 56.6475ms (18.18%, 16/16 faster). This is no whole-startup/GPU claim. Independent review and six source suites pass with original limits, zero diagnostics and unchanged source/cache; station/fleet winding, bevel/edge contracts, dressing and physical station surfaces remain correct. Matching clean Windows/Linux exports pass 365 recorded payload assertions across geometry/privacy checks, all 1,515 entries agree, trusted PE code matches, and three strict silent startups pass. [Windows checkpoint notes](builds/windows/MuddsShipyards-f85957f-notes.txt) and [Linux notes](builds/linux/MuddsShipyards-f85957f-linux-notes.txt) retain exact validation. The completed 7f full FAIL remains; isolated earlier-source cargo passes 120 without changing its original cap. The exact-source full matrix above is FAIL; core/shared/recovery acceptance and all ten phase gates remain open; applicable hardware/device gates remain NOT_RUN and hosted CI remains disabled.
-
-**Station construction CPU checkpoint — 2026-10-17 (`3e0ee11c8`):** Dressing consolidation reuses script declarations only within each scan while retaining fresh per-instance values, dynamic hooks and all getters. Twelve alternating actual-Main scans preserve all 2,811 protected node identities and reduce median scan CPU 289.603 -> 215.213ms (25.69%, 12/12 faster); no overall startup/GPU or full-flow claim follows. Independent review and fresh five-suite source checks (176 matrix-recorded assertions plus 52 from the existing dressing fixture sentinel) pass, including the unchanged service-console route and station surface playability, with original deadlines, zero diagnostics and unchanged source/cache. Matching clean Windows/Linux exports pass 231 actual Windows-payload dressing/structural/privacy assertions, all 1,515 payload entries agree, PE code matches the pinned template, and three strict silent startup probes pass. [Windows checkpoint notes](builds/windows/MuddsShipyards-3e0ee11-notes.txt) and [Linux notes](builds/linux/MuddsShipyards-3e0ee11-linux-notes.txt) retain exact artifacts and validation. Full current-source matrix, normal-controls/shared/recovery acceptance and all ten phase gates remain open; the earlier exact full-matrix FAIL stays retained. Applicable hardware/controller/audible acceptance remains NOT_RUN and hosted CI stays disabled.
-
-**Atmosphere update checkpoint — 2026-10-17 (`e0f4c647e`):** Sun policy/presentation remove redundant copies immediately before the existing detached receipt builder; every fresh observation, guard, callback and retained/public isolation remains. A small leaf topology shortcut avoids empty child arrays. Independent review and exact-source seven-suite 148 focused checks pass with zero diagnostics and unchanged source/cache. Alternated configured Sun batches improve 13.18% and complete rig batches 2.68%, with matching receipts/states; these component timings do not qualify whole-game or GPU performance. Clean matching Windows/Linux exports pass actual Windows-payload Sun/composition/privacy 307 checks, matching 1,515-entry inventories, pinned PE code and three strict silent startup probes. [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-e0f4c64-notes.txt) and [Linux ELF/archive notes](builds/linux/MuddsShipyards-e0f4c64-linux-notes.txt) identify exact artifacts and scope. Full current-source matrix/normal-controls/shared journeys/recovery and all ten phase gates remain open; the exact 7f9627e full FAIL is retained. Native hardware/controller/audible/human gates remain NOT_RUN; hosted CI stays disabled.
-
-**Ordinary walking observation repair — 2026-10-17:** The Halyard passenger fixture now uses its existing authenticated host/prediction settlement predicate for ordinary cabin walking, and the disembark fixture observes one ordinary on-foot physics callback before sampling floor support. Original waypoints, displacement/height thresholds, motion-state checks, input/frame budgets and suite deadlines remain. Reviewed candidate `b6d5d4a7c` passes passenger70 and disembark6 in the focused run `20261017T052801Z-b6d5d4a-focused`, with actual exits0, zero diagnostics, unchanged source/cache, clean peer exits and owned-process closure. These are fixture corrections with no game/runtime/export change. The earlier exact-source full matrix remains FAIL; combined-source full regression, normal-controls and release acceptance remain open.
-
-**Ship construction CPU checkpoint — 2026-10-17 (`7f9627e5c`):** Live ship-reference scans reuse script declaration names within each scan, while every instance still reads its own current getters/values and dynamic property hooks. Six alternated old/new scans of the actual fully built tree preserve identical referenced identities in every pair and reduce median scan CPU from 266.566 to 229.747 ms (13.8%); no overall startup or native-hardware speed claim is made. Existing source batch, fleet winding and CLI privacy checks pass, including shared-script instances with different Mesh references and a changed reference on the next scan. Clean Windows/Linux exports share all 1,515 payload entries. Three strict silent startup probes and actual Windows-payload batch (35), winding (141) and privacy (159) assertions pass with zero package diagnostics. Fresh [Windows notes](builds/windows/MuddsShipyards-7f9627e-notes.txt), EXE/ZIP and [Linux notes](builds/linux/MuddsShipyards-7f9627e-linux-notes.txt), ELF/archive are local under `builds/`. The exact-source **unfiltered matrix completed FAIL: 1,032 PASS / 13 FAIL across all 1,045 suites**, source `7f9627e5ce4a551e20a9528415521bfb9eb3ab28`, run `20261017T031340Z-7f9627e`. Three workers used private Xvfb x11/software Vulkan/Dummy audio, original deadlines and no accepted-risk exclusions. Import exits 0, all 11,579 source entries and the Godot cache remain unchanged, all result log hashes verify, and the clean frozen checkout has no remaining processes. Eight earlier failed suites now pass, including fullscreen, Beacon recovery, station playability and traversal; eight timeouts and five other failed suites remain. The complete result is retained under `artifacts/test-matrix/20261017T031340Z-7f9627e/` and does not qualify a newer source or close release acceptance. Full Sandbox, Settings/re-entry, full Gate C, current-source full qualification and all ten phase gates remain open. Earlier core scenarios retain their named source/package; native Windows/GPU/controller/audible/human gates remain NOT_RUN and hosted CI stays disabled.
-
-**Ordinary-input fleet checkpoint — 2026-10-17 (`e87c326a4`, later caller `79eb3c6ea`):** The exact packaged Linux game demonstrates all 54 original station waypoints in order and all eight required craft launch/strict-home-land/neutral-shutdown/physical-exit cycles before a deliberate Light crash. The actual terminal impact follows live hull110/throttle/boost at 119.899m/s normal closing speed; the same player receives production recall and the same craft regenerates at its exact occupied home berth. All 5,537 observations retain the same player/all nine craft identities/default samplers/authored tuning. **Full Sandbox remains FAILED / NOT_COMPLETED:** the unchanged 300s deadline expires during the on-foot return before physical reuse; failed elapsed is 306.175s including cleanup, zero diagnostics and independently verified input/process cleanup. Caller fixes clear the freight bollards, Zenith corner, Cargo hull and Aft ToolWall; ordinary native steering acknowledges heading changes, straight markers retain continuous walking, and Bomber is visited at the Aft stair before resuming the original station order. All original waypoint radii, required craft/crash/recovery/reuse outcomes and gameplay timings/physics remain. Final tested external caller SHA-256 is `a63a3dd9c35d91f9985e5cf4d3b731c081a1a2ecd13e9178fc66e2532f61c991`; all eight cycles precede the crash. Eighteen focused caller tests and independent reviews pass. Raw runs and exact callers remain in `artifacts/checkpoint-e87c326/`; no failed long run is promoted or retried unchanged. Earlier same-ELF Guided 3/3 passes (51.406/50.927/51.932s, 91 neutral60Hz physics frames) retain frozen external caller `e6a10f98519a25fa6aad11ea2faf6eb8525176f1e5347498539928a7c15d5a62`. These results qualify their named package and scoped outcomes only, not the newer construction-cache source. The original [Windows notes](builds/windows/MuddsShipyards-e87c326-notes.txt) and [Linux notes](builds/linux/MuddsShipyards-e87c326-linux-notes.txt) retain their earlier six-craft run; this later caller adds the documented outcomes without changing that exported game's bytes.
-
-**Five-branch ordinary-input checkpoint — 2026-10-17 (`c26e2c13c`):** The packaged Linux game now has an opt-in read-only station observer and a reusable OS-input walking route. The actual run reaches Central, Habitat, Freight, Aft and Fleet Dock through 54 waypoints in 125.421s under the unchanged 300s cap, physically opening the Habitat door and climbing the Aft stairs. It follows supported aisles around parked craft, cargo and crew posts; one accepted door press lets the authored transition finish. Raw observations retain the same player and all nine parked craft, default samplers and authored tuning, with zero diagnostics and independent input/process cleanup. Earlier blocked-route runs remain retained, with no game physics, timing or waypoint-radius relaxation. Full Sandbox is explicitly NOT_COMPLETED: eight-craft launch/land/exit, deliberate crash, on-foot recovery and regenerate/reuse remain. The same package also passes one full default Guided compatibility sortie in 49.150s with zero diagnostics and complete cleanup; this does not inherit the earlier source-specific 3/3 result. Clean Windows/Linux exports share all 1,515 payload entries; three strict silent startup probes and 155 actual Windows-payload privacy checks pass. The package source is `c26e2c13c`; subsequent external-caller-only fixes are tested with SHA-256 `a1ba621b0bac55d5f161b96489de440bcd38d847aae9ef0192e7577063cb2413` and do not alter exported runtime bytes. [Windows notes](builds/windows/MuddsShipyards-c26e2c1-notes.txt) and [Linux notes](builds/linux/MuddsShipyards-c26e2c1-linux-notes.txt) retain exact validation and open gates. This executable acceptance capability adds no new player-facing content and does not close Gate C or any phase gate.
-
-**Guided packaged scenario — 3/3 consecutive passes, 2026-10-17:** The exact `e159ac3c5` Linux ELF completes three fresh-process/profile ordinary OS-input sorties in 49.322/50.975/49.311s under each unchanged 300s cap, with one unchanged final driver. Each reaches Boot/Begin, physical walking/boarding, thrust launch, four targets, defender defeat, strict leased/exact home-berth landing, automatic neutral shutdown and same-player physical exit. Each shutdown spends 91 authored 60Hz physics frames (1.516667s), exceeding the retained 1.5s requirement. Logs retain the same actor identities, default sampler and authored tuning; all have zero diagnostics through shutdown, released inputs and independently absent helper/game/Xvfb processes. Driver SHA-256 is `d1b1eb7ac6264c7aa5730efd1b719237af10353120d4af801526c2c8142fbaee`; ELF SHA-256 is `ea75cdabcd2db4c10c8a82cde282d0720e49e0e26b6bfcc6adfc3a4403727b69`. First raw pass remains in `artifacts/native-sortie-diagnostics/native-e159ac3-fixed/`; subsequent raw passes are `artifacts/guided-e159ac3/run-2/` and `run-3/`. This completes the Guided 3/3 subcriterion on that named package, using private Xvfb x11, Dummy audio and dummy rendering. Gate C remains open for full Sandbox and Settings/re-entry; final combined-source/package, graphical and applicable hardware acceptance remain separate.
-
-**Ordinary-input release driver repair — 2026-10-17:** The reusable native Linux sortie driver now rejects engine errors/warnings/leak diagnostics, including coloured and unterminated shutdown output, before reporting success. Four previously ignored diagnostic cases reproduce red; six focused tests and independent review pass. Its actual `e159ac3c5` package replay exposes an existing launch-controller deadlock: a 5.75m braking margin stops the craft 5.523m from a waypoint requiring 5m, with 7,672 stationary observations. The failed baseline is independently aborted at 161.626s with full input/process cleanup. Launch now resumes ordinary thrust when stopped outside the unchanged radius, matching existing return-controller behavior. **The final driver passes the same package/route in 49.322s**, with four drones, interceptor combat, strict home-berth landing, shutdown and same-player physical exit; zero diagnostics through shutdown and all actors reaped. Original route, waypoint, assertions, 300s cap, game physics/tuning/timings and default sampler remain. Raw red/green/baseline/final runs and exact tested driver remain in `artifacts/native-sortie-diagnostics/`. No game content or export changed. This one private-Xvfb/dummy-renderer OS-input result does not close Guided 3/3, all-nine-fleet, Sandbox, Settings, full matrix, graphical/hardware or release acceptance.
-
-**Caption capture acceptance — 2026-10-17 (`06d22013a`):** The unchanged required presenter harness passes its original 300s cap on frozen clean source/import cache: one 1600×900 image, exit 0, one marker and zero diagnostics. Original-resolution agent inspection confirms readable two-line text and unclipped panel margins. Its separate full production-HUD harness times out at the original 300s cap with no marker/image; the supervisor reaps all owned actors. Both use fresh private profiles, private Xvfb x11, Dummy audio and Forward+ Vulkan llvmpipe, with unchanged source/cache/registry. Raw successful/failed runs remain in `artifacts/caption-presenter-06d22013a/` and `artifacts/caption-production-06d22013a/`. Only the presenter source/image stages advance: three of thirteen declarations are now verified on their named sources, with no human review claimed. Full production captions, combined-candidate graphical acceptance and all phase gates remain open. No gameplay change or new export is claimed.
-
-**Coherent Jovian roof checkpoint — 2026-10-17 (`e159ac3c5`):** Distant cargo lids and bonnet cooling fields retain a coherent raised layout without the demonstrated continuous broken outlines. All nine near surface attribute hashes and 5,410 near triangles remain; the close roof PNG is byte-identical. Native far geometry falls from 3,698 to 898 triangles, with 51,144 added packed-buffer bytes; materials, surfaces, nodes, physics and LOD thresholds remain. Shadow/forced-LOD and component-isolation diagnostics locate the service-field artifact; omitting only far vertical returns resolves it. The unchanged original cold four-view capture passes its original 300s cap on frozen clean source/cache, exact four 1280×720 images and zero diagnostics, with original-resolution agent inspection. This closes scoped software-rendered `JOVIAN-ROOF-001`; sparse authored attachments remain and target GPU/temporal/broader art acceptance stays open. Independently reviewed motion authority avoids a duplicate live mount check while retaining exact repairs and every callback/mutation fence; the existing pilot suite passes 295 assertions. The small local timing sample does not establish whole-frame improvement, so the last full Rime timeout remains open without an unchanged retry. Matching safe Windows/Linux checkpoints, three strict silent startup probes and 1,054 actual Windows-payload focused checks pass ([Windows notes](builds/windows/MuddsShipyards-e159ac3-notes.txt), [Linux notes](builds/linux/MuddsShipyards-e159ac3-linux-notes.txt)). Native mesh storage is checked through Forward+; captures supply actual-draw validation. Two registry declarations remain verified on their own named sources, with no human review recorded. Full combined-source matrix and all ten phase exit gates remain open; hosted CI is disabled and native Windows/hardware/audible/human checks remain NOT_RUN.
-
-**Rime movement guard checkpoint — 2026-10-17 (`083b0ebae`):** Admitted walking steps avoid a repeated read-only owner query; blocked corrections retain initial validation and the fresh token/owner fence before every body write. Independent review approves the narrow change. The existing movement suite's new owner-retirement, admitted-step, legitimate-correction and token-replacement cases reproduce the old repeated query and pass all 64 checks with zero diagnostics. **The formerly failing return leg now passes its original 18s/eight-settle contract in 17.544s/472 ticks; the complete `rime_session` scenario, reboard, fresh exterior admission and guard retirement pass at 200.735s. Full unchanged Rime controls remains FAIL:** exit 124 in 300.234s at the original global cap, during second-scenario held-edge input after all three outbound walks pass. Later scene-loss checks are NOT_COMPLETED; no retry, route shortening, physics/timing changes or full-suite assertion total. Single-run timing is not a general frame-rate claim. Clean Windows/Linux checkpoints have matching 1,515-entry payloads, trusted Windows code section, three strict silent startup passes and 105 focused Windows-payload checks with zero diagnostics; EXE/ZIP/build notes remain in the repository ([Windows notes](builds/windows/MuddsShipyards-083b0eb-notes.txt), [Linux notes](builds/linux/MuddsShipyards-083b0eb-linux-notes.txt)). Raw runs remain in local `artifacts/rime-pad-guard-083b0ebae/`. Full Rime, combined-source matrix and broader phase acceptance remain open; native Windows/hardware/audible/human checks remain NOT_RUN and hosted CI stays disabled.
-
-**Current Bulwark package and display checks — 2026-10-17:** The unchanged ordinary Bulwark gunner route passes on the actual `689e2ed0e` Windows embedded payload through Linux Godot: exit 0 in 168.483s under the original 300s cap, 120 checks, zero diagnostics and all three package-load markers. Host readiness and client seating meet the retained 60s limits; firing/damage, standing/reseating, migration, powered disconnect, moving-host gunner and usable solo pilot handback pass, with all owned processes reaped. Separately, the unchanged current-source display-settings suite passes all 28 assertions with zero diagnostics in both bare private Xvfb and private Xvfb with Openbox (4.739s/4.919s); the older fullscreen failure does not recur, so no display/runtime patch is warranted. Local raw commands/logs remain in `artifacts/bulwark-gunner-package-689e2ed0e/` and `artifacts/display-backend-b7cf20d0d/`. These focused checks preserve the frozen 18-failure matrix and do not establish native Windows, native GPU, desktop, audible or whole-release acceptance.
-
-**Original Emberline behavior check — 2026-10-17 (`689e2ed0e`):** The unchanged source scenario completes in 135.143s under its original 300s limit: exit 0, one success marker, 154 assertions and clean peer/process shutdown. Client readiness takes 31.744s after spawn, within the original 45s cap; late/dead peer cases also complete within their retained limits. The frozen pre-join startup stall does not recur after the existing startup fixes, so no new gameplay/network patch was made. **Strict zero-diagnostic qualification remains FAIL:** the temporary runner omitted root-warning suppression and all four Godot processes emitted the administrative root/superuser warning; there are no other warnings/errors and no retry. This is source behavior evidence, not Windows-payload, full-matrix or release acceptance. Raw original log, external timestamps/process samples and metadata remain in local `artifacts/emberline-original-689e2ed0e/`; the frozen 18-failure baseline remains unchanged.
-
-**Freight Control readability checkpoint — 2026-10-17 (`689e2ed0e`):** The exterior FREIGHT CONTROL legend is now fully readable from the normal walking approach: its existing fascia mounts on the actual door header and text clears the outward face. Geometry, colliders, materials, routes and budgets remain; the extended header/door test passes 15 assertions in source and actual Windows payload. A controlled before/after view exposes the formerly blank sign. Standalone berth capture now shares Boot's display-aspect policy, restoring the documented 1400×900 output; both required views pass on clean frozen source/cache under the original 300s cap, with original camera/light/quality/waits and real-door physics checks. The earlier 1400×787 baseline and incomplete one-coordinate candidate remain unaccepted. Matching exports and strict silent startup/focused checks are in the [Windows notes](builds/windows/MuddsShipyards-689e2ed-notes.txt). Two source/image capture declarations are verified on their named sources; final common-candidate, whole-station, native GPU and broader phase acceptance remain open.
-
-**Jovian distant cargo roof checkpoint — 2026-10-17 (`0cb430c0c`):** Cargo cooling grilles now use continuous crown-fitting surfaces at distance while retaining every detailed near bar. Native mesh LOD replaces 1,792 grille triangles with 80 far triangles; 5,410 near roof triangles remain, with 240 far-only vertices and about 42.7KB added GPU buffer payload. Roof normals follow each emitted triangle, the aft gasket clears its support strap, and fitout batching retains LOD/color geometry. Independent review, the 32-assertion batching regression and the actual Windows-payload freighter/engineer suites pass. The unchanged original cold four-view capture passes its original 300s cap on frozen source/cache, with original-resolution agent inspection confirming the cargo improvement and visible cabin display. Thin distant outlines and bonnet noise keep `JOVIAN-ROOF-001` OPEN; native GPU/human review remain NOT_RUN. Matching clean exports and strict silent startup are in the [Windows checkpoint notes](builds/windows/MuddsShipyards-0cb430c-notes.txt). Broader fleet/full-matrix/phase acceptance remains open.
-
-**Jovian cabin and roof checkpoint — 2026-10-17 (`20438f5f9`):** The live repair screen faces the cabin and sits outside its solid suspended housing; 67 engineer checks include actual merged-triangle visibility through repair, completion, reuse and re-entry. Roof fittings remain above supporting covers with unchanged mesh budgets; the existing freighter suite passes 636 assertions. The unchanged original four-view capture passes its original 300s limit on frozen source/cache and has been inspected at original resolution by the agent. The earlier machine-pass `5c76d023c` images exposed the remaining housing obstruction and are retained as unaccepted. Roof stippled shading remains open as `JOVIAN-ROOF-001`; native GPU/human review is NOT_RUN. Generated capture CSVs now stay outside Godot imports. Matching clean exports and strict silent package startup/focused checks are in the [Windows checkpoint notes](builds/windows/MuddsShipyards-20438f5-notes.txt). This completes the freighter's two machine registry stages, not broader fleet or final graphical acceptance.
-
-**Shared-world identity checkpoint — 2026-10-17 (`bc2c5c079`):** Four shared-surface guards read fresh world identity without full diagnostic copies, preserving missing/empty/null/type behavior, detached malformed values and every surrounding live authority/epoch/scene/support check. Independent review and 15 focused source checks pass; matching Windows-payload identity/local-presentation checks pass 56 assertions. Direct lookup CPU improves 87,716→9,053us per 10,000 reads, but whole 120-tick time stays 4.678→4.679s: no end-to-end improvement is claimed. **Original full Rime controls remains FAIL, exit 1 in 197.003s:** returning leg 18.165s/464 ticks, only 6/8 settle frames; original limits/routes/assertions retained, no retry and no terminal assertion total. Deeper profiles find live presentation/authority/input work rather than a safe material report/native-setter reduction; no speculative physics edits. The Rime inherited real-ENet fixture now enters the serialized network lane; two runner tests and actual catalog membership pass. Separately, original cargo integration on earlier `92664bf47` passes 120 assertions in 258.730s under the original 300s cap, exit 0/zero diagnostics; its initial temporary punctuation classification is corrected through the committed catalog with raw evidence retained and no retry. Matching clean Windows/Linux exports, 1,515-entry inventories, trusted Windows code section and strict payload/direct/archive startup checks pass ([Windows notes](builds/windows/MuddsShipyards-bc2c5c0-notes.txt), [Linux notes](builds/linux/MuddsShipyards-bc2c5c0-linux-notes.txt)). Full combined-source matrix, Rime and broader package/hardware gates remain open; hosted CI stays disabled.
-
-**Fleet construction checkpoint — 2026-10-16 (`ef8dde052`):** Live fitout scans avoid scalar recursion while preserving fresh getter/reference semantics; cockpit cushion builders reuse bounded private pre-upload arrays while returning separate meshes/material bindings. Independent review approves both changes. All 12 actual cushion recipes retain exact uploaded arrays/format/bounds; native mesh/material and packed-array mutations cannot contaminate later callers. Helper median 252.921→59.150ms for 54 calls; live scans preserve all 5,045 held identities. Three-Main startup comparison against clean 4ca5775aa retains node/renderer/sign counts and 42 sign fingerprints: first readiness 14.823→14.399s; two-observation warm median 14.111→13.662s (3.18%, headless construction only). **Original source beacon durable-recovery suite: PASS, exit 0 in 290.314s, 71 recorded passing assertions.** Original cap/cases/assertions and durable reward/reset rules remain unchanged; no retry. Matching clean Windows/Linux exports, 1,515-entry inventories, trusted Windows code section, strict payload/direct/archive startup and actual-Windows-payload focused checks pass 97 assertions with zero diagnostics ([Windows notes](builds/windows/MuddsShipyards-ef8dde0-notes.txt), [Linux notes](builds/linux/MuddsShipyards-ef8dde0-linux-notes.txt)). Full combined-source matrix and broader recovery/shared-journey/hardware gates remain open; hosted CI stays disabled.
-
-**Repeated-Main construction checkpoint — 2026-10-16 (`4f5dda0fa`):** Aft/Habitat lettering is budgeted before renderer allocation, and station activity builders reuse already-canonical mesh recipes before emission with fresh drift checks. Independent review approves unchanged final geometry, resource isolation and mutation quarantine. Six paired sixteen-sign builds improve about 1.06→0.544s with exact surfaces/placement; warm ten-placement activity builds improve about 0.57→0.34s with 8.7MB exact mesh-array parity. The actual three-Main comparison retains every node/renderer/sign count and 42 complete sign fingerprints: first readiness 15.262→14.832s, two-observation warm median 14.810→14.156s (4.42%, isolated headless construction only). **Original beacon durable-recovery suite: FAIL, exit 124 in 300.175s, 68 recorded passing assertions.** The 300s cap, fresh-Main roster, atomicity/reward/reset rules and all assertions are unchanged; no retry. Matching clean Windows/Linux exports, 1,515-entry inventories, trusted Windows code section, strict silent startup/archive checks and actual-Windows-payload focused checks pass 424 assertions with zero diagnostics ([Windows notes](builds/windows/MuddsShipyards-4f5dda0-notes.txt), [Linux notes](builds/linux/MuddsShipyards-4f5dda0-linux-notes.txt)). Full current-source regression and remaining recovery, Rime, shared-journey and applicable hardware gates stay open; no hosted CI/native Windows execution.
-
-**Ember arrival runtime checkpoint — 2026-10-16 (`6bb9df697`):** approaching Ember visits wait for the actual surface composition before attaching return HUD/audio, avoiding repeated rejected attachments and audio rollback. Surface Host production ticks share all existing live admission/physics work while returning compact outcomes; full public diagnostics and failure receipts remain available. Independent review approves both changes. The new pre-surface regression reproduces the old churn; the local presentation fixture passes 41 assertions. Host-only source suites pass 205 Host +83 binding assertions and the relay API under unchanged caps. **Original default shared Ember cancellation: PASS, exit 0 in 179.492s, 20 passing assertions.** Original physical-arrival/walking/settling and suite limits remain unchanged; one run of this combined candidate. This staged-entry case does not qualify outbound canonical cruise, remote crew or successful complete return. Safe clean-source Windows/Linux exports, matching 1,515-entry inventories, trusted Windows code section, strict silent startup, archive/ZIP checks and actual-Windows-payload focused checks (74 assertions plus relay API) pass ([Windows notes](builds/windows/MuddsShipyards-6bb9df6-notes.txt), [Linux notes](builds/linux/MuddsShipyards-6bb9df6-linux-notes.txt)). Network-lane commit `c8e7fec21` also serializes eight declared real ENet suites outside legacy network names; 13 runner tests pass with existing lock order and clocks preserved. The preceding Host-only candidate's original arrival failure remains retained. Full current-source regression and remaining shared/recovery/hardware acceptance stay open; no hosted CI or native Windows execution.
-
-**Fleet presentation checkpoint — 2026-10-16 (`6fc15f8b0`):** parked craft avoid redundant visual/camera transform propagation while retaining live motion and same-tick pose/shear repair. Independent semantic review and source/actual-Windows-payload reset/flight checks pass 223 assertions each with zero diagnostics. Matched 120-tick two-Main diagnostics reduce HeroShip presentation CPU 299.180→221.385 ms (26.0%); total elapsed 5,477.216→5,429.977 ms is only 0.86% from one pair, with no material global performance claim. Matching clean Windows/Linux exports, 1,515-entry inventories, trusted Windows code section, strict silent startup and archive/ZIP checks pass ([Windows notes](builds/windows/MuddsShipyards-6fc15f8-notes.txt), [Linux notes](builds/linux/MuddsShipyards-6fc15f8-linux-notes.txt)). The native Linux package completes its unchanged default-sampler OS-input sortie in 54.417s on private Xvfb x11 with Dummy audio/rendering and clean owned-process/input teardown; this is not pixel or native GPU qualification. Original Rime remains **FAIL**, exit 124 at its unchanged 300s cap after 16 completed walks, with the 17th starting at wall 298.723s and no terminal assertion total. No retry or limit change. Full current-source regression, shared-flight/landing and repeated-Main recovery gates remain open.
-
-**Frozen full-regression result — 2026-10-16 (`636814418`):** the unfiltered 1,045-suite local matrix is terminal **FAIL: 1,027 PASS / 18 FAIL**, with 41,381 recorded passing assertions. Source and import-cache manifests match; all runs used Dummy audio and graphical work used isolated Xvfb x11, with no accepted diagnostic exemptions consumed. The final shared Ember surface-activity case fails physical surface admission, joining the retained route/recovery timeouts, network fixture failures, fullscreen regression, station light fingerprint mismatch and station surface/traversal timeouts. Raw results and logs remain in local `artifacts/test-matrix/20261016T171251Z/`; no Godot process remains on that frozen project path. Later fixes and isolated passes above qualify only their stated source/package scopes and do not erase any of these 18 failures. **Next production work:** diagnose the remaining shared-flight/landing and repeated-Main runtime cost, preserve the original focused/canonical deadlines, resolve concrete failure causes, then run the complete matrix on one stable combined candidate. This baseline is complete as a failed run; the project and current-source release gates remain open.
-
-**Station walkability execution — 2026-10-16 (`69fbb3810`):** the default station surface suite now uses the existing input-only display mode; its three optional screenshot commands retain their exact capture bodies in a helper and reject unavailable rendering before frame waits. All 93 original collision/capsule/InputMap assertions pass under the unchanged 900s cap in 43.041s with zero diagnostics and stable source/import cache; 13 catalog/runner tests pass. The `29a9081` Windows payload separately passes the same 93 assertions through the Linux editor in 35.543s. The original frozen rendered suite timed out at 900.792s after 76 assertions and stays retained. No pixel capture or native GPU qualification follows from the default check; explicit capture commands and final visual gates remain open.
-
-**Sun validation runtime checkpoint — 2026-10-16 (`29a90813c`):** the sun guard now uses the sampler's shared fresh validation and exact profile identity without constructing detached diagnostic reports/snapshots. Independent review and source/actual-Windows-payload focused checks pass 177 assertions, preserving mutation detection, recovery and cadence. A matched 120-tick two-Main diagnostic retains every policy/sample/live-rig/binding/audio count while reducing guard CPU 46.813→21.565 ms and diagnostic snapshots 482→2. The overall walking window worsens 5.065→5.319s and coordinator CPU also rises; this establishes only local guard/allocation reduction, with no overall frame-rate or route claim. Matching clean Windows/Linux exports, compiled inventories, trusted Windows code section, strict silent startup, archive bytes/mode and ZIP checks pass ([Windows notes](builds/windows/MuddsShipyards-29a9081-notes.txt), [Linux notes](builds/linux/MuddsShipyards-29a9081-linux-notes.txt)). Rime original-cap source boundary-controls journey remains failed (exit 1): the long leg takes 18.205s/408 physics ticks with both actors within 0.35m, grounded and unblocked, but only 4/8 required settle frames. Original 18s walking/settling and 300s suite limits were preserved; no retry. Raw terminal output is retained. Full Ember, canonical shared journeys, final current-source regression and applicable hardware gates remain open.
-
-**Fullscreen display-settings checkpoint — 2026-10-16 (`cb7b2f84a`):** applying display settings now preserves backend-owned fullscreen dimensions instead of resizing the native window and unexpectedly returning to windowed mode. The production-only fix passes the unchanged rendered display regression (28 assertions) and settings checks (156); both also pass against the actual Windows payload with zero diagnostics. Matching safe Windows/Linux exports, 1,515-entry inventories, trusted Windows code-section comparison, strict silent startup, extracted Linux bytes/mode and Windows ZIP checks pass ([Windows notes](builds/windows/MuddsShipyards-cb7b2f8-notes.txt), [Linux notes](builds/linux/MuddsShipyards-cb7b2f8-linux-notes.txt)). A preceding isolated `7b02e20d5` Emberline network run completes 154 assertions in 151.745s with zero diagnostics and stable source/import cache; its frozen failure stays retained. The still-running original matrix also records a recovery-resume-offer timeout after 114 checks, bringing retained failures to 14 at this snapshot. Full regression, original-cap planetary/recovery journeys and native-hardware gates remain open; software Vulkan under private Xvfb is not hardware qualification.
-
-**Shared planetary runtime and cabin shutdown checkpoint — 2026-10-16 (`dfc4e1d1f`):** shared visits now avoid redundant copying of detached presentation results and listener-free signal snapshots while preserving all observation, live validation, weather/audio and physics cadence. A matched two-Main Aurora diagnostic cuts planetary visit CPU about 17% and its walking window about 5%; these isolated dummy-renderer figures are not native GPU qualification. Network shutdown skips detached/queued cabin geometry queries; real admitted-session closure exits cleanly, and the existing integration regression demonstrates the baseline failure and corrected behavior. Independent semantic review approves both changes. Matching clean Windows/Linux exports, 1,515-entry inventories, strict silent menu startup and actual Windows-payload focused suites (225 assertions, zero diagnostics) pass; [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-dfc4e1d-notes.txt) and [Linux archive notes](builds/linux/MuddsShipyards-dfc4e1d-linux-notes.txt) record the exact scope. The common-world-origin production journey functionally passes 129 assertions with its root startup warning retained. The original 18s Rime route still misses its eight-frame settling requirement (2/8); Default full Ember presentation journey times out at its original 300s cap (exit 124). The complete first retired-session scenario finishes at 261.064s; local_loss begins, with later scenarios unqualified. Acceptance remains open and terminal output is retained. The frozen full matrix and broader crew/world/recovery/hardware gates remain open; no limits were relaxed.
-
-**Local full-matrix scheduling — 2026-10-16 (`6a8035bc9`):** the dispatcher now reserves at most one network worker and one display worker, including graphical network suites. Queued graphical work therefore leaves available slots for runnable headless checks. Original lane locks/order, per-suite deadlines, result publication and owned-process cleanup remain intact. The existing starvation regression fails on the previous dispatcher and passes with three jobs; single-job completion, all 13 runner tests, canonical shell checks and independent review pass. An integrated three-suite real-engine smoke passes 180 recorded assertions with zero diagnostics and unchanged source/import-cache manifests. The original frozen full regression remains running with retained failures; this scheduling fix does not close those runtime acceptance gaps.
-
-**Native Linux OS-input sortie checkpoint — 2026-10-16 (`dfed2499e`):** the exported ELF now supports an opt-in read-only observer and a reusable owned X11 keyboard/mouse driver. The exact integrated checkpoint completes Boot → walk → board → launch → four practice targets → interceptor combat → return → strict home-berth landing → engine shutdown → same-player physical exit in 66.788s under the original 300s cap, with active default sampling/authored tuning preserved, zero diagnostics, input release and all owned processes reaped. Source and actual Windows payload each pass 152 startup CLI privacy assertions; three driver safety regressions and an independently forced X-server loss verify cleanup containment. Matching clean Windows/Linux exports, compiled payload inventories, silent menu startup and archive checks pass; EXE/ZIP/notes are in `builds/windows/`. The original frozen matrix subsequently records beacon durable-recovery and Ember surface-presentation 300s timeouts as well; these remain unresolved alongside the prior failures. Three additional fresh runs of the final driver against compiled source `58c0f2730` pass in 61.468/65.091/62.262s with independent review and complete process cleanup. This establishes native executable OS-input behavior on isolated Xvfb with dummy rendering. Native GPU/physical-device/audio/human gates remain NOT_RUN, original full-matrix failures are retained, and broader crew/world/recovery acceptance remains open.
-
-Latest repository checkpoints: matching Windows and Linux `e159ac3c5` ([Windows notes](builds/windows/MuddsShipyards-e159ac3-notes.txt), [Linux notes](builds/linux/MuddsShipyards-e159ac3-linux-notes.txt)). Their 1,515 game payload entries match by path, size and SHA-256; full current-game acceptance remains open.
-
-**2026-10-16 matching local checkpoints — `636814418`:** Windows EXE/ZIP and Linux ELF/archive are now in `builds/` ([Windows notes](builds/windows/MuddsShipyards-6368144-notes.txt), [Linux notes](builds/linux/MuddsShipyards-6368144-linux-notes.txt)). Halyard engineer readiness and active-repair checks now read authoritative landing/destruction state without allocating discarded telemetry. Source and actual Windows embedded-package checks pass engineer gameplay, Halyard damage/silhouette and fleet exhaust (214 assertions); isolated package startup and direct/archive Linux startup pass exit 0 plus the menu-ready marker. The new unfiltered 1,045-suite matrix is running on frozen `636814418` with Xvfb x11/Dummy audio and unchanged timeout contracts; results remain pending, so the full-regression gate remains open. These checkpoints use stock official 4.7.1, not the optional patched engine. Native Windows remains unrun under the antivirus hold; no hardware or whole-game performance acceptance is claimed.
-
-**Current baseline findings:** the still-running frozen matrix includes a Bulwark network gunner failure. An unchanged isolated source run demonstrates successful hatch admission and walking, but cold Main startup consumes most of the host's original seating deadline. The exact `6368144` package completes the ordinary host/client route through the Linux editor with 120 checks, zero gameplay failures and both peer exits 0 within the unchanged deadlines; two private OpenGL VSync warnings still fail strict diagnostics. Source/package logs are retained in `artifacts/checkpoint-6368144/`; neither result closes full acceptance. The failed source suite also left a detached client and X server running. Release-runner repair `f3644de44` now supervises and reaps each suite's owned descendants, including separate sessions, before releasing its lane or returning from cancellation. Four real-process tests, 13 runner integration tests, canonical runner checks and a headless Godot engineer smoke (70 assertions, unchanged source/cache) pass. The original frozen run continues unchanged; the repaired runner does not retroactively qualify it.
-
-**Latest matching local checkpoint — `496fce924`:** [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-496fce9-notes.txt) and [Linux ELF/archive notes](builds/linux/MuddsShipyards-496fce9-linux-notes.txt). Station dressing construction now reuses shared mesh decoding and normal/tangent transforms within each merge. The isolated 600-piece median falls from 164 to 58 ms with exactly identical serialized surface arrays; this does not establish whole-game or native performance. Source and actual Windows embedded-package dressing/winding/structural checks pass 77 assertions; both inventories and package startup plus Linux direct/archive startup pass. The Bulwark peers now match their parent's input-only dummy renderer; an independent source run passes 117 checks, zero diagnostics and all original deadlines. The frozen full regression continues, retaining its original gunner and shared planetary crew preparation failures. Later focused fixture corrections do not retroactively qualify that run. Required caption captures on predecessor `a9ac937e2` produce one readable, unclipped 1600×900 presenter image; the production capture hits its unchanged 300-second cap without an image, with unchanged source/cache and owned-process closure. Frozen `496fce924` also produces a readable, unclipped presenter image, but its production capture still times out at 300 seconds despite retained private shader caches; source/cache remain unchanged. The actual Windows payload passes the guided first-sortie tutorial (14 assertions, exit 0, no diagnostics); accelerated fixture flight/transition settings leave default-controls acceptance open. The continuing frozen matrix additionally records Bulwark-registration and cargo-integration timeouts; independent Bulwark checks pass 20 assertions on both frozen and newer source, without erasing the original timeout. A timed current-source cargo recheck also reaches 114 passing assertions before its unchanged 300-second cap; the remaining active-abort recovery case is not qualified. No final-source graphical, full-regression or hardware gate is closed by these bounded results.
-
-**Latest matching local checkpoint — `670bb95c3`:** [Windows EXE/ZIP notes](builds/windows/MuddsShipyards-670bb95-notes.txt) and [Linux ELF/archive notes](builds/linux/MuddsShipyards-670bb95-linux-notes.txt). Fleet fitout construction enumerates ordinary script variables without materializing native properties, retaining instance-hook fallback. A controlled live-world scan median falls from 399.530 to 355.315 ms with exactly the same 4,857 protected IDs; whole-startup gains remain unproven. Integrated source and actual Windows embedded-package fitout/winding checks each pass 169 assertions; inventories, pinned PE code, archive integrity, silent package startup and Linux direct/archive startup pass. The later `496fce9` package gunner run misses its original host seating deadline; the serialized matching `670bb95` payload route passes 120 checks with zero diagnostics, all three processes loading the selected payload, both peer exits 0 and unchanged deadlines. The earlier failure remains retained. External network probes now acquire both matrix lanes because private displays/ENet ports still share LAN discovery. The frozen matrix's new Emberline discovery-port warning and client-ready failure remain retained. No full-regression, graphical or hardware gate is closed.
-
-**Baseline execution improvement:** the Cinder cargo-access default suite now declares its actual input-only contract; its optional Forward+ capture is extracted behind the unchanged explicit `--capture` dispatch. The integrated private-Xvfb x11/Dummy run passes all 67 assertions in 47 seconds with the original 1,200-second cap, zero diagnostics and unchanged source/cache manifests. The frozen rendered predecessor separately passes those 67 assertions in 401 seconds on llvmpipe; these environment-specific timings do not qualify native GPU performance. The existing graphical inventory still discovers/registers the original capture entry (121/121, all 13 required captures retained); its 20 focused tests pass. Capture images were not rerun or newly qualified.
-
-**Latest checkpoint acceptance:** `670bb95` also passes the four existing station package probes (227 assertions), packaged shared cruise (137 checks, five confirmed payload processes, four peer exits 0, zero diagnostics) and three fresh synthetic-controller Boot-to-exit sorties (47 assertions each, authored tuning/default sampler preserved). Source shared cruise passes 132 checks after moving real host cockpit setup before crew launch and matching the input-only renderer; all original limits and physical boarding remain. Private archive-extracted native Linux beacon pilot recovery passes actual owned SIGKILL/restart with unchanged durable boundary, receipts 0→1, one crash event and source/cache/process closure. That setup is scripted; native OS/device input, seat/world-pose restoration, graphical/hardware and final full-regression acceptance remain open.
-
-The Windows checkpoint reduces discarded telemetry work in Halyard, Arrow, Jovian and Zenith engine presentation, alongside the pilot-motion optimization and recovered work in the [branch review](docs/BRANCH_REVIEW_2026-10-16.md). The actual embedded package passes fleet exhaust (131 assertions across all nine craft), complete Ember multiplayer presentation (97 assertions in 263 seconds within the unchanged 300-second limit), and strict silent startup through the Linux editor. The prior package timeout remains retained. Native Windows was not run. A green current-source full regression, broader ordinary-controls journeys, graphical captures and applicable hardware acceptance remain open.
-
-Complete Settings acceptance remains open. The original writer saved successfully. The latest source restart completes keyboard-and-mouse flight and gamepad outbound/control probes before the unchanged 300-second cap during gamepad return. The earlier d750 Windows payload separately completes keyboard-and-mouse flight and reaches gamepad flight before the same cap. Both timeouts remain failures; neither qualifies complete Settings acceptance.
-
-The complete unfiltered `70a3c1bdc` regression finished all 1,045 suites: 1,038 pass and seven fail. Source, import cache, protected files, user data and process cleanup checks pass. The six stale scene/geometry failures after merged batching and the Salvage overlook now pass focused reruns (238 assertions), with unchanged budgets; this does not constitute a new full-run pass. Stable imported locomotion now avoids duplicate authority validation while retaining mutation and transition checks. Source Ember multiplayer presentation passes 97 assertions in 283 seconds at its unchanged 300-second limit; five focused motion suites also pass. Rime presentation passes all 37 checks within that same limit; scan recovery and the long-session soak also pass. A green current-source regression and broader package qualification remain required. The earlier `064f573b2` run remains interrupted and incomplete.
-
-Capture output routing and the Rime, browser, HUD-spacing, defense retry and live-interceptor tutorial changes are merged into main. The focused checks above cover their UI/activity behavior; complete graphical, package and journey qualification is still required.
-
-## Remaining tasks to complete the project
-
-### Retained open milestone work
-
-- [ ] Finish final integrated-source and packaged physical abandonment acceptance. Reviewed/pushed ec457cedc and6e1f98bae repair resident rebase ownership and ordinary home phase; clean6e1 passes the genuine25-check abandoned return/dock/walking scenario with unchanged limits, after staged initial arrival. Matching4c1320050 and latestc8d8b5968 Windows/Linux checkpoints pass their scoped source/PCK and package checks. Full current integrated-source and packaged journeys, including ordinary remote crews, remain required; source25 does not close those broader gates.
-
-- [ ] Complete matching installed interruption/recovery on the accepted integrated build. Actual privately installed published c8d8b5968 native Linux convoy pilot/cabin/rest/crew all pass owned SIGKILL, distinct native restart, durable boundary preservation and safe-home recovery with exact protected-state/actor closure. Scripted setup and later escort-motion fixtures are disclosed; ordinary controls and original pilot-seat/world-pose restoration remain unqualified. The exact c8 Windows EXE also passes all four native owned-Job interruption/restart contexts through the reusable command, with unchanged durable boundary, crash1, receipts1→2, clean markers and protected-data/process/profile closure. Earliera608 convoy and native Linux5538 Ember results remain source-specific history. Other supported activity/context combinations, real remote crews, ordinary-input/hardware review and final integrated-source installed qualification remain open.
-
-- [ ] Complete canonical-distance outbound and return with ordinary remote crews for Ember, Aurora and Rime, including activities/rewards/save, late join, disconnect, pilot loss, cancellation, interruptions and repeat visits.
-
-### 0. Fix the release scope and assign the completion work — all phases
-
-- [ ] **Record the final shipped roster and supported limits.** The [working production roster](docs/COMPLETION_SCOPE.md) now names implemented content and missing original craft, original phases, production paths and remaining actions/acceptance. This item remains open until supported release scope/limits and any owner-approved decisions are settled. Name the required station routes, original and modern craft, opponent/weapon types, nearby activities, visitable worlds, multiplayer roles/player limits and desktop targets. Compare this roster with each Phase 1–10 commitment; record any explicit owner-approved deferral beside the original item. For each required item, record its original phase, current runtime/content location, status (missing implementation, implemented/awaiting acceptance, or external dependency), exact remaining action and acceptance scenario. Acceptance: each commitment has a delivered outcome, a named remaining task or an explicit scope decision; a nine-craft milestone is not treated as completion of the full original fleet.
-- [ ] **Assign owners, dependencies and estimates to the remaining deliverables.** Use the consolidated tasks below, assigning one accountable owner and an acceptance build/check to each. Separate implementation estimates from hardware availability, trusted signing and external research. Schedule real-controller, audible and target-hardware checks early enough to fix their findings before candidate freeze. Acceptance: the completion plan has a dependency order and available reviewers/devices; a release date follows these estimates rather than checkbox or test counts.
-
-The practical dependency order is: scope and current baseline → missing multiplayer/runtime behavior and remaining content → complete normal-controls solo/multiplayer/planetary playthroughs → hardware, accessibility, audio and visual acceptance → final candidate, install/signing and distribution. Historical research can proceed independently; unresolved full-scope commitments remain visible until completed or explicitly deferred.
-
-### 1. Bring the current game to a trustworthy packaged baseline — Phases 2, 9 and 10.1
-
-- [ ] **Qualify and package current source.** Freeze the chosen current source, run a clean editor/import check and focused checks for its changes, then the existing unfiltered `--mode all` matrix on a stable clean candidate, including required graphical suites on an isolated display. Resolve failures without relaxing real behavior or performance limits. Export that same source using the existing safe workflow; verify package probes, embedded-PCK inventory, PE/build metadata, artifact hashes, ZIP integrity and silent isolated `--startup-check` (exit 0 plus `STARTUP_MENU_READY_OK`). Put the EXE, ZIP and notes in `builds/windows/`. The earlier exact-source full matrix, `7f4e6f1`, passes 1,027/1,027 suites and 38,211 assertions; the earlier `d448e3fab` also remains PASS on its own source. Earlier published `3a800bfb4` has seven clean focused source/package suites and silent native startup; its exact full matrix finished FAIL: 1,023/1,027, its unsigned installer passes 11/16 steps, and cabin OS interruption remains NOT_RUN. Earlier `f6b24358b` retains its real safe-pilot Linux-PCK/exported/installed Windows interruption and published unsigned 11/16-step installer. The older frozen `01e6ec5ae` full matrix finished FAIL: 1,026/1,027. The older installer’s 11-step default and 16-step combined checks pass; reviewed verifier integration, corrected cancellation-parent exit acceptance and unsigned installer publication are complete. The earlier frozen `5dbae0a65` full matrix finished FAIL (1,025/1,027). Earlier `3bbfc0ce1` repairs both failed acceptance fixtures and passes three focused suites (178 assertions); its complete matrix was NOT_RUN. Finish integration, then qualify a single stable candidate without inheriting earlier source results. Preserve the older `6092a52` FAIL and interrupted `7748240` run, then qualify the chosen final source separately. For each supported Linux candidate, also verify the ELF/archive with the committed release inventory CLI, direct and archive-extracted strict startup, member bytes/modes and required platform checks in §6. Acceptance: source, complete matrix and supported packages agree; unrelated newer changes cannot inherit the candidate's qualification.
-  **Earlier stabilization delivery:** reviewed `f139257f6` addresses the four reproduced departure/boarding/callback/restart failures, with source/PCK PASS396 and all four packaged/exported-Windows recovery contexts passing. Its exact full matrix finished FAIL: 1,024/1,027; qualify the already integrated, focused-tested lifecycle, boarding and remote-helm corrections on the chosen combined full-matrix/package candidate before final acceptance. Its matching installer is already published and qualified for the stated four contexts. Qualify the newer cabin/scan candidate separately without inheriting these results or claiming arbitrary fleet retirement.
-- [ ] **Complete the normal-controls core playthrough and fix observed blockers.** **Remaining baseline acceptance:** the lifecycle fixture reconciliation is merged as `cd5fce10e`, with focused four-cycle lifecycle and twelve-cycle soak checks passing. Qualify those real walking/Interact paths on the chosen combined source and its package/full matrix; preserve the historical failed run, which reports zero phantom defects. Normal-controls automated acceptance remains open. Exercise the guided Torrent sortie, all nine craft, every station branch, crew/cabin/sleep interactions, live combat, landing/disembarkation, destruction/recovery and craft reuse. Use the existing Gate C scenarios: Guided 3/3 fresh-process passes, Sandbox 1/1 and Settings/re-entry 1/1. Acceptance: required routes work without teleportation, state injection or developer rescue; all observed P0/P1 defects have a reproduction, focused fix and package rerun, with an intentionally scoped P2 list.
-- [ ] **Complete control and tutorial tuning.** Check camera behavior, steering, throttle, braking, hover, landing, tutorial/help and prompts through the ordinary-controls automated scenarios. Fix observed defects and repeat affected checks.
-
-### 2. Finish station, fleet and combat production — Phases 3–6 and 10.3
-
-- [ ] **Finish station layout and final presentation.** Review the full embodied routes through Central, Aft, Habitat, Freight and Fleet Dock, plus evidence-permitted VIP, platforms, regeneration and dock-arm/room relationships; resolve ladder scope from evidence and provide an actual climb interaction if required by the agreed roster. Complete the phase's remaining evidence-permitted layout/content and replace unresolved placeholder forms/materials. Acceptance: required embodied routes are continuous without jumping or developer rescue; berth/hull and negative-space clearances are preserved; each required room and interaction is reachable, collision and visible structure agree, signage remains readable after streaming/rebase, and the complete station receives gameplay-distance art review inside performance budgets. Label new interpretations honestly. **Bounded delivery, 2026-10-09 (`f8ec23b`):** Freight Control now has readable dispatch, cargo-terminal and boarding headings on its existing screens; source/package checks and an isolated interior capture pass. Remaining room/furniture/whole-station art and target-hardware review stay open. Ladders remain evidence-dependent, rather than assumed required content.
-- [ ] **Finish fleet art, character animation and role acceptance.** **Cinder navigator ordinary-role delivery is integrated in `8554399c3`.** The registered, discoverable walking/Interact route uses existing authenticated peer consumers; clean author-source qualification passes ordinary solo/peer sit, remapped FIRE, stand/reseat, moving-host ownership, migration/disconnect/re-entry and awake safe-home/helm return. Matching `f3957c183` Windows/Linux checkpoint qualification and publication now pass; complete native normal-controls, matching installed recovery and final-candidate acceptance. Clear only the exact retired navigator HUD/audio hint on authoritative seat revocation; delayed old receipts must not create occupancy or affect a replacement occupant. Existing Loadmaster, Halyard, engineer, gunner and pilot routes must remain usable. Jovian engineer ordinary walking/Interact, component selection, finite repair and helm return are source/package-qualified; published `7b4d183dc` also passes actual source/PCK safe-home engineer interruption. Ordinary-controls automated play, applicable native graphical/installed engineer recovery and final-candidate acceptance remain open. Halyard passenger ordinary sit/stand and bounded safe-home recovery are delivered in the published checkpoints above; complete normal-controls acceptance and ordinary-interaction entry/exit for the other required crew roles. Bulwark's connected aisle is implemented in `636fb9cd7` with real standing-capsule clearance, matching visible/collision geometry and moving-floor support; focused checks prove ordinary pilot exit, walking, retake and cold awake recovery without shrinking Player. Its matching `f0e2c590a` checkpoint is published. Published checkpoint `5d6615c57` adds the ordinary Bulwark gunner route and firing with supported retained-cabin cleanup; reviewed isolated behavior passes 95 checks and its matching Windows checkpoint is published with the qualification above. Finish normal-controls/visual acceptance and any additional crew routes required by the final roster. Complete remaining hull/cabin primary forms, authored surface maps, fitted construction, pilot/boarding animation and transitions for the nine current craft and all shipped opponent designs, including the torpedo boat and convoy threats. Confirm weapon effectiveness, handling and role trade-offs through ordinary-controls combat and activity scenarios, then tune observed balance problems without erasing craft differences. Preserve their differentiated handling and role trade-offs, and update/complete the existing written lateral role and utility trade-off table for all nine craft and the final roster required by Phase 5; keep the required starter fighters immediately accessible. Acceptance: approach, cockpit/cabin, chase, damage/destruction and both LODs are reviewed in the production scene; boarding, seats, cameras, weapons, repairs, payload/cargo and reuse remain correct. Additional evidence-backed original craft follow section 7 below.
-- [ ] **Complete the combat-and-recovery slice across supported craft.** Exercise every implemented weapon (including seeker torpedoes), Torpedo Run, opponent posture, sortie stage, component failure/repair, bomber payload, escort and station-defence path; fill missing runtime integration found against Phase 6 rather than adding parallel authorities. Acceptance: readable counters and feedback, consistent collision/damage, abort/retry, cleanup, respawn and single rewards work through normal controls and save/re-entry. Cover misses, occlusion, friendly/self-hit policy, reversed/duplicate receipts, saturation, pooled reuse and abort cleanup; damage and score apply once. Combat remains legible with glow enabled or disabled, with arcade pacing and short crash recovery verified through ordinary-controls scenarios.
-
-- [ ] **Complete the whole-game art-direction pass.** Finish remaining production work across the nearby sector, UI, effects, lighting, materials, silhouettes, signage, animation and transitions, alongside the station/fleet tasks above. Resolve visible seams and placeholders in required player views; preserve navigation readability, coherent scale, material hierarchy and colour-safe cues. Acceptance: normal gameplay and original-resolution captures show coherent presentation across station, craft, combat and surface travel within the existing budgets. Review walking, cockpit, chase, combat and landing views at minimum graphics, ultrawide and reduced-motion/flash settings; use stable before/after cameras for material visual changes; review findings are fixed or explicitly dispositioned. Explicitly resolve or disposition the remaining embodied walkability/collision, clipping, camera near-plane intrusion, invisible-blocker, z-fighting and lifecycle-dependent phantom-geometry findings. Capture readiness alone does not deliver missing art.
-
-### 3. Finish nearby activities and planetary journeys — Phases 8 and 10.4
-
-- [ ] **Close the complete nearby-activity roster.** **Immediate remaining acceptance:** preserve published `baf082680` package acceptance of checkpoint-race protection `819c349f3` and Platform Patrol protection `8fb2a94ec`; retain published `6ddf7443f` Beacon and Mining matching-package acceptance on that source; complete native/installed interruption and final-candidate qualification described in the [concrete blockers](#concrete-blockers-to-resolve-next--assessment-update-2026-10-10). Preserve legitimate primary recovery, paid-generation fences and once-only rewards. Use the Activity Board and authored routes to play races, asteroid-belt threading, patrols, cargo, mining/extraction, scans, beacons, convoy escort, station defence and hulk salvage. Complete remaining promised cluster content only where a phase gap remains. Acceptance: station-to-destination-to-station travel, wrong-craft/cargo refusal, abort/failure/retry, durable single rewards, save/re-entry and ten same-world repeats work without stranded objectives or growing resources. Ordinary Activity Selection HUD switching among race, patrol, Jovian cargo and convoy after a successful explicit IDLE reset must preserve the target saved generation, one route owner and unpaid rewards; active or unpaid owners cannot be discarded. Persist the actual Jovian source/recipient quantities, delivered progress and transfer receipts without refilling inventory, overwriting unrelated cargo or inventing entitlement. Failed target adoption must restore the prior owner and disk; retired owners/events cannot mutate the selected activity. Prove actual four-family button selection and fresh-Main recovery through existing production owners, including an unrelated later reward receipt. On restart, an inactive saved convoy or race must not mask a newer validated ACTIVE/countdown or unpaid race/patrol; retain inert owners and give real active/debt state priority without inferred timestamps or promoted flags. Validate genuine reset → HUD switch → start → fresh-Main sequences. The four cargo missed-start-write cases are repaired and package-qualified in `58681b9`; retain their regressions: after a saved IDLE reset and rejected start/progress writes, saving recovery must permit the legitimate completion/payment retry, failed/expired reset and ordinary ACTIVE abort, without guessed generation jumps, unpaid-credit bypass or partial reset publication. Reviewed race author `0437dcc` is now merged and package-qualified in `79d5154`; same-generation race completion/reset recovery `bb1125339` is also package-qualified; current `5dbae0a65` implements reviewed ordinary race progress/FAILED saving and Patrol recovery/reset, with merged-source and focused package checks passing; the checkpoint is published; its full regression finished FAIL (1,025/1,027), with both failed acceptance fixtures repaired and focused-qualified in later `3bbfc0ce1`. Complete full qualification on the final integrated candidate. Paid-scan discovery-save retry is implemented in `ba37c4d06`: preserve the successful receipt during rejected discovery persistence and retry saving without another payment. Player feedback and source/PCK ordinary Start/fresh-load behavior are qualified in published `f0e2c590a`; complete normal-controls acceptance, then exercise interruption before successful persistence without inventing entitlement. Mining terminal-capacity write-failure Reset/new-run retention is published in `4311c94e4`, with ordinary Start save retry/fresh Main checks; that published checkpoint retains transient active progress. Reviewed `f2d757ddf` integrates durable active/unpaid completion; combined-source/package and standalone pending-save OS crash acceptance now pass in published `9ef48fdc2`. Matching installed mining pilot interruption now passes on `9ef48fdc2`; other required contexts and uninterrupted ordinary-play acceptance remain open. **Station-defence runtime gap repaired:** Main now connects session save/load, retains genuinely earned unpaid completion through cold Main and refused resets, and commits reward acknowledgement once. The reviewed focused gameplay test passes 49 checks; exact `189124deb` private checkpoint qualification passes 26 source and 26 package suites. The shared startup repair and bounded source/PCK/standalone Windows/Linux interruption checks pass on published `b86d350ff`, with matching default/station-defence installed acceptance also passing. Finish ordinary-play and final-candidate acceptance; other source versions and recovery contexts need their own checks. The older exact `189124deb` full matrix finished FAIL (1,030/1,031) and cannot qualify the repair. Legacy terminal history grants no entitlement; recovery replays no combat actors, damage or leases. Complete remaining other-family write-failure recovery through their actual owners. Cover accepted start/early progress followed by rejected later writes, legitimate terminal completion, payment retry and failed/aborted reset after saving recovers. Rejected reset must preserve session, director, events and disk; each genuine run must receive at most one credit. The packaged missed-start fix is not full race or Patrol qualification. Navigation must work without debug markers, using fixed destination/return landmarks; check the agreed nearby-cluster maximum travel-time envelope through normal flight. **2026-10-08:** `efa1e10af`, now packaged in `7748240`, preserves the failed mining receipt across a rejected duplicate and prevents repeat successful persistence; the real binding/save/re-entry regression passes 14 assertions in source and package.
-- [ ] **Qualify each implemented world's full physical round trip.** For Ember, Aurora and Rime, fly from Mudds through cruise and arrival, land, disembark, traverse authored routes, complete/abandon activities, reboard, take off and return to the actual home berth using normal controls. Include save/re-entry and repeated visits. Acceptance: no precision jitter, tunnelling, discontinuity, stranded pilot/craft, invalid support, stale survey/reward or unbounded streaming growth; actual package and minimum/target hardware pass. Qualify the complete ordinary-controls automated journey on the current package.
-- [ ] **Resolve remaining planetary content and presentation gaps.** Review terrain/LOD, atmosphere/entry including heat and compression effects, cloud shadows and weather response where applicable (with documented models, units, transitions and performance trade-offs), sky/clouds/weather/wind, day/night and sun/moon lighting, water where appropriate, surface/interior audio, landmarks, structures, hazards and activity/reward identity against each authored world's Phase 10 contract. Complete missing pieces without making every catalogue entry visitable by implication. **2026-10-08:** Rime's spent-heat save/reload policy is implemented and tested in `8426f3ef1`, including actual disk-precision receipts and whole-Main restoration; it is included in checkpoint `6affa1b`. Acceptance: every shipped destination has a substantial reachable landing region, multiple navigable landmarks, recoverable failure and a reason to return. Its reusable world contract covers coordinate frames/rebases, terrain LOD/collision, persistence, biome/material layers and streaming ownership; visuals and sound remain coherent from orbit to ground and back. Add further promised worlds one at a time only after the preceding loop passes; avoid procedural emptiness and preserve Mudds Shipyards as the social and logistical heart.
-
-### 4. Complete multiplayer as a supported game mode — Phase 7
-
-- [ ] **Close remaining fleet/crew replication gaps.** **Remaining baseline acceptance:** `0a7c4a252` fixes unavailable solo-chair selection and corrects the real menu/boarding fixtures; focused source and packaged boarding checks pass. Qualify promotion, seat-ledger and berth handback on the final combined candidate and complete matrix. Preserve the original failures and existing host authority. The earlier packaged remote-helm failure is retained history; the reviewed `94da8f0c0` package passes its focused remote-helm check. Complete full-source and native normal-controls acceptance before closing this task. Finish reachable boarding/seat interactions for supported roles; injected occupancy alone does not establish a playable crew route. **2026-10-09 engineer delivery:** ordinary Jovian chair selection and finite host-owned repair, including movement-stream startup recovery, are integrated in `102e47f03`; the real separate-process source route passes 64 checks. The package-peer launch and independent negative clocks are repaired in `2205dc35f`, with source64 and prior exact-package67 passing. Matching Windows/Linux checkpoints and their own peer routes are published; remaining delivery is native/installed ordinary-role acceptance; do not reimplement the delivered role or relax authority limits. **Gunner source delivery integrated in `53c0f1f8c`:** ordinary separate-peer gunner71 and engineer64 pass, including real host damage, seated controls, stand/reseat, authenticated migration, post-migration reseat/FIRE, powered disconnect, unrelated craft reset preservation, host-local chair recovery and usable solo handback. Solo95/body163/adapter94/migration33 also pass with unchanged source/cache and actual zero exits. Matching gunner checkpoint `b67032fa2` is published with source/package qualification; complete native/installed/endurance and final-candidate acceptance; preserve earlier failures and do not assign these delivered fixes again. Audit production sessions across supported pilot/gunner/passenger/engineer roles, craft switching, moving cabins, projectiles/audio, damage/repair, landing, destruction and respawn. **2026-10-08:** client-hauler launch-cue dispatch with duplicate/late-join suppression (`848244927`) and station-frame alignment for all shipped GameFlow projectile/effect channels (`6affa1b97`) are implemented, tested and included in checkpoint `6affa1b`. Native multiplayer, rendered and audible qualification remain open. Acceptance: peers see and hear accepted actions coherently, seats/entities cannot duplicate, ownership UI is clear, and disconnect/session-end restores usable solo controls.
-- [ ] **Complete remote engine and landing/dock presentation.** **Implementation delivered:** `2e4ffb6` fixes the independent host start/stop/docking reproduction: observers now display committed exhaust/canopy/readout and all-nine operation state. Clean source and five-process exact-package checks pass; applicable native gameplay and rendered acceptance remain open. Project committed visual state through the existing craft snapshot without taking over engine, flight, berth or boarding authority. Acceptance: independent current/late clients display all nine supported craft correctly, including a host on foot, component damage, parked craft beyond movement expiry, origin rebases and quiet late adoption. Repeated disconnect/re-entry must restore the exact retained solo visual state and live accessibility policy. Qualify the complete nine-craft ordinary update and forced-full late-join snapshot within the existing packet/fragment budgets; a small subset or movement-only byte count does not close this gate. The owning exact-package check now passes 151 assertions across five independent peers; complete applicable native normal-controls automated gameplay and rendered acceptance before closing this task.
-- [ ] **Complete supported remote helm actions and their real local-input prerequisite.** **Reviewed packaged repair:** the original `0a7c4a252` export failures remain retained. Fixture correction `94da8f0c0` waits for accepted host pose presentation before physical approaches and passes fresh independent-peer checks with both peers loading the exact same package. Retain its completed full FAIL, qualify the newer exact source and complete normal-controls/native acceptance; focused passes do not close this task. Cover initial boarding and retained-cabin reconnect before roll, stall recovery, landing and solo handback. Retain reservation/authority guards, original deadlines and both historical failed package runs; a prepared export or passing source check does not qualify the candidate. **Independent reproduction, 2026-10-08:** an admitted production client has local input-source authority `1` while its actual peer ID is greater than `1`; ownership validation refuses sampling despite valid focus/profile, so local throttle and roll commands are neutral. The older axis regression sent intents directly and did not establish normal client input. `39ca3ee` is merged and packaged as `ef4ad14`, correcting this source binding and barrel-roll delivery; host landing routing is now delivered in `9ab49e6`, with docked client exit/reboarding delivered in `8e05bf3` and seated repeat takeoff delivered in `6092a52`; full/native acceptance is specified below. Restore the retained input-source identity across release, failed/cancelled joins, disconnect and Main re-entry while preserving host flight authority. Name the supported pilot actions, qualify their boundaries in [Moving interior latency](docs/MOVING_INTERIOR_LATENCY.md#what-remains-before-broadening-player-counts), and integrate missing intent through the existing host authority. Acceptance: independent host/client processes agree on accepted and refused actions, engine/landing/docking outcomes and ownership, including a host on foot, stale input, seat transfer, craft switching, failed joins and session recovery. Visual replication alone does not complete remote action support.
-- [ ] **Qualify honest remote-command recovery after host simulation stalls.** **Bounded implementation/package delivery in `d49bde8`:** an actual host Main/craft physics stall left the same valid remote pilot ahead of the command window throughout the observed recovery interval (zero accepted commands, 150 ahead refusals over 600 continuing steps after restoration). The existing validated current-pilot craft sample now refreshes the adapter's boarding-clock anchor; duplicate/stale samples leave both the sample and heard frame unchanged. The outer canonical snapshot tick remains independent of the boarding clock. Strict monotonic sender stamps converge without a new stream or seat regrant, and host limits are unchanged. The final regression observes continuing throttle recovery within 180 client steps, then completes the original fresh-roll, landing and retirement checks; exact-package peers pass 225 assertions. **Immediate-action implementation/package delivery in `d448e3f`:** real observed-anchor gating now holds outgoing sequence/stamp while retaining sampled valid actions; invalidation revokes deferred actions. Default 600-step roll/landing stalls preserve the original two-second deadlines, no tick-ahead refusals and exactly-once landing; exact-package peers pass 247 assertions. The earlier immediate-action red and first detached-fixture failed run remain retained. Remaining acceptance: supported-craft native normal-controls/latency/endurance and the newer exact-source full matrix. Fresh throttle, barrel-roll and landing must execute once within the supported recovery/action contract; stale/retired/forged input remains refused, ownership and solo restoration remain intact, and existing tick-ahead, rate, queue and packet limits remain unchanged. Keep the older intermittent second-landing failure separately unexplained unless a causal reproduction ties them together.
-- [ ] **Complete remote landing, post-dock disembarkation and craft reuse.** **Bounded delivery:** `9ab49e6` routes confirmed pilot landing requests/completion/abort through the existing host craft/berth owners. `8e05bf3` adds host-confirmed docked exterior exit, hatch/cockpit reboarding, two reuse cycles, interruption/reconnect recovery and host-other-craft camera preservation; eleven clean source suites pass 847 assertions and exact-package host/client checks pass 213, including two embedded-PCK checks, with zero diagnostics. Unsafe airborne exterior departure is refused and cabin helm release remains supported. **Seated repeat departure delivered in `6092a52`:** the existing owner retires the exact newly occupied physical/network berth and restores free flight without resetting completed return/guided state. Pending reserved approaches and active landing assists remain protected. The initial wider guard failed real cabin/guided return checks; the corrective guard passes eight clean source suites/560 assertions and exact-package seated/cabin checks/163 assertions, with zero diagnostics. Remaining work: qualify the newer exact-source full matrix, investigate the retained unexplained intermittent second-landing witness, and qualify uninterrupted repeated normal-controls/native journeys across supported craft. Acceptance: independent packaged peers can approach, request, complete or abort docking with the host aboard another craft or on foot; stale/released seat requests are refused, occupied berths remain protected, and disconnect or craft loss releases the correct lease and permits recovery. Qualify uninterrupted normal-controls landing/disembarkation and repeated reuse on supported craft; retain the earlier unexplained command-clock witness without weakening admission limits. Complete full-source and applicable target-hardware acceptance before checking this item off. Remote exhaust/canopy presentation alone does not satisfy this task.
-- [ ] **Qualify fleet hull/component damage, repair, destruction and regeneration presentation across supported craft and roles.** **Implementation delivered:** `ce15b5c`, packaged in `f889ca9`, projects committed host hull/component state through the existing craft snapshot and a separate retained visual rig. Independent source/package peers cover first-observation component-only damage, current/late destruction, collision suppression, real berth regeneration, epoch/life rejection, damage retained after movement expiry, local-flight eligibility and exact solo restoration. Remaining task: exercise each supported craft/role in native normal-controls play, including component repair within the same life, loss while piloting/crewing, repeated regeneration and whole-Main recovery. Acceptance: peers display each committed outcome coherently; old generations cannot revive a hull; flight/weapon/component/berth authority stays with its existing owner; no repeated hit/explosion or reward; retained local visibility/collision/damage and live accessibility policy restore correctly.
-- [ ] **Qualify the implemented convoy actor lifecycle in native gameplay.** `9193c58` implements tender/raider pose, health, destruction and retirement presentation, including generation/replay fences and retained solo recovery. The independent four-process exact-package probe passes 119 assertions, including dead-state late join. Checkpoint publication is complete. Remaining task: exercise visible actor/bolt alignment, damage readability, current/late joins, activity reset and disconnect through native normal-controls convoy gameplay. Acceptance: peers see the committed outcome once, stale generations cannot revive actors, solo recovery remains usable and the escort reward still commits once.
-- [ ] **Qualify Torpedo Run authority and solo recovery.** **2026-10-08:** this reproduced defect is fixed in `9e7545f`; source and package lifecycle tests pass, including retained timer/distance recovery. Remaining task: exercise the implemented suspension, flight retirement, solo recovery and live-host adoption through normal gameplay in independent packaged host/current/late-client processes. Acceptance: client joins, failed/cancelled joins, disconnect and whole-Main re-entry produce no duplicate launches/hits; solo play resumes correctly; host/current/late-client package processes see each supported seeker once. Work in progress is not completion.
-- [ ] **Finish remaining travelling-weapon and moving-crew integration.** Check for any unsupported shipped weapon channel and join production hatch/body/prediction behavior across separate Input singletons and frame clocks. Inventory each supported craft/role against an ordinary physical hatch/chair route in a live session; implemented nonpilot network routes include Jovian engineer, Bulwark gunner, Halyard passenger and Cinder Loadmaster manifest readiness. Their bounded source/package checks are recorded above; complete native ordinary-controls and endurance acceptance and any additional roles required by the final roster. Preserve delivered routes while finishing remaining ownership prompts and input restoration through existing authorities; injected seat assignments and replica presentation alone do not satisfy playable integration. **Already delivered:** shared host Picket actors/cues and lance flights, retained solo Picket charge and cockpit selection are integrated and package-tested in `e50e908a4`. Emberline bolt presentation in `4c4be5430`, packaged in `1c1b538`, covers live-pool late joins, reduced flash, destruction/retirement, simultaneous disconnect and retained solo convoy recovery. Acceptance: supported weapons and crew work in independent host/client processes with coherent lifecycle, no client-created combat authority and latency/resource costs within the supported player/crew limits. Keep larger crowd capacity unqualified until its existing snapshot-budget constraint is resolved and tested.
-- [ ] **Qualify the production server-browser and connection flow.** **Bounded recovery fix delivered in `591f3f7`:** sort/filter changes after timeout or expiry cannot resurrect retired rows or replace retry/cancel guidance; changes during refresh preserve the pending request and waiting state. Source and exact-package presenter/HUD/focus/manual checks pass 156 assertions each; clean checkpoint startup passes. Supported-platform discovery/join/retry and controller acceptance remain open. Exercise the existing LAN discovery, browser presenter and session integration through normal menu controls: discover, refresh, select, join, enter a crew session, disconnect and retry. Include expired/stale/full/unreachable servers, cancelled/failed joins and controller focus. Acceptance: native independent clients can find/join supported sessions and recover from failures without developer commands, stuck menus or lost solo controls. Extend the existing browser rather than recreating it.
-- [ ] **Pass multiplayer and endurance acceptance.** Run a supported-platform server/two-client ordinary-controls automated check and the existing 30-minute two-client soak. Cover seat races/transfers, cabin walking/sleep, late join, loss/jitter/reordering, stalls, disconnect while boarding/piloting/landing, reconnect, destruction and Main re-entry. Acceptance: no authority divergence, duplicate seats/entities, unbounded queues or resource growth; tick/bandwidth budgets hold and the complete solo gate remains green before raising player counts.
-- [ ] **Resolve planetary travel during multiplayer explicitly.** **Current next actions:** complete canonical shared journeys on the accepted integrated source; the historical combined284 promotion is superseded by the accepted `15dc882f7` full local regression and subsequent focused checkpoint deliveries. Published2bb and frozen284 pass the scoped shared crew/survey checks; actual published2bb PCK97 now verifies remapped client survey controls, once-only reward retry and physical same-body reboarding through the running package. Complete canonical shared journeys on the accepted integrated source. Rime shared landing-pad exit, owned boundary and same-body reboarding are delivered in reviewed/pushed9aa; actual full-client37 and defaultAurora97 pass on the same frozen source, including session/scene retirement and guard cleanup before disposal. The matching0f2 paired checkpoint and actual package37/97/223 checks are published above. Shared Rime home return is integrated through the existing world-exact authority and home-berth owners; complete canonical qualification remains open, and admission alone cannot qualify its physical return. Preserve original focused300/canonical900 limits. Complete ice-core survey/cold-exposure ownership and canonical two-client round trips; pad-only access cannot close this whole-world requirement. Preserve the causal off-pad and retirement failures and retain actual support, gravity and scene/lease/world fences. The pre-load/landing results below are historical and remain retained. Bounded shared Ember cruise and coordinated origin rebases are integrated and published in `fbfcf6c6a`; the full journey remains restricted and unaccepted. Earlier canonical trips reached streaming and typed handoff but failed landing. The latest retained cost run `38714` misses the 650-second typed handoff before destination load and yields no landing-cost samples; diagnose actual pre-load cruise cost before assigning an optimization. Chair repair `f0ad6f7d6` subsequently passes isolated source49 and ordinary shared cruise115; final review/integration are complete, while fresh Windows source/PCK acceptance, including later floor-support and numerical-residue repairs, passes in `99d51e28a`; matching Linux acceptance was pending at that historical checkpoint. Current paired checkpoint scope is recorded above. Complete these dependent production steps through the existing authority owners: (1) actual canonical arrival and physical landing within unchanged deadlines; (2) landed-host/lease-fenced crew disembarkation with authoritative terrain support, preserving an intentional standing host without treating it as pilot loss; (3) genuine host-owned relay observations and durable once-only progress/reward; (4) persisted completion issuing the current return manifest, ordinary route/proximity/physical reboarding and confirmed crew hatch admission; (5) physical return and home docking; (6) equivalent Aurora/Rime integration, including craft/projectile/moving-crew updates during expeditions; (7) two-client round trips with late join, cancellation, pilot loss/disconnect, save/re-entry and repeat-visit recovery. No empty surface composition or shared-only exception may bypass the ordinary survey/reboard dependency. Acceptance: complete included journeys work through ordinary controls on the matching package, preserving authority and usable recovery. Any excluded world/role must be explicitly deferred by the owner with clear destination refusal/help; the bounded cruise does not fulfill the full shared-planetary ambition.
-
-### 5. Meet performance, accessibility and audio targets — Phases 9 and 10.2–10.3
-
-**2026-10-08 runtime fixes:** `3a49d5af3` preserves controller focus on Back when the Destination Board refreshes, preventing the next confirm from unexpectedly requesting travel. `9993226a2` retains the picket lance reduced-flash setting until actual allocation, removing an unintended dormant cost of 208 triangles, four renderers, two lights and nine nodes from both census scenarios while preserving first-shot and live settings behavior. Existing controller and reduced-flash regressions reproduce the old failures; integrated production/geometry/combat checks pass. Native GPU performance, real controllers and rendered acceptance remain open. The subsequent Cinder forward-bulkhead fix is packaged in `c42b33f`: its isolated before/after review confirms removal of a visible fight, and fresh-profile censuses show exactly 12 fewer triangles in both scenarios without changed renderer/material/light/node counts or relaxed budgets. The existing seam audit now records this fixed construction and the Bulwark console/floor contact as an occluded nondefect; the historical whole-scene totals have not been rerun.
-
-- [ ] **Benchmark and optimize on representative native hardware.** Use the existing minimum/target profiles and benchmark runner for the station, fleet/cabins, combat, loaded Cinder and all planetary journeys. Record p50/p95/p99 frame time, CPU/GPU time, RAM/VRAM, geometry/draw/light/audio costs, startup and long-session growth. Use the existing benchmark windows (at least 3,600 warm-up frames and 60 seconds, then 18,000 measured frames and 600 seconds per scenario); obtain actual GPU/VRAM readings using platform tooling and explicitly evaluate the results against budgets. Use Gate E's published 1080p High proposal (p95 ≤16.7 ms, p99 ≤33.3 ms, no post-warm-up frame >100 ms, peak working set ≤4 GiB) until an explicit hardware-backed budget revision. Acceptance: agreed budgets hold with useful headroom; affected player views remain correct after optimization. Software rendering does not qualify native GPU performance. The current merged geometry/material census must also meet the existing ceilings; native frame-time acceptance does not waive those budgets.
-- [ ] **Complete real-device controls and accessibility review.** Use keyboard/mouse and supported physical controllers through menus, remap/conflict/reset, boarding, every required flight/crew action, activities and planetary return. Review minimum/default/maximum UI scale, 4:3/16:9/16:10/21:9/32:9, focus, glyphs, deadzones/curves/toggles, captions, colour-safe cues and reduced motion/flash. Acceptance: all required routes are completable without switching input devices, unreadable/overlapping UI or focus traps; settings survive restart and reset correctly.
-- [ ] **Finish authored audio and the real-device mix pass.** Review station/flight/surface/activity music, ambience, all fleet weapons/engines/damage/repair/payload cues, remote crew cues and interior/exterior transitions on real output devices. Complete missing authored sounds and tune balance, clipping, latency, repetition, reduced dynamic range and caption coverage. Acceptance: critical cues are audible and understandable in actual play, transitions are coherent, and voices/resources clean up on unload. Dummy-driver runs establish neither audibility nor mix quality; audible tests require explicit authorization. **2026-10-08:** `774824004` adds Aurora's distinct original coastal loop and a bounded single-output PCM mixer while retaining the cabin voice; source and exact-package audio/lifecycle checks pass, including production landing/disembarkation. Human listening was not performed for that delivery.
-
-### 6. Harden and ship one exact release candidate — Phase 9
-
-**2026-10-08 stabilization:** `28fc59445` prevents backup rotation from moving/deleting unsupported newer-schema saves; a real-file regression fails before the fix and passes afterward. The existing installer verifier now executes genuine old→new→old hash/provenance/startup checks and guarded failure cleanup. The initial native `fc20b84`→`6affa1b` probe exposed a skipped overwrite that returned success while advancing metadata. `ce2dfa065` stages and atomically replaces the payload with bounded retries; a blocked replacement exits 2 before changing metadata. The permanent `3cc442fda` native probe now passes all 11 steps on fixed installers: clean `fc20b84` install/startup, locked-target preservation, upgrade to `28fc594`/startup, rollback to `fc20b84`/startup, uninstall and retained-data/cleanup checks. Exact executable hashes and commit identities match at every stage. Both installers use the fixed packaging code; this does not qualify legacy rollback packages or the final release candidate. Interactive installation, interrupted in-world/final-candidate recovery, signing, other desktop platforms and hardware gates remain open. Historical installed-startup recovery was qualified for `6092a52`; the earlier published qualified installer is `e7dedc2`. Published unsigned `01e6ec5ae` now passes 11 default and 16 combined steps, as recorded below; verifier integration and corrected cancellation parent-exit acceptance are complete. Other newer checkpoints cannot inherit that result.
-
-**Installed hulk recovery capability — reviewed author `e5dade1aa`:** the existing Windows installer verifier now accepts the pilot-only hulk selector. It requires genuine earned breaker completion, an unchanged terminal, one permanent generation-matched cell receipt, actual safe-home Resume/throttle and preserved production settings/cargo. Legitimate automatic Boot or running-retry payment is accepted; existing private-profile, cancellation, owned kill/reap and crash cleanup contracts remain. Five existing focused verifier tests pass under Linux PowerShell with actual exit 0; root verifies all three integrated files match the approved tested author. Actual matching `709de858a` installer compilation and native default11/hulk pilot16 acceptance now pass and the installer is published. Real installed kill/restart pays once during Boot, with exact terminal/settings/cargo and usable safe-home controls; root fresh CIM cleanup and all 96 retained hashes pass. The staged on-foot route and real breaker do not establish ordinary physical travel, hardware review or other installed contexts. Compiler build-time `NOT_RUN` stays immutable; separately executed acceptance is recorded in the installer notes.
-
-- [ ] **Finish production crash and save recovery.** **2026-10-08 installed-startup acceptance delivered:** the existing installer verifier now exercises real target `9ab49e6` backup recovery and unsupported-newer document retention; optional 13-step and default 11-step native runs pass, including rollback/uninstall. Settings/tutorial payloads survive legitimate recovery writes; unsupported primary/pending/backup/history bytes remain unchanged. Installed OS-kill startup acceptance is also delivered in `304a55ec1`: three actual owned kills, fourth-boot safe-start recommendation and matching crash journal, exact settings/tutorial retention, menu readiness and orderly shutdown pass within a 15-step native run; fresh default compatibility passes 11 steps. The earlier published qualified `e7dedc2` installer repeats the complete 15-step native recovery contract successfully, including exact upgraded payload, actual kills/journal, backup recovery and newer-data preservation through rollback/uninstall. The published unsigned `01e6ec5ae` installer passes 11 default and 16 combined steps using reviewed verifier author `622ee4d5`, merged as `41c64b880`. Its installed activity fixture performs a real owned OS kill/reap, fresh restart, exact durable Convoy-boundary recovery and single payment, with protected data retained through rollback/uninstall. The verifier is integrated, installer published and corrected cancellation passes with actual parent exit 1, expected cancelled FAIL and cleanup PASS; the first wrapper0 attempt remains retained. This does not qualify full craft/seat recovery, ordinary-controls gameplay or final-candidate crash handling. Extend the existing retained settings/store, safe-start and diagnostics paths where those production gaps remain. Exercise interrupted writes, corrupt/newer documents, backup recovery, migration, retained saves and repeated world/session re-entry. Bounded GameFlow-owned race, patrol and completed-convoy recovery, including paid convoy reset-IDLE, are integrated and packaged in `15d799d`; failed/aborted convoy reset recovery is implemented and exact-package qualified in current `7f4e6f1`; complete their remaining native/crash acceptance and cover unpaid terminal rewards and already-paid acknowledgements for patrol, convoy and every other shipped reward-bearing activity; reset/retry must preserve owed progress. Include paid completion → reset → fresh Main → new completion, and failed/aborted run → reset → fresh Main → new completion; saved generations must advance safely and a later legitimate reward must remain payable exactly once. Resolve prolonged checkpoint-write failures and define a safe policy for ambiguous legacy reward records without manufacturing a payment entitlement. The explicit startup-loader probe entry is delivered in `01e6ec5ae`, using Boot's existing Main and store. Actual source/Linux-PCK and exported Windows readiness → owned OS kill/reap → same-profile fresh restart checks preserve the exact durable Convoy state, record one crash and pay once. The earlier ignored-script Windows attempt and helper log-sharing failure are retained. That earlier bounded fixture explicitly rebinds the saved craft. **2026-10-09 safe-recovery delivery (`f6b24358b`):** an explicit solo Resume now reacquires the real saved pilot at the safe home berth through existing boarding/reservation owners; supported on-foot recovery retains the craft preference. Final source/PCK focused checks and actual PCK/exported-Windows kill/restart prove the real cold-resumed seat and ordinary synthetic throttle before fixture continuation, with durable activity/debt preserved. Invalid or unsupported contexts retain safe fallback; the offer names the existing saved-planetary-visit exception. This does not restore original airborne pose or qualify all crew/docking/planetary states, uninterrupted human controls or final release-candidate installer acceptance. **Cabin/bunk delivery (`3a800bfb4`):** actual live cabin and reserved ShipBunk rest capture now survives fresh Main as awake, supported cabin recovery at the saved craft’s home berth. Source/PCK checks prove fresh ownership, real-file reload, ordinary pilot retake/deck exit and preservation/payment of owed rewards. Sleep and original flight pose are not replayed. Cabin/rest OS-kill and installed acceptance were NOT_RUN on that earlier `3a800bfb4` checkpoint. **Later delivery (`1e47755a8`):** pilot/cabin/rest OS interruption passes on source, Linux PCK, exported Windows and the matching published Windows installer; installed default11 and three separate16-step contexts pass. This qualifies the stated safe-home recovery on that source, while other required crew roles, docking/planetary/full-activity recovery, repeated normal-controls recovery and final-candidate acceptance remain open. Halyard passenger sit/stand and installed crew recovery were subsequently delivered on `27ffe71da`; the matching `f0e2c590a` installer now separately passes default11/all four16-step qualification and is published, while newer `4311c94e4` installed acceptance remains `NOT_RUN`. Final-candidate acceptance still remains open. Retain the existing installed interruption regression, complete the remaining states and qualify repeated recovery through normal controls on the final installed candidate. Name the expected resume or safe-recovery state for each scenario: on foot, piloting, seated crew, docking, active activity and planetary visit. Verify player location/support, craft and berth ownership, seat claims, usable controls and the route back to normal play; the crash journal alone cannot satisfy these checks. Acceptance: valid data survives, unsupported data is not overwritten, recovery remains usable, diagnostics contain no secrets, and no crash/re-entry can duplicate rewards or strand a craft/seat.
-- [ ] **Qualify installation, updates and supported desktop platforms.** Reuse the implemented NSIS builder/verifier and signing tooling; the `8e84c94` installer result is historical. Test the final candidate's clean install, old-to-new upgrade, rollback, retained/corrupt user-data recovery, interactive installer and uninstall. Preserve user saves on uninstall. Build and check each supported desktop target promised in Phase 9; record any owner-approved platform deferral. Windows retains export, archive, payload and signature checks, without mandatory native execution or installation tests; Linux runtime and installation checks remain required. For Linux, native-export launch support is delivered in `503f361ba`: the exported ELF runs its embedded game without path/pack/script overrides. The published `f139257f6` binary/tarball pass both headless menu startups and all four pilot/cabin/rest/crew owned kill/restart checks; the existing PCK pilot regression also passes. The original failed argument invocation remains retained. Headless installed-entry launch, safe quoted paths, entry removal and retained-save checks now pass on the published archive; a stock desktop parser was exercised only with an inert stub. Complete graphical direct/desktop-entry launch and ordinary-play acceptance on a clean Linux desktop; Linux/WSL headless checks do not qualify native GPU, physical input or audible output. Acceptance: installed binaries match the candidate and its release version/build identity, launch and play correctly on every supported clean platform, and update/uninstall behavior is verified.
-- [ ] **Complete all required graphical capture gates.** The required caption-presenter harness has actual source1dc before/after1600×900 Forward+ captures for the c1 caption fix, with source/index/cache and owned-process closure. No human stage is claimed; final-source registry/handoff and the other required captures remain open. The existing [graphical harness registry](docs/GRAPHICAL_HARNESS_INVENTORY.md#required-graphical-readiness) currently reports **3/13 source/image declarations verified** at their named exact sources (`06d22013a` caption presenter, `e159ac3c5` freighter and `689e2ed0e` freight berth, 2026-10-17); this is not final qualification of all sets on one candidate. Its human-inclusive report remains **0/13 ready, with 33 blockers**: 20 machine stages plus 13 owner-excluded human stages. Run the thirteen required harnesses on the chosen frozen candidate using an isolated display and Dummy audio; verify their actual image inventories and inspect original-resolution images. Fix visible defects and repeat affected captures. Acceptance: every required source-freeze and image-inventory stage is genuinely complete. Human-review stages in the existing registry are excluded from this completion requirement. Historical/supplementary captures and metadata-only validation cannot close this task; target-GPU review remains separate. **2026-10-09 bounded capture:** the unchanged player-motion harness produced all nine required 2560×1440 images on exact `ed359040c` using isolated X11/Dummy/software Forward+. Original-resolution agent inspection found no concrete visible defect; complete source/import hashes stayed unchanged and all owned actors are absent. This does not complete the registry source/image/human stages or native-GPU acceptance; human review remains `NOT_RUN`.
-- [ ] **Complete release licensing, trusted signing and distribution.** Record project licensing and asset/source redistribution clearance; retain the owner's settled creator-permission account without implying a written grant. Configure a trusted certificate outside the repository and use existing tooling to sign/verify executable, installer and uninstaller; development signing does not qualify. Verify trusted signatures and the expected publisher for the game, installer and uninstaller using applicable signing tools; native Windows execution is not required. Acceptance: public-release rights are recorded, supported artifacts are trusted-signed, checksums and concise player-facing notes identify exact source, limitations and actual validation.
-- [ ] **Run final release acceptance on the exact distributed candidate.** Repeat affected full-matrix, package, applicable native solo/multiplayer, controller/accessibility, audible, performance, endurance and install checks after the last relevant change. Acceptance: zero open P0/P1, reviewed P2 dispositions, only explicitly accepted residual risks (including `RENDER-001` while applicable), all promised phase outcomes either completed or explicitly deferred by the owner, and downloadable artifacts match the tested source. Use the existing [release evidence tool](docs/RELEASE_EVIDENCE_TOOL.md) to bind the final source, matrix and exact executable bytes and generate the candidate record and `SHA256SUMS`. The integrated [native Windows startup command](tools/release/run_windows_startup_check.ps1) now provides bounded silent direct/ZIP acceptance with exact artifact hashes, private userdata and whole-Job cleanup; its published-checkpoint startup and 11 failure cases pass, but it does not replace installed, gameplay or other release checks. Keep unperformed gates `NOT_RUN`.
-
-### 7. Complete the evidence-dependent original-game scope — Phases 1, 3 and 4
-
-- [ ] **Resolve historical reconstruction dependencies and deliver the remaining researched fleet.** Seek legally available footage/models that resolve station adjacency/scale/version conflicts, Torrent B5 and Zenith B7 recording/build provenance and continuity, Zenith naming, and Arrow/Jovian name-to-model identity. The intended original roster remains Torrent, Arrow, Jovian, Titan, Vortex, Paradox, Katana, Predator, Dynamic, Utopia, Salyut and Zenith. **Missing craft definitions:** Titan, Vortex, Paradox, Katana, Predator, Dynamic, Utopia and Salyut. The four current original-inspired candidates still need the applicable evidence and fleet acceptance; the five modern designs do not replace those eight original commitments. Build each newly supported craft through the existing source-art/definition/boarding/combat/package pipeline with readable lateral role trade-offs. Acceptance: an independent reader can reproduce bounded name-to-model/topology claims from the source ledger and verify matching art/runtime wording; evidence-backed claims have the required tied views and provenance, and each included craft passes the fleet gates. Missing external evidence stays an explicit dependency; owner-approved modern interpretations must remain labelled as such. A release of the current nine craft does not silently complete this original-fleet ambition.
-
-Original-game recognition feedback may be collected optionally to tune permitted reconstruction/modern interpretation boundaries. It is not a completion requirement and never upgrades evidence status or authenticates a historical claim.
-
-### Definition of project completion
-
-Close the consolidated tasks above only when their acceptance conditions hold. Then reconcile each original Phase 1–10 open item against the delivered game: mark it complete with bounded source/build and acceptance references, or record an explicit owner-approved scope deferral beside it. Historical checkpoint notes remain historical. The final distributed candidate must satisfy the release gates, have zero open P0/P1 defects and reviewed P2 dispositions, and match the tested artifacts. Any deferred original scope remains visible; a milestone release does not silently fulfill it.
-
-### Concrete blockers to resolve next — assessment update 2026-10-10
-
-| Existing task | Specific remaining action | Acceptance before integration or closure |
-| :--- | :--- | :--- |
-| Checkpoint-race backup trust (§3, §6) | Integrated `819c349f3` has accepted source and matching published Windows/Linux `baf082680` package coverage. Preserve genuine pre-fix and fixture failures. Complete native/installed interruption and final-source acceptance rather than repackaging the same closed milestone. | Fresh Main/direct payment refuse untrusted history; genuine primary restoration and later legitimate payment work. Accepted source/package checks retain 15 known settings warnings and zero script errors; native gameplay, installed recovery and final-source qualification remain open. |
-| Platform Patrol backup trust (§3, §6) | Integrated `8fb2a94ec` has accepted source and matching published Windows/Linux `baf082680` package coverage. Preserve diagnostic `814184f13`, its route-ID fixture mistakes and failed race-only `bb1d74c4a` attempts. Complete native/installed interruption and final-source acceptance. | Default133/backup26 and shared authority checks preserve valid-primary retry and once-only payment while refusing recovered/missing provenance. Native gameplay, installed recovery and final-source qualification remain open. |
-| Jovian cargo backup trust (§3, §6) | Integrated `aae062884` refuses backup-derived cargo restoration and payment before inventory, lifecycle or receipt mutation. Existing cargo120/authority44 checks pass on exact accepted runtime/test bytes, including valid-primary recovery. The pre-fix 108 PASS / 12 FAIL reproduction and fixed-runtime 116 PASS / 4 fixture FAIL remain preserved. Matching Windows/Linux `ecdf5032a` package and menu startup acceptance pass; complete native gameplay/installed and final-source acceptance. | Fresh Main refuses both ACTIVE and earned-unpaid fallback adoption. Ordinary controls, direct payment, repeated loads and teardown preserve fallback/quarantine bytes without a new receipt; genuine primary recovery and once-only payment still pass. Source and matching Windows/Linux package acceptance have passed; native gameplay, installed recovery and final-source qualification remain open. |
-| Asteroid threading session recovery (§3) | Integrated `8b2ec0f34` delivers the ordinary directory card, durable accepted ACTIVE cursor and genuine earned-unpaid terminal, one-time payment retry, paid-generation fence and transactional Reset. It also prevents automatic session/solo-context writes from promoting untrusted backup history. Focused final candidate coordinator33/lifecycle15/asteroid139/station-defence50 checks pass; all 13 integrated blobs match. Matching-package asteroid139 and shared checks, plus silent native menu acceptance, pass in published `39759e48f`. Complete ordinary native/installed acceptance, then uninterrupted round trips and repeats on the final candidate. | Destroy and recreate actual Main after saved ACTIVE progress, earned-unpaid completion and payment. Restore legitimate progress/debt, pay once through ordinary Start, refuse fresh-owner replay, then admit a later genuine generation after paid Reset. Refused writes and unsupported/recovered saves preserve settings/unrelated bytes and do not infer entitlement or restore actors. |
-| Beacon reset persistence (§3) | Implemented in `db21c3021`: ordinary Reset saves its prospective state before changing live progress. Unpublished refusal retains ACTIVE progress or paid COMPLETE acknowledgement; published sync refusal is reconciled only against the exact primary record. A changed or replaced owner is never reset after persistence callbacks. | Existing durable recovery suite passes 65 checks on byte-identical candidate runtime/test files, actual exit 0/reaped in 154.414 seconds within the original 1,200-second limit. Refused ACTIVE/paid resets, fresh Main, writable retry, next genuine generation, published-sync recovery and real callback advancement pass; source/index/cache/donor guards pass and all captured actors are absent. Two settings-default warnings remain; zero script/leak errors. Matching `db2a7bd25` package65 and silent native menu acceptance now pass; native gameplay and player acceptance remain open. |
-| Fabrication Annex service interaction (§2) | Implemented in `db2a7bd25`: one authored control exposes the existing repair-kit restock service, craft/kit status and refusals through ordinary walking and Interact. The existing repair authority owns the finite kit cap. Source-bound admission and live-query guards reject detached/replaced controls and fleet members; status text sits clear of the existing panel strip. No fabrication economy is added. | Existing production suite passes 38 checks in 28.989 seconds within the original 300-second limit on byte-identical final Annex/service files. Actual mouse look, connector/aisle walking, kit spending/restocking/cap, unsupported/in-flight/detached refusal, replacement, synchronous mutation and Main re-entry pass. Actual exit 0/reaped, all ten created actor identities absent, complete source/index/cache/artifact/donor guards pass; zero warnings/errors/leaks. Prior parser, input/setup, detached-query and early-sampling failures remain retained. Matching `db2a7bd25` package38/console9/Fabrication126 and silent native menu acceptance now pass. Applicable native gameplay and rendered readability acceptance remain open; isolated software rendering does not qualify target GPU performance. |
-| Ember return and runtime cost (§1, §3, §5) | Reviewed runtime cost reductions and fresh Sun-generation reads are integrated in `154ddde1d`. The final author `1d7175519` passes focused environment/Sun/bootstrap checks (79), the original surface loop (79 in 229 seconds) and completed return (13 in 258 seconds), with actual exit 0, zero diagnostics, unchanged all11,749 tracked-source/372-cache files and reaped actors. Measured setup walks needed more physical steps than the old fixed budgets allowed at normal speed; the fixture now derives each deadline from remaining route-axis distance, actual walk speed and physics rate, retaining the original reserve and 1,200-second outer limit. Every leg reaches its boundary at input release within that deadline; settling cannot create a pass. Independent review approves the change and its blocked/late-crossing negative checks. Earlier timeouts and walking failures remain retained. | Matching Windows-PCK focused79/surface79/return13 now pass actual exits0, zero diagnostics, original900/1,200-second outer limits, process-specific actual package/resource guards, actor absence and unchanged all tracked source/cache/package bytes. Complete the exact combined-source full regression; native GPU performance, uninterrupted ordinary-controls automated flight and final-release acceptance remain separate open gates. |
-| Halyard passenger and migration (§4) | Integrated `154ddde1d` passes all six combined-source routes: passenger67, engineer64, gunner72, boarding66, adapter94 and lifecycle54. Actual exits 0, canonical ready records, zero diagnostics, original limits, reaped actors and unchanged all tracked source/cache are verified. Host-confirmed distinct supported positions fix overlapping admitted occupants; migration preserves the authenticated body and berth identity. Atomic engineer receipts and supported readiness are integrated. Earlier failed isolated candidates remain historical failures. | Exact Windows-PCK passenger/engineer/gunner routes now pass70/67/75 with all three actual processes loading the requested package, original limits, peer exits/reaping and source/cache/package stability. The separate remote pilot handback fixture correction passes source267, exact `154ddde1d` package269 and fresh exact `dcd63d72b` package269; the fresh checkpoint is now published after its own relevant qualification; native graphical/network, endurance and full-regression gates remain open. |
-| Cinder Loadmaster and shared host-chair recovery (§2, §4, §6) | Integrated `a4fe6e7fe` supplies ordinary ramp/Interact entry and FIRE manifest readiness through the host-owned passenger ledger, without cargo-transfer or reward authority. Cinder97/Halyard67/Jovian64/Bulwark72/fleet20 pass; reviewed `b76bbf3e8` recovery172 passes on the combined source with seven known settings-default warnings and no script/engine/leak errors. | Fresh b3 Windows package crew100/recovery172/startup and native default11/hulk16/crew16/scan16 checks pass. The corrected external fixture passes all80 source and same-package soak checks; diagnosis proved valid-chair test staging and retained cabin ownership, with runtime unchanged. Windows checkpoint and installer are published; the frozen full regression retains five failures; current-source regression remains required. Accept ordinary native interaction and endurance on the final candidate; preserve the frozen full154 recovery170/172 failure. |
-| Moving crew and Picket disconnect recovery (§2, §4) | Integrated `e50e908a4` now passes all nine focused exact-Windows-package routes, standard probes 223 and strict startup. Earlier failed records and original inputs, timing bounds and rendered buffer checks remain retained. | The matching checkpoint and silent native menu smoke are complete. Investigate the fresh full-run host movement failure and complete native gameplay, hardware, installed recovery and endurance acceptance. |
-| Reliable crew acceptance receipts (§1, §4) | The existing engineer fixture now publishes `host.done` through temporary-file/flush/close/rename, integrated in `154ddde1d`. The combined source engineer route passes64 with both peer exits0 and a complete terminal receipt. Original partial-read and startup failures remain retained. | Matching package engineer67 now passes with a complete receipt and both actual peer exits0/reaping. This closes the bounded receipt defect; retain genuine peer failures and complete broader final-candidate acceptance. |
-| Matching installation and native recovery (§6) | The matching local unsigned `ca0afc4` installer now compiles and its embedded payload verifies; native Windows installation/recovery and signing remain NOT_RUN. Exact ca0 archive-extracted Linux pilot/convoy SIGKILL/restart passes with retained boundary, once-only payment and clean closure; other contexts and actual desktop-entry installation remain open. Earlier published `b3de8e299` retains default11/hulk16/crew16/scan16 acceptance on its own source. Earlier matching `d4a2cc564` installer is published: its own actual native default11/hulk pilot16 pass, including owned kill/restart and one Boot payment, preserved base user profile, independent cleanup and publication readback. Game/builder/verifier checkout is exact `d4a2cc564`; earlier installer acceptance remains source-specific. Complete the remaining required installed contexts and final-candidate acceptance; the staged hulk probe does not close ordinary physical travel or human/hardware review. | Exact installed candidate bytes pass clean installation/update/rollback/uninstall and required earned-unpaid interruption/restart scenarios with usable controls and one payment. A native menu pass or Linux execution of a Windows PCK does not close these gates. |
-
-After these blockers, the larger required deliveries remain: eight missing original craft; remaining station/fleet/world production and animation; supported multiplayer and scope decisions; uninterrupted ordinary-controls automated play, native hardware/controls/audio and all thirteen graphical reviews; then licensing, signing and final-candidate distribution. No percentage or finish date is supported until scope, owners and estimates are settled.
-
-## Implementation strategy — playable core first
-
-The phase and feature lists below remain the complete intended scope. This strategy changes **execution order and acceptance discipline**, not the destination. Work proceeds in small vertical increments: stabilize the current packaged game, add one bounded feature slice, restore every stability gate, then produce the next checkpoint build. A later phase may be researched or prototyped in isolation, but it does not displace unresolved core-loop defects.
-
-### Priority order
-
-1. **P0 — cannot continue safely:** editor/import failure, crash, corrupted save/configuration, invalid package, unrecoverable soft-lock, authority duplication, or a regression that can destroy or permanently strand gameplay state. Stop other implementation until reproduced, fixed, and package-verified.
-2. **P1 — core loop blocked or misleading:** cannot reach a required route without an unintended jump, visible walkable surface lacks collision, interaction/boarding cannot be acquired from its intended approach, character or craft presentation contradicts authoritative movement, landing cannot be acquired reasonably, required prompts are absent, or a texture/material defect systematically reverses or destroys scene readability. P1 work takes precedence over new art, rooms, ships, weapons, or activities.
-3. **P2 — playable but materially rough:** camera discomfort, poor control tuning, unclear feedback, local clipping, isolated visual mismatch, weak mix, avoidable friction, or recoverable lifecycle inconsistency. Batch these into short polish passes between P1 closure and the next content slice.
-4. **P3 — expansion and optional polish:** new modules, ships, combat breadth, multiplayer, destinations, decorative density, and speculative fidelity improvements. These remain planned below and resume only while the active prototype gate is green.
-
-Bug status is independent from severity: `CANDIDATE` → `NEW` → `REPRODUCED` → `FIXING` → `VERIFYING` → `CLOSED`. Use `NOT_REPRODUCED` when the recorded scenario produces zero failures in ten attempts across two documented configurations; use `ACCEPTED_RISK` only with rationale and owner. Never mark an unreproduced report closed. Every intake record includes stable ID/title, reporter/date, first/last affected source and artifact hashes, OS/CPU/GPU/RAM/driver/audio/input/resolution/profile, clean or retained user-data state, numbered steps, expected/actual result, failure frequency, affected loop beat, log/image/video paths and hashes, severity, owner, linked reproducer/regression, and disposition.
-
-### Stabilization stages
-
-1. **Gate A — reproducible baseline:** add a checked-in one-command runner that recursively discovers `tests/**/*_test.gd`, freezes the sorted roster, gives each suite a timeout, requires exit `0` and exactly one accepted terminal sentinel, counts anchored assertions, scans raw logs for failure/error/leak/orphan diagnostics, hashes every log/result file, and proves the runnable-source manifest is unchanged before/after. Use the runner-discovered sorted roster rather than a hard-coded suite total. Historical matrices remain in the dated archive; Gate A requires a new source-pinned record.
-2. **Gate B — stabilization closure:** reproduce or explicitly disposition every active P0/P1 and current review candidate. Each closed defect needs a before-failing/after-green regression, focused and full matrix, current-package scenario rerun, and independent verification for P0/P1.
-3. **Gate C — packaged core scenarios:** run three scripts without debug shortcuts. **Guided:** cold boot → begin → walk/board Torrent → apply thrust for same-tick automatic power → physical launch → targets/defender → lease landing → `1.5` physics seconds of neutral automatic shutdown → disembark → completion. **Sandbox:** traverse Central/Aft/Habitat/Freight/Fleet Dock; launch/land/exit Arrow, Jovian, Zenith, Halyard, Bulwark and all three Cinder craft; deliberately crash; recover on foot; regenerate and reuse a craft. **Settings/re-entry:** save settings → restart → pause/resume → camera modes → all required keyboard/mouse and current gamepad lifecycle controls. Require Guided 3/3 consecutive fresh-process passes, Sandbox 1/1, Settings 1/1.
-4. **Gate D — external tuning (retired):** the owner removed mandatory human playtesting, including the five-player, four-of-five, 30-minute and subjective-rating requirements. Concrete control/tutorial work and automated scenarios remain required.
-5. **Gate E — candidate/performance:** export from one exact clean commit with a unique build label. Record source commit, matrix record, Godot version, EXE size/hash, PE version, embedded PCK inventory, signing state, smoke result, and hardware. Initial proposed 1920×1080 High benchmark after 60 seconds warm-up: ten-minute representative route, p95 ≤16.7 ms, p99 ≤33.3 ms, no post-warm-up frame >100 ms, peak working set ≤4 GiB. Record CPU/GPU/RAM/driver/audio device; these are design budgets until representative hardware validates them.
-6. **Gate F — controlled expansion resume:** all nine current craft/package scenarios, frozen matrix, performance candidate, zero P0/P1, and no accepted core-loop P2. Resume the existing Phase 1–9 backlog with a WIP limit of one authority-bearing runtime slice. Every merged runtime slice invalidates relevant package evidence and returns through the affected gates before the next slice.
-
-Pause expansion again on any P0/P1, editor/import or full-matrix failure, two open core-loop P2s in one subsystem, Guided below 3/3, same-hardware p95 regression above 10%, or mismatched source/artifact evidence. Fixes may cut an immediate candidate, but otherwise produce at most one internal candidate after a clean day and one public preview only after two consecutive candidate gates; permission/legal/licensing and signing requirements still apply.
-
-### Required work-item contract
-
-Every implementation item—bug fix or feature—must record the following before it can be called complete:
-
-- **Player-visible outcome:** one sentence describing what the player can now do or perceive.
-- **Authority owner:** the exact node/resource responsible for state. Presentation may observe authority but must not silently duplicate collision, damage, leases, movement, scoring, interaction, or regeneration.
-- **Implementation seam:** the smallest existing component/API to change; new parallel systems require an explicit reason.
-- **Reproduction or scenario:** deterministic starting state, input sequence, expected result, and failure witness. A bug begins with a failing witness; a feature begins with an acceptance scenario.
-- **Focused regression:** a permanent test against the production scene/component, including at least one structured-red mutation or boundary case when the feature has authority or lifecycle risk.
-- **Integration regression:** the complete affected player path through real `Main`, not only an isolated fixture.
-- **Package parity:** the source fix is not accepted for a downloadable prototype until the exported Windows pack reproduces the corrected behaviour or passes an equivalent external probe.
-- **Presentation and device checks:** verify controls, visual readability, texture direction and comfort through automated scenarios and rendered inspection; retain real-device audio audibility checks. Headless assertions do not establish audible output or target-GPU performance.
-
-Unconfirmed audit observations stay in [`bugs.md`](bugs.md) until reproduced. Confirmed P0/P1 defects move into the active Phase 2 stabilization checkpoint with a failing witness and owner; resolved items remain recorded with their regression gate instead of being silently deleted.
-
-### Playable-prototype gate
-
-The next expansion slice may begin only when one fresh, source-pinned Windows candidate satisfies all of these conditions:
-
-- Boots into the title and starts a shift without `ERROR`, `SCRIPT ERROR`, `FATAL`, rejection, orphan, resource-leak, or invalid-authority diagnostics.
-- The on-foot avatar visibly faces its actual horizontal velocity for forward, back, strafe, and diagonal movement at multiple camera headings; input/velocity must not be reversed to compensate for art orientation.
-- A no-cheat traversal from spawn reaches the Central berth, Aft upper level, Habitat, Freight branch, and Fleet Dock walking surfaces without falling through, snagging on decorative treads, or requiring an undocumented jump. Every broad route surface that visually reads as floor/deck/ramp must have immediate World collision support or explicit non-walkable presentation metadata.
-- Station floor/wall/stair materials use a coherent station material family with continuous metric mapping; ship-specific atlases stay on their registered ships. Authored UV0 surfaces have non-degenerate, consistent outward-view handedness and bounded texel-density distortion.
-- All nine production ships can be approached from collision-clear routes, boarded through the production reservation path, powered by same-tick flight demand, launched, flown, fired where their role supports it, returned with forgiving assist acquisition, strictly docked, idled automatically offline after exactly `1.5` neutral physics seconds, and exited. Destroy/recover/switch-craft reuse must not duplicate authority or strand a berth. Dock 04/05/06 are physical `ShipBerth` children owned by `FleetExpansionBerths` and indexed into the same world lease table as the original fleet.
-- The guided Torrent loop completes only after its actual combat, return, dock, automatic engine-offline, and disembark lifecycle, once per generation.
-- The complete sorted `tests/**/*_test.gd` matrix passes in isolated processes after a clean editor/import gate, with exact terminal sentinels and no unreviewed diagnostics.
-- An automated uninterrupted packaged sortie uses ordinary input through production controls—no harness teleport, direct state mutation, or debugger shortcut—and records control, camera, collision, texture, prompt, audio and performance results.
-
-### Content-slice cadence
-
-After the gate above is green, each feature slice follows this order: **specification → isolated implementation → focused tests → production integration → physical player-path test → rendered/audio review → full matrix → packaged smoke**. Only one authority-bearing slice should be in integration at a time. Presentation-only asset work may run in parallel when it touches disjoint files and consumes already frozen semantic anchors. Any new P0/P1 re-enters stabilization immediately; the unfinished feature stays paused rather than being layered over a broken baseline.
-
-### Junior developer delivery checklist
-
-Use this sequence for every roadmap task. Do not skip directly from an isolated scene looking correct to editing `Main`.
-
-1. Read the relevant phase specification, existing component script, scene, focused test, integration test, `RESEARCH.md`/evidence spec when historically labelled, and `ASSETS.md` when adding art/audio/material bytes.
-2. Write the player-visible outcome and list the files you expect to touch. Identify the current authority owner and signal/API boundary. If ownership is unclear, stop and document it before coding.
-3. Run the editor/import gate and the existing focused test once to establish a clean baseline. For a bug, add or run a deterministic failing reproduction before changing production code.
-4. Implement the smallest change behind the existing public API. Avoid direct node-path access from unrelated systems when a typed getter/signal/component already exists.
-5. Extend the component audit with stable IDs, exact rosters/budgets, authority flags, and structured errors. Return deep copies of mutable reports so callers cannot mutate component state.
-6. Add focused tests for the normal case, exact boundary, invalid input, duplicate/re-entry/reset behaviour, and at least one mutation that must turn the audit red. Do not assert only node existence.
-7. Add a production integration test through `res://scenes/main.tscn`. Drive normal inputs/components and verify the player-visible result plus unchanged adjacent authority.
-8. If geometry or mapping changed, run native Forward+ at the shipping resolution/profile and inspect original-resolution frames. If audio changed, audition on real output hardware at multiple mix levels/distances.
-9. Run affected neighbouring suites, then the complete isolated-process matrix. Treat new warnings, leaks, timeouts, orphan/RID diagnostics, or altered source bytes during validation as failures until explained.
-10. Export from the exact tested commit, inspect the PE/PCK metadata, smoke the embedded pack from a clean directory, run external package probes where available, and complete the ordinary-controls automated scenario. Record artifact hash and outstanding limitations.
-
-The minimum change report should state: outcome, root cause/design decision, files, tests/assertions, applicable hardware evidence, package hash, and remaining risks. A junior developer should be able to hand that report to a reviewer without relying on unstated conversation context.
-
-## Historical context and continuing constraints
-
-The [dated archive](docs/history/README.md) preserves the August art passes, cabin-access notes, player recollections, session handoffs and reconciliation checkpoints, including their source/package hashes and original links. Those observations describe the checkpoint where they were recorded; no historical native startup or capture qualifies the current candidate.
-
-Carry forward the unresolved work: improve material/lighting readability while preserving evidence-bounded layout and silhouettes; obtain authored geometry/material and rendered art inspection; re-measure the merged scene before changing performance ceilings; validate minor cargo/deck offsets through production traversal and rendered inspection; and resolve navigation continuity before expanding autonomous services. Player recollections remain research leads, never registered evidence. Existing source fixes and later settings persistence supersede stale handoff tasks. The phase lists below retain the full feature and acceptance scope.
-
-## Phase 1 — Research
-
-### Design and implementation specification
-
-- Treat historical evidence as versioned input data, not prose authority embedded ad hoc in gameplay code. Add each source to `docs/research/source_ledger.json` with stable ID, URL/archive/access date, upload date, recording/build date when actually known, rendition hash/technical metadata, exact frame or timestamp anchors, rights status, and allowed claim.
-- Reflect claim strength in `docs/research/ship_evidence_matrix.json` and `docs/research/STATION_TOPOLOGY.md` before changing original-labelled silhouettes or adjacency. Use the statuses `authenticated`, `bounded_partial_reconstruction`, `provisional_candidate`, `modern_interpretation`, and `unknown`; a later implementation or attractive render never upgrades historical confidence by itself.
-- For a reconstruction slice, create a written evidence boundary before art: list observed macroform, conflicts, unknowns, excluded footage discontinuities, modern ergonomic normalization, and removable modern systems. The runtime wrapper must expose source-core and modern subtrees separately where practical.
-- Never commit third-party footage merely to make the audit reproducible. Commit the ledger, hashes, extraction commands, and frame anchors; keep source media external unless permission explicitly allows redistribution.
-- Research exit gate for any original-labelled asset: an independent reader can reproduce the name-to-model/topology claim from the ledger, the code/art metadata repeats the same bounded wording, the focused evidence test passes, and unknown dates/functions are not promoted into canonical facts.
-
-### Junior implementation playbook
-
-1. Add or amend the source row in `docs/research/source_ledger.json`. Use the next stable evidence ID; keep `upload_date`, `recording_date`, and `build_revision` separate; use `null`/`unknown` rather than copying an upload year into the model/build field.
-2. Put every observation in a timestamp/frame-anchored claim array. Record source dimensions, fps, duration, and SHA-256 of the inspected rendition. Add an explicit exclusion boundary when a cut or discontinuity breaks identity continuity.
-3. Update `docs/research/ship_evidence_matrix.json` or `docs/research/STATION_TOPOLOGY.md` with the safest claim, unresolved conflicts, current implementation status, and prohibited stronger wording. Do not infer geometry from a name-only source.
-4. Write or update the asset-specific specification in `docs/`. Split it into observed source core, inferred/unknown features, modern playable normalization, semantic anchors, collision proposal status, and visual comparison views.
-5. Mirror the evidence ID/status—not the whole dossier—into `ShipDefinition`, module metadata, manifest, presentation audit, and UI copy. Gameplay must remain functional if research metadata is unavailable.
-6. Update `RESEARCH.md`, `ASSETS.md`, and the focused research test together. Search for superseded chronology/authentication wording across the repository before declaring the docs frozen.
-7. Run `tests/research_evidence_test.gd`, JSON parsing, editor/import, and any asset-specific evidence test. Have a reviewer verify at least one claim directly from the external source ledger entry.
-
-- [x] Creator/rightsholder position resolved by the project owner, 2026-08-16. The original creator wound the game down and left; roughly ten years ago they contacted the owner directly, asked whether the owner wanted to build a new one, and offered to redirect their remaining users to it. The owner considers the question settled and removed this as a release blocker. Recorded here as the owner's account rather than as a document on file — no written grant is held in this repository, so this is provenance for the decision, not a licence. It changes nothing about the evidence ledger: every reconstruction keeps its existing status, and this does not authenticate any craft, room, or topology.
-- [ ] Recover higher-resolution ship-specific footage or source models where legally available.
-- [ ] Extend the non-metric confidence-graded topology into the strongest defensible station floor-plan variants only where new source views resolve adjacency, scale, and version conflicts.
-
-## Phase 2 — Vertical slice
-
-### Design and implementation specification
-
-- `GameFlow` coordinates the solo loop and UI phase; it must not become the physics owner of the Player, a ship, a berth, a weapon hit, or a station door. `PlayerController` owns embodied movement, `HeroShip`/ship subclasses own craft simulation, `ShipBerth` owns lease/occupancy, `ShipBoardingArea` owns access/reservation, `CombatResolver` owns accepted hit results, and presentation components consume signals without changing those results.
-- Keep the playable route physical. Core acceptance uses the production `CharacterBody3D`, real collision layers, real `InputMap` actions, real boarding areas, real seat anchors, real ship commands, and real berth leases. Teleports and direct state changes may set up a test but cannot be the evidence that the route itself works.
-- Keep visible and physical geometry intentionally paired. A collision-only ramp may smooth movement only when a rendered surface occupies the same plane within the player-foot tolerance; decorative tread, inset, trim, grille, or shell meshes must be explicitly tagged non-walkable. Discover broad upward-facing route meshes in addition to maintaining a curated critical-surface roster.
-- Keep movement authority and model orientation separate. Camera-relative input determines desired velocity; `CharacterBody3D` moves in that direction; the active visual mount applies only the model-specific forward-axis correction. Never fix a backwards-facing model by reversing input, velocity, camera axes, or animation semantics.
-- Split material families by use. Authored ship atlases remain on their registered craft; procedural station architecture uses station-specific, lighting-neutral, tileable PBR maps with module/world-stable projection; authored hero surfaces use metric UV0. Tests must pin texture identity, importer normal convention, handedness, edge continuity, texel density, and the live material bindings rather than only checking that a texture exists.
-- Landing assist is acquisition and guidance, not authority bypass. A broad capture volume may brake, stage, and align a compatible ship at forgiving speed/attitude limits; the final dock still requires the strict hull envelope, unobstructed path, valid requester-bound lease, exact berth identity, and occupy-before-snap ordering.
-- Boarding reach must be wide enough for collision-clear approaches and must select the nearest eligible ship deterministically. It may not enlarge station-door reach, cross an opposite hull, ignore a disabled/reserved `ShipBoardingArea`, or clear the post-exit reboard latch before leaving the full boarding envelope.
-- Combat chronology is authority first, presentation at travel arrival: health/collision/scoring resolve once; pulse receipt completion releases impact/explosion/audio once; abort/recycle releases any deferred record atomically. Pools and re-entry cleanup are bounded and cannot allocate gameplay authority.
-- Vertical-slice exit gate: the complete playable-prototype gate above, plus automated checks of on-foot camera, flight, landing, boarding, combat readability and recovery, with real-device audibility checks in the same packaged candidate.
-
-### Junior implementation playbook
-
-**Know the ownership map before editing:**
-
-- `scripts/game/game_flow.gd`: solo progression, prompts, active player/ship selection, and transitions through `INTRO → APPROACH_SHIP → BOARDING → START_ENGINES → LAUNCH → TARGET_PRACTICE → INTERCEPTOR_ENGAGEMENT → RETURN_TO_YARD → SHUT_DOWN → DISEMBARKING → COMPLETE`, with `FREE_FLIGHT`, `FAILED`, and `RECOVERING` branches.
-- `scripts/player/player_controller.gd` and `scenes/player/player.tscn`: on-foot input, `CharacterBody3D` movement/collision, camera, visual yaw mount, interaction origin, boarding/disembark animation and embodied lifecycle.
-- `scripts/ships/hero_ship.gd` plus ship subclass/scene: engine state, sampled `ShipCommand`, flight, cameras, seat/exit anchors, damage integration, staged landing request, telemetry, and ship-local presentation hooks.
-- `scripts/interaction/ship_boarding_area.gd`: per-ship availability and reservation. `GameFlow` may select the nearest eligible area but must still reserve through this component.
-- `scripts/world/ship_berth.gd`: compatible definition check, requester/ship-bound reservation token, assist capture/staging data, strict landing volume, occupancy, release, and audit.
-- `scripts/combat/live_combat_authority.gd` and `scripts/combat/combat_resolver.gd`: accepted shot request and resolved result. Damage adapters own health/collision effects; pulse/audio/damage presentation scripts own visuals/sound only.
-- `scripts/world/shipyard_world.gd` and module scripts: station integration, world routes, berth registry, landing-assist selection, and static collision. They do not own Player movement or ship simulation.
-
-**Implement or repair the loop in this order:**
-
-1. **On-foot:** add input through the `InputMap`, sample it in `PlayerController`, compute desired movement in the camera-horizontal plane, apply gravity/floor snap, call `move_and_slide()`, then rotate only `BodyPivot` toward the resulting horizontal direction. Validate W/A/S/D/diagonals at several camera yaw angles and on slopes/moving interiors.
-2. **Route:** add visible deck/ramp/stair geometry and matching World-layer collision in the owning module. Make collider layer/mask explicit. Add the surface to the curated critical roster or tag it with a reason if intentionally non-walkable; confirm the discovery ray finds support under the visible top.
-3. **Interaction:** put the ship's `ShipBoardingArea` at a collision-clear semantic boarding point. Candidate selection uses distance from `player.get_interaction_origin()`, filters `is_available_for(player)`, sorts by distance then stable instance/scene identity, and preserves station-door priority on actual overlap.
-4. **Boarding:** reserve the area, generation-guard the asynchronous transition, disable embodied collision only after the transition owns the live seat, parent/follow the seat through the existing Player API, and release reservation/state on cancellation, destruction, detach, or reuse.
-5. **Automatic demand/launch:** bind the active camera and command source once, clear parked input, and accept one authoritative `ShipCommand` per physics tick. Throttle, attitude/look, boost, brake, hover, barrel roll, landing, or fire demand must commit `ENGINE_ONLINE` before that same snapshot reaches flight/weapons; camera, pause/UI, and interaction alone must not wake it. Sustained departure input clears the berth latch, while a tap must not clear landed authority. Explicit engine request methods remain internal lifecycle/AI/test compatibility seams, not player actions.
-6. **Flight/fire:** populate one `ShipCommand` snapshot per physics tick, validate the source, and let the ship consume that snapshot. Fire through combat authority/resolver; never apply damage from the pulse mesh or audio callback.
-7. **Return/landing:** query one pure landing-assist report from `ShipyardWorld`; show the same report in HUD and request handling; reserve the selected `ShipBerth`; run brake → staging → align → final; revalidate the captured berth/lease/obstruction every step; occupy before snap; emit completion once.
-8. **Automatic shutdown/exit:** landing assist retains power through touchdown; once landed, require exactly `1.5` accumulated neutral physics seconds to reach engine offline, with paused/render-only time excluded. Then require landed + occupied + engine offline, run generation-guarded disembark, restore the production capsule at `get_exit_transform()`, clear the seat/active-ship/camera exactly once, and update guided completion only after the physical exit signal.
-9. **Recovery/reuse:** on destruction, clear pending landing/boarding/receipts, restore on-foot authority, regenerate only when the home berth can be reserved, and preserve object/connection counts across whole-`Main` detach/re-entry.
-
-**Required tests for any loop change:** start with the affected component test, then add/extend `station_surface_playability_test.gd`, `boarding_accessibility_test.gd`, `controller_physical_sortie_test.gd`, `controller_sortie_lifecycle_test.gd`, `torrent_sortie_completion_test.gd`, `sandbox_loop_test.gd`, `fleet_lifecycle_safety_test.gd`, `main_reentry_quality_test.gd`, and `smoke_test.gd` as applicable. The integration assertion must use the production scene and normal public actions; a test that directly sets the final phase is setup evidence only.
-
-### Earlier stabilization work and remaining acceptance
-
-- [ ] Complete an uninterrupted normal-controls automated scenario on the next exact source-pinned stabilization package and turn every P0/P1 observation into a reproduction plus regression before resuming Phase 3 content expansion.
-
-### Resolved audit contracts and remaining acceptance
-
-These records began as `CANDIDATE` reports. The recorded audit had
-resolved all four code seams below: the receipt collision was reproduced and
-fixed; both audio acceptance paths now mutate presentation state only after the
-shared playback gate accepts; and the explicit whole-`Main` deferred-damage
-discard path was already present and made candidate 4 `NOT_REPRODUCED` on the
-current tree. The specifications remain here as regression contracts rather
-than work to repeat. Native real-device audibility for items 2 and 3 is still a
-release-evidence gap, so a source-level fix must not be mistaken for a heard,
-mixed package result.
-
-1. **Combat receipt identity — reproduced and fixed:** `scripts/combat/live_combat_authority.gd` now uses a session-monotonic positive signed-64-bit allocator independent of source ID and request sequence. It begins at `1`, persists on the authority instance, never reuses a session receipt, and fails closed before exhaustion; full source/sequence remain separate in the accepted record. `combat_receipt_identity_test.gd` retains the old signed-shift and `2^32` alias witnesses, source reset/re-registration, saturation, detach/re-entry, and one-target/one-commit gates.
-2. **Station cue acceptance — source gate fixed, native listening open:** `scripts/audio/station_machinery_ambience.gd` calls `play()` and requires the real player to report `playing` before success. Rejection stops and detaches the stream and preserves counters/last-cue state; Dummy remains explicitly non-audible. Component invalid/unknown/intensity/teardown/state gates are green, but this host could not open a native output device, so a heard servo/latch pass remains required.
-3. **Combat cue acceptance — source gate fixed, native listening open:** the shared `scripts/audio/combat_audio_presentation.gd` playback path updates its pool cursor, counters, last-cue metadata, and `cue_started` only after accepted playback; rejection stops/detaches and leaves the slot available. Focused fire/impact/explosion/dry-fire, overlap, rejection, detach/re-entry and dormant-source gates are green. Dummy simulation remains documented, and native audibility/mix evidence remains open.
-4. **Deferred presentation teardown — already landed, current candidate not reproduced:** `GameFlow._exit_tree()` explicitly discards deferred presentation records on all fleet ships, the range opponent, and world targets before clearing coordinator receipts, while standalone `HeroDamagePresentation` still deliberately preserves ordinary detach/re-entry. Focused Main cycles and live-combat teardown prove old hero/opponent/world commits return `false`, every pending queue reaches zero, authoritative health/destruction remains final, and no stale VFX/audio resurrects. No further source change is warranted.
-
-- [ ] Validate the next source-pinned stabilization artifact through an uninterrupted no-shortcut automated packaged run; v0.12 is historical.
-
-Earlier matrix, package and capture records are preserved in the [dated roadmap snapshot](docs/history/ROADMAP_CHECKPOINTS_20260906.md). The next prototype decision requires fresh source-pinned regression/package evidence and the applicable hardware gates above.
-
-- [ ] Validate and refine each station module, adjacency, and interaction against a confidence-graded floor plan; do not call the present revision a recovered original segment. Partially closed: the `LIVE` section of `docs/research/STATION_TOPOLOGY.md` has now been derived from the running production scene rather than from prose, and `tests/station_topology_evidence_test.gd` fails whenever the documented graph and the live `StationRouteRegistry` diverge in either direction. That audit corrected real drift — the document drew the Fleet Dock Comb hanging off the Aft Junction Stack, which the registry rejects as an invalid module-to-module pairing; the comb's connector deck belongs to the world lattice and its recorded edge is to the station hub. It also recorded the two compound module evidence statuses the document had flattened to plain `modern_interpretation`, and recorded four module rosters, four hub anchors, twenty-nine route markers, four deferred/dead-end markers and the then-current five berth transforms. Fleet expansion requires the live registry to remain authoritative. Still open: interaction validation beyond the deferred-landmark gates, and the confidence grading itself, which remains partial. No station relationship is `authenticated`, no live geometry is a recovered original segment, and this revision must never be described as one.
-- [ ] Complete packaged-build tuning of flight input, camera behavior, steering, throttle, braking, hover and landing through ordinary-controls automated scenarios, including mapping, sampling-rate, chase-lag, sight and flight-path-cue checks.
-- [ ] Extend the bounded Torrent/central-berth realism treatment into curved and bevelled authored geometry across the remaining station and ships while preserving evidence-backed broad shapes. **Bevel pass 2026-09-21 (ba5525aa6):** the treatment now reaches the expansion berths' slab stock (access decks, underframe chords, crane mast and jib, ordnance gantry, launch frame and rails) and the Arrow's fitted boxes, 91 drawn copies for +3,808 resident triangles against a self-declared 4,500 ceiling, with every collider, interaction area, marker, route and published envelope preserved exactly because the chamfer keeps the authored AABB. The rule it establishes is that a chamfer is a tool width rather than a proportion, held at the project's own calibrated 38.2 mm, which keeps each piece on the cheap 44-triangle recipe instead of the 108-triangle roll. It also found that the Arrow overrode the shared box helper with a raw primitive, and because the override is virtual it intercepted the *inherited* cockpit interior too, so the Arrow alone shipped 61 unchamfered renderers — sills, pressure walls, console keys, seat rails, canopy rails and seals — where every sister craft's identical parts were already chamfered; fixing that let the existing fitout batcher fold sixteen of them, so renderers, meshes and nodes each fell by 16. The walkability sweep is byte-identical; the seam audit gains 13 pairs inside unchanged expansion-berth families purely because a chamfered box presents 26 planar faces where a primitive presented 6, while the flush overlap area *falls* 1.19 m², and four Arrow seams stop existing outright. **Honest limits recorded with it:** roughly 860 of those triangles bought nothing at the distances captured, kept for consistency across a walkable apron but not claimed as a benefit; the Forward+ capture path has a 62% same-build noise floor on this machine so only the Compatibility column is a measurement; and both renderers fell back to software, so no GPU or frame-time claim is made. The Observation Logistics Spur was flat at that checkpoint because its slabs shared a scaled unit box. **Observation Logistics Spur follow-up, 2026-09-24 (`0aebbeb57`):** its five walkable slabs now use authored-size 38.2 mm chamfered meshes with exact individual visual AABBs, unchanged named box colliders and 366 m² walkable area. The treatment adds 160 rendered triangles and four draw submissions; the two equal pads share a mesh, and all 278 visible copies and ten materials remain. The module check passed 72 assertions; the production surface traversal, station material roster and two-scenario geometry census passed after their exact counts were updated. An isolated Forward+ software-rendered edge capture shows the formed lip without closing the central void. Native GPU appearance and the packaged ordinary-controls automated route remain open. **Salvage Terrace follow-up, 2026-09-23 (`f56b7f59f`):** its six deck and ramp slabs now use meshes built at their authored metre dimensions with the same 38.2 mm edge tool. All six renderer AABBs, private box colliders, routes and draw submissions are preserved; the added geometry costs 192 triangles. A 95-assertion module check includes real walking on both ramps, and a software-rendered capture shows the edge. Native GPU appearance remains open. Untouched by the station material-family work, which changed material bindings only and deliberately altered no geometry, bevel, or silhouette.
-
-- [ ] Replace the interim derived maps and scalar material treatment with final authored/baked/scanned normal, roughness, and ORM sets, improve lighting coherence, and extend the treatment beyond the bounded ship and central-berth surfaces. Remaining scope narrowed: the station material-family half is closed for the Aft Junction, Habitat, and Jovian freight-berth modules, whose floors, walls, ceilings, stair ramp, pressure plates, and floor insets now bind the registered symmetric panel set through continuous world-metric triplanar projection (520 live mapped surfaces at the frozen 0.22/0.28/0.30 scales, with no station surface reusing a ship atlas). Scanned inputs now supply cabin textile colour/normal/roughness and painted-ship roughness variation. Still open: cohesive authored/baked/scanned sets for the remaining surfaces, per-material metalness/ORM packing, and extending the treatment to the wider `ShipyardWorld` lattice, catwalk, control rooms and structural trim.
-
-- [ ] Verify the complete uninterrupted player-driven loop in a freshly packaged build, including the live encounter without automated shortcuts.
-- [ ] Complete a final original-resolution visual inspection of the expanded station, cockpit/boarding, dogfight/damage, landing, and disembark capture set after the revisions settle; automated blank/duplicate checks are necessary but not an art-quality sign-off.
-- [ ] Replace procedural placeholder animation with authored character/boarding animation. Partially closed: all nine pilot clips are no longer pose lerps between a handful of keys. `tools/blender/generate_pilot_motion_v2.py` now authors poses in one anatomical frame — swing positive towards the face for every bone — and converts to bone-local euler from each bone's own rest matrix, which fixed two things a hand-kept sign table could not. The arm chain lies out of the sagittal plane, so its old local-X keys produced a mixed back-and-up motion, and both locomotion cycles were swinging each arm forward with the leg on the *same* side; there was no counter-swing at all. Separately, the walk and run keyed `pelvis` location as `(0, 0, lift)`, and the pelvis bone's local Z is world -Y, so those clips were sliding the hips 18 and 25 mm *forward* twice per stride and never lifting them — the recorded observation is confirmed and corrected. Clips are now sampled every other source frame from Catmull-Rom timing curves and keyed LINEAR, so cycles close on themselves with continuous velocity. Pelvis height through walk, run, idle and the grounded ends of the two seat transitions is solved at author time against the real deformed rig so the stance sole sits on the floor: worst-case sole error fell from -61/+23 mm to -5/+12 mm on the walk and to below a tenth of a millimetre on idle. Boarding is authored as five beats — sink and reach, step up, weight transfer, lower in, settle with a torso rock past the seated angle — and a generator-time check fails the build if boarding's last frame and disembark's first frame do not join up with `seated_control` on every channel. Contracts re-frozen in the open in `scenes/player/pilot_skinned_presentation.gd`. Still open: this remains script-assisted authoring, not an animator's hand-keyed work; there is no foot IK, so contact is solved for the sole's lowest corner rather than per foot; and a human art review was not performed for that delivery. The original generator reproduced the asset semantically while emitting varying triangle-index order. **Offline pipeline fix, 2026-10-13 (`a6f244fd2`):** canonical cyclic ordering now preserves triangle winding and duplicates while stabilizing the exported index buffers. Three full pinned Blender 4.0.2 exports produce the same GLB hash, with all 14,576 triangle winding multisets, JSON and non-index bytes preserved; two direct regressions pass. All eight exported materials are opaque. The shipped GLB/Blend and their runtime hashes remain unchanged, and only the existing manifest generator hash is updated. Editable Blend session metadata remains outside the byte-reproducibility claim. Blender retains its unavailable optional Draco-library diagnostic while successfully exporting the uncompressed GLB. Still unfixed: the rig's `_l` bones sit at negative X while the pilot faces -Y, so the side suffixes are swapped with respect to his anatomy, which is cosmetic on a symmetric character but must never be "fixed" downstream.
-The animation item's earlier “there is no foot IK” remainder is superseded by
-the grounded per-foot solve: each contact is sampled independently and the
-calf-solved ankle chain is retained, eliminating the detached/floating-foot
-regression. The former hollow ankle torus is also replaced by one filled sleeve
-that overlaps the shin and boot and blends from foot weighting at its lower rim
-to calf weighting at its upper rim. The solve remains procedural; human
-animation review was not performed for that delivery.
-
-- [ ] Resolve flight/control and camera defects through ordinary-controls automated scenarios; nostalgia feedback may be collected but is not a completion gate.
-- [ ] Establish performance budgets for a representative mid-range target PC.
-
-## Phase 3 — Shipyard expansion (bounded operational-lattice slice settled; full phase incomplete)
-
-### Design and implementation specification
-
-- Build each station addition as a bounded module scene with a stable module ID, identity connection anchor, local footprint/AABB, route-marker registry, evidence metadata, semantic component roster, collision/authority/performance report, validation API, and reversible enable/disable lifecycle. World integration owns the global transform and any shared gameplay authority.
-- Preserve a single station graph. A module publishes connection planes and route endpoints; `ShipyardWorld` chooses placement and proves adjacency. Do not hide disconnected geometry with teleport triggers, duplicate floors, invisible bridges, or presentation-only shells that imply a route the player cannot walk.
-- Separate walkable structure from dressing. Walkable decks, ramps, stairs, shelves, and thresholds use World-layer static collision matched to their visible envelope. Pipes, labels, rails, lamps, trim, machinery covers, and distant shells are collision-free unless they intentionally block the player, and non-walkable horizontal presentation is tagged for discovery audits.
-- Keep berth, regeneration, door, activity, and audio ownership external or explicit. A decorative dock marker cannot reserve a ship; a labelled control cannot regenerate one; an activity rail cannot become navigation; an ambience emitter cannot drive a door. New modules consume the existing component APIs instead of creating lookalike local authority.
-- Integrate in dependency order: evidence/topology claim → isolated module scene → module audit/test → collision-clear connection transform → production-world route test → nearby berth/ship-envelope regression → Main detach/re-entry → native overview and player-height review.
-- Expansion acceptance requires: no changed existing berth transforms/leases unless explicitly scoped; continuous no-jump route from an existing hub; published negative-space samples remain empty; visible floor support discovery stays green; no overlap with landing capture/final hull envelopes; quality-profile budgets are bounded; full core-loop/package gates remain green.
-
-### Junior implementation playbook
-
-1. **Normalize the contract before adding more modules.** Add `scripts/world/station_module_contract.gd` with typed requirements for `get_module_id()`, connection/route specs, local bounds/footprint, evidence metadata, component roster, lifecycle controls, and `get_audit_report()`. Adapt Aft, Habitat, Fleet Dock, and Freight without changing their current behaviour; add `tests/station_module_contract_test.gd` to freeze compatibility.
-2. **Add a route registry.** Create `scripts/world/station_route_registry.gd` owned by `ShipyardWorld`. Register module ID + connection plane + route endpoints + evidence status. Reject duplicate IDs, dangling connections, non-finite transforms, missing evidence, overlapping authority IDs, and two modules claiming the same connection slot. Return a deep-copied non-metric adjacency graph for tests/UI only.
-3. **Create one module in isolated files:** `scenes/world/modules/<module_id>.tscn`, `scripts/world/<module_id>.gd`, `tests/<module_id>_test.gd`, and optional authored presentation/generator/manifest files. Do not construct the new module procedurally inside `shipyard_world.gd`; that file should instance and place it.
-4. **Implement semantic roots first:** `ModuleAnchor`, connection markers, route markers, walkable structure root, presentation root, and deferred/locked landmarks. Then add materials, collision, doors/components, dressing, audio/activity consumers. Every marker gets a stable ID and local transform; every runtime-generated child gets a deterministic name.
-5. **Publish local geometry contracts:** exact AABB/footprint, floor elevations, connector width/headroom, critical route samples, negative-space samples, collision layer/mask counts, mesh/light/audio/activity budgets, and prohibited authority node types. Validate all values in `get_audit_report()`.
-6. **Integrate through `ShipyardWorld`:** choose one transform from the topology map, connect it to an existing route, register it, and leave existing registered berth transforms unchanged unless the module's explicit feature requires a reviewed berth migration. Run overlap queries against every assist-capture/final hull envelope and neighbouring ship collision.
-7. **Prove real traversal:** extend `station_surface_playability_test.gd` with start/end transforms and continuous production input; extend `station_interaction_flow_test.gd` for doors/controls; add module-specific route/occupancy/negative-space assertions. No teleport is allowed between the connection threshold and destination.
-8. **Add richer station life only through reusable data:** extend `StationOperationsActivity` profiles first. If agents need free routing, then add `station_navigation_graph.gd` and `station_service_agent.gd` with stable IDs, bounded service envelopes, pause/disable/reset/re-entry methods, deterministic seeds, and no berth/combat/regeneration authority.
-9. **Review and release:** run 30/60/120 Hz activity equivalence, teardown/re-entry identity/count checks, station collision/material discovery, full-fleet berth lifecycle tests, native overview plus player-height connection/interior frames, full matrix, package smoke and ordinary-controls automated traversal.
-
-- [ ] Complete a source-current full-fleet berth rendered-evidence rerun and broader final visual inspection; the final seven-frame Zenith review does not close complete-project art sign-off.
-- [ ] Continue expanding the demonstrated exposed deck-and-lattice language beyond the bounded Aft/Habitat/Freight/Fleet Dock modules only as evidence permits; this first comb is not a recovered complete spine.
-- [ ] Continue confidence-graded interpretations of remaining habitat, VIP, platform, ladder, regeneration, dock-arm, and room relationships, labelling observed, inferred, fixed-era-inspired, and new elements. A first grading pass now covers all seven families in `docs/research/STATION_TOPOLOGY.md`, each row carrying an element label, its registered ledger anchor or an explicit `unknown`, an evidence status, and its unknowns. The pass is deliberately unflattering: most of the station is `new`, the habitat's "fixed-era" inspiration is itself an inference because C1's fixed-build provenance is unverified, the live mirrored port/starboard branch pair contradicts A8's asymmetric lattice and is therefore not an A8 continuity claim, and several previously quoted timestamps turned out not to be registered ledger anchors at all, so the compact console/window room and the multi-elevation route claims drop to `inferred`. The ladder relationship cannot be graded in either direction: no registered anchor in any source names a ladder and none is implemented, so it stays `unknown`. Remaining work needs new external evidence, not further implementation: anchors for the room and elevation claims, any source tying a room to a function, and any source joining the observed VIP sightline to the later-source VIP area.
-  - **Habitat and VIP were not touched and are not claimed.** Both live in `scripts/world/habitat_spine.gd` and `scripts/world/aft_junction_stack.gd`, which were concurrently owned by an interior lighting pass. Their rooms remain as thin as the grading records them.
-  - **Ladder stays `unknown` and stays unimplemented, deliberately.** No registered anchor in any source names a ladder, so building one would be invention rather than interpretation; and a climbable ladder needs a climb state in `scripts/player/`, so a presentation-only ladder would be a visible climbing surface a player cannot climb — the exact class of dishonesty the walkable-geometry sweep exists to catch. It needs new external evidence, not more geometry.
-
-  - One latent fragility was exposed and fixed rather than worked around: at the freight connection deck two station colliders are exactly coincident, and which one a downward ray reports is broad-phase registration order. Adding any body anywhere flipped it. The mount-foot audit now names both real supports at that one probe *and* checks the hit height against the mount plane for all 38 probes, which is strictly stronger than the name comparison it replaces.
-  - Everything added stays `modern_interpretation`. No source authenticates station cargo handling, transfer rails, hoist gantries, container stock or any of this placement.
-  - **Measured cost, and one thing it breaks.** The module is 65,504 triangles (4.5% of the scene), 278 mesh instances, 69 static bodies, 481 scene-tree nodes and **+19 lights**, all shadowless and distance-faded. Whole-scene census in this worktree went 1,404,724 -> 1,470,963 triangles, 4,133 -> 4,410 mesh instances, 254 -> 273 lights, 6,467 -> 6,947 nodes; lettering stays at 4.9% (an outboard legend facing open space was built, measured at 2,761 triangles for a sign no camera can read, and removed). **`docs/PERFORMANCE_BUDGET_SCENE_GEOMETRY.md` is now exceeded on mesh instances (4,410 against 4,200), surfaces (4,417 against 4,300) and lights (273 against 240, already 254 before this pass), and it is deliberately not edited here** — those ceilings were measured at 3,605/203 and the merged tree is a different scene from any single worktree, so re-measuring and re-freezing them is a merge-time job with the real number, not a per-agent one.
-
-## Phase 4 — Original fleet
-
-### Design and implementation specification
-
-- Implement one evidence-bounded craft at a time through the same pipeline: ledger/evidence spec → removable source-core design → editable Blender source and deterministic generator where used → GLB plus manifest → presentation wrapper/audit → `ShipDefinition` → ship scene/physics → boarding/seat/camera/muzzle/damage anchors → collision proposal → berth integration → focused lifecycle and native captures.
-- Keep three contracts separate: **historical evidence** describes what may be claimed, **presentation art** describes what is rendered, and **gameplay collision/handling** describes modern playable normalization. Runtime collision must never be loaded from an editable manifest as authority; consume reviewed, pinned geometry/constants and compare them back to the non-authoritative art proposal.
-- Collision acceptance is bidirectional. Every solid art vertex must be within the allowed collision coverage tolerance, and exposed collision boundary samples must remain close enough to visible solid art to avoid invisible blockers. Test the exact production player capsule along the boarding route, all berth-fit corners, muzzle clearance, landing obstruction, parked-neighbour separation, and moving-interior boundaries.
-- LODs switch atomically by semantic layer, preserve material/anchor identities, and contain no scripts, collision, cameras, audio, navigation, animation authority, or gameplay metadata inside imported art. Hiding modern systems must leave the documented source-supported silhouette legible.
-- A ship is accepted only after normal walk-up/boarding, same-tick automatic demand, launch, handling, firing, damage/destruction/recovery, broad assist acquisition, strict landing, automatic neutral shutdown, exit, craft switching, and whole-Main re-entry all pass in production. Neutral source-vs-current views may support bounded recognition, but tests/renders do not upgrade historical authentication.
-
-### Junior implementation playbook
-
-1. **Choose evidence status first.** For an original-labelled craft, update the dated source ledger/matrix and write `docs/<CRAFT>_RECONSTRUCTION_SPEC.md`. If there is no continuous name-to-model chain, implement only as a clearly provisional candidate or do not implement the silhouette yet.
-2. **Preserve roster variants.** Add `docs/research/fleet_roster_variants.json` keyed by source/version scope and validate unique IDs/evidence links from `research_evidence_test.gd`. Keep the frozen four-craft vertical-slice roster named and stable while a distinct current runtime roster and separate dated/full evidence roster grow.
-3. **Create the asset package:** `tools/blender/generate_<craft>_v1.py` when deterministic generation is used, `art_source/<craft>/<craft>_v1.blend`, `assets/models/<craft>/<craft>_art.glb`, manifest/import sidecar, `scenes/ships/presentation/<craft>_presentation.tscn`, wrapper script, and focused authored-asset test. Regeneration must preserve declared hashes or explain deterministic source changes.
-4. **Structure the import:** one exact art root; `SourceCore/LOD0` and `SourceCore/LOD1`; separately tagged `ModernSystems/LOD0`, `ModernSystems/LOD1`, and semantic anchors. The wrapper resolves anchors by stable names, applies registered materials, performs atomic LOD switching, exposes deep-copy audit reports, and rejects extra visual/authority siblings.
-5. **Define gameplay data:** add `assets/ships/<craft>.tres` using `ShipDefinition` and a ship subclass/scene under `scripts/ships/` and `scenes/ships/`. Fill identity/evidence references, compatibility tags, flight/system profile, entry copy, and audio profile. Add only schema fields shared by multiple craft; subclass-only constants remain in the subclass with validation.
-6. **Pin semantic anchors:** boarding point/entry, exit, pilot seat, cockpit camera, muzzle(s), damage centre/zones, docking receiver/contact, engine plumes, and any passenger/interior frames. Test exact transforms against the wrapper and verify they remain reachable/clear in the complete scene.
-7. **Design collision from art, then hard-code reviewed authority:** generate a non-authoritative collision proposal; decompose concave forms; measure art→collision coverage and exposed collision→art overreach; test player capsule boarding sweep, muzzle rays, landing bounds, neighbour clearance, and all visible solid exclusions. Runtime code uses reviewed constants/resources, not live manifest bytes.
-8. **Integrate only after isolated lifecycle passes:** asset audit, ship definition, boarding, seated camera, automatic engine demand/idle plus internal start/stop API compatibility, command/flight, fire/damage/destruction/reset, landing clearance, and detach/re-entry. Then add a world berth/feedback/access route, update exact fleet/source/audio/berth rosters, and run a normal-input production sortie.
-9. **Review evidence and playability separately:** neutral source-bounded views judge the documented macroform; native gameplay views judge readability/access/contact. A green comparison cannot change `provisional`/`bounded_partial` to `authenticated`.
-
-- [ ] Obtain a source that ties a craft to the Arrow or Jovian name at all — an uncut label → empty-berth → appearance chain plus two or more tied views, or creator-authored model imagery — before either candidate may leave `provisional_candidate`, gain a bounded reconstruction, or be called an original-ship recreation. Nothing in the current ledger can advance this; it needs new external evidence, not further implementation.
-- [ ] Complete the B5-linked Torrent reconstruction beyond bounded v1 and resolve that footage's recording/build provenance and continuity with 2009 before calling it an authenticated original-ship recreation.
-- [ ] Recreate Torrent, Arrow, Jovian, Titan, Vortex, Paradox, Katana, Predator, Dynamic, Utopia, Salyut, and Zenith only as evidence permits.
-- [ ] Preserve differentiated roles, readable colours, physical boarding, cockpit seating, and interiors appropriate to vessel size across the researched fleet. **2026-09-14:** the muted-finish pass had collapsed the Jovian/Halyard body pair to 8.27 CIEDE2000 under protanopia; the Jovian cool hull is lightened to `8f836d` and the 12.0 floor is restored (13.42/15.87 measured). On-screen at dock distance the pair separates by only ~7.9 because station light and tonemapping compress both hulls; if distance identification is ever found failing, add a non-colour cue rather than a larger number.
-
-## Phase 5 — Expanded fleet
-
-### Design and implementation specification
-
-- Document the shared visual grammar before adding craft: silhouette families, scale bands, material/value hierarchy, cockpit/access conventions, engine-language boundaries, colour readability, damage anchors, and evidence status. New craft may vary the grammar deliberately but must not become unlabelled substitutes for unknown originals.
-- Add roles through data-driven `ShipDefinition` resources and existing `HeroShip`-compatible authority seams. A new ship supplies handling, collision, boarding/seat/camera/muzzle/damage anchors, audio profile, compatibility tags, and presentation; it does not fork GameFlow, landing, combat resolution, or lifecycle logic unless the role proves a missing reusable capability.
-- Balance laterally with a written trade-off table: acceleration, top speed, rotational response, braking, toughness, weapon envelope, crew/cargo utility, landing footprint, and access time. No craft should dominate every axis, and starter fighters remain immediately usable.
-- Each fleet increment includes one craft and its required berth/access changes only. Acceptance repeats the Phase 4 physical lifecycle, adds cross-craft switching and neighbour-clearance tests, updates exact fleet/berth/source/audio rosters, and restores the packaged playable-prototype gate before another craft begins.
-
-### Junior implementation playbook
-
-1. `docs/design/FLEET_VISUAL_GRAMMAR.md` now exists and is derived from the original four-craft vertical slice; Halyard is the fifth craft assessed against it. It records silhouette and proportion language, the two-layer body/accent colour system and its frozen CIEDE2000 separation floors, per-craft material and surface treatment, scale-to-role gates, cockpit and boarding conventions, what is evidence-bounded versus free, an explicit "what a new craft must not do" section, and the operational lateral-trade-off rule. Extend and correct it rather than rewriting it, and keep it green: `tests/fleet_visual_grammar_doc_test.gd` fails when a documented floor, surface value, or evidence status stops matching the constant, source file, or ledger row that owns it. Anything the document still leaves open — audio grammar, LOD targets, damage/debris presentation — is listed in its own final section.
-2. Create a role matrix covering mobility, rotational response, braking, durability, firepower/range, cargo/passenger/support utility, footprint, boarding time, and skill floor. Give every craft a weakness and an intended player story. Add a normalized role-budget resource/test so no same-band ship is a strict upgrade.
-3. Use `ShipDefinition.EvidenceStatus.NEW` for new ships; do not attach historical evidence as authentication. Reuse the Phase 4 asset/presentation/collision pipeline and the existing `HeroShip`, `ShipCommand`, `ShipBerth`, `ShipBoardingArea`, `ShipAudioRig`, damage, landing, and reuse contracts.
-4. If the role needs a new reusable capability—cargo authority, turret seats, bomber payloads, repair, crew stations—implement and test that capability as its own typed component before the ship consumes it. Do not bury the system in one subclass.
-5. For larger interiors, use `MovingInteriorFrame`, publish floor/seat/exit markers, keep passenger collision stable through flight, and test entry/exit velocity transfer, destruction, landing, and detach/re-entry. Decorative passenger space is not multi-crew gameplay until roles and authority exist.
-6. Integrate exactly one new craft, its compatible berth/access route, definition/audio profile, and any required UI copy. Update fleet roster tests without weakening the frozen four-craft vertical-slice roster; test old and expanded rosters explicitly.
-7. Run isolated lifecycle, shared-world neighbour clearance, all-craft boarding/switching, handling comparison, combat/landing/recovery, performance budget, native visual/audio, and automated balance checks before starting the next role.
-
-- [ ] Add new interceptors, gunships, transports, cargo craft, bombers, and multi-crew ships. **All six named role categories now have an implemented modern-design craft, but the item stays open until the expanded fleet completes the packaged and applicable native visual/audio gates.** Halyard remains the transport and first moving-interior crew craft; Bulwark is the heavy gunship with an optional generation-fenced gunner; the Cinder cargo hauler, long-range bomber, and light interceptor occupy authored Dock 04/05/06 berths; and Jovian now exposes a physical engineer station backed by the existing component-repair authority. `FleetExpansionProductionBinding` composes the three Cinder craft, audio rigs, berth compatibility, reuse reset, and Dock 04 cargo-activity bridge; `ShipyardWorld` owns that binding and `GameFlow` adopts its nested craft into the same flyable registry as the direct-child baseline. `tests/game_flow_fleet_expansion_physical_switching_test.gd` exercises real approach, reservation, boarding, piloting, disembark, and cross-craft switching for Dock 04/05/06. The expanded nine-craft role matrix proves at least fourteen differing handling axes for every pair and at least one lateral advantage for every ordered pair; `docs/design/FLEET_VISUAL_GRAMMAR.md` records each new craft's explicit advantage and weakness. The production bomber now consumes its valid `cinder_long_range_bomber` definition, so the live Dock 05 craft uses the authored `72 m/s` top speed, `3.6 s` engine startup, and `240` hull; its former hyphenated save identity migrates one way to the canonical craft. Its playable payload loop is unchanged: the live HUD intent admits an authored hardpoint release, `GameFlow` advances a bounded ballistic projectile and supplies collision evidence, `BomberPayloadCombatAdapter` delegates impact damage exactly once to `CombatResolver`, and pooled visuals plus generation-matched release/launch/impact/expiry audio consume the same records. The multiplayer `GameFlow` loop now registers each live Cinder payload generation in the network source ledger, publishes release/flight/impact/expiry/abort snapshots only for that exact server-owned source, republishes current flight to admitted late joiners, and retires both client presentation and the server sequence ledger on teardown. Replica callbacks validate transport receipts plus migration, projectile, source, release, request, and terminal generations/sequences before touching presentation; clients still create no projectile physics or combat/damage authority. `tests/cinder_long_range_bomber_test.gd`, `tests/cinder_bomber_fire_input_integration_test.gd`, and the production registration/switching checks cover the applied handling and unchanged payload path. Applicable native multiplayer and automated weapon-balance acceptance remain open. All additions remain `EvidenceStatus.NEW`; none authenticates an original Keth craft.
-
-## Phase 6 — Expanded combat and damage
-
-### Design and implementation specification
-
-- Preserve the authority chain: `ShipCommand` requests fire → combat authority validates source/cadence → `CombatResolver` resolves world occlusion/faction/endpoint → damage adapter changes authoritative health/collision/score once → pooled presentation/audio consume the accepted receipt. No mesh, particle, sound, or camera effect performs a second ray query or applies damage.
-- Define weapons as immutable profiles with faction policy, cadence, range, damage, spread/aim rule, heat/ammunition if used, and presentation/audio IDs. Projectiles that need travel-time gameplay become server-ready authority objects; hitscan weapons remain resolved immediately with delayed presentation only.
-- Build one shared damage-state model before multiplying effects: health thresholds, component states, power/handling consequences, repair/reset rules, destruction sequence, debris authority, respawn/regeneration, and generation-safe cleanup. Hero ships, range opponents, and targets should adapt to it rather than retain divergent visual lifecycles.
-- Pool transients and set explicit budgets for simultaneous shots, lights, particles, debris, audio voices, nodes, materials, and lifetimes. World-space effects capture the accepted impact/destruction pose and must not follow a moved, hidden, detached, or recycled owner.
-- Acceptance includes miss/occlusion/friendly/self cases, reverse-order receipt arrival, saturation/recycle/abort re-entrancy, lethal and non-lethal audio chronology, destruction during detach/re-entry, reset/regeneration, no duplicate score/damage, native legibility at combat range with glow disabled and enabled, and restored full packaged loop.
-
-### Junior implementation playbook
-
-1. Add `scripts/combat/weapon_definition.gd` as a validated `Resource` with stable weapon ID, resolution mode, range, damage, cadence, faction/friendly-fire policy, optional spread/heat/ammunition fields, and presentation/audio IDs. First migrate current constants into resources with byte/behaviour-equivalent tests; do not change balance during migration.
-2. Make `LiveCombatAuthority` validate source ownership, sequence, finite origin/direction, cadence, weapon ID, and current lifecycle before constructing a `ShotRequest`. Make `CombatResolver` the only world ray/occlusion/faction/endpoint decision for hitscan.
-3. Add one typed damage contract (`damage_component.gd` / `component_damage_model.gd`) with stable component IDs, maximum/current health, stage thresholds, gameplay consequences, signals, `apply_component_damage(context)`, `get_component_state(id)`, and `reset_for_reuse()`. Adapt existing hull damage without changing outcomes before adding engines/weapons/controls failures.
-4. Add `repair_authority.gd` only after component damage is stable. Validate actor, range/seat, resource/cooldown, damaged component, generation, and interruption; commit repair once; keep tool animation/audio presentation-only.
-5. Route accepted result in this order: authoritative hull/component state and collision/score → create bounded deferred presentation record → launch/recycle pooled pulse → commit impact/explosion/audio at receipt arrival or abort fallback → erase coordinator metadata. Store accepted world pose/velocity, never resample a recycled owner.
-6. Add a new weapon/opponent as one scenario: definition, authority validation, resolver case, damage consequence, pooled visuals/audio, AI use if relevant, UI feedback, and cleanup. Do not add multiple weapons before the first restores the complete core loop.
-7. Test duplicates/out-of-order sequences, invalid owner/faction, self/friendly/world occlusion, miss, close/min-duration hit, hitch past impact, saturation/reentrant callbacks, reverse receipt arrival, lethal/nonlethal chronology, detach/re-entry, reset/regeneration, repair interruption, exact pool/resource ceilings, and one score/damage commit.
-8. Capture phase-locked muzzle, mid-flight, impact, damaged, critical, explosion, and cleanup frames at combat distance with High and glow-disabled profiles. Rendered inspection must confirm colour/team distinction, endpoint alignment, effect size, damage readability and no hard pop; real-device checks must confirm audio chronology/mix.
-
-The immutable profile foundation, first player-fleet migration, and first
-per-craft role-balance pass are now complete without changing combat authority.
-`WeaponDefinition` is a strict
-typed Resource for hitscan/projectile/beam mode, range, damage, cadence,
-faction/friendly-fire policy, optional spread/heat/ammunition, presentation and
-audio IDs, evidence, serialization and zero-authority audit. A pure fail-closed
-converter feeds the existing `LiveCombatAuthority` profile shape; it never
-creates a `ShotRequest`, ray query, receipt or damage. Torrent, Arrow, Zenith,
-Jovian and Halyard now load distinct checked weapon identities at
-`360/34/0.22/24`, `480/24/0.38/24`, `420/28/0.24/24`,
-`650/70/0.62/32`, and `560/52/0.95/30` for
-range/damage/cooldown/origin tolerance. The two medium craft therefore beat
-every small craft on per-shot damage and range, paid for through their existing
-slower cadence and handling. Invalid resource
-mutation or cadence drift has no legacy fallback. Source generations,
-monotonic receipts, faction policy, presentation/audio IDs and whole-`Main`
-re-entry remain unchanged. No player-fleet legacy combat override remains;
-an unknown ship identity is range-only and gains no combat fallback. This
-pass adds five distinct hitscan weapon profiles, but no ammunition, heat,
-repair, shield, projectile gameplay, presentation-pool expansion, or audio-route
-expansion, so the broader Phase 6 items remain open.
-
-The Cinder light interceptor is now the first nested expansion craft to cross
-that same ordinary primary-weapon gate. Its production instance applies the
-valid `cinder_light_interceptor` `ShipDefinition`, so the running craft uses the
-authored `102 m/s` top speed, `0.28 s` fire gate and `110` hull instead of the
-HeroShip fallbacks; the former hyphenated save identity is migrated one way to
-that canonical craft during lookup and convoy restoration. `GameFlow` registers stable player source `1108` with the
-`cinder_light_repeater` profile at `320 m / 18 damage / 24 m` origin tolerance;
-held primary fire follows the existing `ShipCommand` → `LiveCombatAuthority` →
-`CombatResolver` path and drives the common heat, cooldown and cockpit cycling
-readout. It reuses the resident cyan pulse presentation and player fire/impact
-audio IDs, adding no resolver, pool, voice, timer or damage authority. The exact
-settled production roster is now eight player sources, one range opponent and
-three live station-defence sources. The cargo hauler remains deliberately
-non-combat and fail-closed, while the bomber retains its separate payload path.
-`tests/cinder_light_interceptor_combat_production_test.gd`,
-`tests/game_flow_fleet_expansion_registration_test.gd`, and the shared live
-combat/physical-switching checks cover the production loop. Native combat
-readability, automated balance and packaged-play acceptance remain open.
-
-Jovian, Halyard and Bulwark engineer repairs now draw from six ship-owned kits per
-craft lifecycle. A committed repair spends one kit, an interrupted repair spends
-none, and changing or releasing the engineer seat preserves both remaining stock
-and cooldown instead of recreating the authority. The existing reset-for-reuse lifecycle
-refills the stock, and Aft Operations Console Bay 03 now provides the player-visible
-dockside return path: leave the active landed Jovian, Halyard or Bulwark, face the
-physical `SHIP SERVICES` display, and press `E` to refill that same ship-owned locker.
-The console services exactly one active craft, refuses a seated pilot, destroyed craft,
-in-flight craft or active repair, reports an already-full locker as a visible no-op, and
-points unsupported craft back to the three engineer-capable choices. Restocking preserves
-component damage, component generation, cooldown and ship lifecycle; it does not create a
-second repair, health or inventory owner. The physical Jovian console, Halyard crew display
-and Bulwark engineer readout repaint to the live `KITS x/6` count and retain their explicit
-depleted state. `repair_authority_test.gd`, `ship_service_console_test.gd`, the three craft
-role checks and `ship_service_console_production_test.gd` cover spending, handoff,
-restocking, repeated no-op service, production interaction and whole-`Main` re-entry. This
-is a free repair-kit dock service, not a currency, cargo or station-economy implementation;
-respawn parity, broader resupply economy, shields, native combat readability and real-device mix
-checks remain open.
-
-- [ ] Expand the Phase 2 single-interceptor encounter into varied weapons, opponents, tactics, and combat scenarios. **Tactics and a multi-stage sortie, 2026-09-20 (387e211c0, 32a3a2d46, dd16b93e3):** three new opponent postures run on the existing state machine and telegraph themselves on the charge lenses the craft already carry, each with a stated counter the suite actually performs — a pair brackets you from opposite flanks after a 1.5 s form-up and is beaten by breaking the envelope or killing either half; a raider takes cover behind dockside structure and only leans out to shoot, and must be flanked until nothing is left to hide behind; and a heavy under 45% hull breaks off silently to patch itself, returning permanently dented, unless you close inside 30 m during the window and void the repair. The perimeter sortie on the existing defence board is now three waves of different composition with an eight-second berth-run lull before the last, a recoverable failure, a reward granted once and clean abandonment. **A real gap closed:** nothing in the shipped game ever ticked the station-defence encounter content or bound its reward, so the board could be pressed and nothing advanced, nothing timed out and clearing it paid nothing. One design call worth recording: pausing the encounter clock during the lull would have broken the guarantee that a waiting wave always terminalises, so the clock stays unconditional, the authored timeout grew instead, and content whose timeout leaves under twelve seconds of fighting after its delays is now rejected outright. At that checkpoint, the heavy picket and flanking skirmisher lacked posture cues, and repeat failure fell back to board reset; later deliveries below resolve those implementation gaps. **Partially closed 2026-09-14:** the picket siege lance is a genuine travelling, dodgeable projectile (`scripts/combat/travelling_bolt_projectile.gd`, resolver flight ledger in `combat_resolver.gd`); the seven other shipped weapons remain hitscan and the Cinder cargo hauler's runtime PROJECTILE definition still lacks an authored travel envelope, so it stays unconvertible by design until authored. **Also 2026-09-14:** the range defender's pulse gun has authored heat with a forced cool-down window (`range_opponent_weapon_heat_test`), the first shipped weapon that must stop firing. **Current implementation reconciliation:** picket movement-posture strokes are delivered in `081b52e6e` and refined for combat-range readability in `f03191719`; `a2c1a7a5f` gives the hauler a real travelling mass driver with a 150 m/s, 1.2-second, 0.45 m radius envelope. These are implemented/awaiting final acceptance, not missing features; the frozen `189124deb` intent-cue and mass-driver suites pass 27 and 13 checks respectively. Applicable native visual/audio and ordinary-controls automated combat acceptance remain open. **Partially closed 2026-09-26 (cf3fc78):** the flanking skirmisher now carries a readable posture (coral SCREENING/FLANKING/ATTACKING/CROSSING strokes, `tests/flanking_skirmisher_posture_cue_test.gd`); the sortie's second and later failures now resume at the failed wave instead of forcing a board reset (`station_defense_activity_test`); and the Emberline raider pulse is the second travelling-bolt weapon (`cinder_convoy_production_integration_test`).
-- [ ] Extend the Phase 2 hero/enemy impact, staged sparks/smoke, engine degradation, destruction, debris, and failure presentations into consistent component damage, repair, cleanup, respawn, and recovery systems; add shields or further failures only where research or explicit new design supports them. **Partially closed 2026-09-15:** the three runtime-composed Cinder craft had no `HeroDamagePresentation` at all (nothing on hit, damage, critical or destruction); `HeroShip.install_shared_damage_presentation()` now instantiates the same shared scene on real anchors (port intake shoulder / cargo load-frame rib / strike-wing root for sparks, forward of the port nozzle for smoke, spine crown for the warning light) so all nine craft show impact bursts, staged sparks/smoke, warning and engine-failure practicals, component fracture rigs and detached destruction debris, cleared by regeneration and re-entry; the phantom audit's raised-then-cleared assertion is unconditional for all nine (`cinder-damage-root/` captures). **Also 2026-09-15 (parity):** the Cinder cargo hauler was invulnerable in the live encounter — `GameFlow._initialize_live_combat()` attached the lifecycle damageable only to craft with an authored weapon profile, so every shot at the unarmed hauler resolved `non_damageable_blocked`; damageables now attach to every flyable craft and only firing-source registration is weapon-gated, proven end to end (enemy shot → engine bay degrades → mobility cost → exhaust cue → berthed repair → cues cleared). The recovery-parity, throttle, weapon-heat, reticle, emitter, silhouette, routing and repair-interruption suites now enumerate all nine craft (they covered five); no-lens weapons grade through every stage; engineer repair stays Jovian/Halyard/Bulwark by design (`docs/COMPONENT_DAMAGE_MODEL_CONTRACT.md`).
-- [ ] Preserve low-friction arcade dogfighting and short recovery from crashes while broadening combat.
-
-  - [x] Make the existing *Heavy Breach* picket-and-screen scenario reachable through the production game loop. **Player-visible outcome:** the on-foot interaction sensor now finds a collision-backed Heavy Breach board seated on the launch-transition deck; `E` arms one sortie, a second `E` cancels it cleanly, and the same board can immediately arm a new generation. The retained objective tells the player to choose a combat-capable craft. Boarding, engine readiness, or a stale departure callback cannot start combat against the avatar or consume a later admission: only a real supported weapon source physically leaving its registered berth in `FREE_FLIGHT` launches the charged picket and one screening wing. The Heavy Breach HUD then has activity-objective precedence and refreshes its live elapsed/objective state at 10 Hz. An armed sortie suppresses the default Cinder activity and the in-range station-defence directory route, so two encounter authorities cannot start together.
-
-    `HeavyBreachActivityBoard` still owns only physical admission and generation fencing; `GameFlow` owns the seat/departure handoff; `EncounterScenarioDirector`, `LiveCombatAuthority`, and the existing damage path retain objective, combat, and damage authority respectively. Clearing the real charged picket now crosses the board's existing generation-fenced reward handoff into GameFlow's one atomic return-incentive store. It writes one non-replayable `return_heavy_breach_credit` receipt, immediately refreshes the existing Activity Board summary and Heavy Breach completion toast, and restores that summary on a fresh startup without adding currency, inventory, combat, or parallel save authority. Physical launch now plays the resident combat-alert sequence, a successfully persisted clear plays the resident enemy-destroyed sequence exactly once, and a persistence failure falls back to the alert cue; this adds no stream, voice, timer, mixer, or audio authority. `tests/heavy_breach_game_flow_production_route_test.gd` proves the embodied board→cancel/re-arm→Arrow seat→physical thrust/departure→picket destruction→saved receipt route, exact launch/success cues, duplicate-terminal rejection, and fresh-start restoration in 29 focused assertions. The supported placement and armed frame were also inspected locally in real 1600×900 Forward+, which is not a native/package human gate. **Still open:** packaged/native combat readability, real-device audibility, automated balance checks and the broader weapons/damage parent item.
-
-## Phase 7 — Multiplayer
-
-### Design and implementation specification
-
-- Do not network the current single-player `GameFlow` as one replicated global state. Introduce a server-owned session/world coordinator, per-peer avatar/seat state, stable network entity IDs, and explicit replicated snapshots while retaining the production Player, ship, berth, boarding, command, combat, damage, and moving-interior components behind server/replica modes.
-- Prove the first slice with three real OS processes: one authoritative headless ENet server and two clients loading the same bounded station/Jovian scene. Both clients can walk; client A atomically claims the pilot seat; client B claims a stable passenger seat; only A's validated `ShipCommand` controls the craft; B remains seated through flight; both disembark coherently.
-- The server alone owns movement truth, boarding/seat reservations, ship simulation, combat resolution, damage, landing leases, occupancy, destruction, and respawn. Clients send rate-limited intent with sequence/tick numbers, predict only explicitly allowed local presentation, interpolate remote snapshots, and reconcile without changing authority.
-- Replicate moving-interior relationships in frame-local coordinates with generation IDs. Test packet loss, jitter, latency, reordering, disconnect while seated/piloting/landing, ownership transfer, late join, destroyed-owner cleanup, and malicious invalid commands before raising player count.
-- Multiplayer acceptance requires deterministic loopback integration, no duplicate entities or seats across re-entry, bounded bandwidth/tick budgets, clear ownership UI, a supported-platform two-client automated scenario, and the complete solo playable gate still green.
-
-### Junior implementation playbook
-
-1. Create `scripts/network/network_session_coordinator.gd` for host/join/shutdown and peer lifecycle, `network_entity_registry.gd` for stable network ID + generation ↔ node mapping, `remote_ship_command_source.gd` for server-side command validation, `network_snapshot.gd` for typed state, and `network_seat_authority.gd` for atomic seat claims. Keep RPC entry points in this layer instead of scattering them through Player/ship/GameFlow scripts.
-2. Session API: `host(port, max_peers)`, `join(address, port)`, `shutdown(reason)`, peer-connected/disconnected signals, and a deep-copy audit. Registry API: `register_entity(id, generation, node)`, `resolve(id, generation)`, `retire(id, generation)`, with duplicate/stale-generation rejection and cleanup on tree exit.
-3. Client command packet fields: peer ID, controlled entity ID/generation, stream ID, monotonic sequence, client tick, and serialized `ShipCommand`. Server validates current pilot-seat ownership, allowed tick window/rate, unique stream/sequence, finite/clamped axes, edge-action rules, and lifecycle before exposing one command to the authoritative ship.
-4. Snapshot fields: server tick, entity ID/generation, parent frame ID/generation, frame-local/global transform as applicable, linear/angular velocity, engine/landed/damage state, seat assignments, and authoritative event sequence. Replicas interpolate presentation only and cannot call engine, damage, landing, berth, boarding, score, or regeneration setters.
-5. First network scene contains the bounded station, production Player replicas, and Jovian. Launch one headless server and two client OS processes: both walk; A and B race for seats; one pilot claim wins; B occupies a passenger seat; only A flies; B remains stable in the moving interior; server lands; both exit.
-6. Add `tests/network/` unit/component cases plus a three-process harness covering host/join, spoofed owner, duplicate/out-of-order commands, simultaneous seat/berth claims, 100 ms RTT + 2% loss/jitter/reorder, disconnect during boarding/flight/landing, late join/resync, ownership transfer, destruction/respawn, and entity cleanup. Dedicated server must run without render/audio authority.
-7. Require a 30-minute two-client soak with zero authority divergence, duplicate entities/seats, unbounded queue growth, or leaks; record tick/bandwidth budgets and complete a supported-platform two-client automated scenario before increasing player count or implementing gunner/engineer roles.
-
-- [ ] Add authoritative networked movement, moving-interior occupancy, boarding, ship ownership, projectiles, landing, damage, and respawn; bounded production ENet session, seat/command/combat and moving-interior paths exist, but do not complete multiplayer acceptance.
-- [ ] Keep fighters immediately accessible while adding optional pilot/gunner/passenger/engineer roles to larger vessels. Halyard now has pilot, gunner, passenger and engineer role gameplay; real production `GameFlow` publishes its loadmaster receipts; Bulwark has an optional gunner; Jovian's physical `passenger_port_01` can be admitted as an engineer and delegates bounded repair to the existing component authority. The fleet role registry publishes those capabilities without owning seats. The exact three-process authority harness is green, but the roles have not passed the required supported-platform multiplayer and physical-device accessibility gates, so this remains open.
-- [ ] Test moving-interior stability under latency before broadening player counts. A server-owned bounded relationship stream rejects stale/reordered ticks, freezes across excessive gaps, publishes generation-framed per-recipient snapshots, ties accepted seat claims to one relationship, and resets on release/transfer/disconnect/migration. Client replicas interpolate and boundedly extrapolate accepted frame-local poses; the ENet adapter now binds caller-registered remote avatar/frame nodes, rejects physics targets, freezes on frame loss, supports admitted-peer late-join resync, and applies deterministic per-recipient snapshot/byte budgets with coalescing that never drops generation or release transitions. Deterministic jitter/reorder/teleport/lifecycle/budget tests and the exact three-process 100 ms RTT/loss harness are green, but the 30-minute soak and supported-platform two-client automated acceptance are still missing, so this remains open. **Partially closed 2026-09-15:** `tests/network_moving_interior_latency_test.gd` runs the real ENet session on loopback (server on production Main with the Halyard's moving frame, two clients) through a test-only transport hook that delays, jitters, reorders and drops relationship packets, across clean / 80 ms±20 / 200 ms±60 / 350 ms±120+2 % loss / 1.5 s stall while a client walks the cabin, sleeps in a bunk, transfers seats, drops and reconnects, and the server re-enters Main: frame-local reconstruction exact, extrapolation pinned at the 0.675 m horizon, every pose inside the live frame, 0 teleports across 874 re-ordered arrivals, generations never regress. Four defects fixed: a delivery gap wider than the jitter window froze a crewmate permanently (now a counted re-baseline), a disconnected crewmate stayed on screen as a phantom (explicit release broadcast), `shutdown()` left replica state behind for the reconnect, and replica sample history nested without bound (1,001 recursion errors in 570 ticks). **Then (8cbc58458):** `NetworkMovingInteriorPresenter` draws one production pilot avatar per tracked relationship on client peers, sampled every rendered frame and composed with the live moving frame, removed on release/disconnect/migration/re-entry; the replica timeline is converted to seconds at the single arrival seam (horizon still 0.675 m); two more defects fixed (the replica binding refused every production frame because craft are `CharacterBody3D`, and a published release never retired the authority's own occupancy). **Then (2f86f2799):** the authority publishes every identified occupant of every moving interior each server tick with live frame-local pose, `occupancy_state` (walking/seated/sleeping, schema 2) and locomotion hint; secured occupancies go out at a critical priority so coalescing never parks a seat pose (measured worst lag 1 tick vs 8 for a walker); one relationship per occupant across sit→walk→sleep→wake→disembark; two more defects fixed (a released crewmate resurrected by their own withheld snapshot, an inactive peer asked for an authority answer). **Then (71b3047ef):** GameFlow owns exactly one session adapter at the canonical `NetworkSession` path and retires it with the subtree that owns it (shutdown while the RPC path is live, unbind the shared signal table, synchronous remove, free), so hosting or joining after a whole-Main re-entry works — seat claim, cabin publication and a projectile round-trip all through one adapter — and a stopped session restores the offline multiplayer peer instead of leaving every per-frame peer-id query erroring (40 engine errors per re-entry window before). **Remote bodies simulated, 2026-09-15 (02aafbbf3 → 1e4309e48):** the movement intent contract is schema 2 (look yaw/pitch, run/crouch/jump, monotonic interaction request; schema 1 still admitted) on the one existing movement RPC and ledger; a client `NetworkRemoteBodyIntentSource` streams at 15 Hz with jump/interact edge latching, and on the authority `NetworkRemoteBodySimulation` instantiates the production `player.tscn` per admitted remote occupant — same capsule, floor snap, step-up, cabin containment and seat transitions — registered with the craft's `MovingInteriorFrame` and driven only by intent the ledger accepted (`not_avatar_owner`, `spoofed_peer`, `stale_avatar_generation`, `stale_sequence` refused before anything reaches a body; silence > 12 ticks freezes it). Seat and bunk requests resolve against what the *server* body's interaction area actually overlaps, through production `StationSeat` reserve → board → disembark → release, so the publisher now reports simulated poses and states to every peer including the owner; bodies exist only while an occupant does (resident census unchanged) and are released on peer loss, session stop, craft loss and whole-Main detach. The owning client predicts with its own `PlayerController` and snaps on > 0.5 m disagreement (no input replay by design). Three further defects fixed on the way: a coalesced walker froze permanently on every client once the seated pilot's critical snapshot filled the window (the relationship stream now resumes on the first ordered packet), every intent was swallowed by the remote ship-command source whenever any remote pilot existed, and an engine error per send across a reconnect. A 115-assertion ENet suite drives a remote walker down a flying Halyard aisle with collision, seat sit/stand, forged/stale intent rejection and re-host after re-entry. **Crowd budget measured** (1 pilot + N walkers, 5 recipients, `docs/MOVING_INTERIOR_LATENCY.md`): snapshots/tick 2.0 / 3.0 / 5.0 for N = 1 / 2 / 4 with exact reconstruction in every row; worst pose lag is set by the window roll (sub-metre for N ≤ 2, 4.2 m once for N = 4 on a gap-hold) — the next headroom is not sending a critical snapshot for a secured occupant every tick. **Follow-up 2026-09-15 (cad66a0ad, bd657d4ce, 82f4e42b5):** a seated or sleeping remote body is put into the ledger's `seated` mode, so walking intent is refused by name (`movement_while_seated`, counted in the authority audit) and accepted again on standing; a boarding confirmed through the hatch on a craft with a walkable interior stands a body at the cabin stand pose (the server registers every such craft with the boarding ledger: pilot seat plus four cabin berths) and a networked disembark releases it, proven end to end over ENet; and a secured occupant's pose is published at critical priority once on the transition and then re-stated every 8 ticks (the jitter buffer's gap bound) instead of every tick, with secured relationships never gap-held, so walkers stop being parked until the window roll — snapshots/tick fell from 1+N to N+0.13 and the N = 4 clean worst pose lag from 4.16 m to 0.97 m (outside the measured run-to-run variance; N ≤ 2 differences are within it; both tables in the doc). **Client seam closed 2026-09-20 (the eight commits ending 18bef7f6e):** the production hatch on a network client now sends a boarding intent instead of boarding locally — a cabin berth for a walkable-interior craft, the pilot seat otherwise — and the host answers the requesting peer over one new server→client RPC on the same canonical adapter, carrying the verdict, the request identity, the migration generation and the ledger tick. A confirmed berth is presented through the very seam a locally boarded player uses and then bound so the server body is driven and the local prediction corrected; a disembark releases nothing until confirmed; a refusal renders the ledger's own reason on the existing card; `seat_occupied` walks to the next berth rather than failing; and a four-second timeout, a dead session or a host that stops answering leaves the player standing exactly where they were. A new 45-assertion suite runs two whole production `Main` subtrees plus three berth-holding adapters in one process to prove the press, the walk, the confirmed release, the full-ledger refusal and the timeout. An adversarial review of the author's own change found and fixed seven holes before merge, including a permanent boarding lockout when a grant arrived for an abandoned request, an expiry clock that froze during an expedition, and answer revisions that a host migration would have muted for the rest of the session. **Still open:** a networked passenger cannot be promoted to pilot in place (the ledger has no atomic seat swap), a full craft costs four round trips to discover it is full, the ledger's tick handshake is inert because nothing sets a server tick yet, the two-`GameFlow` proof shares one engine and one input singleton rather than being two processes, the 8-snapshots/10-tick ceiling is still the crowd's floor at N ≥ 2, and the ledger holds no occupancy for the host's own seat.
-
-## Phase 8 — Nearby world and activities
-
-### Design and implementation specification
-
-- Build a small authored activity cluster around the shipyard, not a generated galaxy. Establish one world-coordinate/streaming contract, a maximum travel-time envelope from the station, fixed navigation landmarks, and explicit return routes before adding destinations.
-- Implement one activity end to end at a time—destination geometry/collision, approach cues, objective authority, failure/recovery, reward/state reset, audio/presentation, save/session implications, and return to the same occupied shipyard—using reusable activity definitions rather than objective logic embedded in scenery.
-- Preserve the station as the visual and logistical anchor. Large coloured bodies and landmarks provide orientation; beacons/races/patrols/cargo/convoys/defence reuse command, combat, damage, cargo, and session seams instead of spawning parallel mechanics.
-- Acceptance measures uninterrupted travel and return, no floating-origin or precision instability, bounded active/rendered/physics/audio budgets, deterministic reset/re-entry, no stranded ships or objectives, readable navigation without debug markers, and completion in the packaged build.
-
-### Junior implementation playbook
-
-1. Add `WorldLocationDefinition` resources under `assets/world/` with stable ID, scene path, transform/bounds, landmark/navigation data, evidence/design status, and per-profile budgets. Add `ActivityDefinition` resources under `assets/activities/` with activity ID/type, start/finish volumes, prerequisites, ordered objective IDs, failure/reset/reward rules, and compatible ship/cargo tags.
-2. Add `scripts/world/world_streaming_coordinator.gd` with `register_location()`, `request_load()`, `request_unload()`, `get_loaded_ids()`, generation-safe callbacks, and audit. Add `scripts/activities/activity_director.gd` with `can_start()`, `start()`, `get_state()`, `fail()`, `complete()`, and `reset(generation)`. Scenery exposes markers/volumes but never grants rewards or mutates objectives.
-3. Create a hand-authored `scenes/world/nearby_sector.tscn` with one navigation beacon/out-and-back route first. Prove load, travel, landmark readability, return, unload/re-entry, world-coordinate precision, and performance before adding an objective.
-4. Implement activities in order: checkpoint race → cargo delivery → patrol → convoy/defence. Each adds definition, authority/objective component, HUD signal consumer, failure/recovery, reset, tests, and one packaged ordinary-controls automated route. Do not add cargo delivery until a typed inventory/transfer authority exists; entering a decorative volume is not proof of cargo delivery.
-5. Keep `GameFlow` from accumulating one phase enum branch per activity. It requests the `ActivityDirector`, observes objective/activity signals, and returns to the same general free-flight/shipyard lifecycle. Multiplayer sessions, when present, make the server director authoritative.
-6. Test duplicate/invalid IDs, unreachable waypoints, wrong craft/cargo, abort/retry, destruction/recovery, completion exactly once, ten same-world repeats without state growth, save/session restoration, location generation/re-entry, and station→destination→same-ship return. Run active/render/physics/audio budget and no-debug packaged navigation review.
-
-- [ ] Add a concentrated cluster of colourful planets/moons, asteroid and debris fields, abandoned structures, mining platforms, navigation beacons, races, patrols, cargo runs, convoys, and station defence. **First destination you can go inside, 2026-09-20 (1b2f803cd, a4b233f35):** everything in the nearby sector was something to fly past or scan; there is now an 80 m abandoned service-station hulk 486 m out, lying across the approach with a lit dock shelf on its station-facing flank. The player parks on an ordinary berth lease, shuts down, climbs out onto the shelf and walks in through the hull aperture to three connected emergency-lit spaces on real collision — dock vestibule, spine corridor, reactor gallery — where throwing the auxiliary breaker restores the bus and grants one salvaged power cell, exactly once, surviving a save, a whole-Main re-entry and the trip home. No parallel systems were invented: the dock is a plain `ShipBerth` reached through one new resolver that answers from the resident registry first and the streamed berth second, so reservation, landing assist, departure and release stay on the existing path, and the reward rides the existing adapter and reward authority. It costs the resident scene nothing because the sector streams; one loaded Cinder generation gains 5,448 triangles, 39 renderers, 8 shadowless practicals and 92 nodes. One real defect surfaced and was fixed: the streamed transition presentation fails *visually closed* on an unrecognised renderer roster, so adding content without refreezing it hid the whole generation. Not claimed: no rendered or human review of the approach silhouette, and the activity is reached by walking to the breaker rather than from the Activity Board. **Asteroid belt, 2026-09-20 (e9d9dda86, 496221511):** the sector had a debris field of fragments to fly past but nothing with mass to fly *through*; there is now a 295 m belt of thirty 22–50 m rocks with real collision starboard of the outbound route, carrying a 44 m cyan-chevroned bore along its whole length so a player who wants nothing to do with it holds the lane at cruise and touches nothing. Taking the threading run pulls you out of the bore and back across it through five amber gates with roughly 35 m gaps, and clipping a rock stops the hull dead and ends the run. It reuses the existing checkpoint-route activity type behind its own director and definition rather than inventing one, and its reward rides the existing ledger. Placement was checked against every published lane first — the beacon corridor and its four keep-clears, the platform approach, the moonlet, the hulk and the four convoy legs — and the placement code re-runs those predicates per candidate so a later nudge fails loudly. Loaded Cinder gains 13,824 triangles, 8 renderers and 72 nodes with no new light of any kind; the resident scene is untouched. The streamed transition rosters were refrozen as the hulk pass warned, and the belt's own suite now asserts that roster so a future renderer fails a belt test instead of silently hiding the sector. Not claimed: no rendered look-check of chevron readability or rock tint, and a player who ignores the HUD objective may not realise the belt is enterable — the sector is now legible from the cockpit instead. **Sector legibility, 2026-09-20 (3d142dc5e → 172b2c9b1):** the hulk's dock face, the belt's bore mouth, the four route beacons, the ringed moonlet, the extraction platform and the debris field all carry minimap marks with their own glyph, pattern and label, drawn only while the sector is streamed in and the player is in the seat. Coming within 250 m of the hulk's dock or the belt's mouth fires one briefing on the existing tutorial-card channel telling the player what it is and which control engages it, once each and remembered across a re-entry. The Destination Board lists the hulk and the bore beside Ember as a separate site roster, so the world count and the console's own line are unchanged, and a site is offered only on a well-typed residency report — while the sector is away or the player is on foot both rows read `OUT OF SENSOR RANGE` and are disabled, with the handler re-checking residency rather than trusting the button. Colour carries nothing on its own (shape and text per family, checked under a flat single-hue palette) and no marker blinks or pulses. The only census movement is +18 nodes resident and loaded, exactly the board's two retained pause-menu cards at nine Controls each, with every geometry row byte-identical.
-- [ ] Keep the shipyard the social and logistical heart; do not expand into a procedural galaxy.
-
-### Delivered so far — the Cinder Reach cluster (`scripts/world/nearby_sector_cluster.gd`)
-
-A `CinderTimedRaceSession` now joins that timer to `ActivityDirector`: the existing director alone accepts world positions and the existing route resource alone owns checkpoint geometry, while the session maps their independent generations, rolls the director route between configured laps, and publishes detached presentation snapshots. The first production integration is live in `GameFlow`: general free flight starts one lap with a two-second physics countdown and 120-second timeout, samples only the active production ship's world position once per piloted physics tick, and presents countdown/lap/gate/current/best/failure state through the HUD. Whole-`Main` detach/re-entry retains one session/director identity without advancing time or duplicating samples. The session itself still grants no reward and owns no ship, berth, combat, world, or network authority; its authenticated terminal snapshot now crosses GameFlow's separate generation fence into one persisted, non-replayable Shipyard race-record receipt (`tests/cinder_activity_integration_test.gd`, 39 assertions). Packaged ordinary-controls route completion remains open.
-
-The next typed activity is `PatrolActivity`: it reuses that exact Cinder beacon route as one honest inspection sweep, reads its existing volumes for caller-physics continuous dwell, and lets `ActivityDirector` commit each ordered checkpoint only after dwell. Production `GameFlow` now owns one lifetime-stable patrol adapter beside the timed-race adapter, attaches exactly one of them to the shared route, samples the active ship once per patrol physics tick, and presents travel/dwell/completion/failure/abort through the HUD. Selection locks on the first accepted start, destruction fails the current generation, return aborts it, and whole-`Main` detach/re-entry preserves partial dwell and identity. A completed, failed, or aborted generation remains terminal through ticks and whole-`Main` re-entry; the selected Activity Board action then advertises `REPEAT` and crosses the existing generation-fenced reset seam before admitting exactly one fresh start with cleared dwell/progress and no duplicate samples or signals. The pause-menu Activity Board exposes Timed Race, Patrol, Jovian Kit Delivery, and Emberline Convoy Escort through real focusable HUD controls; rejected replacement rolls back atomically and the choice locks after an accepted start. During a live race or patrol, the minimap now observes the selected adapter's current generation and the shared `ActivityDirector` definition to display the next authored route gate with a distinct non-colour glyph and distance; terminal state removes that marker without retaining a stale target. The streamed activity binding uses the same presentation boundary for nearby tasks: debris traversal publishes each already-authoritative next beacon, while mining and structure scan publish their exact active hold points; each uses a distinct non-colour glyph and disappears on completion, interruption, reset, or unload. Selecting the Emberline convoy now adds its audited rendezvous to the minimap, then switches to the retained host's world-space next-leg target during escort and withdraws both phases on any terminal state. The Cinder platform-supply run now guides its live load, physical clear-gate, and return phases from the existing berth/capture geometry, then withdraws the target before terminal handoff. An active Jovian fabrication-kit delivery observes ShipyardWorld's physical freight-berth transform during its return phase and removes that destination immediately after landing, failure, or expiry. The compact map draws legend rows only for objectives present in its current snapshot instead of listing every possible task. Patrol still adds no geometry, ship, combat, berth, save, or network authority of its own; an authenticated completion now produces one separate persisted Shipyard patrol-log receipt. The physical station Activity Board is also production-wired: the Aft Operations console opens the existing focused HUD page and mirrors persisted receipt summaries through GameFlow (`tests/station_interaction_flow_test.gd`, `tests/cinder_activity_integration_test.gd`). It now offers Relay Sweep and Platform Sweep before start; the chosen order locks for the generation, persists across detach and fresh-process restore, drives only its own next-gate guidance, and records one branch-specific receipt through the existing reward authority (`tests/patrol_production_integration_test.gd`, 41 assertions). Packaged ordinary-controls automated flight remains open.
-
-**Emberline defence, 2026-09-26:** a red raider now follows the moving tender within the authored route, fires through the existing `LiveCombatAuthority` and `CombatResolver`, and can destroy its damageable hull before arrival. The player can shoot and neutralize the raider with an existing ship weapon. An undefended loss fails only the active convoy generation and grants no receipt; interception permits physical safe arrival and the existing one-shot reward. The threat's health, neutralization, shot count and next-fire clock share the active convoy save, survive a fresh `Main`, and migrate old saves to a fresh encounter; retained-tree re-entry re-registers one source without resetting health. The focused production integration passed 41 assertions and the fresh-Main session round trip passed 27. The raider is currently a clear emissive box; native rendered appearance and normal-controls automated flight checks are still open.
-
-**The outbound route out of the launch corridor is now clear of the range gate — fixed 2026-08-16.** The review flight that produced the evidence above flew the production Torrent into the target range's own header beam at **46 m/s** on its first run, 51 m past the launch gate, and recorded it rather than moving the map. Two things were wrong, and neither of them was the range:
-
-- The station's own published outbound aim, the `LaunchGate` marker, sat at **y = 8.0**, which is *inside* the band that beam blocks. Measured against the real production hulls on the launch centreline, as ship-origin altitude: a Torrent holding altitude out of the corridor is stopped by `RangeHeader` for every altitude from **4.8 to 10.2 m**, and the marker pointed at the middle of it. The aperture is the same height right across the gate's 63 m — every sampled x from −30 to +30 gives the same 4.70 m ceiling — so there is no lateral way round it, and over the top needs y ≥ 10.3 (Torrent) or 10.8 (Jovian), an 8 m climb inside the 56 m available. **Under is the only line all nine flyables can take**, which is the line the Cinder Reach beacon chain was already drawn for: `RouteBeaconAlpha` is at y = −9. The original five-craft repair moved the marker `(0, 8, -64) -> (0, 2.5, -64)`; the nine-craft integration rerun found that its published **1.24 m** floor omitted the Cinder bomber's measured **1.60 m** corridor floor and left that craft only 0.90 m below the aim. The marker is now at `(0, 2.7, -64)`, the centre of the independently fleet-worst **1.60 – 3.80 m** band (Cinder bomber floor / Jovian ceiling), and `ShipyardWorld.get_outbound_clearance_band()` keeps the marker, flight review and regression on that same measured envelope. The complete route sweep now runs every production hull rather than three selected historical extremes.
-- **The beam did not read as an obstacle.** Over its whole 63 m it carried no lamp, no marking and no legend; the gate's only lamps were six on the trusses, 31 m off the centreline and *above* the beam. The rendered before/after (`artifacts/range-gate/`, `tests/capture_range_gate_clearance.gd`, each shot twice from the same camera with the cue shown and hidden) is unambiguous: before, the beam is a dark bar the width of the frame that a pilot at cruise cannot pick out of the starfield. It now carries a continuous emissive clearance stripe along the whole span, sixteen downward clearance chevrons, a `CLEARANCE BELOW` legend and nine pulsing red obstruction lamps — a lit line and a repeated shape, two channels, so the gate still reads with the colour taken out of it.
-
-**Nothing in the range moved.** The header, both trusses and all four drones are frozen at their recorded positions by `tests/outbound_route_clearance_test.gd`, which fails if a later pass buys clearance by shifting them; every cue piece is presentation on the beam's own faces, adds no collider, and is checked to sit inside the beam's 8.5–9.5 m band so it cannot become drawn geometry standing in the lane it advertises. The suite also keeps the original defect reproducible: a Torrent on the old y = 8.0 aim must still be stopped by the gate. One defect in the cue itself was caught only by the render — a legend written 0.09 m "toward the viewer" on an axis that runs away from the station, so it was built 0.04 m inside the girder while every assertion passed — and there is now an assertion for that too.
-
-**Still open on the first item:** packaged station-to-destination-to-station ordinary-controls travel and broader save/network coverage. Race, patrol, Jovian delivery, Cinder platform supply, convoy escort, the derelict material scan, and the debris-beacon traversal now cross one GameFlow-owned generation fence into the existing atomic user-data file, recording a bounded aggregate and latest non-replayable return-incentive receipt while preserving unrelated namespaces (`tests/game_flow_reward_authority_test.gd`, 17 assertions). The Activity Board HUD shows that saved aggregate and latest receipt both immediately after completion and after a fresh startup; the physical Aft Operations console now mirrors the exact aggregate as `NO RETURNS FILED` or `N RETURNS FILED` before the player opens it. Both receive detached presentation data only and cannot grant rewards or infer currency/inventory (`tests/cinder_activity_integration_test.gd`, 39 assertions; `tests/activity_board_console_visual_test.gd`; `tests/cargo_activity_board_forward_render.gd`). This is a real packaged-data-capable completion reward, but deliberately not a currency wallet or proof of an economic payout. The Cinder cargo transfer is now a source-level production runtime loop and station defence remains a source-level production objective; neither replaces packaged ordinary-controls route evidence. The reusable foundations remain in `scripts/activities/`, `scripts/world/definitions/`, and the two Cinder Reach resources: `ActivityDirector` and `CheckpointRouteActivity` cover ordered beacon checkpoints, complete/fail/reset, and generation-safe stale-call rejection in `tests/activity_director_test.gd` (29 assertions), while `TimedCheckpointRace`, `CinderTimedRaceSession`, and `PatrolActivity` add timing/dwell and production composition without taking adjacent gameplay authority.
-
-The previously orphaned eight-card Cinder activity directory is now reachable from that same player-facing Activity Board. At the shipyard it remains useful while the streamed cluster is correctly absent: race, patrol, extraction, scan, beacon, cargo, and convoy rows say `OUT OF RANGE // FLY TOWARD CINDER REACH TO LOAD` and disable lifecycle/persistence actions, while station defence remains live because its physical board is station-owned. Starting or resetting defence from the directory now delegates to that real board's on-foot `2.6 m` proximity and generation gates; a remote click changes no encounter state and gives explicit deck-board guidance, while an in-range click starts and confirmation-resets the physical encounter. Platform extraction now advances its real six-second timer only from the current production ship inside the authored `30 m` approach sphere: the flight HUD shows percentage and remaining hold time, leaving the sphere commits the existing interruption/reset state with zero retained progress, and completion writes the existing non-granting capacity receipt. A rejected store write remains visibly retryable from the same Start action without replaying the extraction timer or reward request. The scan's real Start action now begins a four-second ship hold at the authored derelict marker: leaving the `24 m` sphere pauses without losing progress, the flight HUD shows percentage/remaining time and return guidance, and completion either records the material-sample receipt or remains visibly retryable after a rejected store write. The debris-beacon Start action now drives the production ship through the four authored checkpoint spheres in strict order: the flight HUD names the next beacon and distance, skipping ahead cannot advance authority, and the terminal navigation-data receipt remains visibly retryable if its store write is rejected. The platform-supply Start action now opens the authored 120-second three-phase sortie for the exact Jovian occupying the production cargo berth. Caller physics automatically confirms the load only while docked, retains that ship's manifest across departure, accepts `clear_gate` only beyond the real assist-capture volume, and accepts `dock_platform` only when the same ship physically reoccupies the berth. Normal disembark authorizes the production Player against the current lease; walking to the existing terminal commits the real transfer receipt and shared fabrication-kit return record. Retained and flight HUDs show the current phase, deadline, and a color-independent Start-to-retry message if the reward store rejects without replaying inventory. Back/Escape and retained-tree focus return to the exact Activity Board route. The retained directory now also observes the coordinator's authoritative Cinder load, failure, and unload transitions: crossing the real `500 m` load radius enables the streamed cards immediately, and returning beyond the presentation-fade-gated `650 m` unload radius restores the honest disabled cards without requiring an activity event or page reopen. Focused coverage includes `tests/nearby_activity_game_flow_integration_test.gd` (34 assertions), `tests/nearby_activity_hud_integration_test.gd` (13 assertions), `tests/cinder_cargo_access_test.gd` (66 assertions), and `tests/cinder_cargo_urgency_retained_feedback_test.gd` (8 assertions); the parent board and unloaded directory were reviewed in real Forward+ at 1600×900. This improves discovery and access but does not close the packaged ordinary-controls route gate above.
-
-The cargo-delivery prerequisite now also has a standalone typed foundation in `scripts/cargo/`: stable item definitions, bounded integer manifests bound to live entity/manifest generations, and atomic source-to-destination transfers with duplicate, stale, owner, quantity and capacity rejection. Detach/re-entry preserves one physical entity's manifest while retirement or deletion invalidates its handles. `CargoDeliveryContract` snapshots exact generation-bearing source/destination handles, item, quantity, ordered phases and a physics deadline; `CargoDeliveryActivity` completes only from the real authority's exact committed receipt, rejects replay/external consumption and signal re-entry, and requires an explicit generation reset after every terminal result (`tests/cargo_delivery_contract_test.gd`, 57 assertions). Production now exposes an existing-pause-menu Activity Board for race, patrol, and `Jovian Kit Delivery`; GameFlow binds the real Jovian and Jovian freight-berth nodes directly through one `CargoTransferAuthority`, advances a 180-second caller-physics deadline, records physical departure/return, and commits exactly two `fabrication_kits` only after the Jovian lands. The accepted receipt conserves stock **6 -> 4** on the ship and **0 -> 2** at the berth; reset, destruction, and expiry never refill it, and the terminal completion now records one separate non-replayable fabrication-kit return receipt (`tests/cargo_delivery_production_integration_test.gd`, 34 assertions). The streamed Cinder cluster now places the physical destination terminal and Jovian-compatible berth; its production `cinder_platform_supply_run` retains the exact source manifest while that Jovian leaves, advances the existing ordered phases from physical berth/gate facts, authorizes only the real disembarked Player/current lease, commits the existing terminal transfer, persists its terminal receipt, and shares the fabrication-kit reward counter without taking inventory or reward authority. Package, broader save/network and complete return-route evidence remain open.
-
-The station-defence end of the sequence has the matching authority in `scripts/activities/`: bounded waves consume exact hostile identity+generation handles; caller physics delta advances delays/timeout; and protected-asset events remain detached generation-bearing data. `StationDefenseEncounterHost` composes the real `LiveCombatAuthority`, `CombatResolver`, `RangeOpponent`, and `LifecycleDamageableAdapter`, so resolver-terminal shots activate and complete waves without a parallel health/damage store. Production now places one physical Activity Board and one NEW/`modern_interpretation` encounter-content instance at the audited `(90, 0, -10)` anchor, coordinates the real player/fleet combat sources, protected-asset damage/failure/recovery, shared exactly-once reward handoff, reset, and terminal-history persistence. It adds no `GameFlow` phase and owns no duplicate combat/reward authority. Network, packaging and applicable native automated play remain open, so the Phase 8 item stays unchecked.
-
-## Phase 9 — Release polish
-
-### Design and implementation specification
-
-- Treat release as a reproducible pipeline: clean source manifest → editor/import gate → complete isolated test matrix → graphical evidence inspection → release export → embedded-PCK inventory/metadata/signing inspection → packaged smoke → target-hardware checks → immutable checksums and release notes. A source test run never substitutes for package parity.
-- Set measurable budgets on representative minimum/target hardware: frame-time percentiles by graphics profile, CPU physics/script time, GPU time, memory/VRAM, draw calls/triangles/lights/particles, audio voices, package/startup time, network bandwidth where applicable, and long-session leak/orphan counts.
-- Finish input/accessibility as systems, not labels: full keyboard/mouse and gamepad remapping, conflicts, deadzones/curves, hold/toggle choices, text/UI scaling, subtitles/captions, colour-safe cues, motion/camera comfort, ultrawide/safe areas, save/migration/reset, and controller-only completion of every required action.
-- Harden packaging and recovery: signed executable/installer, versioned user-data schema, atomic settings/save writes, crash logging without secrets, safe fallback graphics/audio settings, missing/corrupt-data handling, reconnect/server-browser failure states, and uninstall/update behaviour.
-- Release acceptance requires clean-install, first-run and upgrade tests on Linux and any other required non-Windows desktop targets, uninterrupted ordinary-controls automated solo and multiplayer sessions as applicable, representative performance, audible mix review, accessibility review, licence/permission clearance, signed artifacts, published checksums, and no open P0/P1 defects.
-
-### Junior implementation playbook
-
-1. Keep `RuntimeSettings` as validated settings state; add typed/versioned `input_binding_profile.gd`, `input_rebind_service.gd`, `user_data_store.gd`, and migration helpers. Use temp-write → flush/sync where supported → atomic replace; retain/recover the last valid document; reject unsupported newer schemas without overwriting them.
-2. Implement remapping with action/device binding lists, conflict detection/resolution, deadzone/curve/hold-toggle data, defaults/reset, and UI focus. The controller help-overlay action now exists and a headless controller-only regression completes the solo loop, so remapping, conflict/reset UI, curves/hold-toggle execution and device glyphs have since landed; remaining work includes real-hardware focus and full required-route validation.
-3. Add accessibility fields for subtitle/caption mode, text/UI scale, reticle/colour alternatives, camera shake, motion/flash reduction, and audio cue alternatives. Test default/round-trip/migration/reset and UI focus at 16:9, 16:10, 21:9, and 32:9 safe areas.
-4. Add authored music/audio through checked-in assets, `ASSETS.md` provenance, fixed bus layout, and a `music_director.gd` that follows session/phase signals without owning gameplay. Verify packaged assets and perform real-device mix/audibility review.
-5. Add `tools/release/` scripts for source manifest, editor/import, isolated matrix, graphical harness inventory, export, PE/PCK inventory, forbidden-path scan, smoke, hashes, and release notes. Each step writes a machine-readable result and fails closed; the orchestrator stops on the first invalid gate.
-6. Inventory all current graphical harnesses and mark each `required`, `historical`, or `deprecated`; include player motion, combat visuals, Jovian berth, and Jovian freighter in addition to the currently documented runners. Required captures freeze source, validate image inventories, and receive original-resolution image inspection.
-7. Add a benchmark runner with named scenarios and versioned budgets. Record hardware, OS/driver, resolution/profile, warm-up, p50/p95/p99/max frame time, CPU/GPU time, RAM/VRAM, draw/triangle/light/particle/voice counts, startup/package time, and network figures where applicable.
-8. Give every artifact a unique semantic version plus build label and record source commit, matrix ID, Godot version, EXE/PCK size/hash/inventory, signing state, and smoke/native results. Never replace two different binaries under the same finalized/source-current label.
-9. Keep signing/installer credentials outside repo/logs. Validate clean install, upgrade, rollback, corrupt-data recovery, crash-log redaction, uninstall, keyboard/mouse and controller-only play, audible mix, accessibility, performance, and multiplayer if shipped. Record remaining project/asset licensing and redistribution clearance before public distribution; a valid signature does not grant rights. The project owner has settled the original creator/rightsholder question (Phase 1, 2026-08-16); that decision remains in effect and is not reopened by this historical release checklist.
-
-The pause menu now exposes a compact build footer for player screenshots and
-support reports. A clean Windows candidate named by the release exporter as
-`MuddsShipyards-<7-character revision>.exe` displays that exact revision beside
-the project version; editor runs say `SOURCE RUN`, and renamed or otherwise
-unstamped packages say `UNSTAMPED BUILD` instead of inventing a source identity.
-The footer is presentation-only and adds no controller focus stop. This closes
-the in-game identification gap for future commit-named candidates, but it is not
-a signature, immutable attestation, native-Windows run, or release-acceptance
-claim (`tests/hud_panel_layout_test.gd`).
-
-- [ ] Establish performance budgets for a representative mid-range target PC. **The renderer-independent half of this has landed** in `docs/PERFORMANCE_BUDGET_SCENE_GEOMETRY.md`: a named minimum/target machine, a whole-scene census tool (`tools/geometry_census.gd`), and written ceilings for triangles, mesh instances, surfaces, unique meshes/materials/shaders, texture bytes, lights, shadow-casting lights, particle systems and node counts. **Frame time, GPU time, per-frame draw calls and VRAM are deliberately absent and are not claimed**: the development box renders through llvmpipe, so closing that half still requires Phase 9 item 7's benchmark runner on representative Windows hardware. The first major trim reduced `TextMesh` signage from 315,360 to 60,829 triangles with stable-camera legibility review. Later bounded profiles reduced eight occluded Habitat chair-bearing tori by 2,560 triangles and 26 Aft interface collars by 6,656, while the VIP banquette batch removed thirteen submissions and nodes with an exact zero-pixel comparison. Those historical per-change deltas remain frozen separately. The last recorded scenario-aware HIGH census, at source checkpoint `e61c951`, measured the station-resident graph at **1,685,281 triangles, 5,685 renderer nodes, 5,692 surfaces, 2,464 unique meshes, 451 bound / 640 retained materials, 294 lights / 19 shadow lights, 25 particle systems, and 9,334 nodes**. Loading one real coordinator-owned Cinder generation at that checkpoint added exactly **117,457 triangles, 166 renderer nodes/surfaces, 102 unique meshes, 19 bound/retained materials, 23 enabled non-shadow lights, and 301 nodes**. Those numbers and resident/loaded fingerprints `a480749183a4ee41ab803d14fec6f709f64c733046a8a21306fa1f68b5e9f507` / `b8eec0999121e159f4e510f88b892e99537ad846b2edcd735ffec8370b160480` are historical checkpoints: later production composition and family-local batching have not been folded into a new whole-scene census. At `e61c951`, Arrow BoardingStep and Aft RoofVentCollar sharing contributed the exact `-3` unique meshes in both scenarios, while their renderer-node, surface, material, light and node counts remained unchanged. StationServiceAgent pod sharing remained the earlier `-6` unique-mesh trim in both scenarios. Observation LogisticsCase and Jovian passenger-seat sharing together remained the earlier `-20` unique-mesh trim in both scenarios. Torrent CaptureJaw sharing remained the earlier `-3` unique-mesh trim in both scenarios, and the inactive RangeOpponent particle-mesh cache contributed no schema-v2 count or delta. The VIP sill and Fabrication practical-pool consolidations together removed four enabled shadowless lights after same-process visual A/B review; the player-reachable Music and Ember-cruise pause rows, streamed-berth binding and production cruise controller added only retained UI/non-rendering nodes; and production Ember/origin ownership made eight authored Ember materials reachable without binding them in the resident scene. Arrow's passive entry-heat target added the exact visible-resource delta described below. Those deterministic count/fingerprint gates still do not provide draw calls, visibility cost, VRAM, GPU time, or native frame-time evidence.
-
-  Three subsequent Aft identity-only shares retain all thirteen ordinary
-  ConsoleShockCollar, PedestalBearing and ConduitCollar renderer nodes and
-  submissions while replacing thirteen private live-32x8 TorusMeshes with
-  three exact component-local resources. They remove another ten unique meshes
-  without changing triangles, materials, collision or authority. The merged
-  Arrow entry-heat host then adds one passive three-node target subtree, one
-  SphereMesh renderer/surface/material/shader and exactly 1,088 triangles. It
-  remains configured at exact zero in production: no atmosphere profile or
-  observation caller is wired, and no visible/physical heating claim is made.
-
-- [ ] Extend authored audio beyond the bounded combat bank and add music, broader accessibility presets, full remapping/controller support, production-grade settings coverage, ultrawide testing, server browser, tutorials, optimisation, robust crash recovery, signing, installers, and desktop-platform validation. Gamepad binding coverage, curve/hold-toggle execution, active-device keyboard/Xbox/PlayStation glyph presentation, and the controller-focusable remapping/conflict/reset HUD are implemented. Accepted remaps now refresh the retained HUD after the single `RuntimeSettings` transaction, and a full isolated round trip proves HUD intent → conflict replacement → `RuntimeSettings`/`InputMap` → atomic store → fresh `GameFlow` load → restored glyph row, including persisted reset. The HUD applies readable-band safe margins at 16:9, 16:10, 21:9, and 32:9 across minimum/default/maximum UI scale. Real controller hardware, additional controller families, and native focus review remain open. The audio side includes station/orbit/surface/activity music routing, weather/surface ambience, fleet expansion profiles, component-damage degradation/alarm presentation, generation-fenced engineer repair cues, and generation-matched bomber payload release, launch, impact, expiry, and abort cues. These are bounded deterministic compositions; **native output latency/mix/audibility, trusted signing, interactive/final-candidate installation, and desktop-platform validation remain open**; checkpoint silent installation and installed-startup recovery are delivered in `6092a52`, so the umbrella item stays open. **Partially closed 2026-09-14:** flight (orbit/planetary) and surface music beds now exist beside the station bed with real cross-fades and a `surface` branch driven by the Ember journey latch; eight nearby-activity first-start briefings cover the Phase 8 activities through the existing tutorial card and seen-store. No human listening pass yet. A one-time in-range Activity Board hint now uses GameFlow's existing physical interaction candidate: it follows the live input glyph, clears when another control wins, and becomes persistently seen only after the hint was drawn and the physical board successfully opened (7f5d64b; 40 production interaction, 65 tutorial/persistence, and 4 contextual prompt assertions pass). **Ultrawide, 2026-09-14/15:** the project pinned the stretch aspect at `keep`, so every 21:9, 32:9 and 4:3 display was pillarboxed to 16:9 and the HUD's safe-area contract never ran in production; `StartupLoader` now expands the content aspect on real displays (a 3440×1440 window renders a 2150×900 viewport, verified under Xvfb) while headless keeps 1600×900. `tests/ultrawide_layout_test.gd` drives 13 HUD states × 3 presets × 5 resolutions (1,046 assertions) and four layout defects were fixed (centre-anchored pause/settings/activity pages growing off-screen at large text, the caption log overlapping both gutters at 4:3, the controls card overrunning its gutter). Cameras are KEEP_HEIGHT with vertical FOV fixed at 72°, so 32:9 reaches 137.7° horizontal; no cap policy exists and none was invented. **Ultrawide FOV policy, 2026-09-15:** `UltrawideFovPolicy` keeps the authored vertical FOV up to 21:9 and above that reduces it so the horizontal angle stays at the value the same authored angle reaches at 21:9 (72° → 120.1°; at 32:9 the vertical becomes 52.04° instead of 137.7° horizontal), applied to chase, cockpit and on-foot rigs with re-derivation on window resize; "Limit ultrawide field of view" is a default-on toggle under the FOV slider, persisted (`limit_ultrawide_fov`, user-data schema 10 with migration). The six 32:9-only camera intrusions are gone with the cap on; 16:9 and 21:9 are bit-exact (`docs/ULTRAWIDE_FIELD_OF_VIEW_POLICY.md`). The tow tractor's third-person rig follows the same policy (56e33aa4e). **Installer, 2026-09-15 (ff0981b48):** `tools/release/build_windows_installer.sh` compiles a per-user NSIS installer from an exported checkpoint executable (no elevation, silent `/S /D=`, provenance in `source-commit.txt` and HKCU, uninstaller that touches only what it wrote and never the player's `%APPDATA%` data), and `tools/release/verify_windows_installer.ps1` proves it natively: clean silent install, hash-identical installed executable, registry/shortcut contract, installed `--startup-check` under an owned profile (exit 0 + `STARTUP_MENU_READY_OK`), silent upgrade over the existing install, and silent uninstall leaving no directory, shortcut or key while the seeded user data survives — all seven steps passed for `8e84c94` and `MuddsShipyards-8e84c94-setup.exe` is beside the checkpoint in Downloads (`docs/WINDOWS_INSTALLER.md`). At that September checkpoint, signing, cross-build upgrade/rollback and interactive pages were unverified. Cross-build upgrade/rollback and installed-startup recovery now pass for `6092a52`; **trusted signing, interactive/clean-machine/final-candidate installation and desktop-platform validation stay open**. **Accessibility presets, 2026-09-15 (77604d571, 3e9b6e1e2):** two new player-facing settings under the colour-vision preset — a default-off "High-contrast HUD" toggle and a "Reticle style" selector (`standard`/`bold`/`large`), user-data schema 11 with migration. High contrast swaps every HUD panel to an opaque `#05090f` fill, outlines palette-tinted body text, and uses a derived palette per colour-vision mode whose numbers are re-derived and gated by `accessibility_presets_test`: every role ≥ 7.0:1 against the panel (weakest 7.30–7.91) with simulated state separation ≥ 24.0 ΔE00 (24.8–26.3) and normal ≥ 20 (25.3–29.7); `AccessibilityVisualPreset.ContrastMode.HIGH` was previously unreachable from settings and is now reconciled. `bold` thickens the 44 px sensor reticle bars to 6 px; `large` is a 72 px footprint with a centre dot and the lock label kept clear beneath. The ultrawide suites now run every state twice (authored and high-contrast + large) across 4:3–32:9, which caught a rebuilt reticle anchored at the parent's top-left (fixed). Xvfb captures of both states are recorded in `docs/ACCESSIBILITY_PRESETS.md`; no human review, camera-shake reduction not applicable (the game has no camera shake), and the deuteranopia/protanopia high-contrast `muted` role is a light grey distinguished from body text by weight — a design call that may receive optional feedback.
-
-  The last recorded renderer-independent production audio census measured **74 AudioStreamPlayers** (8 plain, 66 positional 3D), exposed polyphony capacity **74**, **133 WAV resources**, and **4,489,460 decoded source bytes** in its `station_resident` checkpoint. Later Cinder, final-approach and semantic-audio composition has not been remeasured, so those values are historical rather than current merged-source ceilings. The `cinder_loaded` delta remains **NOT_REMEASURED** because the exact census preparation hit `load_timeout`; no zero-delta claim is made. Dummy audio correctly reported zero playing voices. These are scene/resource checkpoint facts, not native mixer-voice, output-memory, CPU, latency, clipping, balance, or audibility evidence; native mixer/output/audibility gates remain open. The existing `music_volume` setting is reachable through a typed controller-focusable Music slider in the real settings page; real-device listening remains open.
-
-  Atomic settings persistence is live in production. `GameFlow` retains one process-lifetime `RuntimeSettings` / `UserDataStore` / `RuntimeSettingsStoreAdapter` composition, loads once before the first Player/ship/HUD consumer, applies the complete validated settings and binding profile, and persists accepted change/reset/save transactions with deterministic bounded IDs while preserving unrelated namespaces (`runtime_settings_store_adapter_test.gd`, 40 assertions; `runtime_settings_production_persistence_test.gd`, 34 assertions). Corrupt/newer/backup authority remains fail-closed; explicit repair, legacy-file retirement, native interruption testing, and OS shutdown/crash wiring remain open.
-
-  Safe-start recovery is now composed over that same retained store. Production publishes `STARTING` before first settings apply, marks `STABLE` only after 5.0 seconds of caller physics delta, and treats whole-Main detach/re-entry as neither failure nor restart. At three unfinished startups it validates and atomically merges only low graphics plus windowed mode through the settings adapter, preserving all controls, bindings, accessibility, audio, camera, and unrelated namespaces; corrupt/newer/backup authority is never overwritten (`safe_start_recovery_policy_test.gd` and `safe_start_production_recovery_test.gd`, 24 assertions each). The real HUD Exit button and window-manager close notification now synchronously enter the explicit idempotent orderly-shutdown seam before quitting; ordinary detach/free remains deliberately non-authoritative. Crash, forced-kill, power-loss and broader recovery integration remain open.
-
-  The profile-wide execution composition now exists in `scripts/settings/input_action_transform_bank.gd`: it canonicalizes a complete validated profile into one reused `InputActionTransform` per exact sorted action, rejects missing/injected/malformed replacement rosters atomically, exposes explicit per-action caller-physics sampling and detached snapshots, and advances one bank generation on whole-profile replacement/reset. Replacement/reset cannot inherit old edges, held values, time, or toggles; detach/re-entry retains same-generation persistent state while clearing transient edges. Production now transactionally propagates one validated persisted profile through the sole `RuntimeSettings`/`InputMap` owner to all nine retained HeroShip-local input sources: it preflights the complete exact-generation roster, advances each changed bank once, treats exact matches as no-ops, and boundary-primes held/toggle state so startup, re-entry and profile replacement cannot synthesize control edges. Dock 04/05/06's deferred admission is a second synchronization boundary for the three expansion craft, including ship-local camera, sensitivity, reduced-motion and bomber presentation settings; refreshing that registry leaves already admitted craft in place with their pilot and input lifecycle intact. `tests/input_action_transform_bank_test.gd`, `runtime_settings_production_persistence_test.gd`, `game_flow_fleet_expansion_registration_test.gd`, and the physical/lifecycle controller suites freeze that path. Hardware validation, richer glyphs, and the remaining accessibility work stay open.
-
-  A privacy-safe crash-diagnostic foundation now also exists in `scripts/diagnostics/`: `SessionDiagnosticRecord` retains a strict 64-event ring of fixed enum/primitive observations using caller-supplied session/physics timing, strips recognized secret fields, rejects paths/free text and malformed/nonfinite input, and produces deterministic detached JSON-safe snapshots. Optional restore/commit merges only `session_diagnostics` through an injected, already-loaded `UserDataStore`; it owns no clock, session/gameplay, settings/save, crash-recovery, filesystem-path, or commit-ID authority. `tests/session_diagnostic_record_test.gd` covers overflow, redaction, detach/re-entry and atomic-write failure. OS crash capture, production wiring, uploader/UI, stack traces, encryption, long-session tuning, package/native validation, and robust crash recovery remain open, so the Phase 9 item stays unchecked.
-
-## Phase 10 — Final quality push and visitable planets
-
-Complete these tracks in order. Do not hide a known stability or performance defect beneath additional world content.
-
-### 1. Whole-game bug hunt and stabilization
-
-The first focused audit wave has already closed several concrete production defects without treating that as an end-to-end playthrough: cargo source/destination reattachment is now one atomic, generation-safe transaction under synchronous removal and signal re-entry; orderly HUD/window exit enters the existing safe-start clean-shutdown seam before quitting; settings profiles reach all nine retained ship input banks atomically, including the three deferred expansion craft; and whole-`Main` re-entry restores the exact retained pause/settings/activity focus target instead of leaving controller navigation unfocused or jumping Activity Back to Timed Race. Active activities now terminalize on pilot unseating and active-hull replacement even when Cinder is already fading or Main has detached/re-entered, rather than leaking non-convoy cargo/activity generations. Combat fire from a destroyed source epoch is quarantined across re-entry while consuming the rejected source sequence, so a same-instance regeneration cannot make that stale request current. Fleet destruction/regeneration, ship cameras, combat authority, audio teardown, berth indexes and long-lived Main identities have focused green lifecycle evidence, but packaged/native repetition and a reviewed residual P2 list remain open.
-
-The reported hollow ship blocks and detached pilot feet were source regressions,
-not exposure tweaks. The shared rounded boxes remain correctly wound, and the Arrow
-and Jovian closed-loft builders now put their sidewalls and both end caps in Godot's
-clockwise front-face order. The earlier scanner could miss a face whose generated normal
-was reversed with it; the fleet guard now also derives outside from each loft's interior,
-covering all 14 live Arrow/Jovian volumes independently of their normals. It still scores
-all nine production flyables with zero reversed procedural faces across 289,584 triangles,
-and every opaque runtime-authored hull material is two-sided as a final visibility
-failsafe while transparent glass retains back-face culling. The grounding solve retains
-the exact calf-solved ankle position on flat and ramp contacts, and the pilot asset's
-hollow ankle rings are replaced by filled, overlapping calf-to-foot weighted sleeves.
-Focused placement, asset, pose, ship and rendered Forward+ checks are green. Imported
-mesh faces remain outside the procedural scanner, and target-hardware visual repetition
-remains a rendered-inspection requirement.
-
-The recurring screen-filling warm flash was reproduced from current `Main` at the
-reported fleet/deck camera and isolated to a dormant retained
-`HeroDamagePresentation/DamageSparks` renderer on Halyard. The shared presentation now
-stops and renderer-hides every inactive hull and component particle channel across
-healthy, repair, destruction, reset, hide and re-entry states, then reasserts that
-resolved visibility after child render instances finish entering the tree. Focused hull
-and component lifecycle suites are green, and the untouched exact-camera 2560x1440
-Forward+ llvmpipe capture is clean. Native-Windows package repetition remains `NOT_RUN`.
-
-The same retained-particle census found a second route for that defect class: the
-base range defender and its Courier, Flanker and Picket derivatives left healthy or
-inactive hull, engine and weapon-damage particle renderers visible while only
-stopping emission. `RangeOpponent` now owns one visibility/emission lifecycle for
-those retained channels, hiding them through healthy, repair, destruction, reuse and
-detach/re-entry states while restoring only the bounded damaged and critical cues.
-The focused combat suite, four-archetype component-damage integration suite and an
-exact HUD-free 2560x1440 Forward+ combat capture are green. Native Windows visual
-review remains `NOT_RUN`.
-
-The retained-particle census also found the ship-local Ember landing wash stopped
-emission without hiding its dust renderer, while both dust and thruster nodes entered
-the tree in Godot's default visible state before their first reset. The shared wash
-now enters dormant, keeps particle visibility and emission under one resolved load,
-and renderer-hides again for unsupported landing phases, climb, high altitude,
-detach and clean re-entry. The focused Arrow production caller and four-craft shared
-landing-wash suites are green, including an exact 2560x1440 Forward+ execution of the
-Arrow path. Native Windows visual review remains `NOT_RUN`.
-
-The first-sortie boarding card no longer hard-codes Torrent while the embodied
-player is beside another free-sortie craft. `GameFlow` now carries the physical
-boarding candidate's display name through the existing tutorial generation and
-revision fence, refreshes the card only when that candidate changes, and retains
-the same context through HUD removal, re-entry, input-device changes and temporary
-status-card overlap. This is presentation context only: the pending guided objective
-and boarding authority remain unchanged. Focused presenter, GameFlow progression and
-HUD lifecycle checks are green, including an exact 2560x1440 Forward+ HUD execution.
-Native Windows visual review remains `NOT_RUN`.
-
-The nine-craft recovery audit found Dock 04-06 absent from the world `ShipBerth`
-registry. A destroyed Cinder craft therefore reset at the station's generic ship
-spawn instead of its expansion pad, and an ordinary Cinder sortie could release
-its composition attachment but had no physical home berth to request on return.
-Each existing logical pad is now the single `ShipBerth` lease and landing authority;
-the deferred production boundary re-indexes those exact children before admitting
-the three nested craft. Attach/reuse and the ordinary transactional regeneration
-path restore the complete authored transform, including basis, while occupancy
-signals continue to drive the existing pad presentation. The focused production
-test proves all three complete collision envelopes fit their strict home volume,
-destroys a deliberately tilted Cinder interceptor for same-instance Dock 06
-recovery, then performs a real departure, assist capture, guided touchdown and
-exit-ready shutdown at that pad. Binding lifecycle, physical boarding/switching,
-legacy Arrow recovery and shared landing-clearance checks remain green. Native
-Windows repetition remains `NOT_RUN`.
-
-The first source-exact package after that change exposed a second ordering defect
-that direct `Main` startup did not: the packaged loading screen gave the nested Cinder
-composition time to finish before `GameFlow` started, so the old deferred-refresh
-condition never queued and all three already-live Cinder craft were rejected against
-the earlier six-berth cache. Fleet admission now synchronously indexes an already-built
-Dock 04/05/06 composition before validating any candidate, while the ordinary unfinished
-composition retains its deferred path. The real staged boot now reaches exactly nine
-physical berths and nine flyable craft, and direct Cinder registration plus the
-six-feedback/nine-physical-berth audit remain green. Corrected source commit `8c8da352f`
-exports as `MuddsShipyards-8c8da35.exe` (162,608,000 bytes; SHA-256
-`fd57019ded163485016778a0b098bd7925750eb37a64ef5309e06917d301392b`). A 300-frame
-native Windows run exited `0`, initialized Vulkan Forward+ on the RTX 5070 Ti, emitted
-no Cinder/berth startup errors, and retained only the known fixed seven-Texture-RID
-engine shutdown warning. This is package startup evidence, not an interactive human
-playtest, audibility check, or performance result.
-
-The player-path audit then reproduced Fleet Dock 03's upper ramp as a genuine P1
-blocker: its parked Bulwark used the lower Dock 01/02 root height, placing the live
-hull collision through the raised deck and across the ramp threshold. The berth now
-follows Dock 03's 6.6 m deck top, keeps the complete hull at least 0.5 m above it,
-and shifts 0.25 m away from the threshold to leave a capsule-clear upper landing;
-the feedback cue is reseated on the same deck. Bulwark's public clearance report now
-publishes the live
-landing-collision union instead of a smaller stale literal. Continuous production
-`W` input reaches the upper deck without a jump or fall, and the station sweep covers
-all 98 enabled root collision shapes across the exact nine-craft fleet. The existing
-berth-feedback audit also now distinguishes nine physical berths from its six visual
-feedback components. Native Windows repetition remains `NOT_RUN`.
-
-- [ ] Perform repeated end-to-end playthroughs of walking, boarding, automatic propulsion, every flyable craft, combat, destruction/recovery, landing, activities, settings, save/re-entry, and long-session teardown. Record reproducible defects with severity, exact location/state, source commit, and graphical evidence where the defect is visual. **Partially closed 2026-09-15:** `tests/long_session_soak_test.gd` drives production Main through N full sortie cycles across all nine craft with real input, damage/recovery every third cycle and save + whole-Main re-entry every fourth, recording ObjectDB, node, memory, audio, particle, timer, combat-source and material counters per cycle. The 48-cycle run found three leaks, all fixed: retained semantic-audio adapters re-created on every re-entry, the HUD palette-target registry holding every rebuilt page's style boxes (+42 objects per page), and station-defence hostile sources retired at idle so the next live-combat init logged an invalid roster. Counters are flat after fixes (`docs/LONG_SESSION_SOAK.md`). The same run reproduced the Cinder cargo hauler never parking at Dock 04 (`approach_obstructed`), being fixed separately. The graphical-classed suites (23) were run under Xvfb for the first time in weeks: one genuine defect fixed (the cargo terminal refused the pilot who had just disembarked because `CinderCargoAccess` froze a stale copy of the Jovian exit marker), and six fixtures stopped holding the X11 pointer grab.
-- [ ] Add focused regressions for every fixed P0/P1 defect and representative P2 defects. Run the full matrix only on stable merge candidates, then verify the exported package separately, retaining target-hardware performance checks. **2026-09-14:** the first complete headless matrix since 2026-09-07 (662 suites) found 32 suites red: 27 stale frozen contracts refrozen with their owning commits cited, three unguarded `as BoxMesh` casts that hung the matrix, two test-only frame races, and three locomotion walks that only passed when a starved process ran several physics ticks per awaited frame. The re-run merge candidate passed 912/912 after those fixes. No production defect was found behind any of them. **Load flakiness closed 2026-09-20 (e947342d8, f65705d53):** three suites failed only on a loaded machine, repeatedly making matrix verdicts ambiguous, and all three were harness races with no production defect behind them. The publication suite measured the seat keep-alive against the host's live tick, which on loopback is dominated by ENet's own send throttle (a failing run sat 22 ticks behind with nothing rejected); it now measures against the freshest packet from the same host, so a shared transport delay cancels while a host that stops re-stating the seat still fails. The remote-body suite read `is_on_floor()` as one instantaneous sample and could not tell a cabin stop from a delivery freeze; support is now a bounded settle that also proves the body never left the deck. The phantom-geometry suite sampled its two-second light window once per awaited round, so under physics catch-up the window really ran four to five seconds while still being divided by two; sampling moved into `_physics_process` and the rate is divided by the ticks actually taken. Each suite then passed eight of eight, three quiet and five under deliberately generated load, with the formerly-flaky margins now identical in both conditions (seat lag 7 of 10 ticks either way; zero settling ticks and zero airborne; worst flash 0.75 Hz against a 0.8548 Hz contract). No assertion was widened, skipped or retried, and `docs/LOAD_STABLE_TESTS.md` records the mechanism and the patterns. The focused runner also had a 240-second per-suite budget against the matrix's 300, so a suite could pass the gate and be killed by the tool feeding it; the two now match.
-- [ ] Audit world geometry from the embodied player and ship perspectives for clipping, camera near-plane intrusions, z-fighting, invisible blockers, collision-free solid-looking dressing, inaccessible routes, flashing materials/lights, and lifecycle-dependent phantom geometry. **Partially closed 2026-09-14:** `tools/station_walkability_sweep.gd` sweeps the production capsule over every authored walkable surface for invisible blockers, walk-through dressing, chokes and gaps; the first run found 0/44/0/2, four dressing families were made solid and both gaps closed; remaining items are triaged in `docs/STATION_WALKABILITY_SWEEP.md`. Ship-perspective and camera near-plane audits remain open. **Also 2026-09-14 (evening):** the deferred Aft transfer-gate ribs are solid with every route kept ≥ 1.05 m, and `tools/coplanar_seam_audit.gd` now covers the z-fighting half of this item with eight confirmed seams fixed. **Also 2026-09-15:** all twelve deferred parked-craft underside findings are closed with collision derived from the drawn pieces (Arrow engine collars and nozzles, Jovian bogie struts, dampers, sole castings and exhaust collars; nine-ship root shape roster 118 → 138); the sweep shows 19 remaining walk-through items, all accepted with reasons, and the freight berth reports none. **Ship perspective closed 2026-09-15:** `tools/camera_intrusion_audit.gd` samples every craft's real chase rig, cockpit camera and cabin-exit camera across berth rest, assist-descent, launch-climb and the published routes (154,497 chase samples, ~22 s). It found the Jovian chase near plane 0.107 m inside its own cargo roof (the boundary lifted against the landing-collision slab, which stops 0.31 m below the drawn roof; `hero_ship.gd` now lifts against a visible-opaque hull envelope) and eight collision-free station pieces on assist/launch lanes — two of which were worse than camera defects: Dock 06's launch frame stood inside Dock 04's approach lane and Dock 04's containers stood inside the VIP reception suite and the Aft operations room. All eight are fixed (moved onto their own pads with matching collision, the comb risers and gantry solid, the three mast caps named); the remaining audit groups are the deliberately non-solid range drones and two accepted arm-collapse cases (`docs/CAMERA_INTRUSION_AUDIT.md`). A new integration assertion shape-queries every expansion-berth piece against every other module's collision. **Phantom geometry and flashing lights closed 2026-09-15:** `tests/lifecycle_phantom_geometry_test.gd` snapshots every visible renderer, emitting particle system, light energy series and world display text at six rest states per cycle (yard on foot, activity abandoned, cabin/bunk round trip, craft parked by landing and by regeneration, destroyed/regenerated across all nine craft, whole-Main re-entry), walked from the scene root so root-detached destruction effects cannot hide; the 12-cycle run shows 0 transient renderers, 0 emitting particles, 0 lights outside the reduced-flash contract (42 authored 0.605 Hz practicals accepted), 0 stranded destruction renderers and 0 lease-display defects. One genuine defect fixed: after every save/re-entry the Halyard engineer panel lost its `KITS 6/6` inventory because the detach's one-shot snapshot skip stayed armed across `_enter_tree` (`docs/LIFECYCLE_PHANTOM_AUDIT.md`). The audit also proved the three runtime-composed Cinder craft carry no damage presentation at all — being fixed under Phase 6.
-- [ ] Exit this track only with no open P0/P1 bugs, a reviewed and intentionally scoped P2 list, clean long-session/re-entry evidence, and a packaged build that reproduces the source-tree result.
-
-### 2. Measured performance improvement
-
-The current merged trim pass now changes production cost rather than extending
-evidence families. Repeated inert visuals share immutable resources across the
-Arrow, Jovian, Bulwark, Cinder, opponent, station-service and planetary
-presentation families; bounded `MultiMesh` batches retain authored copies while
-reducing submissions throughout Fleet Dock, Habitat, Aft, Fabrication, VIP,
-Observation, Jovian and expansion berths, Halyard, Cinder cargo/streaming and
-Ember surface presentation. Five berth-feedback displays replace thirty
-duplicate box meshes with five shared unit-box resources, and five station doors
-replace twenty presentation meshes with four immutable recipes. Disabled station
-machinery ambience avoids twelve idle synthesized streams / 335,360 PCM bytes
-across four zones, while final-approach audio uses one retained semantic voice
-instead of two. Focused feature tests preserve collision, interaction, lifecycle
-and gameplay authority; these source-side deltas do **not** claim native draw
-calls, GPU/VRAM/frame time, audibility or human visual-review completion.
-
-Observation and Salvage now remove `60 m²` each of redundant outer walkable strips while
-preserving their route seams, ramps, collision-backed pads, markers, rails and traversal.
-Their walkable footprints change from `426 -> 366 m²` and `456 -> 396 m²`, a combined
-`120 m²` reduction. Native-Windows frame, GPU and VRAM measurement remains `NOT_RUN`.
-
-The 2026-09-14 census refresh (`tests/geometry_census_scenario_test.gd`) measured the
-station-resident scene at **2,935,717 triangles, 6,588 mesh renderers, 3,354 unique
-meshes, 692 bound / 968 retained materials, 335 lights and 11,612 nodes** (Cinder-loaded:
-3,069,851 triangles, 12,035 nodes). The 2026-09-07 freeze was 1,859,367 triangles and
-10,741 nodes, so the formed-hull, fitted-cabin and access passes since then added about
-1.08 million triangles — the scene is now roughly 63% over the 1.8 million triangle
-ceiling and 66% over the 7,000-node ceiling. The Cinder bucket delta is unchanged
-(134,134 triangles / 423 nodes). No ceiling has been raised; this is the next trim target.
-
-- [ ] Re-measure the merged scene with the deterministic geometry/material census and target-hardware CPU/GPU benchmarks before changing any ceiling. Preserve the existing minimum/target hardware and report p50/p95/p99 frame time, GPU time, RAM/VRAM, draw submissions, triangles, lights, shadows, particles, audio voices, startup time, and long-session growth.
-- [ ] Trim before raising budgets: share immutable material/mesh resources, batch visual-only repeats with audited `MultiMesh` transforms, reduce excessive unique meshes and scene nodes, consolidate practical lights without making rooms unreadable, and restore triangle/draw-call headroom. Never batch collision, interaction, evidence, or lifecycle authority unless its indexing contract is upgraded first. **Partially closed 2026-09-14:** −528,560 resident triangles (2,935,717→2,407,157) from flattening station cylinder walls (`StationSurfaceKit.CYLINDER_WALL_RINGS = 0`, −408,960) and quad billboards for the star shell (−119,600), with renderers, materials, lights and nodes unchanged and ten station viewpoints inside the same-build noise floor. Still 34% over the triangle ceiling and 66% over the node ceiling; the largest remaining buckets are HabitatSpine (379k), AftJunction (214k), FleetExpansion (264k), Jovian (249k) and Halyard (204k). **Second and third 2026-09-14 trims:** station round stock/shadow stand-ins (−250,864) and fleet fitout budgets (−204,888) bring the resident scene to 1,951,853 triangles; nodes (11,645) are untouched and remain the larger overrun. **Fourth and fifth 2026-09-14 trims:** hero/opponent fitting budgets and Arrow shadow stand-ins (−34,376) and the station dressing batcher (−190 nodes, −154 submissions) leave the resident scene at 1,917,477 triangles / 11,467 nodes. The next triangle headroom is imported hero art (a silhouette decision), and the next node headroom needs the OperationalLattice component-count audits upgraded before batching. **Sixth 2026-09-15 trim:** the dressing batcher now covers HabitatSpine and AftJunctionStack (−840 nodes, −759 renderers) with module allocation audits upgraded to count batched members; resident nodes 10,647 (52% over the 7,000 ceiling). Forward+ is inside its noise floor; on Compatibility the Aft coordinator desk top now receives its own task lamp's warm wash because that renderer's per-object light cap reassigns lights when neighbours merge — recorded, not hidden. **Seventh/eighth 2026-09-15 trims:** berth service line and registry pod batching (−49; the OperationalLattice stays unbatched because its `StationOperationsActivity` audits are per-instance identity and mesh-storage proofs, not counts) and ship cabin/cockpit fitout batching across eight craft (−96; ~305 further nodes are shared-stock resource identities, live primitive stock, LOD bands and runtime-composed names that must stay). Resident nodes 10,532 (50% over the ceiling) after the chase-lane collision (+28). Beyond this, node reduction means restating the ships' shared-stock resource audits — a deliberate contract change, not a batching pass. **Ninth 2026-09-15 trim (49e2c9a9a, 8e2f397a0, 813b6f07d):** a declared-view tessellation rule for torus and sphere stock — `TorusGeometryBudget.plan()` solves the unchanged 0.0021 rad sagitta rule at a builder-declared nearest view, with floors scaled from the photographed 32×12 by angular edge down to 12×8, answers rounded to multiples of 4 so every AABB/footprint contract stays exact, undeclared stock bit-identical, never raising. Collars, valves, tank bands, vents, clamps, tie-downs, lashing rings, guide lenses, nozzle lips, nav lights, joints and opponent lenses declare their real nearest range (walk-up families such as dock mast collars, garden columns, catwalk hoops and Torrent engine collars stay at the photographed floor). −71,746 resident triangles with every other census row identical (TorusMesh 173,884 → 128,956 over the same 192 instances; SphereMesh 107,146 → 80,328 over 226); fifteen before/after viewpoints plus same-build repeats show sub-0.1 % changed pixels on static stock and nothing polygonal at 1:1 (`agent-torus-trim/captures/`). Combined with the container finish (+41,116) the resident scene is **1,887,703 triangles, 4.9% over the ceiling**; the remaining torus/sphere stock is at its declared floors, so the next triangle headroom is a photographed-floor or tolerance decision, not a segment pass. **Tenth 2026-09-20 trim (914432dae, 7fefb7fbe):** the contract change the track called for is built — both batchers now publish an authored-piece index (each absorbed piece's authored name, placement, verbatim metadata, mesh bound and surface count, render state, per-surface materials and, conditionally, the mesh resource itself), and `find_authored_piece()` answers the same question on a batched and an unbatched build, so the shared-stock and authored-metadata refusals could be lifted without weakening a single audit; the metadata digest is now part of every group key, so a batch only absorbs pieces whose metadata matches key for key. **The honest result is −202 resident nodes, not the ~1,200 hoped for** (10,593 → 10,391, with renderers 5,557 → 5,366, surfaces 6,038 → 5,895, unique meshes 3,058 → 2,945 and triangles unchanged): the contract was never the main obstacle. Roughly 1,481 nodes sit behind protected-name rosters whose consumers must migrate to the index family by family, ~126 are craft that never call the fitout batcher at all (the cheapest next pass), and the `OperationalLattice`'s 55 were deliberately declined because restating its storage-fingerprint audit would cost more unique meshes than the nodes it buys. Measurement also forced two new refusals: two habitat families use metadata as an explicit keep-out flag, and a run of short pieces whose merged bound crosses the walkability sweep's own threshold. The walkability sweep is byte-identical and the camera audit unchanged; the seam audit drops from 1,334 to 1,245 findings because batched faces stop being separate pairs, with the worst seam score identical. Twenty capture pairs on two renderers show no missing geometry, moved silhouette or changed material. One trap recorded for the next pass: folding a craft's muzzle lenses made `HeroShip` build two fallback spheres, which no suite caught and only the exact triangle freeze exposed. **Two defects the next full matrix then caught (8dc736504), and one wrong call recorded honestly:** sixteen suites that passed on `534494e` failed on `a21f9b7`, because the trim's own suite scope named no `halyard_*` suite, no `jovian_light_freighter_test` and no `ship_surface_winding_test`. The winding failure looked like inverted triangles in the merged Halyard and Zenith batches and was reported that way; it was not. Every placement in both batches measures determinant +1 and the same suite's normal sweep scored zero backwards on the same meshes: the batch had simply inherited the group's `closed_loft_hull` metadata, a claim that one mesh surrounds its own centre, which is false of an aggregate of ten disjoint volumes whose merged centre sits in the air between them. The aggregate no longer carries that claim, each authored piece now records its own index ranges so an audit can score a folded piece's own triangles, and coverage is unchanged at 52 closed volumes. The mirrored-placement bug the report predicted is nevertheless real in `StationDressingBatch`, whose solid path merged at `body.transform * mesh.transform` while guarding only the child's own basis; both batchers now settle handedness on the composed placement, reverse the index order for a mirrored piece and negate the tangent binormal sign, pinned by a port-and-mirrored-starboard case in the winding suite. The second genuine defect was in `jovian_light_freighter_test`, whose ground-support census walked `get_children()` and silently stopped measuring the six folded landing-leg sections; resolving through the piece index restores it to 16 of 16.
-- [ ] Render and inspect every visual optimization from the affected player/ship viewpoints. Accept a change only when it improves measured cost without introducing missing geometry, altered collision, lighting regressions, unreadable signage, or evidence drift.
-- [ ] Exit this track with the current scene inside agreed ceilings and representative native hardware meeting the published frame-time targets with useful headroom for the planetary work below.
-
-### 3. Whole-game visual improvement
-
-The first required transition harness now captures production Cinder residency at one immutable 2560 x 1440 camera across HIGH/LOW and normal/reduced motion. Its exact 24-image inventory reproduced a real one-frame near-field cluster pop at the hard load/unload boundary; production now commits each streamed generation hidden, fades it to the fully authored state over exactly 0.5 caller-physics seconds, remains fully authored through 650 m, fades out only after crossing that boundary, and defers physical retirement until a confirming still-outside tick after opacity reaches zero. Retention is bounded at 725 m for teleports. The updated 24-frame Forward+ evidence shows no Cinder geometry at hidden commit/removal, clear HIGH/LOW loaded readability, and only a small HIGH temporal-settling residual after opacity zero; root inspection agrees that the reproduced pop is removed. The required graphical registry contains **13 harnesses**, but its recorded registry snapshot had pending checked-in source freeze, exact published image inventory and original-resolution human review (**0 / 13 ready, 39 blockers**). The historical human-review stage is no longer mandatory; source and actual-image requirements remain.
-
-The merged material pass now gives production Salvage Terrace, VIP reception,
-Central/Jovian/expansion berths, Aft, Habitat, Fabrication, Observation, Cinder
-cargo access, the Cinder mining/scan/beacon landmarks and the Ember surface
-route distinct walked, structural, painted/service and metal-trim responses
-while retaining their exact palettes and emissive state cues. This improves
-hierarchy in the next package, but target-hardware gameplay-distance before/after capture
-remains open.
-
-The six lease-state displays attached to the central, Arrow, Jovian, Zenith,
-Halyard and Bulwark berths now put their existing released/approach/occupied
-palette onto the nearby deck and parked hull through exactly one static,
-shadowless practical each. Every practical is presentation-only, short-range
-(`5.4 m`), steeply attenuated, distance-faded and reduced-flash-safe; no timer,
-tween, particle, collision, audio or berth authority was added. Focused component
-and production-world checks pass 133 and 81 assertions, and the corrected
-Forward+ harness captured all 18 HUD-free fleet/state frames while distinguishing
-the nine physical production berths from the six displays. Native-Windows frame
-cost and player-distance human visual review remain `NOT_RUN`.
-
-- [ ] Run a deliberate art-direction pass over the station, fleet, nearby sector, UI, effects, lighting, materials, silhouettes, signage, animation, and transitions. Prioritize navigation/readability, coherent scale, material hierarchy, colour-safe cues, and strong compositions before adding decorative density. **Partially closed 2026-09-15 (Dock 04/06):** after the chase-lane pass neither expansion pad read at all (Dock 04 a lone crane over a void, Dock 06 two floating rails). Dock 04 is now a freight apron — two three-high marked container stacks on lit kerbs flanking the walkway, a transfer bed with a landed container under a working 6.5 m hoist, a manifest board and a lit chevron gate — and Dock 06 a launch lane — a raked two-panel blast fence on buttress ribs, an umbilical tower, lane kerbs with corner markers, 14 rail lamps, a readiness board and a lit header band — using only the pads' existing four materials, five guide lights and batch recipes (+856 triangles, +34 nodes, 4 draw submissions). Every collider now sits inside its own 28 × 42 m pad (worst overhang +5.10 m → −0.10 m), the three audits are byte-identical, and readability floors rose (Dock 06 23.0 → 27.5 m). Residual, recorded: Dock 04's container yard is screened from the chase and long views by the VIP suite and Aft junction, and the containers remain untextured station-teal blocks (`pads-root/` captures). **Containers finished 2026-09-15 (5fbdcdff5, c92ebdfa8):** one shared recipe (`scripts/world/freight_container_kit.gd`) gives every station freight container corrugated side/front skins (formed ribs flush with the envelope), eight proud corner castings that alone touch the published envelope, rails and end frames 12 mm behind them, a door end with two leaves, four locking bars and two cam handles, three operator liveries (`ardent_freight` oxide red, `meridian_bulk` navy, `cinder_run` sand — clear of the frozen craft tones) over shared cast steel, and stencilled data plates from the existing deterministic marking generator (four new SVGs registered in `ASSETS.md`, no new ORM contract). Applied at both sites: Dock 04's seven yard containers stay one childless batch with per-instance livery colours and the yard's own plate; the Jovian berth's eight `CargoUnit` renderers each carry their operator's plate. The envelope is exactly the authored `size`, so no collider, clearance sweep, marker or lifecycle changed (Dock 04 still 28 renderers / 42 shapes; berth 893 descendants / 209 shapes); coplanar seams 1,334 → 1,334, walkability sweep identical on every row, camera audit 24/6 craft-for-craft (its one-group run-to-run variance on the patrolling range drone is now written into `docs/CAMERA_INTRUSION_AUDIT.md`). Cost: +41,116 resident triangles, +27 surfaces, +13 materials, +2 MiB of plates, zero nodes/lights/colliders/shaders — the resident scene is now 1,959,449 triangles, 8.9% over the ceiling (a segment-policy trim is in flight). Seven matched before/after views on Forward+ and Compatibility in `/root/.cache/mudds-shipyards/containers-root/`: the walker and yard frames now read as a mixed-livery container yard rather than teal slabs. Not claimed: chase range is better, not solved (still screened); no human review. **Crates finished 2026-09-16 (23b591e2e):** the berth's small pallet and rack crates are now stores totes from a second recipe (`scripts/world/freight_crate_kit.gd`) that is deliberately a different object class from the ISO containers — four corner battens standing the crate on feet with a shadow line under a lifted skirt, recessed moulded panels split by a mid rail, a dropped lid with lip and seam, an optional strap pair, and a `freight-tote` stores plate, in three finishes (olive, plum, stone) that are none of the container liveries, the station teal or a frozen craft tone. Applied to the six rack-stored crates and the four staged pallet crates with every position, size, collider and fixture class unchanged; cost +8,352 triangles, +20 surfaces, +5 materials and one plate texture, with renderers, unique meshes, lights and nodes untouched (resident 1,896,055 triangles, 5.3% over the ceiling). All three audits are byte-identical on the freight-berth rows apart from the camera probe's documented one-group drone variance, and nine matched before/after views on both renderers show the rack-line foreground going from an orange slab to a strapped tote with legible plates. Residual recorded: plum reads dark against the navy container at wide range, every tote carries the same stock code, and every tote carries the same stock code. **Family completed 2026-09-20 (887eecffe):** the station-operations cargo lines' thirteen crates are on the same recipe, so the two long lines, the short line and the crew work post now show olive, plum and stone totes on batten feet with mid rails, lifted skirts, lid lips, straps where nothing is stacked on them and legible stores plates, no two adjacent alike; the sled's teal container body stays a container, so the two object classes finally read apart. The presentation's material contract was upgraded rather than loosened (a finish may now be one owned material per surface instead of a single override, captured and re-checked as strictly), with fixtures, colliders, markers, node names and the 383-submission roster unchanged. Cost +11,220 triangles, +38 surfaces, +5 materials with renderers, meshes, nodes, lights and textures untouched (resident 1,907,275, 6.0% over the ceiling); the seam, walkability and camera audits are identical pair-for-pair. Recorded honestly: seventeen totes left the cargo lines' shadow batches because that helper merges single-surface sources only, so they now cast 13,476 triangles across 17 extra shadow draws where 1,836 merged triangles used to go.
-- [ ] Replace placeholder or inconsistent assets, remove visible seams/z-fighting, improve LOD transitions and distant silhouettes, tune exposure/fog/bloom/particles, and give important spaces distinct but coherent visual identities. Preserve the evidence boundary: invented polish remains `modern_interpretation` and never becomes historical evidence. **Partially closed 2026-09-14:** coplanar-seam audit tool plus eight confirmed z-fighting fixes in Habitat, VIP, Salvage, Fabrication and Spur; 349 lower-scored pairs remain listed by owner in `docs/COPLANAR_SEAM_AUDIT.md`.
-- [ ] Review the complete game at gameplay distance, not only in beauty shots: walking, cockpit, chase camera, combat speed, low flight, landing, ultrawide, reduced-flash/motion settings, and minimum graphics. Capture before/after frames with stable cameras for every material visual change.
-- [ ] Exit this track only after full ordinary-controls automated scenarios and rendered inspection find no visually broken route or interaction and the improved presentation still meets the performance budgets above.
-
-### 4. Visitable planets with complete atmosphere-to-surface loops
-
-The first contract layer has landed without claiming a visitable planet. `PlanetaryWorldDefinition` freezes destination identity, scene/navigation/orbital/surface frames, atmosphere/terrain/landing references and evidence status; `PlanetaryAtmosphereProfile` freezes explicit metre/SI density, optical, fog, cloud, weather, entry-effect and audio-hint fields; and `PlanetaryTerrainProfile` freezes elevation, clipmap/collision LOD, tile ceilings, biome ordering, landing tolerances and floating-origin thresholds. `PlanetaryWorldCompositionValidator` joins those three around one exact **120,000 m centre-to-sea-level datum**, rejects mismatched IDs/radii, terrain above the atmosphere shell and invalid scene/surface/orbital/navigation radii, and treats its documented endpoints inclusively. `PlanetaryCoordinateFrame` represents absolute orbital positions as safe integer cells plus canonical metre offsets, subtracts cells before float composition, and exposes generation-stamped caller-owned rebase translations without moving a node itself. `PlanetaryLandingRegionDefinition` adds bounded body-local approach boxes, touchdown pads, compatibility tags, on-foot egress, surface-route anchors, slope/roughness and clearance data; its +Y basis must point along the outward radial while retaining arbitrary tangent yaw. `PlanetaryLandingCompositionValidator` binds that region to the world's landing roster, terrain profile, configured body frame, exact radius/elevation datum and canonical absolute-orbital representation, and freezes a rebase witness in which absolute position remains stable while world-local position changes by the committed translation.
-
-`PlanetaryAtmosphereSampler` derives bounded density, transmittance,
-visibility/fog, cloud, wind and entry-effect samples from a copied validated
-profile. Three passive renderer adapters consume only caller-owned targets:
-`PlanetaryAtmospherePresentation` transactionally owns four supplied
-`Environment` fog properties; `PlanetarySkyPresentation` owns only top and two
-horizon colours on an existing `ProceduralSkyMaterial`; and
-`PlanetaryCloudPresentation` owns six reflected uniforms on an existing
-compatible `ShaderMaterial`. The cloud adapter does **not** create cloud
-geometry, shader code, noise, shadows or a visible production layer.
-`PlanetarySunLightingPolicy` evaluates a spherical elevated horizon,
-airless/vacuum terminator and bounded atmospheric twilight into normalized
-unitless hints only—no lux, star spectrum, ephemeris, terrain/cloud shadow or
-renderer mutation. `PlanetarySunPresentation` may transactionally multiply an
-existing caller-authored `DirectionalLight3D` baseline colour and energy by
-those hints, with exact rollback/detach restoration; it never orients the light
-or claims clock, ephemeris, shadow, occlusion, calibrated colour or lux.
-`PlanetarySurfaceAudioPolicy` similarly returns opaque
-exterior/interior route IDs, endpoint mix, base/attenuation values and a
-density/airflow intensity hint; it resolves no asset and owns no playback,
-mixer, clock or audio authority. The passive entry-heat foundation owns one
-normalized uniform on an exclusive collision-free overlay target; Arrow now
-hosts exactly one such target beneath its final visual root, but the target
-remains unconfigured at exact zero because no production atmospheric profile
-or observation caller exists. A separate Ember airless-sun rig/binding
-foundation composes the normalized sun policy and two-property light adapter
-against exact streamed Ember identities, but it is also standalone and has no
-Main/GameFlow caller. These are coherent foundations, not a complete
-atmosphere, and no authored atmospheric production world consumes them yet.
-
-`PlanetaryTerrainLodPolicy` selects inclusive near-to-far render/collision
-rings and exposes only bounded tile-ceiling hints. `PlanetarySurfaceGravityPolicy`
-supplies pure body-local radial up, inward inverse-square gravity and tangent
-frames. The production Ember Host now samples that policy for the exact live
-ship on every caller-owned physics tick and submits one generation-fenced
-world-space vector to `HeroShip`; the ship consumes it once inside its existing
-flight integration, keeps sole velocity/`move_and_slide()` authority, and uses
-radial up for hover braking and alignment. Landing, shutdown, detach,
-destruction, reset and ownership return discard or retire pending force, while
-planetary cruise is mutually exclusive. `PlanetaryTravelSession` composes validated
-world and landing reports into a caller-physics
-orbit/entry/descent/surface/landing/on-foot/take-off/ascent/return state
-machine. `PlanetaryCruisePolicy` now publishes a strict 20,000 m/s recommendation
-with current-generation full-hull swept-corridor proof, exact acceleration and
-braking envelopes, and no movement authority. The standalone
-`PlanetaryCruisePhysicalController` plus `HeroShip` integration turns one fresh
-proof into real acceleration, overspeed braking and collision-safe movement;
-the ship remains the sole velocity and `move_and_slide()` owner, stale/forged
-proofs fail closed, and the bounded sweep horizon is 750 km. Main now owns one
-production binding and one stable controller; GameFlow queues at most one
-envelope after the common-origin transaction from the same adjusted actor
-sample, and Hero consumes it on the next physics tick. The pause menu exposes
-both the controller-reachable fixed `EMBER CRUISE` engage/disengage row and a
-retained Destination Board backed by a two-world catalog. Ember is the sole
-routed/actionable entry and reports its exact 8,000 km distance, itinerary and
-live cruise state; authored Aurora remains visible as `NOT YET VISITABLE` with
-its action disabled. The previously decorative Aft Operations Console Bay 01
-is now a readable physical Destination Board terminal: it mirrors the retained
-two-world/one-route count plus Ember's public status and opens that exact HUD
-page through ordinary on-foot interaction. It survives Main detach/re-entry
-with one signal binding and cannot select or launch a route
-(`tests/planetary_destination_console_production_test.gd`, 9 assertions). A
-catalog request resolves the exact static Ember route, then delegates to the
-existing generation-fenced expedition toggle instead of creating another
-travel path. The retained Ember journey owns one surface handoff and fixed
-Mudds Shipyards return target; the existing cruise, manual-landing and berth
-authorities own arrival rather than a parallel mover. No new raw-input,
-ship-command, movement, streaming, origin, landing, activity, reward, save or
-network authority was added.
-
-The first authored destination is the original airless `ember_moon`, with exact
-`ember_basalt_terrain` and sole radial `ember_caldera` landing definitions; the
-orange backdrop sphere is palette inspiration only and is not promoted into a
-physical destination. Its streamed body-centred **81-node baseline** scene now surrounds
-the 119,999 m orbital silhouette and bounded caldera with five basalt-tinted
-65 x 65 spherical terrain rings: **21,125 vertices / 34,504 visible triangles**
-reach 18.432 km from the landing focus in five submissions. The complete 600 m
-approach remains level; a 256 m visual opening retains the caldera floor/rim/pad
-without overlap, while one 32,768-triangle relief-matched collision shape takes
-over at the exact +/-48 m edge of the existing 96 x 0.5 x 96 m pad support and
-reaches the profile's circular 1.5 km physical boundary. The
-continuous 4 m pad-to-egress-to-staging route, guide posts, sample rack, relay,
-gantry and bunker are unchanged; their exact on-foot Forward+ review frame is
-pixel-identical before/after, while a low-flight review now shows surrounding
-relief instead of the old isolated ground proxy. The scene initializes at the
-landing focus, then the production surface Host forwards its existing
-authenticated body-local actor sample: movement below 192 m retains the current
-meshes and crossing that threshold atomically recentres all five visible rings.
-The authored pad hole and 1.5 km collision remain fixed at the caldera and reuse
-one immutable concave shape. At 1.2 km, a second open polar collision sector is
-prefetched from the fixed surface's exact 256-step outer seam toward the live
-focus. It extends 1.5 km beyond the focus, is widened to contain a complete
-1.5 km focus-centred support disc despite angular-grid snapping, and is limited
-to the current 18.432 km landing-relative surface envelope. A 3 km production
-focus adds **2,880 vertices / 5,544 collision triangles**; the worst boundary
-case is capped at **8,320**, keeping the combined fixed-plus-following ceiling at
-**41,088 collision triangles**. The conditional sector adds one node/shape
-(82/27 live versus the 81/26 baseline), never overlaps the fixed radial area,
-and disappears when not required. Renderer geometry/physics checks, the
-75-assertion authored-scene suite, and a real authenticated Host physics tick
-prove exact seam sharing, outward winding, path/focus support, bounded misses,
-fixed-shape reuse, and green live audit. This is bounded actor-following terrain
-and physical support around the retained surface loop, not global collision
-streaming. Main
-now owns the
-Ember bootstrap/binding and the sole `CommonWorldOriginRebaseOwner`: the shared
-`nearby_sector_orbital` frame places Ember at an exact 8,000 km absolute offset,
-the production coordinator uses 250/300 km load/unload thresholds, and one
-atomic origin transaction moves the covered world roots before returning the
-adjusted actor sample. Cinder still consumes that same post-rebase sample.
-
-A separate standalone Ember surface-loop witness now advances farther than the
-old fixture: after two caller-owned coordinate-frame commits it uses a real
-Arrow command source and ship physics, a strict generation-bound `ShipBerth`
-landing/occupancy, public Player disembark and Input locomotion across exact live
-`WalkablePatch` support, reboarding, real take-off and ascent. Its original 62
-focused assertions cover frame/location/root staleness, N+1 unload/N+2 replay,
-support loss, reservation theft, synchronous destruction, queued dependencies
-and atomic recovery during both embodiment transitions. A later 84-assertion
-prerequisite lets the host bind through an explicit shared composition root and
-accepts a typed measured approach envelope (full Arrow hull inside the authored
-corridor, at most 12 m/s and 12 degrees) rather than a fixture-only exact pose.
-The current focused Host suite additionally proves exact adoption of the sole
-common-origin owner's real N→N+1 receipt, pre-start reservation/command
-preservation, foreign command-source non-clobber, one-tick ship-gravity
-application and atomic runtime-ownership handback. It still never stages,
-teleports or reparents an actor, requests or commits an origin shift, streams a
-location, selects an activity, grants a reward or edits GameFlow.
-
-The first planet is therefore **not yet proven production-visitable end to end**.
-The physical cruise path reaches a fixed Ember navigation target, and production now
-owns the previously missing bounded low-speed final leg from the brake-complete shell
-to the exact surface Host approach envelope. Main samples the route, commits the
-generation-2 rebase, performs one asynchronous Ember load, validates the exact
-host/berth/boarding contracts, and admits the deferred journey exactly once. A
-generation-fenced completion receipt releases cruise ownership and hands the retained
-craft to `EmberSurfaceLoopProductionBinding`; its priority-2 caller cadence starts the
-Host once without staging, teleporting, reparenting, adding another mover/origin owner,
-or polling raw Input. The retained production cadence now also consumes one
-authenticated station-return intent after real reboarding, take-off, ascent and
-orbit evidence, reuses the existing cruise-to-manual-landing path, and confirms
-real touchdown, engine shutdown, disembark and occupancy of the compatible home
-berth exactly once. Replays, forged actors, stale frames and handback-generation
-drift fail closed. The return corridor now freezes the exact live landing hull
-of all nine production flyables rather than the former five-craft subset, and
-the controller admits any one of those exact identities as the active returning
-craft. This removes the source-level Ember-return rejection for Bulwark and the
-three Cinder craft while leaving physical home-berth reservation, landing,
-shutdown and disembark with their existing owners. The typed terminal receipt
-now requires a full-flyable-fleet 750 km corridor proof; the old five-craft key
-is no longer accepted. `tests/planetary_cruise_return_approach_controller_test.gd`,
-`tests/planetary_cruise_return_approach_binding_test.gd`,
-`tests/game_flow_planetary_return_approach_test.gd`, and
-`tests/planetary_return_berth_adapter_test.gd` cover the source route. Repeated
-whole-`Main` loops with every craft, native performance and audibility
-remain open. The new Destination Board is a general catalog and
-presentation seam, but this fixed Ember-to-Mudds journey remains its only
-selectable route; Aurora's visible disabled row is not a second visitable world.
-
-Collision streaming beyond the current 18.432 km landing-relative surface
-envelope, an atmospheric authored
-destination with complete sky/cloud/weather/entry/audio presentation, broader save/network
-coverage, native performance and repeated orbit-to-surface lifecycle evidence
-all remain open. These are prerequisites for—not substitutes for—a visitable
-planet.
-
-One authored Ember surface activity is now composed through the real retained
-planetary and surface-loop bindings. `ember_beacon_survey` registers a strict
-relay-to-return `ActivityDefinition`, advances only from caller-owned landmark
-and position evidence, survives detached re-entry through the existing session
-snapshot, and exposes a reward intent without granting it. Static reduced-flash
-safe objective markers consume that state at the authored relay and return
-positions without collision, navigation, activity, or reward authority. This
-closes a meaningful-content slice only. While that survey is active, the current
-on-foot player can analyse the authored sample rack and receive an immediate completed
-marker; only a newer survey resets it. Reaching the staging relay records one local
-diagnostic and changes its marker without advancing the route or granting a reward. Both
-labels now sit clear of their physical props. The retained surface status card also
-lists both optional tasks, their exact two-task completion count, and the nearest
-unfinished task with distance derived from authenticated interaction positions. It
-now also places the current mandatory surface route and nearest unfinished side task
-inside the retained minimap with distinct non-colour markers; the existing off-screen
-direction remains in use beyond map range, so crossing that boundary no longer makes
-the destination disappear. An authenticated idle Host keeps its presentation observers
-attached without seizing the ordinary HUD route, eliminating pre-expedition attachment
-churn. All of this remains presentation-only and does not replace the mandatory
-relay/return marker or gain navigation, activity, reward, save, or movement authority
-(`tests/game_flow_ember_surface_presentation_integration_test.gd`, 16 assertions). The real surface-loop
-binding now
-forwards its existing generation-fenced actor-position observation while the
-survey is active, aborts coherently on actor loss or host-generation drift, and
-issues one caller-routed Mudds Shipyards return manifest after accepted reward
-intent. The retained binding now validates that manifest and admits it exactly
-once into the existing `PlanetaryTravelSession`; admission records the intended
-homeward session without moving the craft or advancing a phase. The production
-caller now supplies and generation-checks reboard, take-off, ascent and orbit
-evidence, publishes the authority-free station intent while the Host is still
-attached, and completes the existing station arrival/berth lifecycle. The
-validated live actor observation now grants the survey reward exactly once
-through GameFlow authority and requires the existing UserDataStore persistence
-commit before return-manifest flow proceeds. That authority now accepts only the
-surface binding's exact evidence-bearing Ember contract for
-`ember_beacon_data`; the compact nearby-activity request shape, a forged
-production commit ID, and generation replay all fail without advancing the
-shared store. The accepted reward joins the existing persisted receipt sequence
-without adding currency, inventory, or a second reward owner
-(`tests/game_flow_reward_authority_test.gd`, 13 focused assertions). Packaged
-completion, native performance and repeated whole-game loop
-endurance remain open.
-
-- [ ] Turn the nearby coloured bodies into authored, visitable destinations rather than decorative spheres. Begin with one vertical slice planet or moon and complete it before multiplying worlds: orbital approach, atmospheric entry where applicable, descent, surface flight, landing, on-foot traversal, activities, take-off, ascent, orbit, and return to Mudds Shipyards without a loading/lifecycle dead end.
-- [ ] Build a reusable planetary-world contract covering scale and coordinate frames, streaming/origin management, terrain LOD and collision, biome/material layers, atmosphere and sky scattering, clouds, weather, wind, fog, day/night and sun/moon lighting, water where appropriate, surface audio, navigation, landing sites, settlements/structures, hazards, wildlife only if deliberately authored, and save/session persistence.
-- [ ] Make atmosphere physically and visually coherent for the chosen game scale: space-to-sky transition, horizon and aerial perspective, density/visibility change with altitude, cloud layers and shadows, entry heat/compression effects, wind/weather response, and distinct interior/exterior audio. Approximation is expected, but the model, units, transitions, and performance trade-offs must be documented and stable. **Aurora altitude slice, 2026-09-23 (`c1ab8bcd1`):** above the 20 km atmosphere top the orbital sky is dark, fog is absent and ambient fill is reduced; descent smoothly restores coastal sky, ambient light and fog. Solar/weather recipe updates and scene re-entry preserve altitude attenuation. The production-scene high/mid/surface state test and existing atmosphere, Aurora and Ember checks passed headlessly. Rendered inspection, native GPU cost, entry heat, weather wind response and interior/exterior sound transitions remain open.
-- [ ] Give each visitable world meaningful authored content: recognisable orbital silhouette, at least one substantial landing region, multiple navigable landmarks, surface routes, activities/rewards tied to existing authority systems, recoverable failure states, and a reason to return. Do not expand into procedural emptiness or duplicate the station's role. **Ember caldera became a place, 2026-09-20 (bbf8c8f5e, and offered in game by 129df9542 → dfe547e7a):** the caldera had one errand and one walk; it now has three landmarks a player can see from the pad and walk to on marked chevron routes — a low lava-tube arch 88 m west, a 19.5 m survey mast 93 m north and a tipped lander wreck 82 m south-east, each a real solid on terrain collision with its own approach marker — and two more bounded errands beside the relay survey, a lava-tube sounding and a lander-wreck survey, whose checkpoints sit out on those routes so neither can be satisfied from the pad. Each pays once through the existing reward authority, survives a mid-visit save and a re-entry, and abandons without touching the craft, the berth lease or the way home. Both are offered in game from authored trailheads: an `ERRAND AVAILABLE` billboard and the ordinary on-foot interact prompt, which substitutes the live glyph so it reads the pad button on a controller; taking one turns that point into the abandon and removes the other from the interaction layer so it can never steal the press the pilot needs to get back aboard, and the standing surface card carries the logged count and the live distance to the next checkpoint. Nothing appears aboard a craft or off Ember, and the trailheads anchor to the live authored region so a world-origin rebase carries them with it. Cost: 636 triangles and 23 nodes on the streamed Ember generation, no lights; the six-cycle soak stayed flat on every counter. Routes were verified empirically — terrain is continuous and level to within 4 cm from the patch edge outward, and the furthest point is inside the recentre distance, so walking the region never triggers a terrain rebuild. **Two unreachable interactions fixed 2026-09-20 (9360b83b4, d2447d706), found by building the trailheads:** the authored sample rack and survey bunker presses set their position from a body-local value while parented under a plain composition node that is not in the body frame, so both stood 120,012 m above the caldera floor — measured in the production Main-composed path on both visits, not inferred. In a packaged build `ANALYSE SAMPLE RACK` and `LOG BUNKER / GANTRY SURVEY` could never be reached, and the bunker published that same position as its service terminal, so the terminal repair could only ever answer out-of-range. Both now anchor to the live authored region and re-anchor on re-entry, landing within a metre of the authored spot, with the check that would have caught it added to two suites. Separately the relay survey's landing-pad guides had never bound at all: the binding read the loaded scene id at the top level of the Host snapshot while the Host publishes it under `identities`, so it silently resolved nothing; the guides now cant, restore and lower with survey state as their own readability suite always specified. Their collision boxes stay upright by design, documented rather than given collision authority to a presentation node. The fixture that hid this published the id in both places, unlike the real Host, and now publishes it only where the Host does. **The whole class swept 2026-09-20 (96678d257, c0431d029):** the composition is a plain `Node`, so a child's position is in neither authored frame — thirteen further placements were measured wrong in the production Main path and fixed, the relay and return survey markers and the reward seal at 120,021 to 120,042 m, four settlement practicals, two landing approaches, the relay-arc hazard zone with its perimeter and beacon, and the water surface, all now standing within a metre of their authored heights. Eight landmark beacons and the surface route trail showed the subtler half of the same bug: their authored values carry no body radius, so they were region-local readings floating in the composition frame, measured 12.445 m up on that descent and arbitrarily far off mid-flight. One mechanism now anchors every cue through the frame its authored value actually means, body-centred or region-relative, re-anchored on re-entry; the orbital approach ring deliberately stays body-framed because its anchor means an altitude above the moon's centre, and it now measures exactly its authored 20 km instead of 120 km past it. A single family sweep in both live-caldera suites requires every visible or collidable node the composition places to stand near the floor and to be anchored to an authored frame at all, and it names all thirteen if the fix is reverted. **A save-corruption bug fell out of it:** the whole-Main teardown save asked detached actors for their world transforms, which answer identity out of tree, so it wrote a checkpoint with the pilot, the craft and the berth at the world origin and, in the soak's own save leg, overwrote the correct save committed a line earlier. Nothing asserted the teardown save, and every suite exercising it called it in tree. The collector now refuses while the host, player or berth have left the tree, which also removes all 63 engine errors the soak had been printing per run.
-- [ ] Prove the full loop with production Player and ships on minimum and target profiles: no precision jitter, terrain tunnelling, floating-origin discontinuity, atmosphere pop, stranded player/ship, broken moving-interior state, invalid landing support, unbounded streaming growth, or save/re-entry divergence. Include controller-only navigation, packaged ordinary-controls automated checks and long-session orbit↔surface repetition. **Partially closed 2026-09-15:** `tests/ember_loop_soak_evidence.gd` drives production Main through the real Ember expedition — board, launch, `begin_ember_surface_journey`, streamed moon load, common-world rebase, cruise approach, caldera landing through the real berth lease, disembark, authored egress route on live terrain, re-board attempt — with per-tick discontinuity, altitude, support, presentation and streaming counters. It found and fixed four production defects: a committed origin rebase aborted the landing it was in the middle of (`berth_changed` on every descent, since the caldera drop is exactly the 10 km rebase threshold), the cruise binding discarded the approach on the tick the craft arrived, an admitted expedition never re-armed its approach (stranded in orbit), and the caldera berth stayed configured for the first craft that ever landed. Measured on the loop that now completes: 1 rebase of 10,000.063 m with a 12.5 m largest single-tick step against a 334 m bound, 922 on-foot ticks with 0 unsupported and a +0.001 m minimum tangent altitude, 0 presentation deltas, streamed nodes 83 → 0 after departure, save/re-entry drift 0.000 m, flat counters over 18 cycles. **Recorded boundaries, not closed:** re-boarding is gated by the ~570 m relay survey (so take-off, ascent, orbital return and the yard landing are not exercised), no production caller starts the expedition (the pause nav toggle only engages cruise), an expedition cannot be abandoned, a whole-Main re-entry on the surface terminalises the host, and a repeat visit is never re-admitted (`docs/EMBER_LOOP_SOAK.md`). **Closed 2026-09-15 (595d9f93a, 04b109a60, 80731decd):** the pause `EMBER CRUISE` row and the Destination Board had in fact started the real expedition since 87400dc49; they now also publish the standing `EMBER EXPEDITION` HUD objective and the activity briefing channel. A live expedition can be abandoned from the same row, on craft loss, or by a terminal Host: the survey generation ends with no reward, the caldera lease and command return to their owners, the retained Host resets in place, and the craft flies home on the same Mudds return approach the completed loop uses; an abandon asked while the craft is on or committed to the pad is *pending* — the outbound route and re-board gate lift, the pilot walks back, boards, and the Host's own takeoff commits it — so no pilot is ever separated from their craft. Repeat visits are re-admitted by the same retained `Main` with the same Host/binding identities (three production defects fixed: the Host and travel session now reset in place, a Host left on a streamed-out world is rebound never under a live expedition, and the coordinator adopts the binding's visit-scoped caller-serial fence, which was silently refusing every cadence tick of visit two). A whole-Main save/re-entry on the surface now suspends the visit intact instead of terminalising it (the loss-vs-re-entry decision is taken one deferred step later, from the composition root's tree membership) and resuming re-asserts the planetary gravity binding and seat claim. `EmberMoonStreamingBootstrap` implements the common-world translation seam, curing the sub-millimetre `bootstrap_alignment_invalid` that starved the surface cadence after an 8,000 km rebase. Six-cycle soak: 122 assertions, cycles 2/4/6 are genuine second/third/fourth expeditions, counters identical across all six cycles, 3 re-entries with 0 terminal Hosts, 0 reward receipts. **Landing closed 2026-09-15 (731cbda6f):** it was never a repeat-visit defect — cycles 2/4/6 shared the Torrent. Defect 1's fix re-expressed the frozen dock snapshot by adding the rebase delta while the live berth re-derives its dock through its parent chain, and at 10 km float32 rounds the two apart by 0.078 mm for the Arrow but 0.391 mm for the Torrent (0.775 m dock height) against the absolute 0.1 mm landing epsilon, so every Torrent descent aborted `berth_changed` inside its own rebase. `HeroShip.notify_common_world_translation()` now re-expresses the dock and staging targets from the live berth wherever it agrees with the translated snapshot within a relative rounding budget (2^-20 of the largest magnitude, floored at the epsilon); the exact guard stays exact afterwards and a 1 cm unannounced berth move still aborts. Proven with exact production geometry for both craft in `landing_clearance_test`, a new retained-Main Arrow-then-Torrent `ember_repeat_visit_landing_test` (31 assertions, one owner rebase per descent, dock snapshot exact on the live berth), and the six-cycle soak: all six cycles now land, disembark, walk the route, reach the survey gate and abandon (167 assertions, counters identical every cycle, 3 re-entries, 0 terminal Hosts). **Physical travel subsequently landed:** commits `719d28abf` and `8a5cb9e69` carry fresh Ember outbound and homeward return through the shared physical cruise path, committed origin rebases, actual caldera touchdown and ordinary home berth approach. The preserved `wip/ember-transit-movement-owner` branch predates these changes and remains unmerged. The exact-source `f0645e5` full round-trip soak passed 31 assertions: 8,009.428 km outbound with 800 rebases, 8,222.916 km home with 796 rebases, a real caldera dock and reboard, then a home lease, dock, exit and walking. This establishes the automated path on that source, while native GPU performance, controller-only navigation and repeated whole-game endurance remain open.
-- [ ] After the first planet passes, extract only the genuinely reusable systems and add further planets/moons one at a time with distinct atmosphere, terrain, weather, surface content, and gameplay identity. Keep Mudds Shipyards the social and logistical heart of the game. **First extraction landed 2026-09-20 (b618f12b2, 00f15f690):** an attempt to make Aurora visitable found it already was — it registers on the Destination Board, flies the player out, lands through a real berth lease, disembarks onto its own terrain and returns, proven end to end by a 42-assertion suite, while the roadmap prose above and its own doc still called it a non-production witness. What was genuinely missing is now closed: an Aurora visit interrupted by a whole-Main re-entry used to end silently, putting the pilot back at Mudds with no record they had gone, and now returns them standing on Aurora beside the same craft on the same pad with a real lease. `PlanetaryStreamingBootstrap` is the first real extraction — datum lookup, frame configuration, location registration, absolute-focus evaluation with its hysteresis, travel encoding, committed-rebase re-expression and the snapshot scaffolding — with a subclass supplying one profile; Ember's airless sun rig, environment presentation and scene identity stay Ember's, and all 58 Ember suites passed on the extraction commit alone. Aurora reads differently on arrival because it composes its own atmosphere: fog, an atmospheric horizon and a cloud deck over a coast with a gravel trail, a signed lookout deck, standing stones, groves and a live waterline, at 207 nodes and 78,374 triangles against Ember's 106 and 40,420. **Still open and deliberately not attempted:** Aurora does not use the cruise binding, journey coordinator, world-streaming coordinator or origin-rebase owner — its outbound leg is still an explicit jump — because the rebase owner binds exactly one bootstrap pair at ready and is statically typed to Ember's classes, as is the cruise binding's final-approach request. **Done 2026-09-21 (1fa0e88ef, 37d77c65c, eada5fd40).** The rebase owner no longer names Ember: it scans its host for every planetary production binding, pairs each with the bootstrap that binding resolved and that bootstrap's own coordinate frame, keys the roster by world id, routes each transaction by the world the preview names and refuses an unknown one, and offers fenced bind, unbind and rebind. The `EmberSurfaceLoopHost` special case became a capability a node declares rather than a class the owner knows. The cruise binding resolves its bootstrap by the shared base type and takes its destination and canonical coordinate from that bootstrap's own registered location, and its final-approach request accepts anything publishing a readiness snapshot, so Ember's phase enum no longer appears in it. The shared production binding was extracted too, leaving each world's binding about thirty lines naming itself. **Composing a second world immediately exposed a latent defect:** a transaction advanced only the requesting world's frame, translating the other world's root out from under a frame still describing the old origin, so Aurora would have broken the instant an Ember expedition launched. A transaction now opens a pending rebase on every bound frame, all or none, commits the requesting world first while everything is still reversible, and fails closed if any other refuses. Aurora now flies the real lane: coordinator admission, its own streaming observation, committed origin rebases (unavoidable at 12,000 km against a 10 km threshold), an armed authored approach corridor, a real berth lease on the streamed scene, and a rebase home that streams the world out behind the craft. **Subsequent physical-travel work, 2026-09-22 (`bc38358ef`):** fresh Aurora outbound and RETURN now fly through the shared cruise and approach controllers without those staging placements; interrupted-visit restoration and explicit surface rescue retain recovery placement. The same Halyard completed 12,011.876 km outbound with 1,163 origin shifts, then 12,113.017 km home with 1,174 further shifts, full hull, continuous pilot ownership, a real home berth lease and docking. The first full run failed its final on-foot support assertion because the test walked backward from the port exit into the authored apron gap. The corrected along-apron run reached the same home berth, docked, and walked 1.548 m with floor support: its log ended with 14 passing assertions after 24,124.893 km and 2,337 origin shifts. The original failed report remains retained; the corrected process exit code was unavailable after session interruption. The landing controller also now preserves parent/local composition order across rebases, fixing the measured 8.8 mm disagreement that retired an earlier final approach. These results do not close native performance, controller-only or repeated whole-game endurance gates. See `docs/AURORA_TEMPERATE_AUTHORED_SCENE.md` for the retained failures and validation scope. Aurora also gained an optional coastal observation survey (`80ff241d7`): the player walks from the trail sign to the lookout and standing stones, records two observations, saves partial progress through interrupted visits and receives one durable reward without gating reboarding or return. A production Main-composed focused run passed 96 assertions across scene, visit and reward tests; the checkpoint package passed silent native Windows startup. Native rendered/GPU acceptance remains open. The earlier Ember six-cycle comparison was unchanged apart from three nodes for the second world's composition.
+**Playable alpha; the full game is unfinished.** Fifteen of the promised17
+craft now exist in Main, including Titan, Predator, Paradox, Dynamic, Utopia and Katana
+pilot checkpoints. This is implementation, not full craft qualification.
+Vortex and Salyut still await their berths and Main integration. Both have
+accepted standalone foundations and validated stern walking access.
+Katana now has its delivered home and Main pilot checkpoint. Remaining access
+work and two berth/Main integrations stay open. All36 original parent outcomes
+and ten phase exit gates remain open. There is no evidence-backed completion
+percentage or finish date.
+
+**A roadmap heading is not a work assignment.** Select only a bounded child
+with a filled [task card](#task-card-required-before-starting). Its result must
+be observable, its pass condition fixed before work starts, and its dependencies
+actually satisfied. Missing details mean blocked work, not permission to explore
+indefinitely. A completed specification does not count as a completed feature.
+
+Latest playable checkpoint: **c7eb060** — [Windows ZIP](builds/windows/MuddsShipyards-c7eb060-checkpoint.zip)
+([notes](builds/windows/MuddsShipyards-c7eb060-notes.txt)) and
+[Linux archive](builds/linux/MuddsShipyards-c7eb060-linux-x86_64.tar.gz).
+The normal fleet terminal cycles ten pages with actual Titan sealed-parcel
+capacity4/index.8 and live aboard/free/locker stock; other craft/kinds stay UNKNOWN.
+The reviewed loaded example is2/2/2; fresh custody is0/4/4.
+Source13/PCK13, twenty inspected component images and fresh paired checkpoint
+pass. Native Windows and mandatory human review remain OWNER-EXCLUDED/NOT_RUN;
+applicable GPU/device/listening/fullrole/game gates remain OPEN.
+[Scoped delivery](#titan-parcel-budget-delivered) and
+[actual preview](builds/windows/MuddsShipyards-c7eb060-titan-parcel-budget-preview.png).
+Main remains15craft/15homes; fullrole/finalgame/all36parents/10phases remainOPEN.
+
+Katana's accepted safe cold restart/home preference and existing combat/service/
+lifecycle remain included. [Card9 delivery](#katana-cold-recovery-current).
+Its latest network-ground attempt remains [PARKED at its coordinator completion limit](#katana-network-ground-current);
+that unaccepted source is archived and is not part of this checkpoint.
+
+Katana's accepted current-pilot/once-only480m24/.38 pulse, measured braking
+advantage and weaker turning/boost remain included. [Card6 delivery](#katana-combat-current).
+
+Dynamic's previously delivered current-pilot/once-only pulse guards, target,
+heat/recovery and handling proof remain included, along with its complete
+service/destruction/reuse routes. [Dynamic card6 delivery](#dynamic-combat-current).
+Applicable GPU/device/listening/readability/fullcraft/network gates remain open;
+actual native Windows execution and mandatory human review remain owner-excluded/
+NOT_RUN under the existing adopted specification, without reinstating a gate.
+
+The earlier shared damage-audio re-entry repair remains included: the current
+listener restores when a retained hero ship re-enters the tree, and damage/repair
+cues remain once-only through the same rig. Its original six-source/five-packaged
+proof remains recorded under [that delivery](#fleet-audio-reentry-current).
+
+Zenith's complete modern hull/fittings now follow its existing53m/43m LOD switch,
+with shared canopy and cockpit retained. Actual static geometry drops from25,472
+to9,360triangles and38to34submissions. The full source/PCK component suite, all10
+original rendered views and package gates pass. [Actual preview](builds/windows/MuddsShipyards-09e0ece-zenith-modern-lod-preview.png)
+and [scope/failure history](#zenith-modern-lod-current). Full native/ordinary
+flight, Player/Main and human/full-craft qualification remain open.
+
+Accepted Cinder Loadmaster manifests now reach the existing seat-occupied and
+manifest-ready captions through their authoritative seat receipt. Duplicate
+receipts add no replay; normal role release emits once. Both complete source
+and actual Windows-PCK component suites and package gates pass. Ordinary native
+FIRE/full crew/COMFORT qualification remains open. [Delivery](#cinder-loadmaster-receipt-current).
+
+Cinder Light now shows its registry speed/coasting trade-off beside complete
+boarding instructions, rated role/speed/hull and observed state. Both approach
+and available fit the existing card at normal fonts, without clipping. The six
+original global signatures and trade-offs remain intact; Light adds its scoped
+seventh contract. [Actual HUD component preview](builds/windows/MuddsShipyards-6e15126-cinder-light-choice-preview.png)
+is inspected at both required sizes; it is not a station-world capture.
+Full source/PCK checks and the checkpoint package gates pass.
+[Delivery and retained failures](#cinder-light-choice-current).
+
+Restarting after using Dynamic now preserves its home preference and returns the
+player to supported normal station walking without a pilot claim. Its sealed
+home recovery offer describes that behavior; ordinary opening/walking/boarding
+still applies. Existing valid pilot/on-foot saves remain compatible. Real
+committed, refused/retried and killed-partial-write restart cases pass in source
+and the actual Windows PCK, preserving nondefault settings, tutorial progress
+and four real unrelated Titan parcels. Full ordinary Dynamic and destruction/
+reset/reuse journeys remain intact, including normal Quit and clean primaries.
+Prior lifecycle/component/service content stays included. Main retains 15 usable
+craft / 15 occupied homes. This delivers Dynamic card 9's limited cold continuation;
+full-game save coverage, network/full-craft,
+Main cold render and native/human qualification remain open or NOT_RUN.
+[Reference appearance](builds/windows/MuddsShipyards-f3cf6bb-dynamic-reference-preview.png)
+is copied unchanged from the accepted ec8cfda view; no new render qualification
+is claimed. [Delivery and retained attempts](#dynamic-cold-recovery-current).
+Earlier accepted content remains included:
+Vortex now has continuous standalone stern access: operate the side hatch control,
+walk the deployed ramp/vestibule/aisle to the helm approach, then walk fully back
+outside and seal/reopen for reuse ([preview](builds/windows/MuddsShipyards-1816be5-vortex-access-preview.png)).
+Both complete twice-repeated walking profiles pass in source and actual Windows
+PCK. A measured shared descending-floor recovery error is fixed: success now
+requires the actual full capsule to be clear before committing its bounded
+upward correction. Vortex stays outside Main; berth, ordinary pilot seating,
+production flight, passenger chairs and network qualification remain open.
+Main retains **15 usable pilot craft / 15 occupied physical homes**.
+Katana now joins Main as the fifteenth usable pilot craft at its own connected
+home ([preview](builds/windows/MuddsShipyards-1a8c084-katana-main-preview.png)). Walk
+the station and port ramp to the helm, start/fly/fire, return with Landing Assist,
+let propulsion shut OFFLINE, open/release inside and walk fully down the ramp.
+Two usable sorties and a third physical reboard/release pass in source and actual
+Windows PCK, followed by the full station walk home and normal UI Quit.
+Main has **15 usable pilot craft / 15 occupied physical homes**; all14oldercraft
+and current leases remain intact. Katana comparative handling and actual target damage are now qualified by
+card6 below; component/home-service card7 is also delivered. Lifecycle/full
+hull-service/recovery/save/network and full craft qualification remain open.
+Existing Utopia home-only chairs and other accepted pilot content remain included.
+Salyut now has continuous standalone physical stern access: operate its hatch,
+walk the deployed ramp and cabin aisle to the helm stand, then walk back and seal
+([preview](builds/windows/MuddsShipyards-1637b51-salyut-access-preview.png)).
+Two complete cycles pass at identity and elevated yaw in source and actual
+Windows PCK. Salyut remains outside Main; seating, berth and Main integration
+remain open. Existing Dynamic Main content remains included.
+Dynamic now joins Main as the thirteenth usable pilot craft: ordinary physical
+port access, two complete flight/home/OFFLINE/physical-exit sorties and fresh
+reboarding pass in source and actual Windows PCK
+([Main preview](builds/windows/MuddsShipyards-aae5aa8-dynamic-main-preview.png)).
+Its approved pilot pulse is bound to unique source 1112; current-pilot target
+damage and comparative handling now pass card6 below. Full-game recovery and
+multiplayer qualification stay open.
+Katana retains validated standalone physical port access and exclusive pilot
+claim/release/reuse ([preview](builds/windows/MuddsShipyards-5ae5879-katana-access-preview.png));
+its home and ordinary Main pilot route are now delivered; full craft qualification remains open.
+Valid runtime timestamps now save and reload without a self-rejected checksum;
+normal Titan shutdown persists its terminal event in source and packaged checks.
+Paradox now has its ordinary Main pilot journey and occupied home berth ([production preview](builds/windows/MuddsShipyards-976824f-paradox-main-preview.png)); Main now has 15 flyable craft / 15 occupied physical berths. Its local gunner/passenger chairs now work ([interior preview](builds/windows/MuddsShipyards-86c5a90-paradox-primary-preview.png)); the pilot cannon now fires; the gunner cannon remains unfitted.
+
+Dynamic, Utopia and Salyut now have accepted editable standalone hulls and pilot
+controllers ([preview](builds/windows/MuddsShipyards-04a0de1-foundations-preview.png)).
+Standalone foundations also exist for the two craft still outside Main:
+Vortex and Salyut. Vortex, Katana, Salyut and Utopia standalone access is qualified;
+remaining access work, two berth cards and two Main-integration cards stay open.
+
+The ordinary Aurora outbound release driver now completes fresh Boot, physical
+Halyard access/departure, canonical travel, strict landing, supported surface
+walking and normal clean Quit. Full survey/reward/save/return qualification
+remains open. Earlier accepted game content remains included.
+
+Titan's bay now contains its usable candidate: walk through the physical stern
+hatch/ramp to the helm, start, launch, fly, land at its own berth, shut down and
+walk out. Both physical passenger chairs support local sit/stand/reseat. Four inert parcels
+now load, fly home and return through physical controls with conserved cold custody.
+The pilot centre cannon delivers the approved70-damage defensive shot. Localized
+component damage now affects flight/fire/aim and clears through landed service.
+Destroyed Titan now returns through normal recovery with conserved cargo.
+The original nine craft remain available. Paired exports, three strict
+startups, the actual packaged-content full pilot loop and all nine package-audit
+predicates pass. Native Windows/GPU/device/human and full craft gates remain open.
+Vortex standalone hull/pilot content is included, with [preview](builds/windows/MuddsShipyards-0c2f322-vortex-preview.png); it is not registered in Main. Paradox now joins Main as the twelfth usable pilot craft: its full ordinary access, two flight/home/OFFLINE/exit sorties and reboarding are included, with [production preview](builds/windows/MuddsShipyards-976824f-paradox-main-preview.png). Its local gunner/passenger chairs now work; the pilot cannon now fires; the gunner cannon remains unfitted. Katana standalone physical port access and pilot claim/release/reuse are included, with [preview](builds/windows/MuddsShipyards-5ae5879-katana-access-preview.png); its home and Main pilot checkpoint are delivered; full craft qualification remains open. Predator now joins Main as the eleventh usable pilot craft: ordinary physical access, two complete flight/strict-home/OFFLINE/exit sorties and physical reboard are included, with [preview](builds/windows/MuddsShipyards-cc38736-predator-alignment-preview.png). Solid hull/helm/eye now stay in the physical frame through turns, with solid exhaust visible OFFLINE and separate cosmetic bank/glow. Detention roles, moving cabin and full-craft qualification remain pending. Earlier accepted changes remain included in their recorded scopes.
+
+## Current work and next selection
+
+### Network selection readiness — 2026-11-18, no implementation selected
+
+After delivered Titan parcel checkpointc7eb060, Dynamic card10 is the next
+adopted network capability after its accepted cards1–9. Its grounded access
+prerequisite shares Katana's unfinished single-helm registration and physical
+handoff layer; Dynamic has no travelling cabin and current server startup omits
+it from that registration. Renaming the failed ground profile does not establish
+readiness or authorize a different completion limit.
+
+The archived Katana profile completed its actual actors in140.7219257seconds
+but failed the binding120second completion wait. A bounded source/timestamp
+review ruled out the proposed late overlap: clientB must remain stationary for
+its foreign-access refusal. Only7.460102seconds remain from that refusal to
+hostA completion, so even perfect overlap leaves at least133.2618237seconds.
+It cannot establish120second feasibility. Original ordered cases, actor300s,
+supervisor360s and transition8s limits remain unchanged; no clock-origin,
+route, assertion or case-order workaround was selected. Source of the retained
+profile/results: `/srv/mudds-work/katana-network-ground-resume-20261118/records.tar.gz`.
+
+The owner has been asked whether to approve the previously pending120→180second
+completion wait or retain120 and require a demonstrated execution-cost reduction.
+No answer is assumed. Until that actual gate is resolved, neither a Katana retry
+nor a renamed Dynamic grounded profile is ready. Utopia card7 separately retains
+its full-route300second cost gate. No production branch, worktree or engine was
+created for this readiness check. This finding is not a delivered game capability;
+all prior failures, allowances, costs and acceptance requirements remain intact.
+
+
+<a id="owner-allowance-reset"></a>
+
+### Owner allowance reset — 2026-11-18
+
+**Latest owner renewal: 2026-11-18 19:40:26 UTC.** Every task still unfinished
+receives **0 corrections used** against its last positive approved correction
+limit, or **one** if none was recorded. This globally supersedes older current
+counts in this roadmap and linked cards for active, parked, failed, blocked and
+gated work. Apply once per unfinished task or shared family; branches, retries
+and splits do not replenish it. Record this renewal separately when selecting a
+task; preserve its historical usage and closeouts.
+
+The unfinished station shader task and Katana card10 family each receive
+**0/1 used**, as do other unfinished tasks with an approved limit of one.
+Completed Torrent boarding-time, pilot-budget, collision-footprint and other
+accepted deliveries are excluded. Preserve failures, source archives, actual
+elapsed costs, dependencies, causal reopening conditions and acceptance gates.
+Active deadlines and original test/journey caps remain unchanged; resumed
+parked work requires a fresh bounded all-in window. The pending Katana
+120→180second completion-wait proposal remains unapproved. This reset starts no
+tests or retries and declares no task passed or ready.
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 17:44:42 UTC.** Every task still unfinished
+receives **0 corrections used** against its last positive approved correction
+limit, or **one** if none was recorded. This applies globally to active, parked,
+failed, blocked and gated work, superseding older current counts in this roadmap
+and linked cards. Completed tasks are excluded. Apply once per unfinished task
+or shared family; branches, retries and splits do not replenish it.
+
+The active station shader task receives **0/1 used**; its earlier16:00:18-renewal
+**1/1** is historical. Its **16:55:58→18:25:58 UTC** all-in window remains fixed.
+Parked Katana card10 receives **0/1 used**, shared across10a/10b; its pending
+120→180second completion-wait proposal remains unapproved. All other unfinished
+work, including Arrow, Utopia, Vortex, Salyut and unfinished normalized-role
+family work, receives this renewal under its existing shared limit. Completed
+pilot-budget, collision-footprint and other accepted deliveries stay completed;
+their historical allowance usage is unchanged.
+
+Preserve failures, archives, actual elapsed costs, dependencies, causal reopening
+conditions and acceptance gates. Active deadlines and original test/journey caps
+remain unchanged. Resumed parked work requires a fresh bounded all-in window.
+This reset starts no tests or retries and declares no task passed or ready.
+
+**Previous owner renewal: 2026-11-18 16:00:18 UTC.** Every unfinished task receives
+**0 corrections used** against its last positive approved correction limit,
+or **one** if none was recorded. This supersedes all older current counts in
+this roadmap and linked cards, including active, parked, failed, blocked and
+gated work. Completed tasks are excluded. Apply once per unfinished task;
+branches, retries and task splits do not grant another reset.
+
+The active collision-footprint task receives **0/1 used**; its existing
+**15:24:57→16:54:57 UTC** all-in window remains fixed. The parked Katana card10
+family receives **0/1 used**, shared across10a/10b; its13:57:23 renewal's **1/1**
+is historical. Its pending120→180second completion-wait proposal remains
+unapproved. All other unfinished tasks receive this global reset under their
+existing limits, including shader, Arrow, Utopia, Vortex and Salyut work.
+Completed rated-budget/handling deliveries, Cinder role-choice deliveries and
+Katana cards8/9 remain completed and are excluded.
+
+Preserve prior failures, archives, elapsed costs, dependencies, causal reopening
+conditions and acceptance gates. Active deadlines and original test/journey caps
+remain unchanged. Resumed parked work requires a fresh bounded all-in window.
+This reset starts no automatic tests or retries and declares no task passed.
+
+Subsequent shared normalized-role family use: the pilot-budget96→070 production
+validation repair consumed **1/1** under this renewal. Earlier unused counts
+remain historical; see [the accepted pilot delivery](#fleet-pilot-budget-current).
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 13:57:23 UTC.** Every task unfinished at this
+renewal receives **0 corrections used** against its last positive approved limit,
+or **one** if none was recorded. This globally supersedes older current counts
+in this roadmap and linked task cards, including active, parked, failed, blocked
+and gated tasks. Completed tasks are excluded. Apply once per unfinished task;
+branch changes, retries and splitting tasks do not grant another reset.
+
+Preserve historical counts, failures, archives, actual costs, acceptance checks,
+dependencies and causal reopening conditions. Active deadlines and original
+test/journey caps remain unchanged. Resumed parked work requires a fresh bounded
+all-in window; this renewal supplies the authorization formerly needed solely
+for an exhausted allowance. It starts no tests or automatic retries.
+
+The active typed rated speed/hull budget task receives **0/1 used**; its
+**13:38:01→15:08:01 UTC** window stays unchanged. The parked Katana card10 family
+received **0/1 used**, shared across10a/10b, then consumed **1/1** in the resumed
+attempt below; its prior **1/1** remains historical,
+and the initial-home landing/dock repair and full acceptance gates remain.
+Completed Cinder Bomber/Hauler role-choice deliveries and Katana cards8/9 are
+excluded. Every other unfinished task receives this global renewal under its
+existing limit, including parked shader, Arrow, Utopia, Vortex and Salyut work.
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 11:53:45 UTC.** Every task unfinished at this
+renewal receives **0 corrections used** against its last positive approved limit,
+or **one** if none was recorded. This globally supersedes older current counts
+in this roadmap and linked task cards, including active, parked, failed, blocked
+and gated tasks. Completed tasks are excluded. Apply once per unfinished task;
+branch changes, retries and splitting tasks do not grant another reset.
+
+Historical counts, failures, archives, actual costs, acceptance gates,
+dependencies and causal reopening conditions remain unchanged. Active deadlines
+and original test/journey caps remain fixed. This reset starts no automatic retry.
+The active Katana card10 family receives **0/1 used**, shared across10a/10b;
+its **11:21:46→12:51:46 UTC** window remains unchanged. Completed Katana cards8
+and9 are excluded. All other unfinished tasks receive this global renewal.
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 08:57:09 UTC.** Every task unfinished at this
+renewal receives **0 corrections used** against its last positive approved limit,
+or **one** if none was recorded. This globally overrides older current counts
+in this roadmap and linked task cards, including active, parked, failed, blocked
+and gated tasks. Completed tasks are excluded. Apply once per unfinished task;
+branch changes, retries and splitting tasks do not grant another reset.
+
+Preserve historical counts, failures, archives and actual costs. Original
+acceptance checks, test/journey caps, dependencies and causal reopening conditions
+remain binding. Active deadlines stay unchanged; resumed parked work requires a
+fresh bounded all-in window. This reset starts no tests or automatic retries.
+
+Current Katana card8 receives **0/1 used**; its **08:39:13→10:09:13 UTC**
+window remains unchanged. All other unfinished tasks receive the same global
+reset under their existing limits, including parked station-panel shader,
+Arrow complete-static LOD, Utopia card7, Vortex card3 and Salyut card3.
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 05:27:05 UTC.** Every task unfinished at this
+renewal has **0 corrections used** against its last positive approved limit,
+or **one** if none was recorded. This applies globally to active, parked,
+failed, blocked and gated tasks, overriding earlier current-used counts in
+this roadmap and linked task cards. Completed tasks are excluded. Apply once
+per unfinished task; branch changes, retries and task splitting grant no
+additional reset.
+
+Preserve all previous counts, failures, source archives and actual elapsed
+cost. Original acceptance checks, per-test/journey caps, causal reopening
+conditions, dependencies and external inputs remain binding. Active deadlines
+are unchanged; resumed parked work still needs a fresh bounded all-in window.
+This renewal starts no tests and declares no task passed or ready.
+
+Current Dynamic card6 receives **0/1 used** under this renewal; its existing
+**05:19:32→06:34:32 UTC** window remains unchanged. Parked station-panel shader,
+Arrow complete-static LOD and Utopia card7 each receive **0/1 used**. This is
+an allowance update only; historical closeouts below remain unchanged.
+
+Earlier reset history (superseded current counts remain historical):
+
+**Previous owner renewal: 2026-11-18 03:44:02 UTC.** Every task still unfinished
+at this renewal receives **0 used** against its last positive approved correction
+limit, or **one** if none was recorded. This includes active, parked, failed,
+blocked and gated tasks, including tasks that consumed allowances since the
+previous renewal. Completed tasks are excluded. Apply this renewal once per
+unfinished task; retrying, branching or splitting work does not replenish it.
+
+On resumption, record this renewed count and a fresh bounded all-in window under
+the existing budget rules. Preserve previous failures, source archives, actual
+elapsed cost, historical allowance counts, original acceptance checks and
+per-test/journey caps. Actual causal reopening conditions, dependencies and
+external inputs remain binding. This reset starts no tests and marks no task
+passed or ready; no further approval is needed solely for an exhausted allowance
+or expired historical window.
+
+This renewal applies globally to all unfinished tasks, including parked, failed,
+blocked and gated tasks. Their effective current count is **0 used**, regardless
+of older task-card counts; their last positive approved limit is retained, or
+one if none was recorded. All completed tasks are excluded, including Dynamic
+lifecycle card8, Dynamic cold recovery card9, Cinder Light role-choice, Cinder
+Loadmaster receipt captions and Zenith modern-airframe LOD. Older counts below
+and in linked cards are historical where superseded by this renewal.
+
+At this renewal, unfinished Arrow complete-static LOD, Utopia card7 and the
+active station-panel shader cold-five-view task each receive **0/1 used**.
+Arrow and station-panel shader each consumed **1/1** under the 01:39:01 renewal;
+those counts remain historical. Arrow's no-image render failure and Utopia's
+execution-cost gate remain binding. The active station-panel task retains its
+existing **03:22→04:52 UTC** window and all original acceptance checks; this
+reset does not extend an active deadline. Shared fleet audio re-entry repair is
+completed and excluded, alongside the other completed tasks listed above.
+
+Earlier reset history:
+
+The previous renewal was **2026-11-18 01:39:01 UTC**. Arrow subsequently
+consumed **1/1** for the directed-extrema correction and remains parked after
+its original 110-second no-image capture failure. Station-panel shader
+subsequently consumed **1/1** for the mapped material-family correction and is
+still awaiting runtime acceptance. Both counts are historical under the latest
+reset; prior failures, source archives and actual costs remain attached.
+
+The previous renewal was **2026-11-17 23:37:41 UTC**. Arrow subsequently
+consumed **1/1**; that count is historical. Cinder Loadmaster receipt captions
+and Zenith modern-airframe LOD subsequently completed and remain closed.
+
+The previous renewal was **2026-11-17 21:35:22 UTC**. Utopia card7 consumed
+**1/1** before this reset. Dynamic cold recovery card9 and Light role-choice
+were subsequently delivered with **1/1** each and remain completed.
+
+The previous renewal was **2026-11-17 18:58:40 UTC**. Utopia card7 and
+Cinder Light role-choice subsequently consumed **1/1** each; those counts remain
+historical. Dynamic lifecycle card8 was completed under that renewal and stays
+completed.
+
+The previous renewal was **2026-11-17 16:53:33 UTC**. Counts consumed since
+then, including Dynamic lifecycle card8's **1/1 used**, remain historical.
+At the 18:58:40 renewal, that then-unfinished card received **0/1 used**;
+its lease-loss blocker and unmerged status were retained until its later delivery.
+
+The previous renewal was **2026-11-17 05:12:56 UTC**. At that renewal,
+the then-active Salyut card2 received **0/1 substantive corrections used** while
+retaining its existing **05:55:44 UTC** deadline. Its later accepted result is
+recorded below; completed work is excluded from the latest reset. Parked tasks
+were eligible for a fresh bounded window when selected. Counts subsequently
+consumed under that renewal remain historical.
+
+The previous renewal was **2026-11-16 21:02:44 UTC**; its consumed counts remain
+historical.
+
+The owner reset correction allowances for **all unfinished tasks**. Each task
+then received **0 used** against its last positive approved limit, or **one** if no
+positive limit was recorded. Completed tasks are excluded. This is one reset
+per unfinished task, not a reset on every retry or new branch. Aurora received
+**0/2** at this reset and used **1/2** for the accepted outbound renewal below;
+its previous **2/2** remains historical fact.
+
+This authorization supersedes older exhausted-allowance permission requirements
+throughout this roadmap, the backlog and linked task records. On selection,
+record a fresh bounded all-in window under the existing budget rules; do not ask
+again solely because the historical allowance or deadline was exhausted.
+Preserve all prior failures, source and cumulative cost. Original acceptance
+checks and per-test/journey caps, causal reopening conditions, dependencies and
+external inputs remain binding. No task becomes PASS or READY merely from this
+reset. Historical records below and in archives remain unchanged.
+
+<a id="titan-parcel-budget-delivered"></a>
+
+### Titan sealed-parcel capacity and handoff — DONE,c7eb060
+
+Accepted source **c7eb060c14709254e00f635f1e6025628fadd4dd**, merged via **f7bd0c92b60383d0f24c0733ba192f2b2861c14c**, is in pushed Main.
+The normal fleet terminal now cycles ten pages. Its new parcel page separates
+Titan repair-kit parcel capacity4/index.8 from live aboard/free/locker stock.
+The reviewed loaded example is2/2/2; fresh custody is0/4/4. Physical supply-locker
+load1 and parcel-hold return1 retain their original authority. Other craft/kinds
+remain UNKNOWN; cargo stays missing and fullrole NOT_QUALIFIED. These inert
+parcels are not healing/currency/general cargo. All prior nine pages remain.
+
+Complete source13/PCK13 pass: nine original300s focused suites, both complete
+JoyX/E controller routes900inner/960outer, TitanMain300 with normal UI Quit and
+actual primary clean_shutdown/clean/session_ended/conserved parcel pair, plus
+TitanCustody120. Original routes/cases/caps/waits remain. Twenty actual10page
+component images were inspected from the actual ordinary Titan2/2 snapshot;
+[page10 preview](builds/windows/MuddsShipyards-c7eb060-titan-parcel-budget-preview.png).
+Fresh paired exports, strictstartup3, equal1613maps/five runtime changes/noUIDclass,
+exactLinux6members/modes/ELF/ZIPbytes/audit9/eightpublished artifacts pass.
+This is software component/input proof. Native Windows and mandatory human
+review remain OWNER-EXCLUDED/NOT_RUN; applicable GPU/device/listening and
+fullrole/fullcraft/game/all36parents/10phases remain OPEN. CI stays off.
+
+The initial b7fb3afd Main attempt failed38.920s on valid JSON whole floats
+compared directly with live integer Dictionaries. Actual saved4.0/0.0 versus
+live4/0 reproduced unequal Dictionary comparison; strict whole0..4 normalization
+in858ce39 is the one charged production correction. Both independent reviews
+approved the measured cause and retained guards. A later858 gameplay pass was
+rejected by an incorrect external final-primary2/2 oracle: current and archived
+prior runs end4/0 while the earlier loaded snapshot is2/2. The helper now checks
+bounded whole quantities/conserved4, with strict clean-state gates unchanged.
+That wrapper-rejected run remains archived and was not backfilled as a pass;
+the full same-source Titan journey was rerun from a fresh profile and passed.
+All failures, raw logs and actual costs remain charged to this card.
+
+A final routine label reconciliation removed the hardcoded HOME E caption:
+cargo supports named Interact on remapped keys/controllers, so the header is
+binding-neutral. Prior858 source/images/exports remain historical; finalc7eb060
+received its own complete required validation. This changes no cargo/input
+behavior and does not replenish or consume another substantive correction.
+
+Actual through cleanup 80.07335383minutes;
+prior family 246.38729093 retained. Deadline21:20:01
+remains fixed; docs/push/final audit elapsed is recorded afterward. Renewal19:40:26
+allowance 1/1; historical costs/failures retained.
+Archive **93094939bytes/1495members**, SHA256
+**64b6fa31e773bad582b0e701f8b13ebe77657a83ad77713a4263c3627533cc07**; all members/eight published hashes verified. Paradoxc743
+retained; parked station and pending Katana gates unchanged.
+
+<a id="torrent-boarding-budget-delivered"></a>
+
+### Torrent default home physical-E boarding observation — DONE,3a5ae0e
+
+Accepted source **3a5ae0ed7e791905fa93bfaa13c85e8522c261cf**, merged via **f4673df2758155c4710b54f957045064ed95aa20**, is in pushed Main.
+The first qualifying fresh healthy OFFLINE/default closed-canopy Torrent home
+handoff records actual consumed physicalE→final settled-pilot monotonic time.
+Source observed **2.447813s**; actualWindowsPCK observed
+**2.446412s**. These are software-route observations,
+not hardware/human speed guarantees or authored-duration sums. Normal exit
+retains the valid receipt for fleet terminal page09; other14craft/unobserved/
+definition-only rows stay UNKNOWN/unscored. Reset/lifetime/currentness fencing
+and detached JSON-safe rawseconds/cost1/(1+s) remain explicit.
+
+Complete source11/PCK11 pass exact markers/exit0/raw0/fourguards: nine retained
+suites300s each plus both complete original productioninput sorties900inner/
+960outer. JoyX remains unmeasured; physicalE follows the full ordinary flight/
+home/exit route and actual console interaction/pages. Source/PCK snapshots are
+separate; packaged output does not overwrite pinned source capture input.
+Durations(seconds): `{"packed": {"packed-boarding": 35.135, "packed-boarding-observer": 71.848, "packed-bomber": 4.76, "packed-console": 77.268, "packed-controller-production": 58.892, "packed-differentiation": 38.727, "packed-heat": 8.023, "packed-hud": 22.631, "packed-migration": 12.716, "packed-paradox-primary": 18.652, "packed-registry": 4.25}, "source": {"boarding": 41.921, "boarding-observer": 78.763, "bomber": 5.931, "console": 84.615, "controller-production": 67.201, "differentiation": 45.231, "heat": 9.027, "hud": 28.396, "migration": 18.246, "paradox-primary": 19.902, "registry": 5.334}}`.
+All18 actual9page×1280/1920 component images were viewed, using unchanged
+pinned post-exit input/eightpostdraw/privateX11/Forward+/Dummy. Page09/1280
+is the [actual preview](builds/windows/MuddsShipyards-3a5ae0e-torrent-boarding-budget-preview.png).
+No whole-world/native/device/human qualification is claimed.
+
+Fresh paired exports, strictstartup3, equal1613maps/fourruntimechanges/noUIDclass,
+exactLinux6members/modes/extractedELF/ZIPbytes/audit9/eightpublished artifacts
+pass independent review. Main15craft/15homes/all17handling/nine role contracts
+and prior8pages remain. Fullrole staysNOT_QUALIFIED; otherboarding/function/
+crew/firepower/utility/skill/final17/fullcraft/network/game/all36parents/10phases
+remainOPEN. NativeWindows/mandatoryhuman OWNER-EXCLUDED/NOT_RUN; applicable
+GPU/device/listening/readability remainOPEN. CI off. Parked station and pending
+Katana120→180 gate are unchanged.
+
+Window18:10:15→19:40:15UTC90minutes remains fixed. Actual through cleanup
+80.38409207minutes; prior family
+163.16750740minutes preserved. Final docs/push/audit cost is
+recorded afterward, not assumed on budget. Owner17:44:42 allowance ends
+0/1; historical counts/failures remain retained.
+Archive `/srv/mudds-work/torrent-boarding-budget-20261118/records.tar.gz`: **73480373bytes/1025members**,
+SHA256 **ac303662adbc9584c9ed98b60c4b54a9107f0ed8170df7ab7b5b737921467792**. Every member and all eight published hashes are
+verified before cleanup; unique unaccepted Paradoxgunnerc743 remains protected.
+
+<a id="torrent-boarding-budget-current"></a>
+
+#### Historical frozen Torrent card and interim observations — closed by delivery above
+
+Current source candidate **9e908cbde6299f038494a84ac87908bed33edbd2** passes
+all9changed-script syntax checks and the complete actual E-input Boot/authored
+Torrent sortie/normal home exit/ground walk/physical fleet-console9pages+wrap in
+**79.074s** (55assertions, exit0/one marker/raw0/fourguards). The first actual
+handoff observation is **2.460511s**, positive monotonic ticks39354317→41814828;
+this is one software-route observation, not human/native-device timing. Actual
+post-exit detached snapshot SHA256
+**3edb26444036f8f2c75388abf4a97f2f5c422ae9c7e1b359c92d074ff7947349**.
+The exact final console fixture fails accepted117c specifically on missing
+boarding data after its normal dispatch (35.089s/allguards), with no parser or
+missing-API surrogate; its unchanged fixture bytes are reused transparently.
+Earlier compiler/local-caller failures are retained; only typing/new-caller node/
+threshold route repairs occurred, no production semantic correction. Latest
+17:44:42 shared-family allowance remains0/1. Original JoyX full route, remaining
+source suites,18component images and all package/export gates remain pending.
+No new playable build or Main source integration is claimed.
+
+Goal/contract: existing normalized-role boarding_time requirement in docs/design/FLEET_VISUAL_GRAMMAR.md#normalized-role-budget-contract. One Torrent craft/function member, not all15 boarding qualification or final role balance.
+Result: after the first qualifying ordinary default physical-E home handoff and normal exit, fleet terminal's normal Interact cycle exposes a ninth page with observed seconds and cost index1/(1+seconds). Other craft/unobserved/default-definition-only rows remain explicit UNKNOWN/unscored; no guessed zero/authoring-duration sum. Eight existing pages/15names/states/font/geometry/legacy data/normal remapped input hint retained; all9pages wrap. Raw observation is not a guarantee of human boarding speed.
+Candidate/start: clean117c7e207203c19b2e5de37a54c73a6367ad7e84, freshprofile healthyTorrent OFFLINE at authoritative occupied home, closedcanopy/unpiloted/realplayeronfoot/defaultcontrols/defaultauthored.65open+1.1boarding+.65close. FIRSTMAPPING18:10:15UTC; definition18:25:15; hardALLIN18:10:15→19:40:15UTC90minutes includes allcode/checks/images/exports/review/push/archive/cleanup/docs/finalaudit. Owner17:44:42 sharedunfinishednormalizedrolefamily0/1, completedpilot16:00usage1historical, priorfamily163.1675074minutes retained. No newallowance/deadline fromsplit.
+Owner/files: oneHIGH implementer owns exactly9existingGDs: scripts/game/game_flow.gd; scripts/ships/fleet_rated_budget.gd,fleet_role_registry.gd; scripts/interaction/fleet_registry_console.gd; tests/fleet_role_registry_test.gd,fleet_role_differentiation_test.gd,fleet_registry_console_production_test.gd,boarding_confirmation_game_flow_test.gd,controller_physical_sortie_test.gd. IndependentHIGH lifecycle/resource/UI/source/image/package reviewer; ROOTonlyengines/release/integration. NoHeroShip/inputauthority/claim/timing/flight/weapon/collision/pose/UID/class/schema/newvalidator changes. Production observer+consumer only. No nestedagents.
+Dependencies: acceptedMain15/15homes, currentTorrent closed-canopy handoff, existing Boot/authored/defaultInput-backed complete controller sortie and fleetterminal handling/footprint/pilot pages. No native physical-device or human qualification claimed; sourceevent synthesis establishes software route only. PendingKatana120→180 proposal remainsunapproved. Stationrender candidate8e8 remainsparked/unmerged; no dependency on it.
+
+| Case | Exact setup/action | Required endpoint |
+| --- | --- | --- |
+| Observer admission | Fresh default healthy fullhull/components/Engine.time_scale1/OFFLINE Torrent at exact occupiedhome/rigid dock transform, closedcanopy, unpiloted/unseated supportedplayer; normal real input E reaches admitted final _on_interact_requested boarding branch | Capture monotonic event/start ticks with one consumed nonEcho E token matching currentinteractbinding, not walking/spawn time. Bindexactcraft/player/home/transition/component/tree lifetime. No staging ordirectboard qualifies ordinary proof. JoyX and direct_board_ship remain unsampled for this literalE member. |
+| Pending/completion | Existing unmodified .65 canopy opening, Player1.1boarding, actual boarding_completed, .65 canopyclosing, then current-generation physicalseat/piloted START_ENGINES andbusyfalse | Until final settledpilot completion UNKNOWN/no numericfield. Then positivefinite monotonic seconds exactly(end-start)/1e6, one first valid receipt. Never sum durations or use delta/physics ticks. No handoff/flight behavior changed. |
+| Refusal/stale/lifetime | Existing component fixture negatives: noinput/direct_board_ship, reserved/wrongcraft/opencanopy/damaged/nonhome/nonOFFLINE/nondefaulttiming, cancellation/generationreplacement, reset/destroy/Mainorcraftdetach | No fabricated completion or overwrite. Pending token invalidated on invalidgeneration/actor/seat/lifecycle; completed sample survives ordinary exit/phase changes for console access, but not true ship/component/tree lifetime reset. Getter read-only/deepcopies. Full oldfixture cases remain. |
+| Source data/normalization | GameFlow detached get_boarding_time_budget_source(candidate) through optionalfourthboarding_source on existingRegistry/Resource; actualliveidentity/currentreceipt | Only exactTorrent measured sample carries rawseconds/unit s/cost/unit_scale1/source and1/(1+s). Wrongidentity/destroyed/malformed/nonfinite/zero/negative/types UNAVAILABLE/unscored. Missing definition/liveobservation UNKNOWN withno inventedquantities. Boarding_time missingcategory erased only for measuredrow; remainingcategories/fullroleNOT_QUALIFIED preserved. |
+| Consumer/atomicity | Normal full existing console physicalwalk/Interact; ninepages+wrap, defaultrefresh/legacy snapshots; malformed nested/offpage fields andJSONroundtrip/detachedmutation | All15names/states fit existing16lines/font40/.0016/screen. Validate everyrow/boardingpayload before changingpage/text/sequence/retainedsnapshot. Badunits/direction/source/raw-index/identity/types/status/context/ticks refuseatomically; finite1e-12 JSONconsistency. Eightpriorpages preservevalues. |
+| Ordinary positive/currentcontrol | Full existing controller_physical_sortie_test.gd --production-input-route --boarding-budget-observer uses physicalKEY_E ONLY at boarding, Boot/authoredtuning/defaultsampler/originalroutes; separately original --production-input-route JoyX | All original47assertions/cases/defaultprofile/innerwaits/guidance/normalfullsortie retained, newobserverassertions countedexplicitly. Evariant measuresfirstqualifyinghandoff andwritesactualpost-exitfleet snapshot viaexplicitabsoluteoption forpagecapture; JoyXvariant staysunmeasured. No new Sandbox/all15journey or shortenedflight substitute. Each ordinary900s inner/960s outer per existing rolecontract; original settings-reentry300 unchanged/unselected. |
+| Source | Freshimport120; all9editedGDsyntax90each; full original registry/console/HUD/differentiation/boarding/heat/migration/Paradoxprimary/Bomberintegration300each plus BOTH complete productioninput routes900/960 | Exit0/exactoriginalmarkeronce/raw0/source-cache-HEAD-clean guards. Originalmarkers/cases/profiles unchanged. Newassertionsinexistingfixturesonly. Source ordinaryE actualsnapshot andactualtickreceipt preserved. Independentcode/source review beforeexport. |
+| Old control | Exactfinalconsolefixture against acceptedbase117c | Compile old APIs and fail first observed missing boarding payload afterordinaryE, not parser/missingAPI surrogate. Original300/caps/fourguards; earlyguard preventsnewAPIparse dependency. |
+| Images | Existing sourcefixture component-only branch beforeMainload, pinnedactual post-exit E-route snapshot; privateX11/Forward+/Dummy/originalcamera/eightpostdraw300 | All9pages×1280/1920=18actualimages inspected/pinned; rowbounds/names/font/defaultsettings unchanged. Raw snapshotSHA staysunchanged. Newpage09/1280 actualpreview. Component/readabilitysoftware scope only; noMainworld/native qualification. |
+| Packaged/checkpoint | Actualsource11+images/sourceGO then clean pairedsafeexports300internal/360outer/trustedtemplates and strictstartupWinPCK60/Linux300/extracted300 | Eachstartup exit0/exactoneSTARTUP_MENU_READY_OK/raw0, exactLinux6members/modes/ELF/WinZIP. Same11fullfixtures fromactualWindowsPCK/sourceemptycwd/path with exactcommittedfixturegraphs/literaltestpathrelocation+entryguard only; both900/960ordinaryroutes retained. ActualPCK E observation/console readout, no raw productionfallback. |
+| Package/close | Completeequal1613Win/Linuxmaps with reviewed4runtimeGDCdelta+metadataonly/noUID/class change;9auditpredicates/8artifactfiles/newactualpreview/notes; independentPACKAGE_GO | Allactualgatespass orwholecardparkedunmerged. AcceptedC containedpushedmain; exactremote/worktreeCAScleanup afterverifiedarchiveallmemberhashes; retainParadoxbranchc743. Recordactualnew+cumulativecost/allowance. Full36parents/10phasegates/nativeWindows/mandatoryhumanNOT_RUN/applicableGPU-device-listening/fullrole/fullcraft remainOPEN. CIoff. |
+
+Stop: firstunexpectedfailure stopsdependents; exactoperands/cumulativecost decision beforecause-backed substantivecorrection (max1 undercurrentrenewal). Routinecompiler/caller/incorrectassertion repairs withinunchangedwindow/caps allowed withoutpermissions. Independentabort/reap/inputrelease; allGodotDummy/headlessorprivateX11. NoUIactualmeasurementpromise withoutordinaryEreceipt. NoDownloads/CIactivation/nativequalification. Anyundeliveredunique source bundle verifiedrestorable beforetaskrefdeletion. No automaticnexttask scheduledatclose.
+
+<a id="station-panel-shader-resume-current"></a>
+
+### Station panel cold five-view rendering — PARKED, unmerged8e8e521
+
+#### Current-owner diagnosis — 2026-11-18, NO_CAUSE_GO
+
+A single instrumented replay on **88c966811e72a58e839b5288906905687ace4e5d**
+restored the exact33 parked paths over accepted main1781d5209, with no overlap
+with subsequent accepted changes. Import passed20.556s. Independent review
+verified that removing only stage logging and the read-only census restores the
+original capture bytes: all five views, cameras, frames, Titan opening proof,
+1280×720 output and90s cap were preserved. Audio was Dummy on private X11/GLES,
+Mesa25 llvmpipe, fresh shader caches; no user desktop or native GPU qualification.
+
+The diagnostic again exited124 after91.865s with four actual PNGs and no success
+marker. All four source/HEAD/clean/non-shader-cache guards passed. Main add ended
+at32.224s, census ended33.206s (5714owners/676materials/24textures), first view
+began66.981s, and mount settling began80.256s. Current GL trace recorded64457draws,
+236programs, one context/thread and no program-ID reuse. Completed instrumented
+call totals: DRAW21.054s, COMPILE2.123s, LINK8.222s, USE0.049s. Trace overhead is
+not isolated; these figures do not qualify rendering or native performance.
+
+The last event was COMPILE_BEGIN for current shader668, GLSL SHA256
+`3ca012ff4e45b0a7386da3a1d492847bae7d38edec842e4f7a290f46fa71f04b`.
+It had no attachment, material UBO, world transform or draw identity. Related
+current shaders662/665 compiled the same material body in15.282/13.397ms;
+programs660/663 had not drawn either. Many shader variants were being generated
+in the mount phase. A timeout landing inside one compile therefore does not
+prove a hung shader or sole material bottleneck. The native feature family still
+matches14materials/241owners. Other completed expensive draws remain candidate
+only or ambiguous; decoding more custom uniforms would not demonstrate a repair.
+Independent causal review returned **NO_CAUSE_GO**. No production correction,
+source9/PCK9 qualification, uninstrumented capture, export or new checkpoint was
+attempted. Latest playable remains **3a5ae0e**. This is diagnosis, not delivery.
+
+Reopen only with a current expensive call linked to its exact production
+producer and a specific mathematically equivalent optimization addressing the
+measured cost. Compile-only attribution must preserve the actual program/material
+association before a draw; the existing GL draw census cannot identify a material
+that has not drawn. Neither shader668's unfinished call, old program583 nor an
+unchanged GL-only replay satisfies that condition. Original full gates remain.
+
+First mapping19:34:22UTC; fixed all-in deadline21:04:22UTC, stopped early when
+attribution was insufficient. Latest owner19:40:26 renewal remains **0/1 used**;
+historical station178.98383205minutes and separate Mainprobe22.5129993minutes
+remain charged. Actual cleanup and final docs/push/audit cost are recorded in
+`/srv/mudds-work/station-panel-current-owner-20261118/closeout.json`.
+
+Verified archive: `/srv/mudds-work/station-panel-current-owner-20261118/records.tar.gz`,
+**200681137bytes/1784members**, SHA256
+`715ba25a8bd84f4e103a508f79531e6a10133b232ecd9ae64844c51dc65717da`.
+Every payload hash was reread; its self-contained current candidate bundle was
+restored in an independent bare repository with strict/full fsck and entire-tree
+plus33owned-blob equality. The failed source remains archived rather than merged.
+Owned branch, import ref, worktree and processes were removed after verification.
+Only unique unaccepted Paradox gunner branchc743 is retained. All36parents/10phase
+exits and native/human/full-craft gates remain open; GitHub Actions stays disabled.
+
+#### Earlier source qualification and failure
+
+The complete original nine source suites passed on
+**8e8e521421eb97e6bd013173b6b25dd5f2d1ee11**, including full Titan **217.139s** and actual
+clean_shutdown/clean/session_ended. Triplanar1564/45/243/1276,
+7couriers/35bindings/214-134batches and exact allocation contracts pass.
+Full playability44.512s includes15craft/333shapes/6993samples, no Observation or
+Salvage intrusions, and the narrowly declared two Titan rail joins. The rendered
+source capture separately proves the actual2.48m visible Titan opening.
+
+The original fullMain cold-five-view source capture nevertheless **FAILED**:
+exit124 after91.865s at the unchanged90s cap, success marker absent. Only
+berth-overview/spur-approach/default-chase/crew-interior PNGs exist; mount-closeup
+is missing. All source/HEAD/clean/non-shader-cache guards pass. Four images do
+not qualify the five-view gate. Exports, all9 actualPCK fixtures, PCKcold5 and
+checkpoint/package acceptance are **NOT_RUN**. No candidate production changes
+were merged; latest playable remains070ed59. No source-only delivery is claimed.
+
+Both independent source-cost reviews found no demonstrated remaining draw/program/
+shader operand cause. The older CabinetStatus program583 candidate mapping came
+from a different Operations-camera probe, not this mount capture. Reopening
+requires bounded attribution of the current timed draw/program to exact source,
+GLSL and cost through the existing owner instrumentation; another blind cold/warm
+replay, timing-only redistribution or feature/frame/camera/cap cut is insufficient.
+Historical failed captures, all actual source results and prior source are retained.
+
+The renewed17:44:42 allowance ends **0/1 used**;16:00:18 production identity repair
+**1/1** remains historical. Original16:55:58→18:25:58UTC window was not extended.
+Actual through verified cleanup **71.80258552minutes**;
+prior station105.49452028333333minutes, cumulative through cleanup
+**177.29710580minutes**, plus the separately charged
+22.5129993minute historical Main probe. Final docs/push/audit cost is recorded
+separately in closeout.json after actual completion.
+
+Archive `/srv/mudds-work/station-panel-shader-resume-20261118/records.tar.gz`: **251810345bytes/
+1604members**, SHA256
+**63080c0143df8c4b0a403ac3a82246391050ca2b747dd1d676de867807cdb087**. The self-contained candidate bundle was restored
+in an independent bare repository, strict/full fsck passed, and the entire tree
+plus33owned blobs matched. Every archive member was rehashed before exact-tip
+owned branch/import-ref/worktree cleanup; no owned engines remain. Only the
+existing unaccepted Paradox gunner branchc743 is retained. All36parents/10phase
+exits and applicable full-game/native/GPU/device/listening/readability gates stay
+OPEN/NOT_RUN. CI remains disabled.
+
+#### Historical frozen resume card and interim observations
+
+Goal: SAME unfinished station-panel shader task, full original Main cold-five-view outcome. Resolve construction-time allocation identity rejection, then all original source/PCK/render/checkpoint gates. A diagnostic report or source-only pass does not deliver this card. Latest owner16:00:18 renewal supplies0/1 for this unfinished shader family; historical1/1 counts and105.49452028333333minutes remain. Separate Mainprobe22.5129993minutes stays charged separately. No allowance from newbranch/restore/split. Latest owner17:44:42 renewal gives this unfinished shader task0/1; earlier16:00:18 usage remains historical. Unfinished normalized-role family work receives the same global reset once; completed pilot-budget delivery remains unchanged. No Katana wait-limit approval.
+
+Firstmapping16:55:58UTC, definition deadline17:10:58; hard ALL-IN **16:55:58→18:25:58UTC,90minutes** including restore/mapping/diagnostic/code/allgates/export/reviews/mergepush/archive/ownedcleanup/docs/finalaudit. Base9e3fb349bb013f06e6d64b7e9bb8920838821350. Restore exact33 archivedpaths af5a29888f755b8f96bad14b14ac55a79cf3a84d against70b0301902fe03d052244733607e96503727bed6 using verifiedbundle/diff; no overlap with later accepted Main paths (checked). Preserve all currentgameplay/pilotbudget8pages/current15craft/homes/source authority and all accepted changes.
+
+Causal prerequisite now measured on5dbf: Aft observed49 materialIDs resolve to
+frozen38 native sources with13 proxies; Habitat39 resolves to frozen34 with8
+proxies. All34 actual Habitat rejected matches have equal recipes/room/LOD/layers
+and canonical sources; only live native/proxy equality fails. Independent causal
+GO authorizes the one strict identity repair, preserving physical/allocation
+truth and old constants. The16:00:18-renewal **1/1 used** for this repair is historical;
+latest owner17:44:42 renewal resets this unfinished task to **0/1 used**;
+all source/render/package acceptance remains pending. No deadline/cap change.
+
+Current clean candidate **8e8e521421eb97e6bd013173b6b25dd5f2d1ee11** has
+passed full playability in **44.512s**, exit0/one marker/raw0/fourguards. Routine
+fixture reconciliation preserves the declared two Titan rail joins and general
+.002m intrusion threshold. Headless MultiMesh readbacks were measured as identity,
+so headless checks explicitly prove authored inputs; both original rendered
+source/PCK captures must separately prove actual post transforms and2.48m opening.
+The old nine-craft/157-shape literal is extended to the accepted fifteen-craft/
+333-shape roster from independent accepted footprint records; all original nine
+counts,7×3 sampling,6993samples and clearance bounds remain. No production geometry
+changed. Earlier failed fixture attempts/raw operands remain retained. Remaining
+source suites, both original cold-five captures and all packaging gates are
+pending; this is not a delivered checkpoint. Latest17:44:42 allowance remains0/1,
+with16:00:18 production repair1/1 historical; original18:25:58 deadline unchanged.
+
+Owner/files: root restores33exactpaths (owned-restoration-paths.json), ownsallengines/release/integration. OneHIGH implementer owns diagnostic-only scripts/world/station_route_registry.gd plus production allocation/binding correction within restored world files and existing station_panel_material_binding_test.gd; no other runtime scope. Diagnostic route-registry print is removed/reverted before accepted candidate. Root may own exactdisjointintegrationfiles after actualcause if required. OneHIGH independent review protects original allocation semantics, PBRmath, lifecycle, complete gates. No recursiveagents/no agentengines. Original2newshader/2newscript/focusedtest UIDs restoredexact, not regenerated or invented. No newvalidators/schema/version/testfamilies.
+
+| Case | Setup/action | Required endpoint |
+| --- | --- | --- |
+| Causal reopening | Restore prioraf5 on currentbase, add temporary diagnostic ONLY immediately after existing station_route_registry::_register_module validate_contract(module), print existing local invalid contract with actualmodulepath/id and nested audit_report/performance_contract/errors. One full original triplanar fixture180s/headless/Dummy; no second audit call/no renderer | Exact actual synchronous rejecting report retained with source/cache/HEAD/clean guards. Expected original known triplanar failure/census may remain; no acceptance credit. No production repair until this report identifies the actual violation and an independent semantic review accepts a cause-backed correction preserving original contracts. Unresolved cause stops/parks, no blind render replay. |
+| Production correction | Repair exact demonstrated allocation/binding identity cause; remove diagnostic instrumentation | Preserve actual authored-source allocation identity and actual render/proxy identity truthfully, original module/courier rosters/counts, lifecycle/fallback/cleanup. Do not hide extra physical allocation or weaken an audit to pass. Single substantive correction consumes1/1 when applied; original source/caps/deadline fixed. |
+| Source import/syntax | Clean corrected commit; import120 and changedGD checkonly90each | exit0/raw0/cleanHEAD; original restored26GDs plus any measured necessary existing producer correction checked. No engines on mutable candidate. |
+| Binding | Full existing station_panel_material_binding_test.gd120, marker ^STATION_PANEL_MATERIAL_BINDING_TEST_PASS$ | All retained source/proxy/cache/unsupported/late/detach/reentry/teardown/family/canonicalidentity cases plus smallest regression for exact measured defect; no case cuts. |
+| Station7 | Full triplanar180/STATION_TRIPLANAR_MATERIAL_TEST_OK; finish120/OK station_surface_finish_profile_test; playability300/STATION_SURFACE_PLAYABILITY_TEST_OK; door120/STATION_DOOR_TEST_OK; activity180/STATION_OPERATIONS_ACTIVITY_TEST_OK; activitymesh120/STATION_OPERATIONS_ACTIVITY_MESH_SHARING_TEST_OK; edge120/STATION_STRUCTURAL_EDGE_TREATMENT_TEST_OK | exit0/marker1/raw0/fourguards. Preserve1564/45/243/1276 ordinary/scale roster,7couriers/35bindings and214/134batches; moduleallocation/identity/geometry/light/door/allold contracts unchanged. Prior1529/45/243/1241/231/151 remain historical failures, not revised expectations. |
+| Full Titan | Existing default tests/game_flow_titan_integration_test.gd300, GAME_FLOW_TITAN_INTEGRATION_TEST_PASS | Full original ordinary journey, exit0/marker1/raw0/fourguards and actual primary safe_start_recovery clean_shutdown/crash_recovery clean/lastsession_ended. No shortened/staged substitute. |
+| Cold source5 | Exact archivedcapture-berth.gd recipe, fullMain/defaultHUD, stockMesa25/privateXvfb explicitx11/GLESopengl3_es/Dummy/disablevsync/freshshader-user-configcache; total90s | All5actual1280x720 PNGs berth-overview/spur-approach/default-chase/crew-interior/mount-closeup, originalcamera/FOV60 explicit/defaultchaseactualshipFOV/poses/eightframes retained. exit0/onePARADOX_RENDER_CAPTURE_OK/raw0/fourguards. All5root+independentview; no partial4pass or newhardware/native qualification. |
+| Material parity | Source/render review | Preserve geometry/lights/grain/registeredalbedo/normal/separaterough/ORMAOmetal/mipmap/filter/repeat/normalstrength.32/sharpness4/fourthpowermath/clearcoatfamilies/.18-.48/emissionenergy1.45/doorUVphase/nativeBRDF/scalarcolor/source_color/physical-light-unitguard/culling. NativeRIDs untouched; unsupportedfuturefeatures staynative. No feature/quality/light/backend/camera/frame/cap cuts. CabinetStatus owner mapped, isolatedcost/solecause unproven. |
+| Export/startup | Independent source+all5imageGO, existing safepairedexports300internal/360outer/trustedprivateWindows template | Clean exactsource; strict --startup-check WindowsPCK60/Linuxdirect300/extracted300 each0/exactoneSTARTUP_MENU_READY_OK/raw0. No fixedquitframes asproof. |
+| ActualPCK9+5 | Samefull9fixtures/originalcaps and actualTitanprimary from sourceemptycwd/path with --main-pack actualWindowsEXE; literalexternaltestpathrelocation+entryguard only, no inlining | Allmarkers/0/raw0/fourguards/isolation1; exactcommittedfixturegraphs/allmemberSHAs. Samefreshcold5view90 andall5actualPNGsviewed, not assumed equal tosource. No rawproductionfallback. |
+| Package/closure | CompleteequalWinLinuxmaps/intended33pathdelta+actualnecessaryfix/reviewedmetadata/explicitnewUIDclassmaps, exactLinux6members-modes-extractedELF/ZIPbytes/audit9/eightlocalfiles, actualnewpreview/notes/independentPACKAGE_GO | Acceptedtip containedpushedmain; allarchive members/hash/sourcebundle verified before exactCASownedref/worktree/process cleanup. Keepoldfailedarchive immutable. ProtectParadoxc743f585d0a70beb0e6100b34a47147d16280e08. Rootonlyarchive+closeout afterfinaldocs/push/audit; actualnew+cumulativecost and renewedcounter recorded. |
+
+Proof root /srv/mudds-work/station-panel-shader-resume-20261118. Diagnostic prior/source and corrected candidate kept separate. Firstunexpectedfailure stops dependents; exactcause/cumulativecost decision before correction. Routinecompiler/caller/incorrectassertion fixes keep allendpoints/caps/deadline; no exhaustedallowance retry. No Source/render/packagePASS untilperformed. NoDownloads/CIactivation. NativeWindows/mandatoryhuman OWNER-EXCLUDED/NOT_RUN; applicableGPU/device/listening/readability/fullcraft/network/game/all36parents/10phasegates OPEN. Full original source/render/PCK outcome required or wholecard parked/unmerged, with newsource verifiedarchive/ownedcleanup.
+
+<a id="fleet-pilot-budget-current"></a>
+
+### Actual pilot-weapon budget and live fleet pages — DONE,070ed59
+
+Source **070ed5950468f6ad5a09203667789fcb874e130f** delivers the complete currentMain PILOT
+reporting member of the existing [normalized role contract](docs/design/FLEET_VISUAL_GRAMMAR.md#normalized-role-budget-contract).
+Exactly10 existingGDs changed:7 runtime owners (HeroShip, Paradox, Bomber,
+FleetRatedBudget, Registry, GameFlow, Console) and3 existing fixtures. Changes
+are additive read APIs/report construction/consumer only; no fire, registration,
+combat authority, tuning, collision, pose, claims, UID/class/newfile/schema changes.
+Normal physical E cycles the retained5 pages plus3 pilot pages and wraps. All15
+names/states fit the unchanged3.76×1.46screen/font40/.0016/16lines. The new
+[preview](builds/windows/MuddsShipyards-070ed59-fleet-pilot-budget-preview.png)
+is the reviewed actual page06/1280.
+
+GameFlow reads the actual registered weapon profile only after current sourceID,
+faction and exact production registration match. Both Torrent combat34 and
+tutorial50 trigger budgets are retained, with the existing phase rule selecting
+which is displayed. Range is resolver range, not aiming convergence; scatter
+uses trigger damage. HeroShip supplies healthy firing constraints from existing
+runtime values; native heat retains.28/1/.50/1/.35 provenance. Paradox has no
+inherited heat. Bomber is payload-only:80damage/900m/1s/four-round initialcapacity,
+refill only on pilot retake, never the unrelated.85s rated cooldown. MainKatana
+stays fitted; Predator is explicitlyUNARMED without fabricated numeric weapon.
+Warmup is distinct from engine spool. Ordinary ammunition is explicitly
+unbounded/normalized1 with no Infinity/fakezero; finite4 normalizes4/5. Required
+operators1 is a cost axis. This is configured capacity, not current stock,
+readiness or guaranteed-hit information.
+
+| Fixed acceptance | Actual result |
+| --- | --- |
+| Static preflight | First96 import passed20.596s; independent review caught early heterogeneous comparisons, two incorrect Bulwark oracle keys and exact normalized float equality. All records retained. Corrected clean070 guards types/adds direct and nested negatives, uses actual stable IDs and the existing1e-12 normalized-only JSON tolerance. No thresholds/caps or source fields rounded. Independent STATIC_GO. |
+| Exact old control | Exact final console fixture on old8344 compiles old APIs and fails actual missing pilot budget after normalE in35.072s, not parser/missingAPI; four guards retained. |
+| Source9 | registry 5.276s, console 80.34s, hud 28.369s, differentiation 45.453s, boarding 41.766s, heat 8.936s, migration 18.252s, paradox-primary 19.751s, bomber 5.576s. Syntax10 and all9 full suites pass original outer300s/innercases (including Paradox180), original markers, exit0/raw0/fourguards. Independent literal15/current registered-profile/thermal/ammo/context/JSON/free/legacy/atomic checks retain all earlier routes and invariants. |
+| Component16 | First accepted15-row sequence1 snapshot SHA702df90c8e02bb1e89ede79130b73a98244d552a97f544caee9f54b0ce9f1c26. Separate39.305s capture uses that unchanged exact input and productionConsole only beforeMainload, privateX11/Forward+/softwareVulkan/Dummy/originalcamera/eightpostdraw. All16 actual8page×1280/1920 images root+independently viewed and byte/hash/dimension pinned. |
+| Actual WindowsPCK9 | registry 4.287s, console 73.035s, hud 22.354s, differentiation 44.065s, boarding 39.47s, heat 8.813s, migration 14.268s, paradox-primary 19.029s, bomber 5.424s. Same full exact fixture graphs, literal path relocation+entryguard only, all source/adapted SHAs pinned; original outer300/innercases/markers, exit0/raw0/fourguards/isolation1, no inlining or raw production fallback. |
+| Fresh checkpoint | windows-export 28.665s, linux-export 26.498s, windows-payload-startup 30.513s, linux-direct-startup 25.748s, linux-archive-startup 25.489s. Trusted privateWindows template, strictstartup3 each exit0/exactoneSTARTUP_MENU_READY_OK/raw0. Complete equal1613maps, exactly7 runtimeGDC changes/82 typednode_ids-only scenes, zero added/removed/UID/class changes. ExactLinux6members/modes/extractedELF/ZIPbytes/audit9/eightlocalfiles and independentPACKAGE_GO. |
+
+Accepted work merged/pushed before cleanup. Every archive member was byte/hash
+verified before ownedworktree/ref/process cleanup. Archive `/srv/mudds-work/fleet-pilot-budget-20261118/records.tar.gz`:
+**45946953bytes/769members**, SHA**7f72a743148d3ada66175aec2993af43dd34fccfca4a42648b99da4ac3411418**.
+Actual through verifiedcleanup **41.76615432minutes**,
+plus prior family118.49901433333334 => **160.26516865minutes**
+cumulative. Finaldocs/push/audit cost is retained in closeout.json. Original
+**16:10:36→17:40:36UTC,90minutes** all-in window remained fixed. Shared owner16:00:18
+allowance ends **1/1 used**: the combined96→070 production validation repair
+consumed one allowance; the Bulwark oracle correction was routine fixture work.
+No unexpected runtime test failure occurred. The initial cleanup draft classified
+this as0/1; closeout.json preserves that historical classification and corrects
+the final count separately. Archive/history/cost are unchanged; no branch/split reset.
+
+Every fullrole status staysNOT_QUALIFIED: 7 live-footprint or8 definition-only missing categories; firepower_and_range remains missing because crew weapons are unsourced.
+Handling16/13indices/3feel, complete live15 footprints/all9contracts/current15homes
+are retained. Fullcrew/firepower/utility/vector/boarding/skill/metadata/final17
+balance/fullcraft/network/game/all36parents/10phaseexits remainOPEN. NativeWindows/
+mandatoryhuman OWNER-EXCLUDED/NOT_RUN; applicableGPU/device/listening/readability/
+worldrender OPEN. CI disabled/noDownloads. Katana120→180proposal pending/unapplied;
+no unaccepted Katana source merged. Retained exception work/paradox-gunner-1116,
+exactc743f585d0a70beb0e6100b34a47147d16280e08: unique unaccepted gunner source,
+no worktree, preserved.
+
+<a id="fleet-collision-footprint-current"></a>
+
+### Actual enabled-root collision footprint and fifth fleet page — DONE,167aee6
+
+Source **167aee6ca724553ad9150d95cd8afa004f9653b8** extends the existing FleetRatedBudget,
+registry factory, GameFlow and physical console. Exactly7 existingGDs changed:
+4 runtime owners and3 existing fixtures; no UID/class/newfile/physics/shape/
+pose/authority/stat changes. Normal E now cycles the existing4 handling pages
+plus COLLISION span/height/length and wraps, retaining all15 names/states and the
+original screen/font/16lines. New [preview](builds/windows/MuddsShipyards-167aee6-fleet-collision-footprint-preview.png)
+is the independently reviewed actual page05/1280 image.
+
+The production report reads every actual enabled direct rootCollisionShape3D:
+box corners, actual convex points and analytic cylinder/sphere/capsule extrema.
+It ignores disabled shapes and rejects invalid/unsupported/null/empty/singular
+geometry as a whole. It does not use art, a primary box or virtual landing
+clearance; Jovian's disabled ramp clearance is excluded. Matching live healthy
+craft and proper rigid root are required. Snapshot bounds/count/identity are
+JSON-safe detached scalars; no live object references. Shape count is metadata,
+not another UI column. Metres use cost indices1/(1+x). Definition-only17 stay
+UNKNOWN/missing8; valid actualMain15 are MEASURED/missing7. Every full-role
+status remains NOT_QUALIFIED.
+
+| Fixed acceptance | Actual result |
+| --- | --- |
+| Exact old control | Final console fixture on old4487 compiles old APIs and fails actual missing footprint after normal E in34.735s, not parser/missingAPI; original guard records retained. |
+| Source | Clean167 syntax7 and all5 full suites: registry5.341s, console38.274s, HUD28.468s, differentiation45.084s, boarding41.729s. Original300s caps/markers, exit0/raw0/fourguards. Literal independent geometry, all15 live support-point unions, frozen/JSON states, malformed atomic refusal, legacy, normalE5+wrap and existing routes pass. |
+| Component images | First accepted15-row sequence1 snapshot SHA3abb64cf8089552cd631d28bf9cff47d445680cd9513b8b3c7788b83b2e2804c. Separate35.302s production-console-only capture beforeMainload, privateX11/Forward+/softwareVulkan/Dummy/eightpostdraw. All10 actual5page×1280/1920 images root+independently viewed and byte/hash/dimension pinned; input unchanged. Fifth page2.456×1.408m fits original3.76×1.46m. |
+| Actual Windows PCK | The same5 full fixtures pass original300s caps/markers, exit0/raw0/fourguards plus exact isolation marker. Literal graph path relocation/entryguards only; no inlining or production source fallback. |
+| Fresh checkpoint | Clean paired exports, trusted privateWindows template and strictstartup3 each exit0/exactoneSTARTUP_MENU_READY_OK/raw0. Complete equal1613maps, exactly4 runtimeGDC changes plus reviewed typed-node_ids-only scenes, zero added/removed/UID/class changes. ExactLinux6members/modes/extractedELF, ZIP bytes, audit9/eightlocalfiles and independent PACKAGE_GO. |
+
+Accepted work merged/pushed before cleanup. Entire record archive verified by
+all-member byte/hash comparison before owned worktrees/local/remote ref/process
+cleanup. Archive `/srv/mudds-work/fleet-collision-footprint-20261118/records.tar.gz`: **31379279bytes/707members**, SHA
+**6f29259b017a11e41d4b3abd2bf8f52a403a6604feb1b59593633f5b618e8089**. Actual through verified cleanup **44.68048410minutes**,
+plus prior family73.07255108333334 => **117.75303518minutes** cumulative;
+final documentation/push/audit cost is retained in closeout.json. The original
+**15:24:57→16:54:57UTC,90minutes** all-in window remained fixed. Owner16:00:18
+renewal ends **0/1 used**; prior13:57:23 count0/1 stays historical. No unexpected
+runtime failure or substantive correction. No test/journey cap relaxation.
+
+CurrentMain15/15homes, handling16/13indices/3feel and all9contracts remain.
+Fullcomponent-consequence/repair/firepower/cargo/crew/support/boardingtime/skill/
+role-capabilitymetadata/final17 balance,
+fullcraft/network/game/all36parents/10phaseexits remain OPEN. NativeWindows/
+mandatoryhuman remain OWNER-EXCLUDED/NOT_RUN; applicableGPU/device/listening/
+readability/wholeworld rendering remain open. CI disabled. Katana's120→180
+completion-limit proposal remains pending/unapplied; no unaccepted Katana code
+merged. Retained branch exception: `work/paradox-gunner-1116`, exactc743f585d0a70beb0e6100b34a47147d16280e08,
+unique unaccepted gunner source, preserved without a worktree.
+
+<a id="fleet-handling-pages-current"></a>
+
+### Complete authored handling and four-page fleet terminal — DONE,89b53a8
+
+Accepted source **89b53a87d96c91ee7a224faac11310c1b54382d4**, integrated and pushed
+through **f8e77ad56b01f3f50ccdedd24a998622b94a468f**. This completes the authored
+rated-handling function of the [full-role contract](docs/design/FLEET_VISUAL_GRAMMAR.md#normalized-role-budget-contract).
+Actual function/role/utility/demand metrics and final balance remain unfinished.
+
+The existing FleetRatedBudget Resource copies all16 actual ShipDefinition fields
+with raw units and provenance. Ten benefit and three cost axes use full-precision
+x/(1+x) or1/(1+x), fixedunit1. Flight assist, cosmetic bank and mouse-turn clamp
+are undirected raw feel values with no invented index. Passive drag uses actual
+acceleration units m/s2; throttle/assist use1/s. Null/invalid definitions remain
+explicitly invalid; public snapshots detach. All17 authored definitions source
+the data; Main remains15craft/15homes. All nine role contracts, six original
+signatures,13-axis non-dominance,14of16 distinctness and Cinder cards are unchanged.
+
+Normal Interact(defaultE) cycles four pages and wraps: speed/hull/boost/thrust;
+yaw/roll/brake/drag; thrustmult/landinglimit/spool/rated profilecooldown;
+throttle plus3FEEL RAW fields. Each page keeps all15 names/states, units,
+RATED/page/RAW-INDEX0..1/INTERACT:NEXT labels, and the original3.76×1.46screen,
+font40/pixel.0016/16lines. Direct refresh stays on the current page. Every
+field, including off-page values, validates before committing page/text/sequence/
+snapshot; malformed/live-reference/identity/unit/direction/nonfinite/normalization/
+missing-field/false-feel-index inputs refuse atomically without advancing.
+All-budget-absent legacy snapshots retain exact status-only text and page.
+
+Every full-role status remains **NOT_QUALIFIED**, with the8 actual-role missing
+categories explicit. Only the3 now-sourced rated categories were removed. No
+zero substitute, overall score, pair qualification, actor/control/stock/berth/save/
+network change or Vortex/Salyut Main registration. Three runtime scripts and
+three existing fixtures changed; Registry policy, UID/class metadata and authored
+stats remain untouched.
+
+| Frozen proof | Actual accepted result |
+| --- | --- |
+| Full source5, original300 caps | Registry2.714s; ordinary console36.539s; HUD28.978s; differentiation45.394s; boarding41.535s. Each exit0/original marker once/raw0/source-cache-HEAD-clean guards. |
+| Physical four-page consumer | Original outside4.6stage/actual walk/ordinary interaction, four pages+wrap/defaultrefresh/all15states and berth/regen conservation. Glyph widths2.7376/2.7936/2.896/3.136m and height1.408m fit the unchanged3.76×1.46screen/font40/.0016/16lines on every page. |
+| Exact old control | Exact final console fixture on olda906 (accepted0c runtime) fails actual missing14handling fields after ordinary E in34.883s, with no parser/missing-API substitute and all four guards. New API checks are guarded after completeness. |
+| Actual component pixels | First accepted15-row snapshot, sequence1/SHA766bb51e094f6ce6e526bcb85a33665ef4f9e7651fe091cf45db423412e1bcdd, written only after full console case succeeds. Separate33.643s command renders productionConsole only before runtimeMainload, samecamera/eightpostdraw at all4pages×1280/1920. All8 actual images independently viewed and byte/hash/dimension pinned; snapshot unchanged before/after. PrivateX11/Forward+/softwareVulkan/Dummy, no world/native qualification. |
+| Actual Windows-PCK5 | Registry2.525s; console29.767s; HUD22.678s; differentiation38.879s; boarding35.022s. Original300caps/cases/markers, exit0/raw0/fourguards/isolation1. Exact committed external fixture graphs, only literal test-path relocation+entry guards, every original/adapted SHA checked; no inlining or raw-source fallback. |
+| Fresh playable build | Clean Windows27.713s/Linux26.514s exports, owned300s/outer360 and trusted private template. StrictstartupWin30.213s/Linux25.536s/extracted25.547s each exit0/exactone STARTUP_MENU_READY_OK/raw0. Complete equal1613maps, exactly3GDCchanges/82typed-node_ids-only scenes, zero added/removed/UID/class changes. ExactLinux6members/modes/extractedELF, ZIPEXE+notes, audit9 and8current repo-local files accepted. New preview is the reviewed page01/1280 pixels. |
+
+Initial36887 static review found missing visible0..1 labels and use of a later
+refreshed capture snapshot;89b53 fixes those before any Main trial. No unexpected
+runtime failure or substantive correction occurred; allowance remains **0/1**.
+Six changed scripts pass current-pin syntax. Independent source/image and final
+package review accept89b53. Every automated engine uses Dummy and headless or
+privateX11 with owned abort/reap/input release. CI remains OFF; no Downloads.
+
+Basea9063341547422dc50ebc388d5f08c3ef3bf6806, first mapping14:50:04UTC, original
+hard all-in **14:50:04→16:20:04UTC,90minutes** unchanged. Retain latest13:57:23
+unused0/1 from the accepted initialResource member; no reset from branch/split.
+Prior initialResource cost **38.74157571666667minutes** retained. Actual through
+verified cleanup **28.783894minutes**, cumulative
+**67.525470minutes**; final docs/push/verification stay billed
+to this window and are recorded in the task closeout. Verified archive:
+`/srv/mudds-work/fleet-handling-pages-20261118/records.tar.gz`,
+**30,754,826bytes/700members**, SHA256
+`c4eb2b2bf2cd24c45f2d9e748fda4cbbbf32983d0ba7ddc3facb29c65baff82a`. Every member rehashed before owned worktree/process/
+exact-tip local+remote branch cleanup. Only protected unaccepted Paradox gunner
+c743f585d remains as a branch exception; Katana's separate gate proposal remains
+unapplied/parked and no code from that candidate is included.
+
+**Still OPEN:** actual firepower/range, cargo/crew/support, component consequences/
+repair, footprint, boarding time, skill-demand/full-role metadata, final17 balance,
+fullcraft/network/game/all36parents/10phase exits. NativeWindows/mandatoryhuman
+remain OWNER-EXCLUDED/NOT_RUN; applicable GPU/device/listening/readability/whole-
+world render gates remain open. This closes authored handling, not those gates.
+
+<a id="fleet-rated-budget-current"></a>
+
+### Typed rated speed/hull budget and live fleet-terminal columns — DONE,0c429cb
+
+Source **0c429cbed6667cdabc3e424a667af5ae5415e155**, integrated and pushed through
+**1991ee85044754ee81581f881aafd1abc7b14851**. This delivers the initial real Resource
+and live consumer in the [normalized full-role contract](docs/design/FLEET_VISUAL_GRAMMAR.md#normalized-role-budget-contract),
+not the complete role vector or balance qualification.
+
+FleetRatedBudget copies actual ShipDefinition maximum_speed/maximum_hull into
+typed finite positive fields. Public snapshots are detached and retain identity,
+raw m/s/hull-point values, benefit direction, unit1 and full-precision n=x/(1+x).
+Null/invalid definitions are explicitly invalid. All17 authored definitions
+support the subset. GameFlow supplies its actual15 rows to the existing physical
+FleetRegistryConsole, which displays raw values and three-decimal indices beside
+every inherited name/state. Legacy all-budget-absent snapshots keep their exact
+old presentation; mixed/malformed/object-bearing/foreign-ID/wrong-unit/nonfinite/
+raw-index mismatches refuse atomically. No handling, weapons, geometry, saves,
+stock, berth, regeneration or network authority changes.
+
+Every full-role status remains **NOT_QUALIFIED**, with all11 missing-dimension
+categories explicit. No zero substitutes, overall score, pair qualification or
+registration of Vortex/Salyut in Main. All nine existing role contracts, original
+six global signatures, non-dominance, minimum14of16 and Cinder cards remain intact.
+
+| Required observation | Actual accepted result |
+| --- | --- |
+| Full source5, original300s caps | Registry2.774s; physical console35.436s; HUD28.411s; differentiation45.088s; boarding42.072s. Each exit0/original marker once/raw0/source-cache-HEAD-clean guards. |
+| Ordinary physical terminal | Same outside-reach stage, actual walk/normal E, all15 current states and definition-backed values, berth/regen conservation and all original cases. Actual glyph1.8448×1.408 fits unchanged3.76×1.46screen, font40/pixel.0016/16lines. |
+| Exact old control | Exact final console fixture on clean0ef8 baseline fails actual missing rated data after ordinary E in35.312s; no parser/missing-API substitute. Four guards pass. Reused only after proving final fixture bytes and baseline identical. |
+| Separate component images | Full console case writes its first actual accepted15-row snapshot after passing. Snapshot SHA7655dd118f17faeaa5c8291d301a988075b331fd8328d5e6aabf28e73939ae1a is pinned before/after a separate30.867s capture. Production terminal only, privateX11/Forward+/llvmpipe,1280/1920/eightpostdraw; both images inspected without clipping. No Main/world/native claim. |
+| Actual Windows-PCK5 | Registry2.720s; console29.324s; HUD22.210s; differentiation38.649s; boarding34.787s. All original300caps/cases/markers, raw0/fourguards/source-isolation1. Exact committed external fixture graphs; only literal test-path relocation and entry guards, every original/adapted hash checked. |
+| Playable checkpoint | Clean Windows27.710s/Linux25.858s exports; owned300s export supervision/outer360 preserved. Trusted private template. Strict startup Windows30.409s/Linux25.593s/extracted25.848s each exit0/exact-one STARTUP_MENU_READY_OK/raw0. Complete1613-entry maps equal: new Resource GDC/remap, three existing GDC changes, one UID/class addition and82 typed-node_ids-only scene changes. ExactLinux6members/modes/extractedELF, ZIP EXE+notes, audit9 and eight published files reviewed. |
+
+The initial3938568 registry run failed in **2.713s** because its fixture referenced
+nonexistent vortex_new_design/salyut_new_design resource paths. Dependents stopped;
+0c429cb corrects only those references to the actual provisional definitions,
+retaining coverage of all17 definitions and every prior case. This routine
+fixture repair changes no production
+behavior and consumes no substantive correction. All raw failures remain archived.
+Seven changed scripts pass syntax checks; unchanged-script reuse is tied to exact
+committed blobs. Independent source/image and package review both accepted final0c429cb.
+
+First mapping **13:38:01UTC**, original hard all-in window
+**13:38:01→15:08:01UTC,90minutes** unchanged. Latest owner13:57:23 renewal ends
+**0/1 substantive corrections used**; earlier11:53:45 count0/1 remains historical.
+Actual through verified archive/worktree/ref/process cleanup **36.258094minutes**;
+final documentation/push/verification remain billed to that same window and are
+recorded in the task closeout. Verified archive:
+`/srv/mudds-work/fleet-rated-budget-20261118/records.tar.gz`, **29,955,036bytes/713members**, SHA256
+`5d8de31363ae7a34a856afa1e3cc49eea04ce3a80f014b215af5eebaf6ad4efb`. Every member was rehashed before owned cleanup.
+Task branch local/remote absent; both worktrees and owned processes removed.
+Only protected unaccepted Paradox gunner c743f585d remains as a branch exception.
+
+**Still OPEN:** full normalized role vector, actual function/utility/firepower/
+crew/footprint/boarding-time/skill-demand consumers, final17 role/balance pairs,
+ordinary full-craft/network/game, all36 parents and10 phase exits. NativeWindows/
+mandatoryhuman remain OWNER-EXCLUDED/NOT_RUN; applicable GPU/device/listening/
+readability/whole-world rendering remain open. Latest allowance renewal does not
+waive any parked task's causal reopening conditions.
+
+<a id="cinder-hauler-choice-current"></a>
+
+### Cinder Hauler live role-choice and ninth registry contract — DONE,51a2a98
+
+Accepted source **51a2a981d828ed21a48583c1c006c52fb959ec84**, integrated/pushed
+via **1ee15f414c17750a8821cf82a964ac9e71b2d988**, ships in checkpoint51a2a98.
+Hauler approach/available now show **HULL & LOW DRAG // SLOW SPEED / THRUST**,
+complete Cinder Cargo Hauler identity, original instruction,64M/S BASE /
+MAX HULL220 ratings and actual observed shape/state. Facts are sourced from
+accepted speed64/hull220/thrust14/drag1.5; no tuning, cargo/crew or gameplay
+permission changes. Drag1.5 is below Bomber1.8/Light3; hull220 exceeds Light110
+but remains below Bomber240. Speed64/thrust14 are below both siblings, while
+Jovian56 preserves the original global minimum-speed signature. Hauler's drag
+minimum has explicit Cinder-sibling scope. All original six globals, Light/
+Bomber exact views/signatures, non-dominance/minimum14of16 and17profiles remain.
+
+**All three Cinder choice/registry members are now delivered:** Light6e15126,
+Bomber9f88df6 and Hauler51a2a98. The existing role registry now has all nine
+original/Cinder contracts. This does not close the full seventeen-craft typed
+role-budget resource/vector, actual utility/function or complete craft acceptance.
+
+All four full source and all four actual exported-PCK suites pass original300s
+caps/exit0/exactone originalmarker/raw0/source-cache-HEAD-clean guards.
+Actual seconds: source registry2.521/HUD28.671/differentiation44.977/boarding41.942;
+PCK2.564/22.454/38.640/34.941. Full malformed/foreign/mismatched/nonfinite facts
+fall back without diagnostics or authority mutation. Both Hauler states fit all
+six existing viewport/scale cells, unchanged396×112/base16/11fonts/1pxbody
+limits, no ellipsis/overlap/scroll; every Light/Bomber/default case remains.
+Two actual1280/1920 available-card images atUI1/eightpostdraw were inspected.
+Component HUD setup only, not a full Main/native readability qualification.
+
+Exact committed external fixture graphs preserve methods, dependencies,
+assertions and caps; only test-resource path relocation and entry source guards,
+with all original/adapted member hashes pinned. Final registry fixture on old
+6e31 base fails the actual missing Hauler contract in2.618s, exit1/marker0,
+no parser/missing-API substitute, all four guards. No unexpected positive trial
+failure occurred; owner11:53:45 allowance ends **0/1 used**.
+
+Fresh exports27.608/25.551s; strictstartupWin31.365/Linux25.399/extracted25.396s
+all exit0/raw0/exactoneSTARTUP_MENU_READY_OK. Complete equal1611maps,3intended
+runtime GDC changes/82typednode_ids-only metadata/noUID/class changes, exact
+ZIPEXE+notes/Linux6members+modes+extractedELF and existing audit9/eightpublished
+repo-local artifacts pass independent source/image/package review. Main remains
+15craft/15homes. Owned worktrees/processes/exact-tip local+remote task refs are
+cleaned; protected Paradox gunner remains. Katana10a source stays unmerged.
+
+Original all-in **13:07:26→14:07:26UTC,60minutes** retained; actual through
+verified cleanup **25.993014minutes**,
+with finaldocs/push/verification billed to the same window. Frozen card/raw/
+source/PCK/capture/package records archived at `/srv/mudds-work/cinder-hauler-choice-20261118/records.tar.gz`
+(**23,402,388bytes/491members**, SHA256
+`d41364e5fae257a460174d52fa2e560dd3d1bcae3ec94892d2578fd297ae8e38`); every member rehashed before
+worktree/ref cleanup. No completed child receives another reset.
+
+Full normalized resource/vector/firepower/utility/footprint/boardingtime/skillfloor,
+final17balance/fullcraft/ordinaryworld/network/game/all36parents/10phase exits
+remain OPEN. NativeWindows/mandatoryhuman remain OWNER-EXCLUDED/NOT_RUN;
+applicableGPU/device/listening/readability gates remain open. CI stays disabled.
+No parked Katana/shared dock-state correction or automatic retry is included.
+
+<a id="cinder-bomber-choice-current"></a>
+
+### Cinder Bomber live role-choice card — DONE,9f88df6
+
+Accepted source **9f88df6da7da3741b0fa22a0e70eed87f20897b2**, integrated/pushed
+via **c32d5aef2d437a96cbb51a5a442a382150547b25**, ships in fresh checkpoint9f88df6.
+Approach/available now show **TOUGH HULL & BRAKES // SLOW TURN / FIRE**, complete
+Cinder Long-Range Bomber identity, original instruction, literal72M/S BASE /
+MAX HULL240 facts and actual observed shape/state. Rated hull240/brake28/yaw28/
+roll34/cooldown.85 come from the existing definition; no tuning or authority
+changes. Hull/turn/cadence signatures compare the explicit Cinder sibling group.
+Braking28 exceeds Hauler22 and is below Light40: no maximum-braking claim.
+The original six global signatures/non-dominance/minimum14of16 and Light's
+small-band speed signature/exact cards remain. Registry now has eight role
+contracts; Hauler's contract and the full normalized resource remain OPEN.
+
+All four full source and all four exact exported-PCK suites pass their original
+300s caps, exit0/exactone originalmarker/raw0/source-cache-HEAD-clean guards.
+Actual seconds: source registry2.684/HUD29.279/differentiation45.982/boarding41.778;
+PCK2.764/22.189/38.097/34.606. Both Bomber states fit all six existing viewport/
+scale cells with unchanged396×112card/normal16/11fonts/1pxbody tolerance,
+no ellipsis/overlap/scroll. All original/Light cases run before two actual
+1280/1920 available captures atUI1/eightpostdraw; both inspected. These are
+production HUD component images, not ordinary Main/native qualification.
+Exact external fixture graphs preserve methods/dependencies/assertions/caps,
+with only literal test-path relocation and entry source isolation; every
+original/adapted member is hash pinned. No helper inlining or new test family.
+
+Fresh paired exports26.511/25.308s; strictstartupWin30.110/Linux25.448/extracted
+25.748s, all exit0/raw0/exactoneSTARTUP_MENU_READY_OK. Complete equal1611maps,
+intended3GDC changes and82typednode_ids-only metadata/noUID/class changes,
+exactZIPEXE+notes/Linux6members+modes+extractedELF and existing packageaudit9
+pass independent source/image/package review. Eight actual repo-local artifacts
+are published; Main15craft/15homes/all17profiles remain intact.
+
+Initial9744f7231 registry passes2.479s, then HUD fails27.845s because an Array
+source_axes is compared directly to Dictionary. Sole substantive correction
+9f88df6d validates Bomber field/nested-axis types and keeps ordinary fallback;
+all original cases retained. Root's separate split --output-dir invocation
+mistake was corrected to the unchanged --output-dir=/abs caller convention.
+Exact final registry fixture fails old5be79 base at actual missing Bomber
+role contract in2.459s, no parser/missing-API substitute, all four guards.
+Prior raw/failures/costs remain. Owner11:53:45 allowance ends **1/1 used**.
+
+Conservative all-in window **12:32:05→13:32:05UTC,60minutes** retained; actual
+through verified cleanup **28.681353minutes**,
+with final docs/push/verification billed to that same window. Frozen contract,
+source/PCK/capture/raw/package records and every hashed member are archived at
+`/srv/mudds-work/cinder-bomber-choice-20261118/records.tar.gz`
+(**31,331,363bytes/693members**, SHA256
+`4c6e436262cb408c33681916ccbcb20a24dadbe72a88601f7e2af1f1f618b6f1`). Owned worktrees/processes/exact-tip
+local+remote branch cleanup is complete. Protected Paradox gunner remains.
+
+Only this visible UI member is closed. Full normalized role budget/vector,
+actual function/utility/firepower/footprint/boarding-time/skill-floor/final17
+balance, Hauler/other Cinder/fullcraft/ordinaryworld/network/game/all36parents/
+10phase exits remain OPEN. NativeWindows/mandatoryhuman retain OWNER-EXCLUDED/
+NOT_RUN; applicableGPU/device/listening/readability remain open. CI stays OFF.
+Parked Katana10a and its1/1 allowance/initial-dock reopening conditions are
+unchanged; no source from that unaccepted candidate is merged.
+
+<a id="katana-network-ground-current"></a>
+
+### Katana card10a — network ground access and physical pilot handoff, PARKED / completion-limit decision
+
+**Latest candidate82e21e1a57f45e659255d5d79f946771faeeed3f is NOT merged.**
+The complete source ground run fails its canonical coordinator wait in236.873s,
+exit143/marker0, despite all three actual game actors finishing their routes,
+recording no failures and exiting0. Their PIDs978952/979129/979148 are absent.
+Source/cache/HEAD/clean guards all pass. This is partial runtime evidence,
+not an accepted source suite or playable checkpoint.
+
+Actual playing host and both remote pilots completed the required physical
+station/port/ramp/helm approach, opening/claiming/sealing, supported inside release,
+full walkout and outside closure, reciprocal peer observations, ownership
+refusals and exact other14craft/homes conservation. Actor check counts51/66/69
+are recorded only to identify those receipts. The coordinator begins its inherited
+**120s client.done wait after both clients reach Main-ready**. Client A's actual
+ready1795012599.160284→done1795012739.882210 is **140.721926s**: A retains its actor
+until B's sequential turn and reciprocal observations finish. The actual gate
+fails; no clock shift, input/speed/waypoint reduction or delayed precondition
+is accepted. Independent review explicitly rejects those as a routine caller fix.
+
+The single production correction fixes the prior measured initial-home defect.
+PhaseA61c43ada3,146.213s, retained actual rejected startup publication
+landing_state_not_committed, authorityflying/no committed record, incoming
+landed=true/docked=false/OFFLINE and EXIT LOCKED/no pressurised cabin on ordinary
+Interact. The new Katana-only exact occupied-home/token/fit/current dock/support/
+unpiloted-OFFLINE proof sets only its inherited dock latch; existing initial-state
+registration/publication now succeeds. Actual client receives the committed
+landed record and both inside exits pass. No HeroShip, cabin, LandingContract,
+pose/velocity/flight/fire or physics changes. Wrong-token/actual foreign-home
+refusals preserve contract, pose, lease, ledger and all14neighbors.
+
+Current base81cde865399322f86e7110a1b88a1f555ec204d5. First mapping14:17:08UTC,
+original selected **14:17:08→15:47:08UTC,90minutes all-in** unchanged. Latest
+owner13:57:23 allowance ends **1/1 used**, shared across the entire card10family;
+prior11:53:45 **1/1** and **70.31434235minutes** stay historical. Actual through
+verified cleanup **29.430580minutes**, cumulative
+**99.744922minutes**; final docs/push/verification remain
+billed to this same window and are recorded in the closeout.
+
+Exact final fixture on old60fb fails the real missing Katana/pilot registration
+in56.049s, with no parser/missing-API substitute and all four guards. Valid final
+syntax covers all8scripts; the raced e965 check was rejected by its HEAD guard
+and excluded. The three changed scripts were rechecked against frozen82; five
+unchanged rows are tied to valid61PhaseA blobs, with the trailing receipt-row
+completion explicitly recorded. Remaining **source7, all PCK6, exports/startups/
+delta/audit/new artifact publication are NOT_RUN** after the first suite failure.
+Accepted runtime and checkpoint **0c429cb** remain unchanged.
+
+Unique unaccepted source is preserved in **resumed-unaccepted-source.bundle**,
+actually restored into an independent81cde-only repository, strict-connectivity
+checked and matched against its full tree/all8changed files before cleanup.
+Archive `/srv/mudds-work/katana-network-ground-resume-20261118/records.tar.gz`,
+**11,194,170bytes/254members**, SHA256
+`661093b62fa7063bdf712c5dcd3a5fd06e10141077b114bdac3b29616da718a1`. Every archived member was rehashed before exact-tip
+local/remote task-ref and both worktree cleanup. All owned processes are gone;
+only protected unaccepted Paradox gunner c743f585d remains as a branch exception.
+The original restoration bundle, diagnostic data, both failed coordinator runs,
+rejected syntax run, source proof and unapplied proposed patch remain archived.
+
+**Owner decision pending:** permit only Katana's first coordinator completion
+wait to be180s instead of120s, retaining every route/assertion/input/waypoint,
+actor300/coordinator300/supervisor360, full source8/PCK6/release gates, current
+15:47:08deadline and no extra production correction. The exact proposed patch
+is prepared but **NOT APPLIED**. The allowance reset does not authorize changing
+frozen test limits. No automatic retry/clock shift/10b successor is selected;
+without that explicit approval this task remains parked. Any later resumption
+must also fit a valid bounded all-in window and retain all costs/failures.
+Full10/10b/11–13/fullcraft/network capacity/adversity/endurance/all36parents/
+10phase exits remain OPEN; nativeWindows/mandatoryhuman OWNER-EXCLUDED/NOT_RUN,
+applicableGPU/device/listening/readability/world-render gates unchanged. CI OFF.
+
+#### Prior attempt — historical11:21:46→12:51:46UTC record
+
+**Terminal source candidate0d61feae36b61146258044afb922ba78ead77fab is NOT merged.**
+Latest complete source ground profile failed after **146.536s**, at the first
+remote pilot's supported inside exit. The same real Player remains seated,
+piloting, with its exact authenticated claim and host ledger occupancy; transition
+is idle. Host playing/walking, both real remote browser admissions, A's complete
+station/port/ramp/helm approach, authoritative opening/duplicate refusal/pilot
+claim/sealing and all-three-peer open/sealed agreement were observed. Neither
+A's full exit/walkout/closure nor B's pilot handoff completed. No source suite
+PASS is claimed. All four source/cache/HEAD/clean guards pass; owned abort143,
+actual three Godot actors absent, first-failure snapshots and secondary abort
+engine diagnostics remain retained.
+
+Read-only source diagnosis finds two concrete missing initial-home semantics:
+`_publish_network_landing_state(landed)` registers without an initial state,
+which defaults to flying and makes the different-state publication refuse with
+`landing_state_not_committed`; startup ignores that return. Fresh HeroShip also
+starts landed=true/docked_latch=false and publishes docked from that latch, which
+only actual reset or completed landing sets. The network exit guard needs both
+operational landed+docked and committed landing; its alternative cabin route is
+correctly unavailable on Katana. **The actual failing operation sample,
+publication return and toast were not captured**, so the precise executed exit
+guard remains UNMEASURED; the two source defects are not a manufactured live
+operand. No additional engine trial or production correction followed.
+
+Renewal11:53:45 remains **1/1 used**, shared across the whole card10 family.
+The source startup-order correction and routine compiler/type/cast caller fixes
+retain their actual failed costs:87.893s first startup failure,131.667s null-craft
+caller failure,2.588s isolated precedence proof, final146.536s exit failure.
+Exact final fixture on old60fb base fails the actual missing Katana registration
+and sole-seat assertion in56.085s, with no parser/missing-API substitute and all
+four guards. Eight changed scripts pass syntax; remaining seven source cases,
+all six PCK cases, exports/startups/delta/audit/new artifact publication are
+**NOT_RUN** after the first failure. Latest accepted checkpoint stays9694a33.
+
+Owned worktrees/processes and exact-tip local/remote task refs are cleaned;
+unique unaccepted source is preserved in `unaccepted-source.bundle`, actually
+restored into an independent baseline-only repository, strict-connectivity
+checked and matched against the full tree/eight changed files before cleanup.
+Every archive member was rehashed before ref/worktree deletion. Archive:
+`/srv/mudds-work/katana-network-ground-20261118/records.tar.gz`, **34,423,813bytes/374members**, SHA256
+`98e7198ed785ce0c51b13f4c1ed77b3819f604951aec0d6bd70a977ff6ab800b`. Actual through verified cleanup
+**67.744558minutes** from11:21:46UTC;
+final docs/push/verification remain billed to the same12:51:46 deadline.
+Only protected Paradox gunner c743f585d remains as an unaccepted branch exception.
+
+**Renewal initial state — 2026-11-18 13:57:23 UTC:** **0/1 used**, shared across the entire card10 family. The resumed attempt above subsequently consumed1/1. The former11:53:45 **1/1** remains historical. This satisfies the allowance prerequisite only; all causal and acceptance conditions below remain binding.
+
+**Reopening:** a fresh bounded
+all-in window; restore the archived candidate, establish valid initial-home
+landing registration and operational dock semantics through the existing exact
+occupied-home/fit/support owners (no fake completed LandingContract or cabin),
+capture the actual exit publication/operation/refusal operands, and pass the
+unchanged full source8/PCK6/checkpoint/integration/cleanup contract below.
+Preserve all prior cost/failures. No automatic retry or10b successor is selected;
+full10/10b/11–13/fullcraft/network/all36parents/10phase exits remain OPEN.
+
+**Frozen before-code contract retained below:**
+
+Before-code split of the adopted card10 into two genuine runtime dependencies.
+10a delivers authoritative ground access/one pilot/inside exit/handoff. 10b adds
+validated remote primary transport/emission and proves the ORIGINAL complete
+playing-host/two-remotes approach/claim/flight/fire/home/OFFLINE/exit/handoff route.
+Card10 remains OPEN until10b passes that unchanged full contract. This does not
+substitute ground evidence for flight/fire, the original nonplaying dedicated/
+two-client baseline, adversity/endurance or global SCOPE-LIMIT capacity.
+
+Dependencies cards1–9 accepted. Clean base **60fb8f9e2b8268b36cce5e80884dfe7313500f1b**, runtime9694a3310110f32e1337b52bb709dd385d7c185b.
+First mapping **2026-11-18 11:21:46UTC** counts in10a. Hard all-in window
+**11:21:46→12:51:46UTC,90minutes** covers mapping/code/review/source/PCK/checkpoint/
+merge/push/archive/process/worktree/branch cleanup/finaldocs and finalverification.
+The entire card10 FAMILY shares the owner11:53:45 renewal **1/1 substantive
+corrections used**, limit1; splitting/branches do not replenish it for10b. Keep
+cumulative card10 cost and all failures. No failed10a automatic successor/retry.
+
+First source ground trial **8ad3adff6**, **87.893s**, stopped at host
+`client.admitted`: the new caller started its30s admission wait before the two
+cold remote Main scenes finished. Actual host ready1795003789.39697, client script
+ready1795003809.37271/3809.52583, failure1795003819.53598; neither client had
+`main_ready`. Source/cache/HEAD/clean guards passed; owned abort143 and secondary
+client-B `use_dynamic_gi` abort diagnostic remain retained, no route PASS.
+The one causal correction **6665f42fb** restores the existing legacy60s
+`main_ready` precondition before unchanged30s admission; transition8s,
+actor300s/supervisor360s and every physical route/assertion remain unchanged.
+Independent causal/static review approves that ordering repair. Corrected
+candidate remains UNACCEPTED until the original source8/PCK6/package gates pass.
+All compiler caller failures and actual elapsed cost remain retained under the
+same11:21:46→12:51:46 window. No fresh allowance is granted to10b by the split.
+
+One HIGH implementer owns ONLY scripts/game/game_flow.gd,
+scripts/interaction/ship_cabin_hatch.gd, scripts/ships/katana_fighter.gd,
+scripts/network/network_boarding_intent.gd, network_boarding_authority.gd and
+network_enet_session_adapter.gd, tests/network/jovian_network_two_client_boarding_test.gd
+(Katana opt-in profile; unchanged legacy default) and
+ tests/network/network_boarding_authority_test.gd (small new action cases).
+Root owns engines/release/integration. Independent HIGH review covers transport,
+access ownership, replica state and negative paths. No engines in mutable source.
+No movement/fire wire or remote primary permission changes in10a; no fake cabin,
+passenger berths, station-walker admission, new capacities or physics tuning.
+
+| Frozen outcome | Acceptance and stop |
+| --- | --- |
+| Production gap/control | Actual live production host startup currently omits Katana from boarding registration because it lacks a travelling cabin. Exact final opt-in three-peer fixture on old60fb base first proves actual missing katana_provisional ship/pilot seat in existing host ledger snapshot, before any candidate-only API/constant.300s actor/360s supervisor caps; no compiler/missing-method or fabricated dictionary substitute. |
+| Scope/authority | Existing pilot contract: clients walk physical normal Main and use ordinary Interact; authenticated host ledger owns seat/ship identity. Do not claim server-simulated station walking (no such admission exists) or create a cabin to obtain it. Playing host enters normal Begin Shift and demonstrably walks supported on foot; two actual remote Main clients remain supported on foot except the one actual pilot. |
+| Exact registration | Host registers exactly one Katana pilot seat and ZERO guest/cabin berths through existing registration/ownership owners. No other craft roles/seats/sources/profiles change; preserve15craft/15homes and all14othercraft/current leases/poses/settings/sourceIDs. |
+| Access messages | Extend the ONE existing authenticated NetworkBoardingIntent/RPC and authority with explicit access-open/access-close actions, same record/schema/peer/tick/sequence/generation checks. No new parallel RPC/validator family. Host checks exact Katana/healthy grounded supported/OFFLINE/current ownership/access phase, then animates the real canopy/ramp. Access answers cannot accidentally create a pilot claim. Existing four boarding actions/defaults remain unchanged. |
+| Canopy agreement | Actual host canopy open/close, logical open bool, fraction and collision agree on all three peers through existing operation replication. Client hatch controls route through host; other craft hatch behavior stays unchanged. Seated closure and post-exit opening use the actual authority and natural motion, no local-only success. |
+| Inside exit/handoff | Publish initial landed only from real exact occupied home/fit/support proof using existing publication, not a fabricated completed landing contract. Current pilot A enters through full station/port ramp/helm, seals; ordinary grounded OFFLINE exit needs host-confirmed state, releases the actual seat, restores same supported inside Player/capsule/camera/input, then walks fully out along ramp. Retain access ownership until real outside close acknowledgement, so B/host cannot steal/close during A exit. B then physically opens/walks/claims/exits/walks out; stale A/duplicates/foreign ownership refuse atomically with existing feedback. No guest role or exterior teleport shortcut. |
+| New complete ground profile | New opt-in Katana profile in existing3OS Main harness: actual playing host +two remote actors A→B sequential physical pilots, both complete ground entry/seal/inside-release/walkout/closure; playing host walks normally. Initial outside/sealed boarding, foreign-held/duplicate/stale/access-phase requests refuse without state mutation; host currentness/replica facts and zero cabin claims agree. Existing per-transition8s, physical route bounds/caps inherited; input only after initial setup, no pose/velocity/authority/clock/engine forcing.300s full actor profile/360s owned supervisor; all actual OS exits0, canonical coordinator marker once, actor success and PID/display/process cleanup. |
+| Source eight | New Katana ground profile300/outer360; unchanged complete Jovian return --postdock-redepart profile300/outer360; existing network_boarding_authority_test120, network_remote_craft_pose_test120, network_ship_ownership_authority_test120; exact Katana full --main--combat300, --main--component-service300, --main--lifecycle300. Every original assertion/route/threshold remains; new ground is not fullcard10 proof. All Main/network invocations alone. |
+| PCK six | Exact same newground and unchanged fullJovian profiles300/360, same boarding authority120, same three fullKatana journeys300each, actual new WindowsPCK from empty production-source paths. Relocate exact committed fixture inheritance/resources only as necessary; pin every fixture and retain all assertions/caps. Each peer must prove requestedpack loaded; no source fallback. |
+| Diagnostics/display | Every Godot invocation Dummy. Headless or isolated Xvfb/explicitx11, stripped inherited desktop displays, independent abort/release/reap and private profiles. Require exact success markers/exit0/raw0/source-cache-HEAD-clean; normal solo Main primaries clean_shutdown/clean/session_ended. Network protocol shutdowns prove their own actual OS results, no invented clean-save claim. No nativeGPU/desktop/performance qualification. |
+| Checkpoint/close | All selected sourceGO then fresh paired safeexports/trusted private template/strictstartup3/equal complete maps/intended production payloads+independently reviewed metadata/exactZIP+TAR bytes/existing audit9/eight local artifacts. Reuse accepted reference image with explicit attribution; no new render qualification for this networking change. Then accepted10a merge/push, verify every archived member/hash before owned worktree/exacttip local+remote branch cleanup. Paradox gunner stays protected. Full10/10b,11–13/fullcraft/network capacity/adversity/endurance/all36parents/10phasegates remain OPEN. Native Windows/mandatoryhuman OWNER-EXCLUDED/NOT_RUN and applicable GPU/device/listening/readability gates unchanged. CI remains OFF. |
+
+<a id="katana-cold-recovery-current"></a>
+
+### Katana committed, refused and interrupted cold continuation — card9 DONE,9694a33
+
+Accepted source **9694a3310110f32e1337b52bb709dd385d7c185b**, integrated via **062add8a841dba5aff179b4fafa5eedb65791b03**, is contained in pushed Main.
+Fresh checkpoint **9694a33** preserves Katana's named home preference after actual
+pilot use. A fresh process offers honest recovery and starts supported on foot at
+the station, without restoring helm/seat authority, flight pose or damaged hull.
+Normal physical walking/opening/reboarding remains required. Legacy pilot and
+on-foot records remain compatible; replay cannot teleport or reclaim the helm.
+
+Source **18** processes (eight ordinary + eight Katana cold + two Dynamic cold)
+and actual source-isolated Windows-PCK **14** (four ordinary + the same ten cold)
+pass the frozen cases/caps. Every cold process retains its300s cap. Six complete
+normal Main journeys persist clean_shutdown/clean/session_ended; intentional
+cold exits and the owned partial-write kill retain unfinished-session boundaries.
+Committed writer/readers, real temporary-directory refusal/removal/retry and an
+owned process killed after32 flushed invalid temporary bytes preserve the exact
+last accepted primary. Separate readers recover and retry. All unrelated payload
+slots, actual FOV87/tutorial progress/four Titan parcels remain intact. Existing
+Dynamic committed restart behavior and Katana combat/service/lifecycle remain.
+Three named safe-start negative warnings and the deliberate partial-reader JSON
+error are retained as exact reviewed expectations; no unexpected diagnostic is
+accepted, and these cases are not described as raw-zero. The final writer fixture
+fails the old73eec baseline at actual pilot-preference persistence after physical
+helm claim, not compilation or an unavailable API.
+
+Ordinary durations(seconds): `{"packed": {"packed-lifecycle-fixture": 16.455, "packed-main-combat": 198.451, "packed-main-lifecycle": 243.696, "packed-main-service": 186.375}, "source": {"lifecycle-fixture": 22.348, "main-combat": 204.94, "main-lifecycle": 251.91, "main-service": 195.145, "safe-start-policy": 3.336, "safe-start-production": 46.33, "store": 2.785, "store-crash": 6.201}}`.
+Cold group totals(seconds): `{"packed-dynamic": 153.635, "packed-katana": 561.979, "source-dynamic": 166.707, "source-katana": 616.379}`.
+Fresh clean paired exports, strict startup3, complete equal payload maps,
+GameFlow-only production delta, Linux6-member/archive/ELF and ZIP checks, existing
+package audit9 and eight published artifacts pass independent scoped review.
+[Reference appearance](builds/windows/MuddsShipyards-9694a33-katana-reference-preview.png)
+is copied unchanged from accepted5fc94ca (SHA256 `63194b106145b0e246b8066cce775ca8136f81cdf96b33793581fd2950c527b2`);
+this save-only checkpoint claims no new rendering qualification.
+
+Original window **2026-11-18 10:09:56→11:39:56UTC**,90minutes ALL-IN retained.
+Actual through verified cleanup **67.308292minutes**; owner08:57:09 renewal
+**0/1 used**, applied once, with failures/cost preserved. Prior card8's final
+audit finished90.135minutes,8.07seconds over its own window; that historical
+cost/overrun is retained and is not charged again to card9.
+Verified archive `/srv/mudds-work/katana-cold-recovery-20261118/records.tar.gz`: **43757797bytes/387members**,
+SHA256 `490a5326eb33ef69d8b728a2711d0299072ec3702eae82c0a53f07c5f9896dda`. Accepted source is in pushed Main; owned
+branch/worktrees/process cleanup is complete and published hashes verified.
+Unaccepted Paradox gunner remains protected. Main stays15 usable craft/15 occupied
+homes; all14 neighbours and17profiles remain. Cards10–13/full normalized roles/
+hull-service/craft/network/game/all36parents/10phasegates remain OPEN. Actual native
+Windows and mandatory human review remain OWNER-EXCLUDED/NOT_RUN; applicable
+GPU/device/listening/readability gates remain open. CI remains disabled.
+
+<details>
+<summary>Frozen contract and retained intermediate history</summary>
+
+#### Frozen card9 assignment and intermediate validation history (historical)
+
+**Validation checkpoint:** clean candidate9694a3310110f32e1337b52bb709dd385d7c185b
+passes import/syntax/static review and all eight actual Katana source cold cases,
+including committed/legacy/refused and owned killed-partial/readback. Old73eec
+control fails actual physical-claim persistedpilot mode in82.178s with all four
+guards stable. Dynamic committed source writer also passes. Remaining Dynamic
+reader, ordinary source regressions and actual PCK/checkpoint gates are pending;
+no scoped delivery is claimed yet. Owner08:57:09 allowance remains0/1 used.
+
+Existing BUILD-SPLIT-KATANA/card9. Result: saving after ordinary Katana use retains
+its named home preference; a fresh process offers honest recovery and starts the
+same player supported on foot at the station, with normal Katana availability.
+No saved pilot/seat/flight position, damaged hull, inventory bonus or network
+continuity is restored. Last good progress survives refused and interrupted writes.
+
+Dependencies cards1–8 accepted. Clean base73eec854ff4841633f5cd8768721c68e2c28abcb,
+runtime5fc94caf21f485fb9014ed4f057809f336f60f9f. First mapping10:09:56UTC is included.
+Window **2026-11-18 10:09:56→11:39:56UTC,90minutes ALL-IN**, including mapping,
+code/review, exact old control/import/syntax, all source/PCK, checkpoint, merge/push,
+archive/process/worktree/branch cleanup and final docs/verification. Freeze before
+code. Owner08:57:09 renewal applied once: **0/1 substantive corrections used**.
+Do not extend this deadline or original per-process caps. Stop dependent cases
+on first unexpected failure; measure cause before correction. Routine caller/
+compiler maintenance consumes time, not an extra production correction.
+
+Bounded ownership: one HIGH implementer owns ONLY scripts/game/game_flow.gd
+(the five existing Dynamic conservative recovery consumers, adding exact Katana
+identity) and tests/katana_fighter_journey_test.gd (cold modes in existing fixture).
+UserDataStore/filesystem/schema/diagnostics/shared generic and other craft
+policies remain unchanged. Existing Dynamic behavior stays identical; one HIGH
+independent reviewer covers the shared policy and transaction/fault fixture.
+Root owns all engines/release helpers/integration. No engines in mutable worktree.
+
+| Frozen contract | Proof and stopping condition |
+| --- | --- |
+| Real production gap | Actual current Katana pilot capture writes mode=pilot; cold sealed Katana fails generic boardability resolution, loses named home offer/preference and can be replaced by default Torrent. Add Katana to existing exact-home conservative policy, not a new recovery owner. |
+| Context/offer | Same existing four fields: location=mudds_home_berth, mode=on_foot, craft_id=katana_provisional, berth_id=katana_home_berth. Even actual pilot use records only preference. Healthy/unpiloted/supported/stationary exact occupied home and live enabled unreserved area may resolve while sealed; ordinary access still must open before boarding. Offer says station walking/no saved helm or flight pose. Existing pilot/on_foot records remain compatible; replayed shift/recovery grants no authority/teleport/duplicate. |
+| Eight real restart cases | Each process300s, existing real Boot/title/Begin Shift/normal physical station route/port ramp/helm claim. Independent committed profile write→fresh read→legacy-pilot→legacy-on-foot; refused profile refuse→fresh read; interrupted profile interrupt→fresh read. Same player/capsule/masks/gravity/camera supported and clear, no stale seat/pilot/claim, one Katana/fifteen homes and all14othercraft owners/poses/settings/sources. Cold modes deliberately exit without normal shutdown so actual next process sees unfinished session; they do not qualify normal clean Quit. |
+| Durable progress | FOV87 through actual settings owner, real cinder_debris_beacon_traversal tutorial progress, actual initialized Titan cargo owner four locker parcels/zero aboard before baseline. Compare ALL non-recovery payload slots across processes. No fake inventory ledger, pose/velocity/clock/retry timestamp or generation writes. |
+| Refusal | Real .tmp directory blocks publication. Primary SHA/bytes/generation/context and unrelated data remain exact, existing retry arms; remove blocker and observe ordinary retry through existing driver ticks. No storage semantics change or silent mutation. |
+| Interrupted write | Existing fixture filesystem seam flushes exactly32 incomplete .tmp bytes and records actual primary/generation/context before backup/publication. Root verifies marker/PID/ancestry/start identity and bytes then SIGKILLs only owned Godot; expect supervisor137/no success marker. Fresh reader proves exact last accepted primary survived plus invalid temporary, then actual recovery/retry commits normally. Original300s caps; independent abort/reap/input release. |
+| Specific old control | Exact final committed Katana cold write fixture on old73eec base,300s, after actual physical helm claim; expect old persisted pilot mode rather than on_foot and explicit exact-context failure with real store/actor/receipt operands. No missing API/compiler or manufactured dictionary failure qualifies. Preserve source/cache/HEAD/clean guards. |
+| Source eight ordinary checks | user_data_store_test120, user_data_store_crash_points_test120, safe_start_production_recovery_test120, safe_start_recovery_policy_test120; full Katana lifecycle-fixture120, --main--combat300, --main--component-service300, --main--lifecycle300. Every original assertion/route/marker remains. PLUS Katana eight cold cases300each and unchanged Dynamic committed write/read pair300each (fresh independent profile), total18 processes. Dynamic's other existing cases/caps remain unchanged; no broad full-craft claim. |
+| PCK fourteen | Exact source fixtures plus existing entry isolation/necessary immutable test constants only, from empty source directories, new actual Windows EXE. Same four Katana ordinary journeys120/300/300/300 plus same eight Katana cold cases300each plus Dynamic committed write/read pair300each. All Main/cold invocations run ALONE. Actual normal gameplay primaries require clean_shutdown/clean/session_ended; intentional cold/kill cases retain their explicit boundary expectations. |
+| Diagnostics and guards | Exit0/exactone canonical markers and source/cache/HEAD/clean for ordinary cases; exact interrupted137/no marker only for owned kill. Source/PCK cold wrappers preserve all raw output and all4guards. Existing named safe-start negative warnings and the deliberate partial-reader JSON parser diagnostic are allowed ONLY by exact case/message/trace and proven fault operands; reject every unexpected diagnostic. Do not report raw0 where expected diagnostics occurred. |
+| Checkpoint | After all selectedsourceGO, fresh clean paired safeexports300internal/360outer, trusted private Windows template, strict Windowspayload60/Linuxdirect300/extracted300 exit0/exactone STARTUP_MENU_READY_OK. Complete equal inventories/intended GameFlow-only script delta + reviewed metadata, exact Linux6members/modes/extractedELF/ZIPbytes/existing audit9/eight repo-local artifacts. Reuse hash-verified accepted5fc regenerated preview63194b106145b0e246b8066cce775ca8136f81cdf96b33793581fd2950c527b2 with explicit reference attribution; no new rendering qualification for save-only change. No Downloads/CI activation. |
+| Close | Runtime/source/package GO then accepted merge/push, published hashes, every raw/archive member rehashed before exact-tip owned branch/worktree/process cleanup. Preserve all failures/actual cost. Paradox gunnerc743 stays protected. Katana10–13/full normalized roles/hull-service/craft/network/game/36parents/10phasegates remain OPEN; actual native Windows/mandatory human remain OWNER-EXCLUDED/NOT_RUN and applicable GPU/device/listening/readability gates OPEN. |
+
+Previous card8 delivered before its final documentation push at89.817minutes;
+its additional final verification finished at90.135minutes (8.07s over the90-minute
+window). That overrun is retained in its closeout, not claimed on-budget or reset.
+
+
+</details>
+
+<a id="katana-lifecycle-current"></a>
+
+### Katana destruction, guarded home recall and physical reuse — card8 DONE,5fc94ca
+
+Accepted source **5fc94caf21f485fb9014ed4f057809f336f60f9f**, merged and pushed as **d21da281633b2743bd794a7fbf12b5800c788ec9**.
+Katana-only hooks and its new GameFlow guard use the existing shared receipt,
+lease, component and regeneration owners. Shared HeroShip, Dynamic/Titan guards,
+geometry, weapons and profiles remain unchanged. Main retains15craft/15homes.
+
+Actual terminal damage releases the same pilot to supported walking, retires
+colliders and both visual roots, then ordinary mature recovery waits for a
+competing real home lease before restoring one same-instance145-hull Katana.
+All five components are nominal, cues clear, access sealed, propulsion OFFLINE
+and input/component generations fresh. Old commands, shot replay, receipts and
+hide callbacks cannot act on the new life. Physical reboarding,2.3s startup,
+fire, strict-home landing and inside release remain usable.
+
+Occupied/remote/reservation-only, moving access, active landing, queued collider
+retirement, premature/cancelled/mismatched/stale authorization, changed guard,
+wrong pose, incompatible home, foreign lease and a real standing destination
+capsule refuse atomically. Safe healthy return reset retains the identical
+occupied token through both public callbacks and refuses nested reset. Another
+full sortie retires that old token on departure and lands with a fresh lease.
+All14 neighbours retain their original poses/settings/sources/home owners/tokens;
+the full reverse station walk ends through normal UI Quit and clean saves.
+
+Complete source16 and actual Windows-PCK12 pass at the exact accepted commit,
+exit0/exact markers/raw0/source-cache-HEAD-clean. Main profiles run alone and all
+ten source/PCK Main primaries persist clean_shutdown/clean/session_ended. New
+lifecycle source: focused22.346s, full256.451s under original120/300s caps.
+Exact committed fixture on old555c879 fails the actual seated occupied-reset
+assertion in18.933s, with real accepted receipt/actor/area/ledger and all four
+guards stable; no compiler or missing-method substitute.
+
+Three fresh cold nominal/dead/regenerated standalone views pass original90s
+caps at960×540/FOV52/camera(18,13,20)→(0,1.7,0), eight unique post-draw events,
+privateXvfb/explicitx11/OpenGL software/Dummy. Real terminal retirement/public
+reset and normal scene-timer stale-hide survival are observed before freezing
+only the completed capture snapshot. [Actual regenerated preview](builds/windows/MuddsShipyards-5fc94ca-katana-lifecycle-preview.png).
+This does not qualify Main rendering or native GPU performance.
+
+Paired clean exports, trusted private Windows template, strict startup3,
+complete equal1611-entry Windows/Linux maps, intended Katana+GameFlow
+script delta and reviewed metadata, exact archive/ZIP bytes, existing audit9
+and eight published repository-local artifacts pass. Build notes record actual
+validation and open gates. Source/PCK durations: {"packed": {"count": 12, "seconds": {"packed-access-identity": 58.889, "packed-access-transformed": 58.731, "packed-audio-binding": 5.375, "packed-components": 83.874, "packed-foundation": 51.326, "packed-hero-reset": 7.441, "packed-lifecycle-fixture": 16.802, "packed-main-combat": 195.701, "packed-main-dynamic-lifecycle": 230.944, "packed-main-lifecycle": 244.021, "packed-main-service": 187.422, "packed-main-titan": 159.111}}, "source": {"count": 16, "seconds": {"access-identity": 64.563, "access-transformed": 64.602, "audio-binding": 6.348, "components": 90.638, "definitions": 2.99, "differentiation": 45.184, "dynamic-lifecycle-fixture": 19.198, "foundation": 57.191, "hero-reset": 8.617, "lifecycle-fixture": 22.346, "main-combat": 208.404, "main-dynamic-lifecycle": 238.707, "main-lifecycle": 256.451, "main-service": 195.727, "main-titan": 166.62, "registry": 2.682}}}.
+Cold-view seconds: {"dead": 11.577, "nominal": 9.33, "regenerated": 12.543}.
+Checkpoint seconds: {"linux-archive-startup": 25.748, "linux-direct-startup": 25.549, "linux-export": 25.505, "windows-export": 27.61, "windows-payload-startup": 30.213}.
+
+Owner08:57:09 renewal ends **1/1 substantive corrections used**. Preserve the
+21.570s original focused failure and21.598s diagnostic: every healthy flag passed,
+ledger1→2, but unpiloted reset retained stream8→8. The sole production repair
+invalidates commands through the existing owner in Katana's accepted commit.
+The missing incompatible-home caller check and6.337s explicit-bool parse failure
+remain historical. Main163.389s observer failure and142.473s cause diagnostic
+also remain: intentional rejected dead fire contaminated the live-shot counter.
+A narrow synchronous negative observer now asserts that exact event separately;
+all normal fire checks remain strict and no extra product allowance was granted.
+
+Original all-in window08:39:13→10:09:13UTC. Actual through verified cleanup:
+**89.371minutes**; documentation cost is
+recorded in closeout.json after this commit/push. Verified archive
+`/srv/mudds-work/katana-lifecycle-20261118/records.tar.gz`: **79652827bytes/1248members**,
+SHA256 **05e624930f1ccc583e5b9dd734ec1ca6dacb9fd5e63a74d0bca0c40cc011a84f**; all members rehashed before removing owned
+processes/worktrees and the completed branch. Exact artifacts/hashes remain in
+its artifact-publication.json. Unaccepted Paradox gunnerc743f585 remains protected.
+
+Only card8 closes. Cards9–13, full normalized roles/hull-service/craft/network/game,
+all36 parent outcomes and ten phase exits stay OPEN. Actual native Windows and
+mandatory human review remain OWNER-EXCLUDED/NOT_RUN; applicable GPU/device/
+listening/readability gates stay open. CI remains disabled.
+
+<details>
+<summary>Frozen contract and retained intermediate history</summary>
+
+#### Frozen card8 assignment and intermediate validation history (historical)
+
+Existing BUILD-SPLIT-KATANA/card8, adopted destruction/reset/recall contract.
+Result: actual terminal damage releases pilot/body/control/camera/claim to safe
+supported walking; ordinary timer recovery returns exactly one healthy same
+Katana at its own live home with fresh generations; physically reuse it. Atomic
+reset refusals and healthy ordinary-return reset must preserve the exact occupied
+lease through callbacks, then another usable flight/home/exit must work.
+
+Dependencies cards1–7 accepted, base555c87977/runtime4ad278b. First mapping
+08:39:13UTC is included. Window **2026-11-18 08:39:13→10:09:13UTC,90minutes ALL-IN**:
+mapping/code/review, exact baseline control/import/syntax, all source/PCK/views,
+fresh checkpoint, integration/push, verified archive/process/worktree/branch
+cleanup and finaldocs. Freeze before code. Owner08:57:09 renewal applied once:
+**1/1 substantive corrections used**, approvedlimit1. Previous05:27:05-renewal
+0/1 remains historical; the new renewal changes no deadline or acceptance check. Preserve original caps;
+real failure stops dependent cases until measured cause; routine caller/compiler
+maintenance stays in this window. No route/cap/physics/geometry/definition/heat/
+health/owner/acceptance waiver, partial source-only delivery or blind retry.
+
+One HIGH implementer owns ONLY scripts/ships/katana_fighter.gd,
+scripts/game/game_flow.gd (newKatana-only guard/binding, existingcoordinator and
+Dynamic/Titan guards untouched) and tests/katana_fighter_journey_test.gd.
+Current clean candidate **a6e760c663a325c3fd1ae1ecdae62c8baabd615d** is
+under validation, not accepted. First focused source failure at21.570s and
+bounded diagnostic at21.598s proved healthy restored hull/sections/roots/shapes
+and ledger1→2, but retained input stream8→8. The sole substantive correction
+invalidates command delivery through its existing owner at Katana's accepted
+reset hook; no shared Hero/Dynamic/Titan/coordinator change or assertion waiver.
+Earlier missing incompatible-home assertion and explicit-bool caller parse
+failure remain preserved. Full final source16/PCK12/views/release are pending.
+
+Candidate mirrors accepted Dynamic serial-safe separate-shell retirement/restore,
+retained disabled-rootshape bounds, variant reset fence and healthy exact-home
+landing-lease retention. GameFlow authorizes exactKatana1114/katana_home_berth,
+realbounds/compatibility/capsuleclearance and process-owned matured pending entry
+at both preflight/commit; keep generic receipt/lease/regeneration owner unchanged.
+HeroShip/models/shareddamage/service/visual/audio/network/berths/geometry/profile/
+weapon/registry/storage files are read-only. One HIGH independent reviewer; root
+owns engines/captures/release/docs/integration/cleanup. No nested agents.
+
+| Case | Fixed action and expected result |
+| --- | --- |
+| Occupancy/transition refusal | Actual supported reserved/seatedPlayer and piloted or remote/reservation-only claims reject before state/generation/receipt/lease/camera changes; movingaccess andactivelanding reject. Focusedfixture usespublicphysicalclaim/seat; no syntheticpilotedflag-only positive proof. |
+| Terminal transition | Actualregisteredopponent, nativecadence/heat and realenginehits destroy MainKatana; stopcontrol/fire, releasebody/camera/helm/reservation, supportedwalking samePlayer. Queuedcollider-disable writes must finish before reset can commit; serial-safe delayed hide retires bothsolidShell+cosmeticrig. Fresh reuse survives stalehidecallback, no olddisablewrite disables restored shapes. |
+| Atomic guarded reset | Premature timer, cancelled/mismatched/stale receipt, changed guard, wrongtransform/incompatiblehome, occupied/foreignlease and actualstandingcapsule in destination refuse atomically. Retain rootshape bounds even disabled; exactauthoredhomepose/fit and source/currentness required twice. No fake generation/ledger/clock/input or pendingreadytimestamp writes. |
+| Ordinary regeneration | Actualcompetingpublichomelease holds timer recovery; release permits exactly one same-instance health145/nominal5components/clearcues/OFFLINE/sealed/unpilotedhome craft, freshcomponent/control generations and exact current occupiedlease. No clone/reseed/unownedhome success. Playerphysically walks back, boards/seals, actual2.3sstartup, departs/fires/strict-home/OFFLINE/inside release/full ramp exit; stale oldshot/command/claim cannot act. |
+| Healthy home reuse | StandingrealPlayer inside destination blocks reset, supportedoutside permits it. Originaloccupiedhometoken remainsidentical through BOTHpublicresetcallbacks; nestedresetrefuses. Reset retires completedlanding snapshot without releasinglivelease. Subsequentphysicalboarding/start/departure/fire/strictlanding/OFFLINE/exit usable; departure retiresoldtoken andlanding hasfreshcurrenttoken. |
+| Preserved integration | SamePlayer/capsule/masks/gravity/cameras; all14othercraft/sourceIDs/profiles/poses/settings/currenthomeowners/tokens; all17profiles/7existingroles. Current1114/480m24/.38singlecurrentpilotguard, mapped5component/consequences/home-service remain. Full original route/endpoints and normal UI Quit persist actualclean_shutdown/clean/lastsession_ended; no pose/velocity/time/engine/state forcing after initialfixture setup. Normal production recall/reset movement is observed, not injected by caller. |
+| Exact baseline control | Exactcommitted --lifecycle-fixture120 onaccepted555c base first exercisesactualsupportedreservedseatedpilot resetpreflight. Expect oldpreflight incorrectlyaccepted; fail explicitatomicoccupiedresetrefusal with realreceipt/actor/area/ledger operands before any candidate-only method/property API. No compiler/missingmethod or syntheticdictionary qualifies; all4source/cache/HEAD/clean guards. |
+| Source16 | NewKatana lifecyclefixture120 markerKATANA_LIFECYCLE_FIXTURE_TEST_OK; newfullMainlifecycle300 markerKATANA_LIFECYCLE_MAIN_TEST_OK; Katana components120/Mainservice300/foundation90/accessidentity180/transformed180/Maincombat300; Dynamiclifecyclefixture120/fullMainlifecycle300; existingHeroReset300; definitions120/registry180/differentiation300; unchangeddefaultTitan300; audio_binding180. Alloriginalmarkers/cases/caps retained; exit0/exactone/raw0/all4guards. ALLMainalone, actualcleanprimaries. NewKatana full cap300 fixed now; no oldDynamic360 substitute. |
+| Actual PCK12 | ExactcommittedKatana lifecyclefixture120/Mainlifecycle300/components120/Mainservice300/foundation90/access2×180/Maincombat300, fullDynamicMainlifecycle300, HeroReset300/defaultTitan300/audio_binding180. Source-isolation entryguard/necessaryimmutableTitanconstants only, actualnewWindowsEXE source-empty path/cwd; sameinputs/assertions/caps/markers/4guards and cleanMain endpoints. ALLMainalone. |
+| Incoming cadence | Derive ceil(60/actualopponentcadence) realphysicsdeadline, waitcompletedownerphysics then normalprocessprogress for actualresolverheat. Retainall14 native11damage incoming hits(lastremaining2damage) requiredfor145hull, actualheat/vent polling. No pairedphysics/process-iteration counter pretendingto countticks, no maxphysicssteps/time_scale/weapon/heat forcing. |
+| Three cold views | Separatefreshstandalone nominal/dead/regenerated invocations90each atactual960×540/FOV52/camera(18,13,20)→(0,1.7,0), eightuniquepostdraw events. Realterminalray/damage, actualcollider retirement/delayedshellhide; publicguardedreset and healthyfreshstate/stalehide survival. Onlyphysicspaused afteractualcompletedstagedsnapshot. PrivateXvfb/explicitx11/GLcompat/Dummy/independentabort/reap/inputrelease. RootinspectsallactualPNGs; no Main/nativeGPU/human qualification. |
+| Fresh checkpoint | SourceGO then safe cleanpairedexports300internal/360outer, actualprivate trustedWindows preflight, strictWindows-payload60/Linuxdirect300/extracted300 exit0/exactoneSTARTUP_MENU_READY_OK/raw0, completeequalmaps/intendedKatana+GameFlow-onlyscriptdelta+reviewedmetadata, exactLinux6members/modes/extractedELF/ZIPbytes/existingaudit9/eightrepo-localEXE/ZIP/notes/newregeneratedpreview+LinuxELF/TAR/exportJSON/notes. NoDownloads. |
+| Close | Scopedsource/view/packageGO thenacceptedmerge/push,8actualpublishedhashes, everyretainedraw/sourcearchivememberrehashed before exacttipbranch/ownedWT/processcleanup. Allfailures/elapsedcost/history retained; Paradoxgunnerc743 staysprotected. Katana cold9/network10–11/integrated12/final13/fullnormalizedroles/hull-service/craft/game/36parents/10phasegates remainopen; actualnativeWindows/mandatoryhuman retainowner-excludedNOT_RUN, applicableGPU/device/listening/readabilityopen. CIstaysOFF. |
+
+
+</details>
+
+<a id="katana-components-current"></a>
+
+### Katana component damage and home service — card7 DONE,4ad278b
+
+Accepted source **4ad278b396b94fba315299350d6872fa396cd905**, merged and pushed
+as **8b6146f554f970dfbdc24ece20aed65ee75373f5**. Only the Katana script and its
+existing journey fixture change; shared damage/service/visual/audio owners,
+physical geometry, profiles, weapons, current-pilot guard and source1114 remain.
+
+The existing five-section ledger now anchors onto the actual BluntNose,
+Port/StarboardAftOutrigger, AftCockpitWall and engine housing. Both real housings
+and narrower exhausts route to the same existing engine channel, using their
+exact authored union and inherited candidate/nearest fallback elsewhere. All
+IDs/radii/health/stages/repair rates stay shared. Actual named-solid contacts,
+fresh identity/transformed paired-engine faces and localized failure audio pass.
+Forward hull damage adds no mobility effect; damaged wings change actual pilot
+cadence23→37ticks then refuse failed fire; core convergence480→352.32→144m.
+Actual engine thrust/turn weaken and failed drive stops, while shared emergency
+braking remains available. Normal-command matched30m/s stopping measurements:
+
+| Engine state | Distance metres | Seconds |
+| --- | ---: | ---: |
+| Nominal | 6.78200 | .48333 |
+| Impaired | 9.08887 | .63333 |
+| Failed | 19.83938 | 1.35000 |
+
+All start29.999525m/s on tick4003; no post-setup pose/velocity/clock/engine/ledger
+forcing establishes the result. Shared impaired.62 engine power yields.753
+manual-brake factor; failed retains.35. New localized shared presentation uses
+actual solid anchors and one ledger/owner, with no new damage framework.
+
+Full ordinary Main service preserves Boot/BeginShift/station/ramp/helm/two
+usable2.3s-start flight/home/OFFLINE/physical-exit sorties/thirdclaim/fullreverse/
+normalQuit. Real airborne damage and refused access preserve ledger/hull; exact
+occupied-home service repairs components/cues, restores23tick fire and retains
+**130.5/145hull** through seat/access/reboarding. This is component-service proof;
+complete craft/hull-service qualification remains open.
+
+All **14 source and10 actual Windows-PCK cases pass** final4ad, each exit0,
+exact-one original marker/raw0/all4 source-cache-HEAD-clean guards. All8 actual
+Main primaries finish clean_shutdown/clean/lastsession_ended, Main runs alone.
+Complete relevant handling/access/role/heat/audio and sibling cases remain:
+
+| Original full case | Source seconds | Actual PCK seconds |
+| --- | ---: | ---: |
+| New Katana components (120s) | 90.838 | 84.625 |
+| Katana Main component service (300s) | 195.006 | 189.931 |
+| Katana Main combat (300s) | 206.455 | 197.572 |
+| Dynamic Main service (300s) | 175.535 | 164.975 |
+| Unchanged default Titan (300s) | 166.992 | 159.584 |
+
+Exact new fixture fails accepted4c783 baseline at the real missing localized
+presentation: actualBluntNoseCollision contact, configured five-section model,
+presentationnull,20.278s/expected143/marker0/all4guards. No compiler/missingmethod
+or synthetic state qualifies this control. Final candidate satisfies the same
+fixture. Source/actualPCK each exercise147 focused component assertions.
+
+Three fresh cold standalone views pass **9.318/11.034/11.549s**, each original90s,
+actual960×540/FOV52/camera(18,13,20)→(0,1.7,0), eight unique post-draw events,
+privateXvfb/x11/OpenGLllvmpipe/Dummy. Root inspected all3actualPNGs: nominalclear,
+impairedlocalizedportsparks, failedredwarning/glow. Actual held model states0/1/2,
+integrity1/.610333/.220667 and hull145/130.5/116 are preserved; only craft physics
+pauses after the completed post-hit snapshot, ordinary Main repair stays live.
+
+The initial nominal9.131s view passes, but impaired fails its state assertion
+and is independently aborted/reaped (59.606s including observation/cleanup).
+An unchanged-action diagnostic proves the caller issue: actual hit.60/state1,
+first repairtick.610333/state1/effect1, second.620667/state0/effect0 crosses the
+unchanged.62 threshold. Corrected caller observes one completed post-owner
+publication/repair tick, then holds the staged still; no production, rate,
+health/hit amount, state assertion, geometry, camera, frame count or cap changes.
+Diagnostic6.126s failure, old raw/recipe/nominal and corrected views remain
+archived. This proves standalone cues only; Main cold/native GPU/readability
+qualification is not inferred.
+
+Clean paired exports27.707/27.107s, strict startup3 **32.413/27.248/27.498s**
+(exit0/exact-one STARTUP_MENU_READY_OK/raw0), actual private trustedWindows
+preflight, equal1611-entry complete maps, intended Katana-only GDC delta and
+82byte-proved typednode_ids-only scene metadata/noUID-class additions, exact
+Linux6members/modes/extractedELF, ZIPbytes and existing **audit9** pass independent
+review. Eight actual repo-local artifacts: [EXE](builds/windows/MuddsShipyards-4ad278b.exe),
+[ZIP](builds/windows/MuddsShipyards-4ad278b-checkpoint.zip),
+[notes](builds/windows/MuddsShipyards-4ad278b-notes.txt),
+[new impaired cue preview](builds/windows/MuddsShipyards-4ad278b-katana-components-preview.png),
+[Linux ELF](builds/linux/MuddsShipyards-4ad278b.x86_64),
+[archive](builds/linux/MuddsShipyards-4ad278b-linux-x86_64.tar.gz),
+[export result](builds/linux/MuddsShipyards-4ad278b.x86_64.export-result.json) and
+[Linux notes](builds/linux/MuddsShipyards-4ad278b-linux-notes.txt).
+
+Window07:25:30→08:55:30UTC90minutes ALL-IN, **68.8038209minutes through verified
+archive/cleanup**, plus final docs/push recorded in adjacent closeout. Owner
+05:27:05 renewal **0/1 substantive corrections used**; capture-caller maintenance
+changes no production behavior. Prior costs/failures remain attached unchanged.
+
+Verified archive `/srv/mudds-work/katana-components-20261118/records.tar.gz`:
+**55,468,259bytes/1,684members**, SHA256
+`47b2b756f0eaf49d3e4eaa59182ab15a06aa7c1209b4b94f9c6365ac11b0f50c`.
+Every member rehashed before owned records/processes/bothworktrees removal.
+Only archive+closeout remain; accepted branch exact-tip deleted locally/absent
+remotely after pushed integration. Only unaccepted Paradox gunnerc743 remains
+retained; Main is the only worktree and still15craft/15occupiedhomes.
+
+Katana lifecycle8, cold continuation9, network10–11, integrated/final craft12–13,
+full normalized roles/hull-service/craft/game and all36parents/10phasegates remain
+open. NativeWindowsexecution/mandatoryhumanreview retain owner-excluded/NOT_RUN;
+applicable GPU/device/listening/readability remain open. CI staysOFF. No next
+card selected by this closure; the executed frozen card follows as history.
+
+### Katana card7 — executed frozen component/service card, DONE4ad278b
+
+Existing BUILD-SPLIT-KATANA/card7, adopted damage/service contract. Observable
+result: real nose/outrigger/core/engine contacts impair the intended existing
+section, shared localized cues follow that state, damaged engine braking worsens,
+and ordinary authorized home service restores components/function without seat/
+access healing the damaged hull. Cards1–6 are accepted; no lifecycle/save/network
+capability is selected here. Main remains15usablecraft/15occupiedhomes.
+
+Base accepted4c7832871/runtime614abb0. First mapping07:25:30UTC is included.
+Window **2026-11-18 07:25:30→08:55:30UTC,90minutes ALL-IN**, including mapping,
+code/review, negative/import/syntax, every complete source/PCK/cold-cue capture,
+clean checkpoint, integration/push, verified archive/owned cleanup and finaldocs.
+Freeze before code. Owner05:27:05 reset applies once: **0/1 substantive corrections
+used**, approvedlimit1. Routine caller/compiler repairs stay in this same window;
+a real failure stops dependent cases until measured cause. Original caps/cases,
+route/physics/geometry/health/weapon/role acceptance cannot be relaxed for a pass.
+
+One HIGH implementer owns ONLY scripts/ships/katana_fighter.gd and
+ tests/katana_fighter_journey_test.gd. Production uses candidate-local
+ShipComponentDamage subclass/anchors and actual paired-engine routing plus
+existing install_shared_damage_presentation. Retain one ledger, inherited five
+IDs/radii/health/stages/repair/consequence owners. Shared HeroShip, GameFlow,
+models, service/visual/audio owners, all17profiles, meshes/colliders/cameras/
+weapons/registry/berths and standaloneunarmed/Maincurrentpilot bindings are read-only.
+One HIGH independent source/fixture reviewer; root owns engines, isolated renders,
+release/docs/integration/cleanup. No nested agents.
+
+| Case | Fixed action and expected endpoint |
+| --- | --- |
+| Actual solid mapping | Five existing IDs forward_hull/port_wing/starboard_wing/core_systems/engine_bay have exact anchors inside actual BluntNose/PortAftOutrigger/StarboardAftOutrigger/AftCockpitWall/EngineHousing solids. Real physics rays hit named collision owners; actual health damage selects correct region and shared nominal/impaired/failed stages. Inherited bounds/radii remain; no new component/mobility model. |
+| Paired engines | Both housing and narrower exhaust route only actual union xabs[2.4,4.4],y[1.4,2.1],z[3.2,5.8] OR xabs[2.5,4.3],y[1.4,2.1],z[5.8,6] to existing engine channel, preserving inherited candidate filter/nearest rule elsewhere. Actual front/exhaust/inner/outer/top contacts on fresh hulls at identity and transformed placement, no bounds expansion/air volume. |
+| Consequences and cues | Forward hull impairment adds no mobility effect; weaker wing governs actual pilot cadence/failure refusal; core changes actual emitted convergence; engine nominal/impaired/failed changes actual thrust/turn/brake. Five independently hit hulls retain exact ledger/hull and localized shared stage cues/audio. One initial fixture placement only; current physical reserved/seated Player for armed fixture; no pose/velocity/engine/clock/heat/ledger forcing after setup. Standalone defaultunarmed remains. |
+| Matched engine braking | Normal throttle feedback reaches common30m/s±.01; actual existing brake input measures stopping distance/time nominal vsimpaired vsfailed with monotonic degradation. Inherited impairedenginepower.62/manualbrakefactor.753 and failed.35 emergencybrake retained, not values-only proof. Do NOT copy old Dynamic _component_motion pose/velocity writes; reuse normal feedback from accepted Katana card6. |
+| Full service journey | --main --component-service retains complete original300s Boot/BeginShift/station/ramp/helm/two2.3s-start/flight/strictownhome/OFFLINE/insideexit/fullportwalks/thirdclaim/reverse-to-spawn/normalQuit. Real airborne damage, refused airborne access preserves ledger/hull; real landedoccupiedhome passive authorized service repairs components/cues and regains function, while hull remains damaged through exit/reboard. Same Player/source1114/480m24/.38 currentpilot and all14oldercraft/leases remain. Actual persisted clean_shutdown/clean/lastsession_ended. |
+| Baseline control | Exact committed new --components fixture on accepted4c783 baseline120s fails a specific real missing localized-presentation or wrong physical-anchor/attribution assertion before calling any new API. Print real model/solid/hit operands. No compile/missingmethod failure, synthetic dictionary or direct stage assignment qualifies; all4source/cache/HEAD/clean guards. Preserve control/raw; repeat only for justified finalsource changes. |
+| Source14 | newKatana components120 markerKATANA_COMPONENTS_TEST_OK; newfullMainservice300 markerKATANA_COMPONENT_SERVICE_TEST_OK; foundation90; accessidentity/transformed180each; fullKatanaMaincombat300; Dynamiccomponents120/fullDynamicMainservice300; definitions120; registry180; differentiation300; defaultTitan300; audio_binding180; sharedheat120. Every original assertion/marker/cap retained; exit0/marker1/raw0/all4guards; allMain alone with actualcleanprimaries. |
+| Actual PCK10 | Exact committed fixtures for Katana components120/Mainservice300/foundation90/access2×180/Maincombat300, Dynamiccomponents120/Mainservice300, defaultTitan300 and audio_binding180. Entry source-isolation guard/necessary immutableTitan test constants only. Actual Windows EXE from source-empty path/cwd; original inputs/caps/markers/guards and cleanMain endpoints, allMain alone. |
+| Three cold cue views | New standalone nominal/impaired/failed actual post-hit states, each cold invocation90s,960×540/FOV52/eight renderedframes. Fixed camera(18,13,20) looking(0,1.7,0); actual state/cue snapshot then only craft physics paused for still image. Owned Xvfb/exactx11, Dummy audio, independent suite_process abort/reap/inputrelease. Root inspects actualPNG. No Main cold/render/GPU/fullcraft qualification. |
+| Fresh checkpoint | SourceGO then clean paired safe exports300internal/360outer, actualprivate trustedWindows template preflight, strict startupWindows-payload60/Linuxdirect300/extracted300 exit0/exactoneSTARTUP_MENU_READY_OK/raw0. Completeequalmaps/intendedKatana-only productiondelta+typedmetadata, exactLinux6members/modes/extractedELF/ZIPbytes, existingaudit9 and eight repo-local EXE/ZIP/notes/newcuepreview plusLinuxELF/TAR/exportJSON/notes. NoDownloads. |
+| Close | Allrequiredcase/view/packageGO then merge/push, eightactualpublishedfiles, independently SHA-verify every ownedraw/source archive member before exacttipbranch/worktree/process cleanup. Preserve failures/cost; retain separateunacceptedParadoxgunnerc743. Katana8–13/fullnormalizedroles/fullcraft/network/fullgame/36parents/10phasegates remainopen. NativeWindowsexecution/mandatoryhumanreview retainownerexcluded/NOT_RUN; applicableGPU/device/listening/readabilityopen. CIstaysOFF. |
+
+<a id="katana-combat-current"></a>
+
+### Katana measured handling and current-pilot combat — card6 DONE,614abb0
+
+Accepted source **614abb06db3f986192e77446c44f118b4c3b1907**, merged and pushed
+as **0ad2bd27001fb2e44cd5a9c5a6e87ad023f69f0a**. This completes the existing
+BUILD-SPLIT-KATANA/card6 measured handling/actual gunship-function contract.
+
+The actual physical current seated pilot owns one synchronous, single-use
+precision emission. Crew/synthetic, foreign, released and stale requests cannot
+consume heat/cooldown or damage; reentrant trigger/callback replay cannot duplicate
+one real24damage hit. Source1114, center(0,1,-6.2), existing Arrow480m/24/.38 pulse,
+.28heat/.50cooling/1slockout/.35recovery, geometry and every sibling remain unchanged.
+Actual world obstruction, friendly/self exclusion, empty-space miss, cadence and
+recovery pass. The same standard_fighter rig follows start/flight/OFFLINE;
+production fire-audio cues match the actual shot source, position and tick.
+
+Five actual canonical controllers attain30m/s within±.001 using normal throttle,
+then start ordinary braking on the same completed physics tick. No velocity,
+pose, clock or tuning writes establish the result. Source measurements:
+
+| Craft | Stop distance metres | Stop seconds | Actual boost m/s |
+| --- | ---: | ---: | ---: |
+| Katana | 6.78212 | .48333 | 114 |
+| Torrent | 9.12650 | .63333 | 118 |
+| Arrow | 10.46469 | .71667 | 132 |
+| Cinder Light | 10.99976 | .75000 | 120 |
+| Zenith | 8.08492 | .56667 | 126 |
+
+All five also receive the same60actual-tick yaw input: Katana turns1.01229rad
+versus1.08210–1.64061rad for the peers. Actual PCK repeats these full comparisons.
+Seven existing policy contracts, all17combined profiles,14-axis separation,
+non-dominance and existing extrema remain intact; fleet-wide normalized role/
+choice and complete craft acceptance remain open.
+
+All **12 source and7 actual Windows-PCK cases pass** on final614, each exit0/
+exact-one original marker/raw0/all4 source-cache-HEAD-clean guards. All6 Main
+primaries end clean_shutdown/clean/lastsession_ended; Main runs are separate.
+Original two-sortie/ramp/helm/strict-home/OFFLINE/physical-exit/thirdclaim/full
+reverse-to-spawn/normalQuit routes remain. Full Main seconds (source/PCK):
+Katana **207.035/196.654**, Dynamic **174.464/163.927**, default Titan
+**166.365/159.711**. Physical access both placements, complete registry/
+differentiation/sharedheat/Paradox primary and actual audio re-entry also pass.
+Measured Katana lockout60ticks/resumedheat.63 and19shot/19firecue match native
+constants. Silent automation establishes these environments, not device/listening.
+
+Exact final fixture on old accepted d95 fails the actual stale-shot refusal:
+source1114, shotdelta1, target100→76,78.231s and all4 guards. First cce fixture
+also proved this in80.907s and passed full Main204.255s, but its foundation failed
+17.789s at the obsolete literal6role-count. Current Registry has7; four canonical
+profiles were also missing. The caller-only correction adds those resources and
+uses exact7registered/17total without weakening any predicate; Main and production
+bodies are byte-identical. Historical failure/raw/control remain preserved.
+
+Clean paired exports pass27.712/25.508s; strict startups30.716/25.947/25.497s
+require exit0/exact-one STARTUP_MENU_READY_OK. Actual private trustedWindows
+preflight, complete equal1611-entry maps, only Katana+GameFlow script delta,
+82typed node_ids-only unrelated scene changes/noUID-class additions, exact
+Linux6members/modes/extractedELF identity, ZIPbytes and existing **audit9** pass
+independent scoped review. Eight local artifacts: [Windows EXE](builds/windows/MuddsShipyards-614abb0.exe),
+[ZIP](builds/windows/MuddsShipyards-614abb0-checkpoint.zip),
+[notes](builds/windows/MuddsShipyards-614abb0-notes.txt),
+[reference](builds/windows/MuddsShipyards-614abb0-katana-reference-preview.png),
+[Linux ELF](builds/linux/MuddsShipyards-614abb0.x86_64),
+[archive](builds/linux/MuddsShipyards-614abb0-linux-x86_64.tar.gz),
+[export result](builds/linux/MuddsShipyards-614abb0.x86_64.export-result.json) and
+[Linux notes](builds/linux/MuddsShipyards-614abb0-linux-notes.txt).
+Reference is byte-identical to accepted1a8c084 Main preview, visually checked;
+unchanged geometry receives no new render/native qualification.
+
+Window06:20:37→07:50:37UTC90minutes ALL-IN; **61.3220716167minutes through verified
+archive/cleanup**, plus final documentation/push cost in adjacent closeout.
+Owner05:27:05 renewal **0/1 substantive corrections used**; the measured stale
+fixture-count repair changes no production behavior. Earlier Vortex readiness
+06:18:04→06:20:37/2.55minutes remains separately recorded; no failed Vortex,
+ascending-contact or Salyut acceptance gate is reopened or counted as passed.
+
+Verified archive `/srv/mudds-work/katana-combat-20261118/records.tar.gz`:
+**41,934,244bytes/287members**, SHA256
+`bad02a128a1ca3e636a15c0eeb70be420204c010c6caf472b76d1de537d9f23f`.
+Every member rehashed before owned loose records and both worktrees were removed.
+Only archive+closeout remain in task root. Accepted branch deleted locally and
+absent remotely after pushed integration; separate unaccepted Paradox gunner
+c743f585 remains retained. Main stays15usablecraft/15occupiedhomes.
+
+Katana components/service7, lifecycle8, safe cold continuation9, network10–11,
+integrated craft12 and final qualification13 remain open. Actual native Windows
+execution/mandatory human review retain their existing owner-excluded/NOT_RUN
+status; applicable GPU/device/listening/readability and all36parent/10phase gates
+remain open. CI staysOFF. No next task is selected by this closure.
+
+### Katana card6 — executed frozen delivery card, DONE614abb0
+
+Goal: existing BUILD-SPLIT-KATANA/card6 from the adopted Katana design. Full
+card6: actual equal-speed braking advantage over Torrent/Arrow/Cinder Light/
+Zenith while preserving turning/boost/cadence tradeoffs, and actual single-pilot
+480m/24damage/.38s center emitter hit/miss/cadence/heat/self/friendly/world/
+foreign/released/stale refusals plus actual state-bound audio. No new weapons,
+roles, handling values, geometry or capacity. Current Main stays15craft/15homes.
+
+Base accepted d95fd8e32/runtime29a28e4, dependency cards1–5 accepted. Vortex3
+and Salyut3 remain causally gated; this selects an unstarted dependency-ready
+existing Katana child, without retrying those parked tasks or counting mapping
+as production. Vortex readiness06:18:04→06:20:37 (2.55minutes) is separate;
+Katana first actual mapping06:20:37 is included in this all-in window.
+
+Window **2026-11-18 06:20:37→07:50:37UTC,90minutes ALL-IN**: mapping, code,
+negative, syntax/import, all source/PCK checks, clean paired checkpoint, reviews,
+merge/push, verified source/raw archive and owned cleanup. Definition frozen
+before code. Owner05:27:05 renewal applied once: **0/1 substantive corrections
+used**, original unstarted task limit1. Routine compiler/caller/assertion repair
+stays within this same budget. A real failure stops dependent cases until cause
+is measured; no blind repeated test, cap/clock/route waiver or partial delivery.
+
+One HIGH implementer owns ONLY scripts/ships/katana_fighter.gd,
+scripts/game/game_flow.gd (Katana-only currentpilot/emission dispatch addition)
+and tests/katana_fighter_journey_test.gd. Candidate-local guard may follow the
+accepted Dynamic/Paradox pattern. HeroShip, registry/contracts, definitions,
+station/berths, ship meshes/colliders/materials, weapons/cues and siblings are
+read-only. One HIGH independent source/fixture reviewer. Root owns engines,
+release wrappers, docs/integration and cleanup. No nested agents.
+
+| Case | Fixed action and expected endpoint |
+| --- | --- |
+| Measured handling | Existing standalone foundation90s retains all original tests. Add actual Katana/Torrent/Arrow/CinderLight/Zenith normal-command measurement. One initial separated fixture placement; no velocity/pose/engine/clock writes afterwards. Achieve common30m/s within±.01 through actual throttle feedback, start all braking together, retain measured actual start speed and stopping distance/time; Katana stops sooner than EACH sibling. Equal actual yaw input/time shows slower turn; actual full boost retains lower top speed. Log actual tick/speed/distance. No value-only comparison substitutes for actual controllers. |
+| Production behavior | Full original ordinary Boot/BeginShift/station/ramp/helm/two2.3s-start/flight/fire/strict-own-home/OFFLINE/inside release/portexit/thirdclaim/full reverse-to-spawn/normalUIQuit300s retained, with additional --combat actual target/miss/world/self/friendly/reentrant-once-only/foreign/released/crew/stale refusals, physical current pilot, unchanged1114/Arrow480/24/.38 center(0,1,-6.2), inherited.28/.50/1s/.35heat/recovery. Every original tick/body/support/eye/lease/roster predicate remains. Foreign claim only while genuinely supported/released; never force airborne release. |
+| Audio | Actual Katana standard_fighter rig bound to same current ship; real start/engine/flight/fire/offline states and cue_requested edges observed through production calls. Dummy output only; no audible/device qualification. |
+| Negative | Exact strengthened committed Main --combat fixture on clean acceptedd95 baseline,300s, must fail first real stale-callback refusal before any new method call. Record actual source1114, shot delta1 and real target health100→76. No missing-method/compiler failure is a control. All4source/cache/HEAD/clean guards. No repeated controls until one fails. |
+| Source12 | Katana foundation90; accessidentity180 --access; accesstransformed180 --access --transformed; completeKatanacombat300 --main --combat; definitions120; registry180; differentiation300; sharedheat120; Paradoxprimary180; completeDynamiccombat300 --main --combat; unchangeddefaultTitan300; existinghero_fleet_audio_binding180. Original success markers/exit0/raw0/all4source-cache-HEAD-clean guards. All Main cases run alone and finish actualclean_shutdown/clean/lastsession_ended primaries. |
+| Actual PCK7 | Exact committed Katanafoundation90/access2×180/Maincombat300, completeDynamiccombat300, unchangedTitan300 and audio_binding180 fixtures plus only source-isolation guard/necessary immutable excluded test constants. Actual new Windows EXE from source-empty path/cwd. Same cases/inputs/assertions/caps/markers/4guards/actualcleanMain primaries, everyMain alone. |
+| Checkpoint | SourceGO then clean safe paired exports300internal/360outer; actual private trustedWindows template preflight; strict Windows-payload60/Linuxdirect300/extracted300 startup (exit0/exactoneSTARTUP_MENU_READY_OK/raw0), complete equal maps/intended ONLY Katana+GameFlow scriptdelta and independently reviewed metadata; Linux6member/modes/extractedELF, ZIPbytes and existingaudit9; eightactual repo-local WindowsEXE/ZIP/notes/referencePNG+LinuxELF/TAR/exportJSON/notes. Copied accepted1a8c084 reference, unchangedgeometry/no newrenderclaim. |
+| Closure | Scoped source/package GO then merge/push accepted exacttip, eight artifacts published to repo builds, every owned archive member SHA verified before loose files/worktrees/branch removal. Retain separate unaccepted Paradoxgunnerc743 branch and all prior failures/cost. All36parents/10phasegates/nativeWindows/GPU/device/listening/human/fullcraft/network/fullgame remain open/NOT_RUN. CI staysOFF. |
+
+<a id="dynamic-combat-current"></a>
+
+### Dynamic current-pilot combat — card6 DONE,29a28e4
+
+Accepted source **29a28e4663103677745e8fe3a8bcc6df3ace6408**, merged and pushed
+as **ec25d6040f0c0b50b435d28f6ee0abb28b6bb927**. This checkpoint completes
+the full BUILD-SPLIT-DYNAMIC/card6 contract.
+
+The real seated current pilot can fire the existing center-muzzle source1112
+pulse, unchanged at360m/50damage/.30s. One synchronous emission resolves once;
+crew/synthetic, foreign, released and stale requests cannot consume heat,
+cooldown or damage. Actual target/miss/world/friendly/self cases and inherited
+.28heat/.50 cooling/1s lockout/.35 recovery pass. Measured handling retains the
+stronger Dynamic launch and lower90/121 cruise/boost than Arrow94/132, with all
+existing ship profiles, geometry and roles preserved.
+
+All **14 source and9 actual Windows-PCK cases pass**, each exit0, exact-one
+success marker, raw0 and unchanged source/cache/HEAD/clean guards. Main cases
+run separately; all8 actual source/PCK primaries finish clean_shutdown/clean/
+lastsession_ended. Complete physical routes, two usable sorties, fresh third
+claim, component impairment/service and terminal destruction/regeneration/reset/
+physical reuse remain intact. Source/PCK full journeys:
+
+| Original300-second case | Source seconds | Actual PCK seconds |
+| --- | ---: | ---: |
+| Dynamic combat | 170.191 | 164.966 |
+| Dynamic component service | 172.337 | 163.203 |
+| Dynamic lifecycle | 237.941 | 228.949 |
+| Unchanged default Titan | 166.188 | 159.461 |
+
+The prior accepted baseline really accepts a stale callback and damages the
+production target100→50 (87.536s, expected failure, all4 guards). The new clock
+negative also fails specifically: old131 paired waits consume295 physics ticks
+rather than≤139, with raw operands and all4 guards (93.831s). The corrected
+source lifecycle's14 gaps take131–132 actual ticks, preserving ordinary process
+heat advancement. All15 real hits remain:14×11damage then remaining4 terminal
+damage. No physics-rate, weapon, heat, route or cap change was used. An ad-hoc
+log query initially assumed the terminal hit also applied11; its parser was
+corrected, with no production test/assertion change.
+
+Clean safe Windows/Linux exports pass27.561/25.510s. Strict startup checks pass
+30.563/25.799/25.597s with exit0/exact-one STARTUP_MENU_READY_OK. Trusted private
+Windows-template preflight, complete equal1611-entry maps, intended two-script
+payload delta, typed node_ids-only unrelated scene metadata, exact Linux6-member
+archive/modes/extractedELF identity, ZIP EXE/notes identity and existing package
+**audit9** all pass independent review. Eight artifacts are published locally:
+[Windows EXE](builds/windows/MuddsShipyards-29a28e4.exe),
+[ZIP](builds/windows/MuddsShipyards-29a28e4-checkpoint.zip),
+[notes](builds/windows/MuddsShipyards-29a28e4-notes.txt),
+[reference preview](builds/windows/MuddsShipyards-29a28e4-dynamic-reference-preview.png),
+[Linux ELF](builds/linux/MuddsShipyards-29a28e4.x86_64),
+[archive](builds/linux/MuddsShipyards-29a28e4-linux-x86_64.tar.gz),
+[export result](builds/linux/MuddsShipyards-29a28e4.x86_64.export-result.json) and
+[Linux notes](builds/linux/MuddsShipyards-29a28e4-linux-notes.txt).
+The preview is copied unchanged from f3cf6bb; no new render qualification.
+
+Window05:19:32→06:34:32UTC75minutes ALL-IN; actual **56.1452179333minutes through
+verified archive/cleanup**, plus final documentation/push cost recorded in the
+adjacent closeout. Prior failed card6 **71.7881388333minutes** and read-only
+readiness **7.25minutes** remain, cumulative **135.1833567667minutes through
+cleanup**. Owner05:27:05 renewal ends **0/1 substantive corrections used**;
+previous counts/failures are retained, not rewritten as passes.
+
+Verified archive `/srv/mudds-work/dynamic-gunship-combat-clock-20261118/records.tar.gz`:
+**39,889,658bytes/269members**, SHA256
+`e07ff07d4d8296226008096072eaa634732b60a25a21b7d993c1e6e284820fa3`.
+Every archived member was independently rehashed before owned records/worktrees
+were removed. Task root retains only archive+closeout. Completed candidate branch
+is deleted locally and absent remotely after pushed integration; only the
+separate unaccepted Paradox gunner branchc743f585 remains retained.
+
+Main stays15usable pilot craft/15occupied homes. Network/cards10–11, integrated
+craft/card12, final qualification/card13 and actual native Windows/GPU/device/
+listening/human/full-craft/full-game gates remain open or NOT_RUN. CI stays OFF.
+All36 original parent outcomes/10phase gates remain open. No next task selected
+by this closure. The executed card and failed prior attempt follow as history.
+
+### Dynamic card6 — executed frozen clock-correction card, delivered29a28e4
+
+Same BUILD-SPLIT-DYNAMIC/card6 and full approved function contract; no new goal,
+allowance reset or reduced delivery. Prior unaccepted f180bbae source/raw/archive
+and71.7881388333minutes remain preserved. Read-only readiness05:12:17→05:19:32
+(7.25minutes) found a concrete count-domain defect before reopening: the first
+seated interval grew72.017→194.583 simulated seconds while startup grew only1.825
+wall seconds; all15 incoming hits and terminal/recovery outcomes remain. The
+cadence caller counts paired physics/process awaits, so131iterations need not be
+131physics ticks. CombatResolver heat remains process-delta owned. Concurrency
+is not established as the sole trigger; per-hit tick/process/wall/vent operands
+were absent from old logs. New correction uses actual physics deadlines and
+retains process progression for the real heat owner.
+
+Window **2026-11-18 05:19:32→06:34:32UTC,75minutes ALL-IN**, including restored
+source, implementation/review, one negative control, every focused/full source and
+PCK gate, fresh checkpoint, integration/push and verified archive/cleanup.
+Current allowance: owner **2026-11-18 05:27:05 UTC** renewal, **0/1 used**.
+Before this renewal, owner03:44:02-renewal **0/1 used** was carried forward;
+that count is historical. Changing folder or restoring a branch grants no
+allowance. Prior failures and costs stay historical.
+No clock/physics-rate/pose/velocity/weapon/heat/geometry/route/camera/cap override.
+
+Start verified archivef180bbae, base accepted1d920d1f0/runtime7801f6b; latestmain
+f3fefef91 contains later documentation only. Restore same candidate branch
+work/dynamic-gunship-combat-1118 into owned task worktree. One MEDIUM implementer
+owns ONLY tests/dynamic_gunship_journey_test.gd: lifecycle incoming-cadence wait
+helper and minimal per-hit tick/process/wall/vent observations. Keep all original
+methods, inputs, waypoints, assertions and source/PCK profiles. Root owns engines,
+release/docs/integration; one HIGH independent clock/heat reviewer. No nested.
+
+| Case | Fixed action and expected result |
+| --- | --- |
+| Clock correction | Each of14 incoming gaps waits at least ceil(60/.460829493087558)=131 actual physics ticks, with at most the real engine's single process catch-up boundary; allow ordinary process progression for heat. Log actual before/after tick, process frame, wall time and vent counts. All15 real incoming hits including terminal remaining-hull damage, real health0/destruction/recall/occupied-home refusal/regeneration, physical reboarding/reuse/home/normalQuit remain unchanged. |
+| Counter negative | Exact strengthened fixture with only old paired-wait body restored on archived f180 baseline, cap300, fails the explicit actual-physics deadline-overrun assertion. Preserve raw operands/guards; a compile/missing-method failure is not a control. No repeated controls until one passes. |
+| Entire Dynamic function | Preserve current physical seated claim, source1112/single-use emission, unchanged360m/50/.30 pulse; actual hit/miss/once-only health, self/friendly/world/foreign/released ownership refusals, native.28/.50/1s/.35 heat/recovery and actual Dynamic/Arrow launch/cruise/boost/yaw/roll/brake/neutral tradeoffs. |
+| Complete source14 | foundation90; components120; lifecycle-fixture120; access identity180 and transformed180; definitions120; registry180; differentiation300; sharedheat120; Paradoxprimary180; fullDynamiccombat300, service300, lifecycle300; full unchanged defaultTitan300. Exact original markers/exit0/raw0/all4source-cache-HEAD-clean guards. All Main cases run ALONE. Actual Main primaries clean_shutdown/clean/lastsession_ended. |
+| Complete actual PCK9 | Same committed fixtures plus entry source-isolation guard/necessary Titan immutable test constants: foundation90/components120/lifecyclefixture120/accessidentity180/transformed180/fullDynamiccombat300/service300/lifecycle300/defaultTitan300. Source-empty path/cwd, actual Windows EXE PCK, same inputs/cases/markers/guards and Main primary endpoints. Main cases ALONE. |
+| Checkpoint and integration | SourceGO then clean paired safe exports300internal/360outer, actual trusted private template preflight, strict startupsWindows60/Linux300/extracted300 (exit0/exactoneSTARTUP_MENU_READY_OK), complete equalWin/Linuxmaps/intended two-script delta, exactLinux6members/modes/extractedELF and ZIPbytes, existing9predicate packageaudit, eight repo-local EXE/ZIP/notes/referencePNG +LinuxELF/TAR/exportJSON/notes. NativeWindows/GPU/device/listening/human/fullcraft/network/fullgame remain open; unchanged reference preview attributed. |
+
+First unexpected real failure stops dependents; retain operands and cause before
+any correction. Routine compiler/caller/assertion repair stays in this same
+window/cases/caps. No partial source-only merge, positive old-control substitution
+or blind warm retry. CI remains OFF. Accepted source must be contained in pushed
+main before exact-tip branch deletion; failed unique source/raw must be bundled
+and independently verified first. Task-root archive+closeout only at closure.
+
+### Historical Dynamic card6 attempt — PARKED at closure,f180bbae
+
+The following prior closeout is preserved as history. Its failed300s result
+remains failed; the accepted29a28e4 delivery above supersedes its queue status.
+
+Candidate **f180bbaeef499a7e2f167d222c1d127e3a0cfae0** remains unaccepted.
+Its Dynamic/GameFlow current-physical-pilot and single synchronous emission guards
+are archived; Main runtime/latest playable **7801f6b** remain unchanged.
+
+The baseline control actually accepts a stale callback: source1112, one real shot,
+target health100→50 in87.536s; the expected rejection assertion fails with all
+four source/cache/HEAD/clean guards true. The candidate's full ordinary combat
+journey passes **267.492s**, and full component-service journey **278.310s**,
+each exit0/marker1/raw0/all four guards and actual clean_shutdown/clean/
+session_ended primary. They preserve two physical sorties, third claim and normal
+Quit, and exercise actual50damage/once-only resolution, obstruction/friendly/self/
+miss/ownership refusal, native cadence/heat/recovery and reuse. Measured controllers
+retain Dynamic stronger launch and lower90/121 cruise/boost than Arrow94/132;
+original handling profiles, geometry and pulse definition stay unchanged.
+
+**Final full Main lifecycle gate fails its original300s cap:** exit124,
+**302.185s including owned-process reap**, marker0, timeout-only diagnostics and
+all four guards true. Destruction, occupied-home refusal, timer regeneration and
+stale controls pass in the prefix; the timeout occurs on the physical walk back toward the regenerated
+Dynamic at station waypoint62. Later physical reboarding/reuse/home/normalQuit is
+unperformed for this final run. Current source executes **13 of14 cases:12PASS,
+1TIMEOUT**; full Titan is **NOT_RUN** after the first failure. All9 actual-PCK
+cases, exports/startups/package audit/checkpoint/integration are **NOT_RUN**.
+Earlier11e lifecycle282.722s PASS remains historical and cannot replace this
+failed final gate.
+
+The final run used four independent silent functional jobs, including three full
+Main profiles, to reduce wall time. Their durations increased; the exact lifecycle
+execution-cost cause was not isolated. Concurrency is recorded as test context,
+not a uniquely proven cause. Reopening requires a demonstrated execution-cost/
+caller correction that preserves the complete original300s lifecycle and all
+other14source/9PCK/package gates. No blind retry, cap extension or partial delivery.
+
+Window **2026-11-18 03:59:39→05:14:39UTC,75minutes ALL-IN**. Owner03:44:02
+renewal remains **0/1 substantive corrections used**: source behavior stayed fixed
+through test-only support/open/reserve/seat/seal, supported foreign-claim placement
+and completed-physics heat-observation repairs. The final observer proves exactly
+60 lockout ticks and0.63 resumed heat (.35 recovery +.28 shot); original.30/.28/
+.50/1s/.35 values remain. Every prior caller/sampling failure is retained.
+Cleanup completed after **69.208891minutes**; final documentation/push
+cost is recorded in the adjacent closeout. No task allowance or deadline was reset.
+
+Verified archive `/srv/mudds-work/dynamic-gunship-combat-20261118/records.tar.gz`:
+**68,703,987bytes/379members**, SHA256
+`2ab6d063f32e714c4cdde71d304edb0127c60188e2c877f21d1921c7df588155`.
+All members/source bundle verified before exact-tip local branch and worktree
+cleanup; remote candidate branch was absent. Owned root contains only archive+
+closeout, no engine remains. Protected Paradox gunner local/remote c743 remains.
+Fullcraft/network/nativeGPU/device/listening/human/fullgame gates stay open;
+GitHub CI stays disabled. No automatic successor selected.
+
+### Station panel shader cold five-view rendering — PARKED, unmerged af5a29888
+
+No production, render or checkpoint delivery. Candidate
+**af5a29888f755b8f96bad14b14ac55a79cf3a84d** remains unaccepted;
+Main runtime/latest playable **7801f6b** are unchanged.
+
+Original source checks stopped at the triplanar station census: **36.235s**,
+exit143 on first diagnostics, success marker0, source/cache/HEAD/clean guards
+all true. Focused binding passed **3.861s**, exit0/marker1/raw0/all four guards;
+all **26 changed GDScripts** passed syntax checks. The causal correction restored
+ordinary dressing merges (Central13/12 and Modern32/20), but **all seven service
+couriers remain absent**. Ordinary mapped surfaces are **1529/45/243/1241**
+versus independently measured accepted baseline **1564/45/243/1276**: exactly
+35 missing courier bindings. Batches remain **231/151** versus required
+**214/134**. These gates were retained, not re-frozen to the failed candidate.
+
+The baseline's inherited1543 assertion was independently proven stale by exactly
+21 accepted static station additions (20 berth surfaces and one Aft stair
+shoulder); only those two global ordinary/0.30 columns were corrected. Baseline
+module/courier and batch expectations pass and remain unchanged. Initial candidate
+5f11a7d4d failures and baseline raw controls remain archived separately.
+
+Remaining source seam: routing and allocation audits run during synchronous
+construction while some late assignments are still native and other renderers
+already use proxies. That mixed resource identity can reject module allocation
+contracts before final binding. **The exact rejecting module report was not
+captured**; this is a source-backed seam, not a claim of a uniquely proven final
+cause. Reopening requires that exact report and preservation of construction-time
+allocation identities under an authorized correction allowance. No blind replay.
+
+Original window **03:22→04:52 UTC,90 minutes all-in**; latest owner03:44:02
+renewal **1/1 used**, earlier01:39:01-renewal1/1 and old1/1 remain historical.
+Cleanup completed after **36.4452327 minutes**; prior68.187 minutes retained,
+cumulative **104.6322327 minutes at cleanup**. Final documentation/push cost is
+recorded in the adjacent closeout. Remaining seven-suite dependents, full Titan,
+original five cold views90s, exports/startups, actual PCK gates and checkpoint
+are **NOT_RUN**. Original actual1280×720/FOV60 explicit views/default-chase ship
+FOV/poses/eight-frame waits/caps remain binding. No native/human qualification.
+
+Verified archive `/srv/mudds-work/station-panel-shader-20261118/records.tar.gz`:
+**12,871,392bytes/153members**, SHA256
+`1e85712b1a778c3f57fc57f7c3b6dbec0d6d997f4ce29aa830557e59b67901df`.
+Source bundle/all members independently verified before exact-tip local branch
+and both worktrees were removed; remote candidate branch was absent. Owned root
+contains only archive+closeout; no owned engine remains. Protected Paradox gunner
+local/remote c743 remains retained. No automatic successor selected; CI stays off.
+
+<a id="zenith-modern-lod-current"></a>
+
+### Zenith modern-airframe LOD integration — DONE,09e0ece
+
+Accepted **09e0ecef06343b59ae0a023f91d0a009636dae07**, merged/pushed as
+**cf3c8d7746c28d0f32785865fca58e2782d0c537**. Existing
+[CRAFT-ACCEPT-ZENITH/current-craft LOD](docs/ROADMAP_BACKLOG.md#current-craft-lod-contract)
+runtime member now registers complete modern near/far roots with the original
+48±5 selector. Far>53m/close<43m, exact bounds/dead band/nonfinite holds; both
+roots switch before the existing signal. Shared modern canopy, functional
+cockpit, navigation/plumes/damage, near geometry and all gameplay authorities
+remain. No second selector, collider or authority inside presentation roots.
+
+Actual static modern cost **25,472triangles/38submissions/29meshes close** versus
+**9,360/34/25 far** meets the original Zenith strictly-fewer/no-extra-submission
+contract. This is geometry-cost reduction, not measured native frame rate.
+Every macroform and outer bounds pass. Original current-craft25% initial budget
+for the seven other missing representations was not applied or relaxed here.
+
+Complete default source and actual Windows-PCK interceptor fixtures each pass
+**234assertions**, source36.084s/PCK29.295s under unchanged300s limits, exact
+original marker1/exit0/raw0 and all source-cache-HEAD-clean guards. Packaged fixture
+is byte-identical committed test plus entry isolation guard, blank source path.
+All old asset/collision/camera/canopy/anchor/weapon/cue/strict component berth/
+reset/resource/reentry cases remain. Quiet component/ShipyardWorld occupied-berth
+identities and atomic modern roots are exercised; literal fixture has no Player
+and records absence. No full GameFlow Main or ordinary pilot result is inferred.
+
+All10 original1920×1080/FOV45/four-frame Forward+/lavapipe/private-Xvfb images
+pass in **99.689s/120s**, all inspected independently: forward/aft close-far,
+actual controlled camera53/53.1/43/42.9 gives[0,1,1,0], open canopy close-far
+retains shared pose/interior. Full modern hull remains visible, no blank/double
+root; service/grille detail coarsens in far. Capture script changes only its
+output path. Original rendering/camera/settle/silhouette gates stay intact.
+
+Clean safe paired exports, trusted private template preflight, strictstartup3
+(each0/oneSTARTUP_MENU_READY_OK/raw0), exact Linux6members/modes/UIDs/extractedELF,
+equal1611entry complete maps, reviewed two-script delta+82 node_ids-only scenes/
+unchanged UID/class maps, existing audit9 and eight actual files pass independent
+source/release review. Preview is actual inspected forward-close. Main retains
+15usablecraft/15occupiedhomes. NativeWindows/GPU/device/human/audible, ordinary
+flight/Player/Main/fullZenith/fullcraft/fullgame gates remain open; CI disabled;
+all36 parent outcomes/ten phase gates stay open.
+
+Original null-index/BoxMesh failures remain historical. Two new fixture errors
+are retained:580 assumed12covertriangles;85 inferred108fromHeroShip while missing
+Zenith's virtual rounded-box override. Actual cover44triangles was measured;
+final test uses independent native face extraction, preserving the ancestor-
+visibility regression/all predicates/flag restoration. Neither error changed
+production geometry, original cases, budgets or limits. Source/release review
+acknowledges the incorrect intermediate inference rather than rewriting it.
+
+Window **2026-11-18 00:54→02:24UTC**,90minutes ALL-IN; owner23:37:41 renewal
+**0/1 substantive used**, historical1/1 and15.6837546667minutes retained. Current/
+cumulative actual cost in adjacent closeout. Verified archive
+`/srv/mudds-work/zenith-modern-lod-20261118/records.tar.gz`:
+**14,358,565bytes**,162members,
+SHA256 `ee7de8fd84dba4a0e95da1a0cad532be0315e89489c94bd7421cbd465f1f2368`.
+Includes prior240member archive, all raw/failures/capture10 and verified complete
+source bundle. Eight published artifact hashes verified. Accepted source was
+in pushedmain before exact-tip branch deletion. Owned process/worktree/branch/
+scratch removed; remote task ref absent; root only archive+closeout. Unaccepted
+Paradox gunnerc743 remains protected. No next card selected.
+
+<a id="fleet-audio-reentry-current"></a>
+
+### Shared hero damage-audio re-entry — DONE,7801f6b
+
+Accepted source **7801f6b9fce7afcdf95e9cd4ca5b883b3f288906**, merged/pushed
+**445987b17ca928d6173fc6808422e7247f9486bc**. Existing AUDIO-CONTENT[identified shared
+transition gap]/parent30, scoped repair complete. One production line restores
+_hero_fleet_audio binding through the existing terminal/current-tree-guarded
+restore path. After whole-hero re-entry, exactlyone parent damage callback
+returns to the same rig. Genuine impaired/failed/repaired component edges drive
+existing degradation/alarm and once-only cues; within-band changes add no replay.
+Detached production mutation is refused; retired bindings cannot affect the new
+current binding. Gameplay/repair authority, cue/profile/mix/voice owners remain.
+
+The exact strengthened existing hero fixture fails OLD6beb0085c production in
+6.116s:58assertions reached,16expected callback/cue failures, marker1 but exit143
+from first-diagnostic owned abort/reap. It is retained as a failure, not exit1 or
+acceptance. Final same fixture passes61assertions in source and actual WindowsPCK.
+Existing full Main fixture had stale10craft/9player/13source expectations; strict
+current15craft/14literal source identities/18sources replace them. Original six
+combat craft/all three whole-Main cycles/component cuts/LOD/audio/replay/terminal
+cases stay intact. First census failure36.371s and StringName-order assertion
+failure35.112s remain archived; explicit String lexical comparison repairs the
+latter without weakening exact identity. No extra substantive allowance used.
+
+| Frozen complete gate | Actual result |
+| --- | --- |
+| Source6: hero61/rig172/degradation13/component17/semantic27/Main311 | All exit0/marker1/raw0/all4guards,601assertions; Main95.661s |
+| Actual WindowsPCK5: identical runtime fixtures except entry isolation guard | All exit0/marker1/raw0/isolation1/all4guards,574assertions; Main87.342s |
+| Clean paired safe exports | Windows27.608s/Linux25.600s,exit0/raw0; actual private trusted template preflight |
+| Strict startup3 | Windows29.959s/Linux25.550s/extracted25.547s; exit0/exactoneSTARTUP_MENU_READY_OK/raw0 |
+| Complete maps/delta/package | Equal1611entries,one intended audioGDC+82typednode_ids-onlyscenes,noUID/class drift; audit9/eightartifacts PASS |
+
+GameFlow semantic fixture's raw-source wiring checks remain SOURCEONLY; it is
+not claimed as a PCK case. All six/five complete cases keep original300s caps;
+source/cache/HEAD/clean guards pass. Linux archive retains exact sixmembers/modes/
+UID0/extractedELF identity. Preview is the accepted09e0ece reference byte-for-byte,
+explicitly no new render or listening capture. NativeWindows/GPU/device/audible/
+human/fullcraft/fullgame and parent30 AUDIO-MIX remain OPEN/NOT_RUN; hostedCI off.
+
+Window **2026-11-18 01:59→03:14UTC**,75minutes ALL-IN; scoped substantive repair
+**1/1 used**, completed within it. Originating Arrow discovery/source/cumulative
+79.68100311666666minutes remain with that parked card. This repair grants no
+Arrow allowance reset, identity waiver, automatic retry or LOD delivery.
+
+Verified archive `/srv/mudds-work/fleet-audio-reentry-20261118/records.tar.gz`:
+**30,123,400bytes/262members**, SHA256
+`955615703aa981af569c8255187b278146778668e233708d95accefeccce10a9`.
+All members/source bundle/eightpublishedhashes verified. Accepted source was
+contained in pushedmain before exact-tip branch/worktree/process/scratch cleanup;
+owned root only archive+closeout with actual elapsed cost. ProtectedParadox gunner
+c743 remains. [Full delivery record](docs/history/ROADMAP_DELIVERIES.md#shared-hero-damage-audio-reentry-delivered-20261118).
+
+<a id="arrow-whole-lod-renewal-current"></a>
+
+### Arrow complete static LOD — PARKED at no-image capture timeout,8337feec1
+
+No Arrow runtime merge/checkpoint/delivery credit. Main runtime and latest playable
+**7801f6b** remain unchanged. Accepted shared audio fixed the lost rig callback;
+canonical epoch reconciliation verifies the deliberately replaced boarding-audio
+consumer while keeping every other cross-epoch node/mesh/material/child/listener
+record exact. All raw within-epoch identities and sameRig callback remain exact.
+The old re-entry failure below remains a failed historical run, not a pass.
+
+**All five complete source suites now pass** on8337feec17048bf1f0c6202aa3270e97a68580af:
+focused53.713s,fullDEFAULT86.125s,damage-cue48.730s,crown33.495s,core32.555s;
+each exit0/exactone marker/raw0/source-cache-HEAD-clean guards, original300s caps.
+Actual static geometry **12,374far/50,496close≤25%**, submissions **8≤119**. Both
+lifecycle epochs, exact boundaries/nonfinite/current-camera/cockpit, literal
+complete membership, resource/authority and real boarding/disembark cases pass.
+No geometry/production code changed in this causal resumption.
+
+**First required rendered gate FAILS:** default original two-view crown capture
+under privateXvfb/explicitx11/Forward+/Vulkan1.4.305/llvmpipeLLVM19.1.7/Dummy hits
+unchanged110s outer limit. Actual112.028s including owned reap,exit124/marker0/
+**zero images**, raw onlytimeout; source/HEAD/clean unchanged. No blocked function,
+draw/material/thread stack was captured. This establishes a no-image timeout,
+not a particular shader cause or native-GPU performance finding. Independent
+FINAL_GO/PACKAGE_GO withheld. No warm replay, renderer/material-feature waiver,
+image substitution or cap extension. Remaining whole10rendered views/PCK5/paired
+exports/startup3/maps/audit9/eight new artifacts are **NOT_RUN**, stopped here.
+
+**SAME original01:40→03:10UTC90minute ALL-IN window**, including intervening audio
+dependency delivery/resumption/cleanup; **1/1 substantive remains used**. No
+branch/root/task rename or goal continuation reset it. Before-window cumulative
+61.08108871666666minutes and earlier partial79.68100311666666 closeout remain
+historical; new closeout records continuous original-window wall time, including
+dependency work, without adding the partial window twice. Root's dirty-overlap
+import was rejected(clean=false); fresh clean import6.486sPASS. Three local type
+annotations repair a recorded compiler inference failure. Initial missing case
+file admitted no engine and was restored exactly; no cases/caps/predicates cut.
+
+Reopening requires cause evidence and a concrete plan for this fixed required
+capture to finish within its original cap under authorized scope/allowance;
+identical/warm replay is not justified by source passes. Ordinary/native/device/
+human/fullcraft/fullgame gates remain OPEN/NOT_RUN; hostedCI off.
+Verified archive `/srv/mudds-work/arrow-whole-lod-epoch-20261118/records.tar.gz`:
+**26,074,081bytes/115members**, SHA256
+`57971c3fe63d714b70e01fe7324fec4cdddd5efac65e57415b88632b5747a606`.
+Every member and complete source bundle verified; full raw source passes/failed
+render, invalid import/parser/orchestration history, prior archive and actual
+102-file failed render cache preserved. Cache is diagnostic raw, not cause proof.
+Owned worktree/branch/processes/scratch removed after fresh remote/ownership/
+exact-tip checks; only archive+closeout remain. ProtectedParadoxc743 stays.
+
+### Earlier Arrow shared-audio re-entry stop — failed712259ad4, historical
+
+
+Same unfinished card; no Arrow runtime merge/checkpoint/delivery credit. At this
+failed run, accepted playable remained09e0ece and Main runtime was unchanged;
+the shared-audio dependency has since delivered7801f6b as noted below.
+Source b79e59426 fixes the measured
+blanket AABB-extrema lock using exact directed coordinate constraints. Final
+712259ad4 adds failure-only operands; every original predicate remains intact.
+
+**Geometry now passes:** far **12,374** /close **50,496**triangles, **24.505%**,
+250below the unchanged12,624maximum; submissions **8≤119**. Actual2,630fewer
+triangles than previous15,004. Open-boundary grid, new closed-facet exact bounds/
+corners/winding test, complete actual renderer census/membership and epoch0
+boundary/nonfinite/quiet-authority/resource checks pass. This is a passing prefix,
+not completed LOD acceptance or a smaller delivered subset.
+
+Full focused source stops52.026s at retained Main re-entry; one diagnostic-only
+full same-case run52.020s preserves the failure and prints exact operands. Both
+exit143/marker0, original300s cap and all four source/cache/HEAD/clean guards pass.
+Actual Player/world/berth IDs, occupant/reservation, source1102 and empty host
+claim remain correct. No node/mesh/material difference occurs. Two signal changes:
+ShipAudioRig **loses** its parent component_damage_changed callback after detach;
+ShipBoardingArea intentionally replaces its BoardingSeatAudioBinding identity.
+The former is a real shared audio lifecycle defect: exit disconnects, retained
+re-entry restores runtime state without reattaching. The latter requires explicit
+reconciliation with this card's original all-listener identity contract; it must
+not hide the missing damage callback. Independent FINAL_GO/PACKAGE_GO withheld.
+
+Window **2026-11-18 01:40→03:10UTC**,90minutes ALL-IN, closed early at real failure.
+Owner01:39:01 renewal **1/1 substantive correction used**; prior61.08108871666666
+minutes/all failures/source retained. The eligibility review corrected the
+initial opportunity ceiling from1,671vertices to1,430actually entering the reducer;
+those estimates never supplied acceptance credit. Remaining four source suites,
+all12rendered images, PCK5, exports/startup3/maps/audit9/eight checkpoint artifacts
+are **NOT_RUN**. Ordinary/native/human/fullcraft/fullgame gates stay open; CI off.
+
+Shared-audio restoration is now accepted as7801f6b ([delivery](#fleet-audio-reentry-current)).
+At this earlier stop Arrow reopening still required explicit listener-contract
+reconciliation, subsequently completed without a new production correction; the
+latest rendered stop above now governs. All original cases/caps remain, including
+original cases/caps/cumulative cost. No automatic geometry tuning, silent signal
+filter, partial runtime merge or renamed allowance successor is authorized.
+Verified archive `/srv/mudds-work/arrow-whole-lod-renewal-20261118/records.tar.gz`:
+**16,710,009bytes /88members**, SHA256
+`35d5904062a7e9b9b77ccde4a27daa523e6874d07e0cfd6dbe25e695771441f5`.
+All members/source bundle verified; both raw failures/diagnostic/contributor data,
+old archive and full source preserved. Owned worktree/branch/processes/scratch
+removed after fresh remote/ownership/exact-tip checks; root contains only archive
+and closeout with actual cumulative cost. Unaccepted Paradox gunnerc743 remains
+protected. [Earlier geometry stop](#arrow-whole-lod-current) remains historical.
+
+<a id="arrow-whole-lod-current"></a>
+
+### Arrow complete static exterior LOD — PARKED,unmerged
+
+Unaccepted **7a33796ad4152bbfbafe77854964a673083dd7f4** is preserved in the
+verified archive below. Existing CRAFT-ACCEPT-ARROW/current-craft-LOD member stays
+open; Main runtime and accepted checkpoint **2cf0a3f** are unchanged.
+
+The previous typed ancestor-membership failure is corrected, and independent
+review corrected a passive denominator error: the original hidden MastStem
+contributed160triangles/one submission despite being invisible. Real initial-close
+surface/copy census now matches the snapshot exactly, preserving the hidden node
+and every original static member. No close geometry or acceptance budget changed.
+
+First actual focused runed62 failed at **29,416far /50,496close triangles**.
+One actual initialization traced128original source contributors summing exactly
+29,416; evaluated cut/opening skins, nozzles and fallback meshes retained close
+resolution. The sole substantive correction adds constrained runtime edge
+collapse per evaluated material surface, preserving open boundaries, feature
+chains/junctions, endpoint attributes, manifold links, winding and accumulated
+surface constraints. Existing cheap recipes, complete source membership, all
+close meshes, selector/cameras and gameplay authorities remain unchanged.
+
+**Final focused source fails the original cost gate:** far **15,004** versus close
+**50,496**, **29.713%** against the fixed25% maximum **12,624**; excess **2,380**.
+Submissions pass8≤119. Plane-grid reduction/exact boundary/orientation, independent
+visible census, hidden-mast preservation, actual healthy Main berth, full modern
+membership and the first0/100m authority/resource observations pass. Full boundary/
+camera/cockpit/lifecycle/suite completion is unproved. Exit143 after first-error
+abort, **45.616s including owned reap**, no success marker; source/cache/HEAD/clean
+all pass. Independent FINAL_GO/PACKAGE_GO are withheld. This is a real geometry
+budget failure, not another fixture/census error. No partial runtime is merged.
+
+The remaining four source cases, all12 original rendered images, PCK5, paired
+exports/startup3/maps/audit9/eight checkpoint files are **NOT_RUN**, stopped after
+this first required failure. No new visual/native/frame-rate/ordinary traversal
+qualification is claimed. Original300s component,90/110s capture and900/960s
+ordinary limits stay fixed. No ratio, silhouette, cutout, material, camera,
+geometry-error or deadline relaxation and no second geometry-tuning attempt.
+
+Selection **2026-11-18 00:20→01:50UTC**,90minutes ALL-IN, closed early at the
+final failure. Latest owner23:37:41 renewal **1/1 substantive correction used**;
+historical1/1 and26.8626971minutes retained. Root's initial mechanical typed-API
+charge was explicitly reclassified under the routine-repair policy, preserving
+both records; this was no new allowance reset. Current/cumulative actual cost
+is in adjacent closeout. Reopening requires fresh owner-authorized substantive
+allowance and a concrete plan removing at least2,380more far triangles while
+retaining all original geometry/topology/visual/runtime/package/cap requirements.
+An identical replay or another label cannot reopen this card.
+
+Verified archive `/srv/mudds-work/arrow-whole-lod-20261118/records.tar.gz`:
+**12,262,232bytes**,88members,
+SHA256 `801c458a5ccc17364e324c665f0552c930efbda0417a1eeffb261f4aa099afee`.
+All failed source/raw, original archive, contributor probe, accounting history
+and verified complete source bundle remain. Owned processes/worktree/branch/
+scratch removed; remote branch absent; owned root only archive+closeout. Separate
+unaccepted Paradox gunnerc743f585d remains protected. Native/human/fullcraft/
+fullgame gates stay open, hosted CI off. No next card selected.
+
+<a id="cinder-loadmaster-receipt-current"></a>
+
+### Cinder accepted Loadmaster receipt captions — DONE,2cf0a3f
+
+Accepted source **2cf0a3fb8b232ca13bea921abd1b3a7b2dbbf8e6**, merged/pushed
+as **d1f0b7b0f9aecdeb05d2b224b3a724283e8fcdb0**. Existing
+[COMFORT-CAPTIONS receipt member](docs/ROADMAP_BACKLOG.md#cinder-loadmaster-caption-receipt-contract)
+now publishes seat ID from the authoritative admitted assignment. Actual
+Loadmaster submit reaches both existing seat-occupied/manifest-ready cues through
+the production adapter/router/Director/GameFlow/HUD/one caption service. Both
+fresh captions retain exact text/HIGH/!/90; duplicate receipt adds none, normal
+release emits once. Client seat spoof still refuses; cargo/reward/movement/helm/
+navigator and network admission authorities are unchanged. Later Light/Dynamic
+content remains included. This closes the runtime component member only.
+
+All five complete source suites and the same five actual Windows-PCK fixtures
+pass under unchanged300s caps: producer17/router32/realMain48/networkbridge12/
+physicalcabin37 assertions,146each environment. Every actual exit0/original
+marker1/raw0/source-cache-HEAD-clean guard passes. Packaged fixtures are byte-
+verified exact committed tests plus entry source-isolation guard, run from blank
+source directories. No synthetic positive accepted receipt replaces real submit.
+
+Trusted4.7.1 Windows template was hash-verified at the actual private XDG path
+before export, resolving the October failure. Clean paired exports, strict
+startup3(exit0/exactoneSTARTUP_MENU_READY_OK/raw0), exact Linux6members/modes/
+extractedELF identity, equal1611-entry complete maps, reviewed one Cinder gdc
+change plus82 byte-proved node_ids-only scene changes/no UID-class changes,
+existing audit9 and eight actual checkpoint files pass independent source/release
+review. Preview is a byte-identical labelled6e15126 reference, not new caption
+render evidence. Ordinary native FIRE/full crew/network/world/COMFORT and
+nativeWindows/GPU/device/human/audible/fullgame gates remain open/NOT_RUN;
+hosted CI remains disabled. All36 original parents/ten phase gates stay open.
+
+Window **2026-11-18 00:00→01:00 UTC**,60minutes ALL-IN; latest owner23:37:41
+renewal **0/1 used**, prior1089seconds/18.15minutes and historical1/1 retained.
+Actual current/cumulative cost is in adjacent closeout. October typing/export
+failures and source are preserved, not rewritten as passes. Verified archive
+`/srv/mudds-work/cinder-loadmaster-receipt-20261118/records.tar.gz`:
+**12,617,693bytes**,130members,
+SHA256 `6582e7783acb57e41f02b86189f5c9ad5ebc3789913a9bcd6da8d4d0768838cc`.
+Source bundle and eight published artifact hashes verified. Accepted source was
+in pushedmain before exact-tip local branch deletion. Owned worktree/processes/
+branch/scratch removed; remote task branch absent; root contains only archive
+and closeout. Unaccepted Paradox gunnerc743f585d remains the protected branch
+exception. No next card selected.
+
+<a id="dynamic-cold-recovery-current"></a>
+
+### Dynamic card 9 cold recovery — DONE, f3cf6bb
+
+Accepted source **f3cf6bb06fa5f0920830afd7308440ac6d3db011**, integrated/pushed to main with fresh paired checkpoint.
+Dynamic saves an on-foot home preference; a fresh process retains supported
+station spawn/camera/control without restoring helm authority. The preference
+resolver accepts a sealed craft only when healthy, unpiloted, stationary and
+supported at its exact occupied home with live enabled unreserved access.
+Actual physical boarding still requires normal open access. Other craft,
+shared storage, four-field format, geometry and flight values are unchanged.
+
+Six fresh source regressions pass, including the full ordinary Main journey
+**175.447/300s** and lifecycle **308.593/360s**, with actual clean shutdowns.
+The eight real-file source cases prove committed/restarted walking/reboarding,
+legacy pilot/on-foot compatibility, actual directory refusal and retry, and an
+owned process killed after flushing 32 invalid temporary bytes. Its exact last
+committed primary survives; a separate reader recovers and retries normally.
+Unrelated FOV 87, actual tutorial progress and four Titan parcels remain intact.
+Actual final PCK repeats all eight cases and both complete original gameplay
+journeys in isolated empty source directories. Paired exports, three strict
+menu-ready startups, exact Linux archive/modes/extracted ELF identity, complete
+equal package maps, reviewed GameFlow-only production delta, all nine existing
+package predicates and eight actual artifacts pass independent review.
+
+Three existing safe-start negative-case warnings and one deliberate invalid-
+partial JSON parser error are narrowly reviewed and retained as expected;
+no unexpected diagnostic is accepted. The original source wrapper stopped on
+that expected parse diagnostic after all underlying cases passed. Independent
+completion verifies all 11,759 source files byte-exact, unchanged HEAD/clean tree,
+and all 323 cache entries/directories predating the actual baseline. The PCK
+runner records its cache hash before/after directly. No failed result is erased.
+
+Original **21:28:48 → 22:43:48 UTC, 75-minute all-in window** retained; correction
+**1/1 used** under owner 21:35:22 renewal. Actual failures/operands are retained:
+first fixture missed real Titan initialization; caller fixes address explicit
+bool typing and strict JSON float dictionary values. The first committed
+writer passed but reader exposed the real closed-access resolver gap. Closed
+access already blocked generic autoboarding; the sole production correction
+preserves the home preference and honest offer for a sealed craft without granting entry.
+No original route/assertion/cap is reduced. Native Windows/GPU/human/network,
+broader save/full-craft/full-game gates stay open; all 36 parents / 10 phases remain open.
+
+Owned worktree/process/branch cleanup complete; current remote task branch is
+absent. Unaccepted Paradox gunner branch remains protected. Source and all raw
+attempts are verified in
+`/srv/mudds-work/dynamic-cold-recovery-20261117/records.tar.gz`
+(**23,925,647 bytes**, **408 members**,
+SHA256 `77e170947bdc353fc6784da68ef541b92d36ef35d6fc2fa38e10fc3053a93076`). Adjacent `closeout.json` records actual all-in
+elapsed time, final pushed commits, artifact hashes and cleanup accounting.
+
+<a id="cinder-light-choice-current"></a>
+
+### Cinder Light role-choice card — DONE, 6e15126
+
+Accepted source **6e15126b2f07df22934c22e7a680829bf35916f4**, merged/pushed with a fresh paired checkpoint.
+Only Light approach/available gains the exact registry reading
+**FAST RESPONSE // HIGH DRAG WHEN COASTING**. Full craft identity and original
+instruction clauses remain across title/body; the complete literal rated-facts
+line remains, and the exact observed shape/state sits beside the final
+instruction. Titles measure 320/244px within 365–366; body 54/63px at normal 16/11px
+fonts inside the unchanged 396×112 card. Other craft/states and actual boarding,
+profile, weapon and save authorities remain unchanged. The original six global
+signatures/non-dominance/minimum 14 of 16 remain; Light's seventh speed signature
+has explicit small-band scope.
+
+All four full source suites and all four actual exported-PCK suites pass under
+the original 300s limits, with original markers, zero diagnostics and stable
+source/cache/HEAD/clean guards. Both Light states fit all six original viewport/
+scale cells with unchanged 1px body tolerance. The same opt-in HUD run executes
+every default case before producing the two required 1280/1920 available-card
+PNGs at UI 1; both were actually inspected, and final-commit images are byte-
+identical. This is the production HUD component setup, not ordinary world/native
+qualification. Legacy capture paths/registered sets stay unchanged.
+
+The first source run exposed the differentiation fixture's stale nine-craft
+census. It now requires all fifteen exact accepted identities and applies all
+original handling/separation/trade-off/signature checks to all fifteen, while
+retaining original-five colour/seating/interior cases. No production repair or
+case removal was needed. The exact test-only colour helper is inlined with
+byte-reconstructed identity solely for the PCK external fixture; every original
+assertion and duration remains. The registry fixture's isolation guard uses its
+actual `_initialize` entry point.
+
+Clean paired exports, three strict menu-ready startups, exact Linux archive/
+modes/extracted ELF identity, equal complete 1,611-entry package maps, reviewed
+four-script delta, all nine existing package predicates and eight actual files
+pass independent release review. Native Windows/GPU/human/Main cold-render,
+full normalized role budgets, other Cinder/full-craft/flight/art/network and
+final-game gates remain open; all 36 parents / 10 phase gates stay open.
+
+Owner 21:35:22 renewal supplied 0/1; the sole known-failure packing repair uses 1/1.
+Original **22:38:00 → 23:23:00 UTC, 45-minute all-in window** retained. Prior cumulative
+**50.5055364 minutes** stays historical; actual new and cumulative cost are in
+adjacent `closeout.json`. Source, all prior failed attempts and the actual stale-
+census failure remain in verified archive
+`/srv/mudds-work/cinder-light-choice-packing-20261117/records.tar.gz`
+(**21,962,945 bytes**, **146 members**,
+SHA256 `d8a299333ac9aac7d8ce968fd23ad40940f1c2ff69e3b6d0717fdaca8837bd49`). Owned process/worktree/branch/scratch cleanup
+is complete; remote task branch absent. Unaccepted Paradox gunner work remains
+protected. No partial registry/UI acceptance or font/card/content/case waiver.
+
+### Previous Cinder Light title/body attempt — historical, unmerged
+
+Candidate **1ef02d4a0f0f786bdc4ce581b392bc6a1b2b28b9** is unaccepted.
+At that stop Main runtime/latest playable checkpoint **ec8cfda** were unchanged. Full required
+HUD execution exits1 in**27.667/300s**, marker0, raw18FAIL diagnostics;
+source/cache/HEAD/clean-worktree guards remain stable. Dependent suites stopped.
+
+The exact trade-off in the retained normal16px title needs**369px**, while the
+actual label has**365–366px** across both viewports/all three scales. Production
+title clipping/ellipsis is enabled, so this is a real full-text fit failure.
+Available-body height fits after the move; Light approach still needs**73px**
+inside**63px** in every case. Complete approach instruction/facts/shape/state
+were retained and the unchangedbody1px tolerance fails. No font, card geometry,
+text/state content, viewport or scale case was reduced to accept it.
+
+One owner18:58:40-renewed correction**1/1 used** moved the old50134b4 extra
+trade-off line into the existing title for Light approach/available only.
+The original six-case available matrix and all other craft/states remain;
+current validation also checks complete approach title/body in each same cell.
+The first measured title-packing attempt fails; no alternative implementation,
+subset registry/choice delivery or automatic successor/reset is accepted.
+Remaining3source suites, two1280/1920 screenshots, PCK4, exports/startup3/
+maps/audit9/eightartifacts and integration are **NOT_RUN**. Full craft/normalized
+role budgets, other Cinder roles, native/human/whole-Main and finalgame gates stay
+open; CI remains disabled.
+
+Original renewed all-in window**20:58:50→21:43:50UTC2026-11-17 (45minutes)**,
+original300s suite/capture caps and prior**30.095minutes** remain preserved.
+Reopening needs an authorized bounded packing proposal that demonstrates the
+complete title/instruction/facts/exacttrade-off/state at normal16/11px fonts
+inside the same card under all six size/scale cells, then every original gate.
+No implicit allowance renewal or font/card/tolerance/case waiver.
+
+Verified archive `/srv/mudds-work/cinder-light-choice-renewal-20261117/records.tar.gz`:
+**7,851,217bytes**, SHA256 `589b73edf0e582dfe4fc132e2bd01570cbbf7ca6958ef7d073e358fba0cc487a`,
+**99members individually reread/hash-verified**, including exact verified source
+bundle, prior history/source, frozen contract, actual failed HUD raw/guards and
+root/implementer stop review. Adjacent closeout records actual/cumulative cost,
+pushed docs and exact owned branch/worktree/process/scratch cleanup. Unaccepted
+Paradox gunner backup remains retained. No code was merged merely for cleanup.
+
+<a id="dynamic-lifecycle-current"></a>
+
+### Dynamic destruction and reuse — card8 DONE, ec8cfda
+
+Accepted source **ec8cfdaf2e315ba89df1ceabab47c5a021517209**, merged as
+**da778c5c6d36660490abb96fae71b80fc7f6d1c1** and pushed. The actual solid shell
+retires under the shared destruction serial and returns on accepted reuse.
+Main permits healthy reuse only empty, supported, safely clear and OFFLINE at
+its exact occupied home, and dead reuse only through the matured existing
+regeneration transaction. Pending terminal collision retirement refuses before
+mutation. Healthy reset preserves the exact occupied home token before public
+signals; ordinary next departure releases it and landing acquires a fresh lease.
+No shared HeroShip changes, geometry/numeric-definition/weapon changes,
+duplicate craft, ledger or lease framework were introduced.
+
+Full source11 and actual source-isolated Windows-PCK7 pass unchanged cases/caps,
+exact markers, raw diagnostics0 and source/cache/HEAD/clean-worktree guards.
+Dynamic full Main lifecycle passes**295.544/360s source,265.443/360s PCK**:
+actual registered-opponent destruction, same-Player supported recall, competing
+lease delay, normal timed same-instance regeneration, recovered flight/home/
+exit, atomic healthy reset, third complete physical flight/home/exit and normal
+UI Quit. Exact occupied token stays valid during both callbacks with no berth
+release/reacquire events; nested reset refuses unchanged. All14other craft and
+home leases remain intact. Source/PCK service and Titan lifecycle regressions
+pass; every full Main primary persists clean_shutdown/clean/session_ended.
+
+Cold fixed nominal/dead/regenerated captures pass**12.980/90s**, full960×540,
+same camera/eight frames/privateXvfb+x11+Dummy. Fresh paired clean exports,
+strict menu startup3, exact Linux6-member archive/modes/extracted ELF identity,
+all1611 equal Windows/Linux payload entries, reviewed baseline delta and all9
+existing package predicates pass. Eight actual artifacts are published in
+repository builds/windows and builds/linux, including EXE/ZIP/notes/preview.
+Independent source/runtime/capture and final artifact reviews grant FINAL_GO
+and PACKAGE_GO. Windows PCK checks here use pinned Linux Godot; native Windows,
+GPU, audio, human readability and Main cold-render gates stay NOT_RUN/unresolved.
+This closes card8 only; durable fresh-process recovery/card9, save, multiplayer,
+full craft qualification and the original36parents/10phase gates remain open.
+
+Owner18:58:40 renewal**1/1 used** for the measured atomic healthy-home lease
+correction. Fresh all-in window**18:59:18→20:14:18UTC2026-11-17 (75minutes)**
+retained. Prior55.36456625minutes, failures, source and historical allowance remain
+preserved. Build-note wording maintenance correctly distinguishes source runs
+from source-isolated PCK runs; no runtime/check/threshold waiver.
+Verified archive `/srv/mudds-work/dynamic-lifecycle-renewal-20261117/records.tar.gz`:
+**34,953,965bytes**, SHA256 `5dcd19e83eb90f9a67e171f37761f20af8664b10d33f23fe034138c9f6a742d8`,
+**396members individually reread/verified**, including source bundle and
+all original parked source/raw records. Adjacent closeout records actual all-in
+and cumulative time, pushed Main and exact owned branch/worktree/process/scratch
+cleanup. Separate unaccepted work/paradox-gunner-1116 remains retained.
+
+Previous parked attempt (historical; superseded by accepted delivery above):
+
+
+
+Candidate **5ff419f615cc3b03199a4cec50123b55ef6ed80d** remains unaccepted.
+Main runtime and latest playable checkpoint **8b91aae** are unchanged. The
+candidate fixes separate-shell destruction visibility and occupied reset
+preflight, but fails the complete healthy ordinary-return reset requirement.
+
+Actual final diagnostic: reset commits, all17 health/body/camera/collider flags
+pass and component generation advances2→3. The actual home berth nevertheless
+becomes unreserved/unoccupied, with an empty current token while Main retains
+its old cached token. HeroShip reset cleanup calls
+`_end_landing_for_lifecycle(reset_for_reuse)` and releases the completed landing's
+retained occupied lease. A healthy physical craft without its exact owned home
+lease cannot satisfy this card. FINAL_GO/PACKAGE_GO are withheld.
+
+The focused lifecycle fixture passed19.474/120s on124c16d75, including immediate
+reset refusal during queued collision retirement, later reset before the old
+hide timer and all25 colliders enabled afterward. Full Main passed the actual
+registered-opponent destruction, supported same-Player recall, competing-lease
+delay, normal timed same-instance regeneration and physical next flight/home/
+exit prefix. It failed at healthy return reset; final reboarding/reuse/normalQuit,
+remaining source regressions, allPCK7, captures, exports/startups/maps/audit/new
+checkpoint remain unperformed. Prefix successes do not close the card.
+
+Original18:00:29→19:15:29UTC2026-11-17 all-in75minute window and every original
+case/cap remain. Sole substantive correction**1/1 used** fixed the measured
+queued-disable race; camera setup, bounded recovery-fall classification and
+compiler/diagnostic maintenance remain recorded separately. Reopening needs an
+authorized bounded atomic healthy-home lease-preservation correction plus the
+full unchanged acceptance matrix. No automatic reset or renamed successor.
+
+Source/raw/diagnostics and independently reviewed failure are preserved in
+`/srv/mudds-work/dynamic-lifecycle-20261117/records.tar.gz`:
+**11,188,546bytes**, SHA256 `b6b360fd797214bd3b18ed6196e6077b81c92f6a07ebb90da323dda9aa62bebd`,
+**164members individually reread/verified**, including a verified
+exact source bundle. Adjacent closeout records actual all-in time, pushed docs
+and exact task branch/worktree/process/scratch cleanup. No candidate runtime was
+merged or checkpoint published; only separate unaccepted Paradox gunner backup
+remains retained. Native/human/Main cold-render/full-craft gates stay open; CI off.
+
+<a id="dynamic-components-current"></a>
+
+### Dynamic five-component damage and service — card7 DONE
+
+Accepted source **8b91aaec5a2ce2ec0c9c280f043bc5c581a12a95**, checkpoint **8b91aae**. Real physical hits now
+select actual nose armor, both shoulder assemblies, central systems wall and
+both aft engine pods, with existing shared localized impaired/failed cues.
+Five existing ledger IDs/radii/health/stages/repair and adopted hull/handling/
+weapon settings remain. A candidate-only geometric routing guard maps either
+engine pod to the existing common engine channel; other attribution is inherited.
+
+Source11 and actual exported Windows-PCK5 pass: original access profiles,
+foundation, five-component controller/cue proof plus ten transformed engine-face
+contacts, full Dynamic two-sortie/third-board Main and full additional normal
+spawn/damage/airborne-refusal/own-home/passive-service/two-sortie/third-board journey,
+Titan component/Main and Paradox primary/definition/registry regressions.
+Every complete Main case ends by normal UI Quit with actual persisted
+clean_shutdown/clean/session_ended. Ordinary home service restores components,
+clears cues and regains fire while retaining damaged hull through exit/reboard.
+All original cases/caps and source/cache/HEAD guards remain.
+
+Clean paired exports/strictstartup3/exactLinux6/equal complete payload maps/
+reviewed delta/audit9/eight artifacts pass independent scoped FINAL_GO/PACKAGE_GO.
+Cold standalone nominal/impaired/failed images retain fixed960×540/FOV52/eight
+rendering frames; they hold actual post-hit snapshots with only staged craft
+physics paused. Automatic Main repair remains separately exercised. Main cold
+first-frame, native/human/readability/full-craft gates stay open/NOT_RUN; CI off.
+
+Original17:03:10→18:18:10UTC2026-11-17 all-in window remains. Actual failed
+473200271 left-engine→port-wing attribution and subsequent mechanical placement
+error remain archived; sole substantive correction1/1 used under owner16:53:33
+renewal. No deadline, geometry, radius, controller or acceptance relaxation.
+Verified archive `/srv/mudds-work/dynamic-components-20261117/records.tar.gz`:
+**35,865,519bytes**, SHA256 `054fd5e52885587a3f567e13f2b10c7e7d9988e6bfa9595294f6a6577b4194b1`,
+**300members reread/verified**. Adjacent closeout records final
+all-in time, pushed Main and exact task branch/worktree/process/scratch cleanup.
+Only separate unaccepted Paradox gunner backup remains retained. Dynamic card6
+full target/comparative-handling and later lifecycle/save/network/fullcraft remain
+open. No next task is selected by this closure.
+
+<a id="grounded-floor-contact-parked"></a>
+
+### Grounded slope contact — PARKED, unmerged
+
+Candidate **79c4d82211b6c342c1e9ada71ea327b8ffd3300c** is not accepted. Source10, PCK6,
+three strict startups and the existing nine-predicate package audit passed;
+all five complete Main journeys persisted clean_shutdown/clean/session_ended.
+The proposed shared Player runtime change is still unmerged and no new build
+was published. At that closeout, playable checkpoint1816be5 and Main15craft/15occupiedhomes
+remained unchanged; the separate Vortex berth stays parked.
+
+Two unresolved acceptance limits prevent publication:
+
+- The frozen unchanged Main threshold preview failed its cold90s limit. A
+  read-only diagnostic measured a deferred display override; the narrow caller
+  correction then enforced actual960×540/content960×540, exact camera
+  (43,3,18)→(43,1,24.8),FOV52 before drawing. That correct-view run also timed
+  out without an image. Actual software-renderer failure remains unresolved;
+  no camera, material, quality or time-limit workaround was accepted.
+- Exact new Main-route and full PlayerStep controls also PASS the old accepted
+  1816be5 executable. Therefore these cases do not deterministically exercise
+  the recorded ascending-contact failure, and their green results cannot prove
+  that this candidate removes it. Both positive old controls are preserved.
+  A deterministic old-fail/new-pass compound threshold transition is required
+  before the change can be called a qualified fix. Existing recorded contact
+  operands remain valid evidence of the earlier failure, not proof of repair.
+
+A seven-artifact physics-only review draft was independently checked, with
+preview failure explicit, but its scope question was withdrawn when the
+old-package controls exposed the additional regression-sensitivity gap. No
+owner preview waiver can replace proof of the runtime repair. FINAL_GO and
+PACKAGE_GO remain withheld. The draft and its binaries are archived, not
+published. No source, runtime or renderer goal receives completion credit.
+
+The original window was **2026-11-17 15:09:03→16:39:03UTC**,90minutes ALL-IN.
+Definition15:15:18 preceded15:24:03. Fixture compiler/gravity-baseline failures
+and all corrections remain retained. The sole charged correction1/1 changed
+only the new observation window to50–60 real ticks while preserving physical
+4m/1.3m endpoints and the original fullsuite300; runtime/tuning stayed unchanged.
+The task exceeded its deadline during archive/closure. Owned cleanup completed
+at16:43:37UTC, already94.57minutes; final push and full elapsed/overrun are
+recorded in `closeout.json`. Prior related berth cost30.1438699minutes remains
+attached, not reset away. No automatic renewal, renamed successor or blind retry.
+
+Verified source bundle, all raw/caller controls and candidate binaries:
+`/srv/mudds-work/ascending-floor-support-20261117/records.tar.gz`,
+**493467248bytes / 3046 independently reread/hash-verified members**,
+SHA256 **eb868791752ed7df5a4788ef9cad7001e14e5b8c6ba1d3dc78e07b315017088a**.
+Source was preserved before exact-tip deletion of its unmerged branch. Task
+worktree/processes/loose files are removed; the folder contains only the archive
+and `closeout.json`. Main is the only worktree. The unaccepted Paradox gunner
+local/remote branch atc743f585d0a70beb0e6100b34a47147d16280e08 remains explicitly
+retained. All36parent/ten phase gates and native/GPU/device/audio/human/readability/
+fullcraft/network/travelling-occupant gates remain open/NOT_RUN; CI stays disabled.
+No next task is selected.
+
+<a id="vortex-home-berth-parked"></a>
+
+### Vortex home berth — card3 PARKED, unmerged
+
+The candidate is **not accepted**. Production candidate
+**40c57f89208c69e7c1c2a4a14950888ac86997ba** and read-only diagnostic successor
+**e6b51e070391a86120dea0bc531b95bbe6983dc6** retain the proposed empty home at
+(180,.38,-30), signed14×28m deck,2.8m dogleg and conditional Utopia rail portal.
+New module/registry fields, exact old15 home snapshots, leases, closed whole-hull
+fit and complete departure/approach/chase-camera prechecks passed. The required
+full station walk failed before reaching the new geometry, so none of this
+candidate or its source-only prechecks is merged or counted as a delivered berth.
+Main remains **15 usable pilot craft / 15 occupied physical homes**, with current
+accepted checkpoint1816be5. Vortex still awaits its home and Main integration.
+
+Actual failure: on the unchanged Operations Pod threshold at
+**(42.98533,-.016553,21.79902)**, the actual radius.38/height1.94 Player capsule,
+queried with margin0/current mask7/self exclusion, intersects the threshold by
+**.0001095626576m**. Its scene/server/shape transforms agree. Completed frame860
+rises.001776m from the previous foot position at unchanged5.8m/s, on-floor,
+step_up empty; separate head query is clear and flat support below remains.
+The Player server pose is from the preceding frame, but substituting it would
+hide the current completed capsule contact against synchronized static geometry.
+One unchanged full-case diagnostic replay reproduced the exact contact and
+independent review confirmed **PARK_REQUIRED**. Original failed raw data remains.
+
+Existing Utopia tests use a query-only .005radius/.01height contact skin while
+preserving the actual body. This card explicitly froze an unchanged full-shape
+query, so adopting that skin, moving the observer, changing the route or raising
+an epsilon after failure would waive its requirement. A shared ascending-floor
+contact repair or alteration of the old threshold is outside the frozen ownership;
+Player and old station geometry changes are excluded. The one substantive
+production correction remains **0/1 unused**, not a permission to expand scope.
+No automatic renewal, renamed successor, subset acceptance or blind replay.
+
+Two earlier fixture-only errors are retained: explicit bool typing and a copied
+Katana-only receiver lookup. Their minimal corrections changed no production,
+route, body, fit, sweep or time-limit requirement. The full new-berth case reran
+from each clean successor and stopped at the first unexpected failure. No
+remaining source matrix, PCK, export, startup or rendered package gate was run;
+no new checkpoint was published. Definition was frozen14:44:46 before14:53:06;
+original window **2026-11-17 14:38:06→16:08:06UTC**,90minutes all-in, remains the
+accounting boundary. All prior accepted runtime remains unchanged.
+
+Closure: exact unique production/diagnostic source and all failed raw/caller
+controls are preserved in `/srv/mudds-work/vortex-berth-20261117/records.tar.gz`:
+**17741467 bytes / 119 independently reread/hash-verified members**,
+SHA256 **4acd6bafc35aabe8eb56c6ded822c41267c003201fda4bc90f38cd24cf79c03d**.
+The source bundle was independently verified before deleting the unmerged owned
+branch by its exact expected tip. Task worktree/processes/loose files are removed;
+the folder contains only this archive and `closeout.json`. Fresh remote tips
+and worktree ownership were checked before and after cleanup. Main is the only
+worktree; only the explicitly retained unaccepted Paradox gunner local/remote
+branch remains. Final push/time/cleanup proof is retained in `closeout.json`;
+no new playable artifact or roadmap completion credit is claimed.
+
+Reopening requires the actual shared ascending-contact gap to be resolved in an
+authorized bounded runtime task, then the entire original berth contract with
+its full routes, full-shape oracle and original caps. All36 parent outcomes,
+ten phase gates, native/GPU/device/audio/human/readability/full-craft/network
+and travelling-occupant gates remain open/NOT_RUN; CI stays disabled.
+No next task is selected.
+
+<a id="vortex-access-delivered"></a>
+
+### Vortex physical stern access and descending capsule recovery — card2 DONE
+
+Accepted source **1816be59e164d5f3862bb3c812ba4f83b2e028e2**, merged via **757b8bb852d43529fad6c63f3f2914e17183e706**, checkpoint **1816be5**.
+Same actual Player completes the full supported apron→physical side control→
+stern ramp→vestibule→aisle→helm approach→full return→seal/reopen route twice,
+separately at identity and translated(30,.38,-20)/yaw35. Source 38.772/38.991s
+and actual Windows PCK 37.698/37.627s, each within original180s caps.
+Every completed walking tick retains actual full-capsule/head clearance, support,
+continuity and interior registration/retirement. Closed/unsupported/active-engine
+refusals remain; the fixture's engine-state checks use existing direct setup and
+do not establish an ordinary seated pilot journey. No new pilot claim/release,
+passenger, berth, Main or travelling-occupant qualification is claimed.
+
+Measured original failure: descending helper early-accepted a correction length
+.00193043 and contact depth .000387543 below safe_margin .002 while the unchanged
+capsule still intersected SternRampFirstCollision. Scene/server geometry agreed;
+no envelope or clearance waiver was justified. Shared Player recovery now tests
+its unchanged full shape at the recovered transform with margin0/current mask/
+self and actual exception exclusion before success; if contact remains it uses
+the existing positive-up projected correction. Existing four attempts, maximum
+lift/descent, tangent, normal, headroom, wrapper and remote-support guards remain.
+No capsule shrink, tolerance inflation, gravity/mask/reach or route/cap change.
+Vortex closed/deployed/intermediate collision/render geometry remains inside the
+original envelope and deployedz≤12.0001; all16 approved tuning fields preserved.
+
+Source9/PCK6 pass exact committed fixtures, all original cases/caps,
+exit0/one marker/raw0/source-cache-HEAD guards. Full existing Player step suite
+retains shallow/jump/headroom/thin-pad/remote/cache/wrong-frame cases and adds
+real convex1:4 full-capsule-clear descent in both frames. Complete source Titan,
+Katana and Utopia Main journeys and complete packed Titan/Katana Main journeys
+all persist actual clean_shutdown/clean/session_ended. Source fixture adapters
+add only source isolation and exact excluded literal data, without runtime edits.
+
+Clean paired exports, strictstartup3, exact Linux6members/types/modes/ELFidentity,
+complete equal Windows/Linux maps, actual accepted1a8c084 baseline delta and all9
+package predicates pass. Three original cold fixed960x640/FOV52/eight-frame views
+pass in 10.191s/90total, privateXvfb/x11/GLES/Dummy; root/reviewer inspect actual
+images. Independently reviewed eight artifacts are in repository builds, not
+Downloads. All15Maincraft/homes remain. NativeWindows/GPU/device/audio/human/UI/
+fullcraft/network/travelling occupants remain NOT_RUN/open; full Main rendered
+shader coverage remains open. CI remains disabled.
+All36parents/10phasegates remain open. Previous failures and cumulative cost are
+retained; owner renewal supplied one substantive correction, now1/1 used.
+
+Closure: source/runtime/test changes are contained in pushed Main **13516a0e60fcf1c80f4f4bf5bccb4a1878d0595b**.
+Verified source bundle and all raw results/caller controls are retained in
+`/srv/mudds-work/vortex-access-20261117/records.tar.gz`:
+**37127429bytes / 488 independently reread/hash-verified members**,
+SHA256 **9eafdc0771c549d31bd4d3e5d0b9bfdcbd482a5acd9d1e0bfc2ff2fa7970aebc**.
+Owned source branch/worktree/processes and loose task files are removed; the
+folder contains only this archive and `closeout.json`. Fresh remote tips and
+registered ownership were checked before exact-tip deletion. Main is the only
+worktree; the unaccepted Paradox gunner local/remote branch
+`work/paradox-gunner-1116` atc743f585d0a70beb0e6100b34a47147d16280e08 is explicitly
+retained. Final push/time/cleanup/artifact proof is recorded in `closeout.json`,
+including the original13:47:48→15:17:48UTC window and prior49.296159minutes;
+no historical cost or failed case was reset away.
+
+No next task is selected. Remaining Vortex work begins with its actual reachable
+home berth; Salyut berth/Main and other named incomplete runtime cards remain open.
+
+<a id="katana-main-pilot-delivered"></a>
+
+### Katana fifteenth Main pilot craft — cards4/5 DONE
+
+Accepted source **1a8c08427e2c7e501f23f567a235e71ed655d1eb**, merged via **477b744b4743b7d42d4109af98fc36ee3be2b18e**, checkpoint **1a8c084**.
+Actual Main Katana owns its delivered exact home(72,-.02,-30), giving15craft and
+15occupiedhomes. The same ordinary Player completes Boot/Begin Shift/fullstation/
+portcanopy/ramp/helm, two usable flight/approved pulse/strict home/OFFLINE/inside
+release/full port walks, third normalclaim/release/exit and the full original
+station reverse to spawn/normalUIQuit. Source190.61s/300 and actualWindowsPCK183.438s/300,
+claims3/releases3; every Main run persists clean_shutdown/clean/session_ended.
+No body/pose/velocity/mask/gravity/clock forcing substitutes for ordinary play.
+All14oldcraft/sourceIDs/settings/poses/currenthomeowners/tokens remain intact.
+
+Main-only pilot_weapon_fitted enables unchanged approved Arrow hitscan480m/24/
+.38s, unique1114, onecentre muzzle(0,1,-6.2); original standalone default stays
+unarmed. Actual approved firing is usable, not target-damage/combat qualification.
+Rigid authored shell stays aligned with physical collision through turns; separate
+cosmetic presentation ownership retains all original vertices/materials/paths and
+16trial fields. Physical approach/exit requires exact current home/lease/actor/
+area/seat/body/support/OFFLINE and pre/postopening revalidation. No travelling
+cabin, crew fittings or cargo authority is added; network qualification stays open. Eye query uses the same authoritative physics snapshot as collision,
+unchanged.1m sphere/no exclusions, MainWORLD|SHIP/standaloneSHIP; no pose writes.
+Console actual15rows+header glyphbounds1.0912×1.408m fit3.76×1.46m screen at the
+unchangedfont40/pixel.0016, without shrinking text or changing authority.
+
+All source18/PCK6 frozen cases pass exact committed fixtures, original caps,
+exit0/one marker/raw0/source-cache-HEAD guards. Source includes original foundation/
+both full access/actual occupied Katana berth, definitions/boarding/complete station
+registry/feedback/console/allfiveoldermodernhomes and complete Katana/Utopia/Dynamic/
+Titan Main profiles alone. PCK repeats full Katana Main/foundation/access2/berth/
+Titan; adapters add only raw-source guards and exact excluded data inlining.
+Clean paired exports/strictstartup3, exactLinux6members/modes/extractedELFidentity,
+complete equal package maps and accepted7a8f012 reviewed delta, original three
+cold fixed960x540/eightframe actual Main views(78.956s/90 total), audit9/eight
+published artifacts pass independentFINAL_GO/PACKAGE_GO. Captures retain the same
+camera poses/FOV and actual Main ship; only unrelated presentation cards cleared,
+baseHUD/objective/radar retained. Images do not qualify ordinary play/UI readability.
+
+Selected12:46:24→14:16:24UTC90minutes ALL-IN from first mapping through final
+owned cleanup; definition12:58:28 before13:01:24. Production correction0/1.
+Comparative handling/actual target damage/service/destruction/save/recovery/network/
+fullcraft/nativeWindows/GPU/device/audio/human/UIreadability/fullMainshader gates
+remain open/NOT_RUN. All36parents/10phasegates stay open; CI remains disabled.
+Final archive, actual all-in cost and branch/process cleanup are recorded below.
+
+Verified task archive `/srv/mudds-work/katana-main-20261117/records.tar.gz`:
+**44433454bytes**, SHA256
+`0262fb82d0f4f4a552b1bddf6708f9db3b5ebb031988e77e50bf9d52fdb2476a`;
+**906members** read/hash-verified, including exact source bundle, all18source/
+6PCK results and actual primary stores, original cold views, complete package maps,
+reviews/audit9/eightartifact hashes and publication proof. Archive/owned cleanup
+completed2026-11-17T13:46:11.131019+00:00 at59.786minutes from12:46:24UTC;
+final documentation/push/verification time is included in closeout.json's final
+confirmation. SourceC is contained in pushedMain and identical to its runtime/tests.
+Task worktree removed clean, local branch deleted by exact-CAS, remote task branch
+freshly confirmed absent; owned Godot/Xvfb/supervisor processes gone. Scratch folder
+retains only archive+closeout. Only Main worktree and the unaccepted retained
+Paradox gunner c743f585d0a70beb0e6100b34a47147d16280e08 local/remote branch remain.
+No next task branch opened here. Production repair0/1; no failed gameplay attempt
+or extra evidence version was substituted for this delivery.
+
+<a id="katana-home-berth-delivered"></a>
+
+### Katana reachable empty home berth — card3 DONE
+
+Accepted source **7a8f01284f2f1d00becf7ed4ae16364e08c30711**, merged via **8b22418c745c5be5bc9c066bd9e985f3bc9a09e5**, checkpoint **7a8f012**.
+Same retained adopted module now integrates with all newer Dynamic/Utopia work.
+Signed18m deck at(72,-.02,-30),2.8m connected dogleg spur, supported port apron
+and reachable physical control endpoint are present in actual Main. The normal
+Main-spawn Player walks the entire unchanged station/spur/Habitat-detour route
+and fully reverses it without body/pose/mask/gravity/clock forcing. Katana remains
+standalone/not spawned or selectable in Main; Mainpilot is card4, not credited.
+All14occupiedhomes/craft/poses/owners/tokens and routes remain. Result15physical
+homes/14occupied/14Maincraft; graph13modules/slots/hubends and69route markers.
+
+Fullnewberth source97.747s/240 and actualWindowsPCK91.153s/240 prove the complete
+ordinary route plus independent actual Katana closed/deployed receiver fit,
+exclusive leases/strict-miss/wrongtag/foreign/stale refusal, unchanged complete
+4mlift/18mforward/assist hull/camera/neighbour sweeps and actual support. Added
+Dynamic floor/rails remain below that exact tested lane; no historical empty
+queryvolume is claimed. Full source13 andPCK5 pass same committed fixtures,
+original cases/caps and clean source/cache/HEAD guards, raw0/exactonemarker/exit0.
+FullTitanMain alone source164.836s/300 and actualPCK158.223s/300 both persist actual
+clean_shutdown/clean/session_ended. Source includes every existing modern-home
+case, definitions, full route registry/authority mutation and feedback-world;
+PCK includes fullnewberth/foundation/bothfullaccess/Titan. No subset acceptance.
+
+Cleanpairedexports/strictstartup3, exactLinux6members/modes/extractedELFidentity,
+complete equalWindows/Linux maps and current45ae175 baseline reviewed delta,
+original three cold fixed960x540/eightframe Main views(78.501s/90 total), package
+audit9/eightpublished artifacts independently accepted. Geometry-staged Katana
+preview is separate from ordinary Player proof. NativeWindows/GPU/device/audio/
+human/fullcraft remain NOT_RUN/open; CI stays disabled. All36parents/10phasegates
+remain open. Existing Salyut shader and unaccepted Paradoxgunner gates stay open.
+
+Owner05:12:56 reset supplied fresh0/1 for the earlier02:22:39deadline stop.
+Original92.3885483minutes, every caller/capture failure and source archive remain
+historical; this delivery uses the fresh11:42:40→13:12:40UTC90minute ALL-IN card.
+No production correction was needed. A pre-engine runner setup error and the initial UI-obscured captures are retained.
+Existing tutorial-dismiss/help-close actions clear only those overlays for the
+same cold cameras/FOV/eightframe/90s view contract; baseHUD/objective/radar remain.
+Final exact archive/cumulative cost/branch/process cleanup is recorded below.
+
+Katana card3 archive and cleanup completed **2026-11-17T12:44:00.203054+00:00**:
+new window **61.337minutes** through owned cleanup; previous attempt
+**92.388548minutes**, cumulative through cleanup
+**153.725minutes**, all retained rather than reset away. Final
+publication/confirmation cost is included in the closeout's final timestamp.
+Verified archive `/srv/mudds-work/katana-berth-renewal-20261117/records.tar.gz`,
+**77591670bytes**, SHA256
+`cbf06a8041d4988ffdf2f52cc16b59302a3a19e0029d205d2725f467a14343ad`,
+**3745members** read/hash-verified, including accepted source bundle,
+all runtime/export/visual/package inputs and rejected caller attempts. All eight
+published artifact hashes match; accepted source is contained in pushedMain.
+Clean task worktree removed and local branch exact-CAS deleted after archive
+verification; remote task branch absent, owned processes gone. Root scratch
+retains only archive+closeout.json. Only retained branch exception is unaccepted
+Paradox gunner c743f585d0a70beb0e6100b34a47147d16280e08 (no worktree).
+No next task branch has been opened.
+
+### Utopia physical terminal return — card7 PARKED, unmerged
+
+Selected **2026-11-17 23:10:00 → 2026-11-18 00:40:00 UTC**,90minutes all-in;
+closed early after the first required final-source timeout. Unaccepted candidate
+**5011845e8fcbc6e599d5210019bc2a7f2ecc4980** is recoverable in the verified
+archive below. Main runtime and latest accepted checkpoint **6e15126** are unchanged.
+
+The actual native cause was an upper stair-edge contact blocking the original
+.35m floor snap: UP-normal.633686 was below the original50degree walkable limit,
+while the lower tread was.14077m beneath the unchanged full capsule. Candidate
+six visible/collision nosings preserved original tread centres/tops, body owners,
+support points and the repaired platform. Exact production geometry accounting
+and both real test consumers were migrated explicitly before the definition
+cutoff; original controller, body, masks, gravity and per-tick safety checks stayed.
+No geometry or gameplay from this candidate is accepted or merged.
+
+Actual source5011845 reached the terminal, refused absent custody without stock/
+payment mutation, walked the full reverse route, reboarded, flew/fired home,
+landed strictly at its own berth, shut OFFLINE and physically exited. Measured
+support-shape evidence proves ascent/descent on all six nosings. Ordinary motion
+stayed below.2m, with honest0/0 large-step/down-snap exceptions. The fixture's
+artificial nonzero-exception summary was explicitly replaced by exact six-stair
+traversal coverage; all original per-tick safety/exception validators remained.
+Normal hover/brake prepared the same home endpoint after actual84degree tilt
+exceeded its unchanged70degree limit; no pose forcing or admission relaxation.
+
+**Final required MainSupply failed:** exit124,301.989seconds including owned
+process cleanup, no success marker, sole diagnostic `suite exceeded timeout`.
+The binding300s cap stopped the final station walk after waypoint109, at
+(68.49406,.381669,37.99847). Remaining station return/spawn/normal UI Quit and clean
+primary are unproven. Source/cache/HEAD/clean guards all passed. Earlier type,
+home-attitude and summary failures remain archived. The remaining eight source
+checks, PCK3, cold geometry3/90s, paired exports/startup3/maps/audit9/eight artifacts
+and integration were **NOT_RUN**, stopped after this first required failure.
+Independent FINAL_GO/PACKAGE_GO were withheld; there is no partial geometry merge.
+
+Latest owner **23:37:41 renewal remains0/1 used**; the previous21:35:22 stair
+repair1/1 is historical. Prior127.4669150167minutes are retained; actual current
+and cumulative elapsed costs are in adjacent `closeout.json`. Reopening requires
+a demonstrated execution-cost reduction preserving the entire route, original
+checks and300s cap, or an explicit owner acceptance-cap decision. Unused allowance
+alone does not justify a blind replay, route cut or clock change.
+
+Verified archive `/srv/mudds-work/utopia-supply-return-20261117/records.tar.gz`:
+**26,653,722bytes**,138members,
+SHA256 `817f04e855525fa9a9c06a88331bf3da4beedfa3b6e78b7d90304a7adf036117`.
+Includes all failed raw results, previous history and verified source bundle.
+Owned engines/worktree/branch/scratch are removed; remote task branch absent;
+owned root retains only archive and closeout. Unaccepted Paradox gunner
+c743f585d remains the protected branch exception. Native/human/full-craft,
+custody/network/full-game gates stay open; CI remains disabled. No next card selected.
+
+### Utopia physical Cinder supply destination — card7 PARKED, unmerged
+
+Latest candidate **127cc2b26a97b6496159d03f939e04331cf78778** is unaccepted.
+At that stop Main runtime and playable checkpoint **ec8cfda** remained unchanged. The original
+complete route stops on reverse terminal stairs after a real forward visit;
+FINAL_GO/PACKAGE_GO are withheld. No subset is merged or checkpoint published.
+
+Actual source MainSupply127 exits1 in**186.876/300s**, exact source/cache/HEAD/
+clean-worktree guards pass. It reaches every original forward waypoint,
+including previously blocked408 and exact terminal409; the same supported Player
+uses real terminal E and receives absent-Utopia-custody refusal with original
+stock/payment unchanged. On the reverse walk at
+**(58.92194,-65.55945,-684.1812)** the original per-tick grounded condition fails.
+Capsule/head clearance is valid and the unchanged centre ray finds actual
+TerminalApproachStep2 with UP normal atY-65.7, about**0.14055m below** the feet;
+`is_on_floor()` is false. Full reverse/reboard/second flight/home/station return/
+normal Quit remain unproven. This does not establish missing floor or a usable
+return. Existing canonical Cinder may tolerate brief stair air time, but no
+support/airborne condition is waived or marked passed here.
+
+The one renewed production correction**1/1 used** repairs a measured collider
+blocker: the old square terminal platform obscured the third tread, creating
+**0.3481m rise** above the unchanged0.30m step limit. Same-pose actual collider
+queries identify TerminalApproachPlatform. The approach-aligned platform now
+retains its exact centre/top4.65 and width2.4 with depth1.2; render/collision
+geometry match. Same-pose raised path clears, actual full-capsule footprint and
+all original route support points remain supported, and the real forward walk
+now reaches the terminal. The staged native step result at the old slide-derived
+pose remains{} honestly; it grants no ordinary journey credit.
+
+Earlier predicate failures are preserved: actual fullcapsule Step3contact proves
+an empty centre ray was a tread-edge sampling mismatch. The minimal final oracle
+keeps original valid rays and uses current live-Cinder fullbody zero-motion
+walkable contact only when the ray is empty. Unnecessary global zero-overlap/
+recovery-norm guards were removed after measured counterexamples; the original
+body/head/continuity/route/caps remain. A separate staged actual-muzzle rigidpose
+has forwardworld error0 but inverse-local error0.000122698>.0001; final source
+uses physically equivalent world-forward comparison at the SAME.0001 plus exact
+muzzle fitting/authority/profile checks. This proves the inverse criterion can
+fail; it does **not** classify the earlier232 aggregate whose request operands
+were absent. No Player/HeroShip, body shape/mask/gravity, pulse tuning, cargo
+custody, stock or payment authority change is accepted.
+
+All remaining7source profiles, PCK3, fixed cold views, exports/startup3/maps/
+audit9/eightartifacts and integration are **NOT_RUN**. The conditional pipeline
+stopped at its first required Main failure. Existing native/human/fullcraft/
+cargo/save/network gates stay open; CI remains disabled.
+Original renewed all-in window**19:49:18→21:19:18UTC2026-11-17 (90minutes)**,
+original acceptance cases/caps, prior58.742748minutes and historical failures
+remain retained. Owner18:58:40 renewal is used once for this unfinished card;
+no automatic successor/reset/retry is selected. Reopening requires actual
+reverse-stair contact/settlement proof and causal reconciliation of the original
+supported-walk condition without body/route/clearance/cap shortcuts, then every
+original gate. The exhausted renewed production allowance is not replenished.
+
+Verified archive `/srv/mudds-work/utopia-supply-renewal-20261117/records.tar.gz`:
+**20,170,013bytes**, SHA256 `fd02797483c34e5a2f006981b5cea280b7185f9e7927467a0df3074603b51a2c`,
+**322members individually read/hash-verified**, including exact verified source
+bundle, prior archived source/raw, all current failed/diagnostic operands,
+frozen contract and independent final-stop review. Adjacent closeout records
+actual/cumulative cost, pushed docs and owned branch/worktree/process/scratch
+cleanup. Only unrelated unaccepted Paradox gunner backup remains retained.
+Main stays15 usable pilot craft/15 occupied homes; all36parents/10phase gates open.
+
+Previous parked attempt (historical):
+
+
+
+Baseline **d74eb350aa6b88f3a398773d87dac271254e2fac**, branch
+`work/utopia-supply-access-1117`, worktree
+`/srv/mudds-work/utopia-supply-access-20261117/worktree`.
+Window **2026-11-17 10:43:37→11:58:37UTC**,75minutes ALL-IN includingmapping,
+implementation, focused/ordinary source+actualPCK checks, safeexports/startup3,
+captures/audit/review, merge/push/archive and exactownedcleanup. Definition frozen
+10:53 before10:58:37limit. Production repair0/1; no automatic successor/renewal.
+HIGH implementer owns exactaccess/dockselector/narrowGameFlowexit/actorhandoff and
+nearestfixture; HIGH reviewer; root engines/release/integration/docs/cleanup.
+
+Physicalroot Accesslocal(-29,2.9,0),yaw0, unchangedexistingdeck. Full Utopia deployed
+boundsx[-33.5,-24.5]/z[-8.5,12.5], alloriginalsupport rays, sternapron13.3→existing
+connector(-24.3,13.75)→actualterminal/fullreverse. Exact Utopia-owner verticalstaging
+and4mdeparturelift only; oldJovian/Haulerposes/leases/captures/lifts remain unchanged.
+Normal approach above exactroot stays within unowned/leasedcapture overlap; realL
+reserves candidatepose, no previewowner redesign. Both pre/post physicalexit gates
+allow ONLY exactcurrentlive CinderAccesssharedberth/strictUtopialease/instances/parent.
+After actual disembark completes, register PHYSICAL actor in access; binding STILL
+refuses cargo_source_unavailable with unchanged manifest/stock/payment. No card8
+custody grant, new stock store, schema or validator. Chairs remain HOME-only.
+
+Distinct existingfixture --main --supply300 starts realBoot/Player/fullstation/
+helm; realoutboundpulse/normalCinderL/OFFLINE/fullsternwalk+seal/actualterminalE
+refusalnocustody/reversewalk/reboard/secondrealflightpulse/stricthome/OFFLINE/
+fullphysicalexit/fullstationreturn/normalQuit, claims2/releases2. Source and actual
+WindowsPCK same300; defaultoriginalcompleteMain300 remains unchanged. No actor/
+craft pose/velocity/mask/gravity/clock forcing or directpositiveclaim qualification.
+Everycompleted unseatedtick requires actualcapsule/head/support/continuity. Original
+wholeCinderAccess source1200 remains required. Frozen source8: newMainSupply300
+first, then CinderAccess1200/streamedbinding300/nearbyactivity300/material300/
+worldgeometry300 in isolated pairs, then completeoriginalMain300 and localCrew300
+alone. ActualWindowsPCK3: same committed newSupply300/originalMain300/localCrew300,
+each alone with source-isolation guard. Existing input-only CinderAccess uses its
+canonical privateXvfb/x11/dummy-renderer invocation. Release: pairedcleanexports,
+strictstartup3, equalcompletepackage maps + reviewed baseline delta, Linuxexact6
+members/modes/ELFidentity, packageaudit9/eightartifacts and independentFINAL_GO/
+PACKAGE_GO. Three supplygeometry views retain full authoredcluster+actualterminal,
+960x540/8frames/privateXvfb/x11/GLES/Dummy,90stotal; geometry-only staging gives no
+ordinaryflight credit. Native/human/fullcraft and cargo/supply remain open.
+
+Retained attempts before any correction:829d75d parser fails six inferred fixture
+types; explicit type-only6ba10a6 compiles then fails cockpit eye clearance during
+actual outbound flight. Diagnostic-only5fa3d3d confirms requiredlocaleye unchanged
+and only owning BowWindshield hit at~38m/s;0b57163 records exact PhysicsServer vs
+scene transforms before classifying cause. No tolerance/mask/route/geometry change
+or production repair has been spent. Original failed raw, inputs and source remain
+under the task root; no accepted supply-port result is credited yet.
+
+Actual0b57163 proves physics body snapshot lags scene translation exactlyvelocity/60;
+8d84057 fixture-only query alignment keeps exact .1m sphere/masks/no exclusions.
+Actual full flight/strict Cinder landing/inside release/deployed geometry pass,
+then literal universal<.2m walking assertion fails at connector stairs. da8c832
+records exact same-frame real controller step: rise.29975/advance.4/distance.499866,
+unchanged body/shape/masks/gravity. Independently reviewed b938569 keeps ordinary
+<.2m and admits only exact same-frame identified/live-bounded controller steps or
+negative≤unchangedfloor_snap supported snaps on actual canonical Cinder floors;
+full capsule/head/support/adjacency checks remain, both directions required.
+These are explicit fixture contract corrections, not a passing claim for the
+failed literal assertion. Entire unchanged route/source8/PCK3/release remains
+required on b938569; production repair0/1 and original11:58:37 deadline unchanged.
+
+**PARKED, unmerged — b93856964b5a8dbf9ca41dd7d0c56e4e337d84c7.** Full actual
+source flight/strict Cinder landing/inside release/deployed geometry pass, but
+walking stops at the third connector stair: point(35.68452,-66.1997,-684.6524),
+actual capsule overlaps=[] and central support ray={}. Actual capsule contact
+versus a centre-ray miss just before the tread edge remains UNRESOLVED; no full
+terminal visit/return, source8/PCK3 or release acceptance. No checkpoint was made,
+no production source merged and no roadmap delivery credited. Production repair
+0/1 remains unspent. The remaining original window cannot fit a causally repaired
+fresh full delivery; no automatic successor or renewed window is selected.
+
+Verified archive `/srv/mudds-work/utopia-supply-access-20261117/records.tar.gz`,
+**30427277bytes**,SHA256
+`0dec660c651e5e8664244c30b6883187b3daa256dfce2ea38b4293a8d48e7e91`,
+**169members** read/hash-verified, retains exact committed source bundle,
+every failed attempt/actual operands and frozen checks. Clean task worktree removed;
+local source ref deleted by exact-CAS after archive verification, remote task ref
+confirmed absent; owned engine/supervisor processes gone. Root folder retains only
+archive+closeout.json. Archive/cleanup took57.540minutes from10:43:37UTC;
+final documentation/push cost is included in the closeout's final timestamp.
+Unaccepted Paradox gunner c743f585d remains the sole retained task-branch exception.
+Reopening requires actual full-capsule walkable contact/normal versus missing
+support at that exact unchanged stair, a causal correction without shrinking the
+body or waiving support, then the entire original route and source8/PCK3/release
+inside a freshly selected bounded window. Do not replay only the passed flight.
+Main remains14usablepilotcraft/14occupiedhomes; all36parents/10phasegates open.
+
+### Utopia local physical passenger chairs — card6 DONE
+
+Accepted source **45ae17504f4fa8ee8351886f3fbf41236393c4c2**, merged via **cdea89ae805ff89cd4840e25f72c18b712253e34**,
+checkpoint **45ae175**. Two fixed real passenger chairs are fitted only in Main;
+default standalone foundation/access remain unchanged. Ordinary full crew journey
+passes source182.965s/300 and actualWindowsPCK176.443s/300:
+each chair twice, full station/ramp/aisle traversal, actual animated suit/backpack
+29332vertices/cycle, cushion gap~.01029m, head/camera clearance, blocked stand and
+closure/start/drive/fire refusals, exact body/claim/frame/containment restoration,
+full return and normalpauseExit. Actual primary clean_shutdown/clean/session_ended.
+Utopia pilot journeys282.234source/274.422PCK and
+Titan165.402source/159.146PCK pass alone/original300s.
+All13 relevant focused source cases and4 actualPCK focused cases pass, for16source/
+7PCK gameplay gates. Strictstartup3/Linux6member+modes+ELFequality, completeequal
+1607-entry Win/Linuxmaps, 3 intended production payloads,
+80 unrelated typednode_ids-only scenes and audit9 pass. No new UID/class mapping.
+Cold fixed3views74.131s/90 at960×540/eightframes independently inspected;
+normal fullMain firstframe retained, then existing UI actions reveal chair geometry.
+Anchor eye probes are scoped geometry; actual seated body/camera proof is ordinary.
+SOURCE_GO/FINAL_GO/PACKAGE_GO and8published artifact hashes independently verified.
+All earlier failed compiler/assertion/handoff/diagnostic attempts remain retained.
+Soleproductionrepair1/1 is the measured1e-5 logical floor-contact margin; physical
+geometry, roof/XZ, capsule, aisle/rack/hatch requirements remain unchanged. No second
+production repair or test cap change. Local ledger negatives grant no concurrency;
+travelling/remote/cargo/supply/pressure/save/fullcraft/native/human gates remain open.
+Source archive and exact owned cleanup closeout follow; no next card selected.
+
+Closeout: all source/failure/raw/diagnostic records are retained in
+`/srv/mudds-work/utopia-chairs-20261117/records.tar.gz`:64,269,818bytes,
+SHA256 `182e8b9695419d89228580fbe93e4d424cda0e76bef5bbc49c0bb6fb18e930a3`,
+910 members individually re-read and verified. Exact source is contained in pushed
+Main; taskbranch deleted by exact tip, remotetaskbranch confirmedabsent, owned
+worktree/processes removed and scratch reduced to archive+closeout.json at
+10:42:44UTC before10:44:13deadline. Retained exception: unacceptedParadoxgunner
+c743f585d0a70beb0e6100b34a47147d16280e08 local/remote with no worktree.
+All36 parent outcomes/ten phase gates remainopen. No next card selected.
+
+Baseline **f7bd79d7bce3f10b9f68fa88092474167491f544**, branch
+`work/utopia-chairs-1117`, worktree `/srv/mudds-work/utopia-chairs-20261117/worktree`.
+Visible outcome: two adopted real passenger chairs support normal Main walking,
+sit/stand/reseat twice each, with duplicate/stale/third guest claims refused;
+full supported exit/station return and normal pause Exit. Cargo/supply, network,
+concurrency/endurance and full travelling-cabin qualification remain later work.
+
+Window **2026-11-17 09:29:13→10:44:13UTC**,75minutes ALL-IN including mapping,
+implementation, focused source/actualPCK tests, isolated captures, pairedclean
+exports/startup3/audit, independentreview, merge/push/archive and ownedcleanup.
+Definition freezes before09:44:13. Production corrections0/1. HIGH implementer
+owns candidate and narrow necessary existing seat/owner integration plus existing
+journey fixture; HIGH independent reviewer; root all engines/release/integration.
+No production edits before exact dependency/geometry/ownership/proof freeze.
+Preserve1.6m full aisle, hatch motion, racks, pilot anchors/tuning/source1113 and
+all fourteen old craft/home state. Only future guest-chair reservations may be
+consumed by exact real fixed-chair fitting with body/stand/eye clearance proof.
+No nestedagents/hostedCI/audible or active-desktop checks. Original test/journey
+caps remain; retain all failures/cost, no automatic renewal.
+
+Frozen09:34UTC; clean reviewed candidate **aba209b9c5fddd4bc5473518f1cfce57efd1414c**.
+Main-only flag fits two actual passenger chairs at feetanchors±2,.8,-3.6 and
+stands±.7,.8,-3.6. Measured actual authored sitting-rig convention selects cushion
+topfeet+.68; actual animated suit/backpack clearance/cushion support/eye sphere
+must pass, with full unchanged standing capsule/masks restored after each stand.
+Manual frame has no automatic volume sensor. Cabin support is only exact ownhome,
+landedOFFLINE/fullopen/no motion; an occupied guest prevents access closure/start.
+No HeroShip/ShipCrewSeat edits: candidate, Main flag, narrow GameFlowlocal hooks
+and existing journey fixture only. Blocked stand retains exact live claim/body/
+containment; actual release retires area/role/frame/_cabin_ship. No remote whitelist
+or safe-save policy extension. Default standalonefoundation/access stay untouched.
+
+Required source16: new ordinarycrew300 first,13focused (threefoundations90,
+access2×180, Utopiaberth240, definitions/boarding120, registry/feedback180,
+existing seat-role/gameplay authorities120, Paradoxcrewcarry180), then fullordinary
+Utopia/Titan300 eachalone. ActualWindowsPCK7: newcrew/Utopiapilot/Titan300 plus
+foundation90/access2×180/berth240 with exact committed adapters/sourceisolation.
+Maincases require normalpauseExit/actual clean_shutdown/clean/session_ended.
+Existingfour other berth-walk loops and DynamicMain are not repeated: no external
+geometry or old pilot path change; actualUtopiaberth and old-state snapshots plus
+Titan/Paradox cases protect the changed physical/seat seams. No pass inferred.
+Pairedcleanexports/strictstartup3/Linux6members+modes+ELFequality, completeequalmaps/
+revieweddelta/audit9/8artifacts and independentSOURCE_GO/FINAL_GO/PACKAGE_GO remain.
+ColdprivateXvfb/x11/GLES/Dummy90total, actual960×540/eightframes: fitted-chair
+interior and both passenger-eye views. First normal fullMain frame stays intact;
+then dismiss tutorial/help through their existing UI actions for chair inspection,
+without material/light/shader/feature reduction. Scopedgeometry only, no posed
+ordinaryclaim or native/human/readability qualification. Allin10:44:13 unchanged.
+
+Current candidate **45ae17504f4fa8ee8351886f3fbf41236393c4c2**, production repair
+**1/1 used**. Initialaba testindentation,27cb dynamicbool compilation and438 exact
+F32 chair-side assertion failures are retained separately. f002 ordinarywalk reaches
+actualchair but its handoff refuses;09ff actualoperands show safe_cabin empty before
+any claim. A separate35.363s diagnostic (not ordinaryproof) measures ownfloor ray
+localY0.799999952316 below cabinmin0.800000011921 by5.9605e-8. Soleproductionrepair
+adds1e-5 logical solecontact margin while retaining roof4.6/XZ and all realgeometry/
+bodychecks; missing-meta diagnosticreads are guarded. All failedsource/raw/status
+records remain under the task root. Freshfullsource/PCK matrix required; no PASS
+or Mainintegration inferred. Independent focused checks may run inpairs with own
+profiles; all ordinaryMain cases and coldcapture run alone. Same10:44:13 deadline;
+no second productionrepair or automatic successor.
+
+### Utopia ordinary Main pilot journey — card4 DONE; early pilot package card5 DONE
+
+Accepted source **4b1b84475699fcbf57f05540f0dc6da16db6dd26**, merged via
+**a30fd9979b121f04d99a75a3557a6c18c7b8cc00**, checkpoint **4b1b844**.
+The same early pilot package fulfills card5 once; no duplicate release task.
+Actual normal Utopia journey passes source276.756s/300 and WindowsPCK265.574s/300:
+two full sorties, three claims/releases, full station return and normal pause
+Exit. Actual primary records clean_shutdown/clean/session_ended; source10390 and
+PCK10355 completed supported/capsule-clear walking ticks. All13 old craft/home
+state sets remain exact. Titan full journeys165.037source/158.302PCK and Dynamic
+source156.748 pass alone at original300s, with actual clean saved shutdowns.
+All14 focused source cases pass unchanged limits. ActualPCK Utopia berth139.525,
+foundation23.846, accessidentity68.810/transformed68.549 pass their original caps
+with exact committed adapters/source isolation. All17 source and6 PCK gameplay
+cases, strictstartup3, Linux exact6member/mode/ELF proof, cold three fixed Main
+views87.334s/90 at960×540, equal complete1607entrymaps and existing audit9 pass.
+Delta: zero added/removed payloads, exactly4 owned production payload changes,
+80 unrelated typed node_ids-only scenes, no UID/class mapping changes.
+Independent SOURCE_GO/FINAL_GO/PACKAGE_GO and8 artifact sizes/hashes are verified.
+Production corrections0/1; no failed runtime retry. Before execution, the inherited
+one-off package-delta helper's obsolete metadata-wrapper lookup was corrected
+against the independently rehashed accepted baseline; full-map equality retained.
+Normal HUD/tutorial overlays remain visible in captures; scoped geometry/camera
+review only. No new pilot-chair model, cargo/crew/supply or native/human grant.
+Source bundle/archive and exact owned cleanup closeout follow. Frozen scope below
+is retained; no next card selected here.
+
+Closeout: source bundle and all retained records are archived in
+`/srv/mudds-work/utopia-main-20261117/records.tar.gz`:42,645,249bytes,
+SHA256 `e4dd483f9ba6951a57c5dc2056552423581c80e2ecad3cbc706bb9aa360737f0`,
+916 members re-read and individually verified. Accepted source is contained in
+pushed Main; exact-tip local branch deleted, remote task branch confirmed absent,
+worktree removed and owned processes reaped. Scratch reduced to archive plus
+closeout.json at09:27:56UTC, before09:49deadline. Retained branch exception:
+unaccepted Paradox gunner c743f585d0a70beb0e6100b34a47147d16280e08,
+local/remote, no worktree. No next card selected; remaining Utopia role/crew/cargo
+cards and all36 original parent outcomes/ten phase gates remain open.
+
+Baseline **d20dfcd5cc953e8e5dc5d53a6ec922a3167f22fb**, branch
+`work/utopia-main-1117`, worktree `/srv/mudds-work/utopia-main-20261117/worktree`.
+Visible outcome: Utopia becomes the fourteenth usable Main pilot craft at its
+accepted own home berth. Real station walk/open/ramp/helm claim, sealed start,
+flight/strict home/neutral OFFLINE, supported physical exit/return, second sortie
+and fresh reboard; existing thirteen craft and homes remain intact. Cargo/supply,
+passenger chairs, travelling cabin and remote access remain later cards.
+
+Window **2026-11-17 08:34:00→09:49:00UTC**,75minutes ALL-IN including mapping,
+implementation, focused source/actual-PCK journeys, isolated views, clean exports,
+startup3/audit, independent review, merge/push/archive and exact owned cleanup.
+Definition freezes before08:49; **0/1** substantive corrections. Original journey/
+test caps stay fixed; retain failures and cumulative cost. HIGH implementer owns
+candidate/necessary fleet integrations and existing journey fixture; HIGH reviewer
+owns independent source/actual-result review; root owns engines/release/integration.
+No production edits until route/claim/exit/combat ownership and acceptance freeze.
+No nested agents, hosted CI or audible/active-desktop tests. No automatic renewal.
+Scope frozen08:40UTC: source/actualPCK Main300s, access180s/profile, berth240s,
+three cold fixed Main views90s total at960×540. Two complete flight/home/OFFLINE/
+physical-exit sorties, third helm claim/release, full station return/normal Quit.
+Existing helm anchor/stand/display gains pilot claim; no new chair solids, fixed
+anchor/eye changes or aisle reduction. Seated safe opening revalidates exact home/
+claim before landed release. Unique source1113 uses unchanged650m/70/.62 pulse.
+Every unseated completed Player tick checks actual support/capsule/head/continuity;
+no pose/mask/gravity/clock forcing. All thirteen old craft/source/settings/home
+leases/tokens/audits stay exact. Exterior/foreign/duplicate/stale/airborne misuse
+refuses. Original14focused source cases, full Utopia/Titan/Dynamic Main source,
+actualPCK Utopia/Titan Main plus Utopia foundation/access2/berth, complete paired
+package maps/delta/audit9/eight artifacts and independent review remain required.
+Fitted pilot-chair geometry and full-craft acceptance remain open.
+
+### Utopia physical home berth — card3 DONE
+
+Accepted source **b69e91fad8d1cd4fe486471787690be194995d45**, merged via
+**3fe0f1cb3d22fceac1e06eae7d2255d60b46f19f**, checkpoint **b69e91f**.
+All14 fresh source cases pass, including19789 berth checks/6427 completed walking
+ticks in146.394s/240. Actual Windows PCK berth140.814s/240, foundation23.828s/90
+and both access profiles60.596/60.642s/180 pass. Full ordinary Titan source174.311s
+and PCK158.494s/300 run alone and end through normal Quit with actual
+clean_shutdown/clean/session_ended. Cold three fixed Main views pass87.484s/90
+at actual960×540; normal HUD remains visible, so this is scoped geometry review,
+not human/readability qualification. Complete Windows/Linux maps match1607entries:
+four new owned entries, three intended changed production payloads and79 unrelated
+typed node_ids-only scene changes. Strictstartup3, Linux six-member/mode/ELF proof,
+audit9, independent FINAL_GO/PACKAGE_GO and all eight artifact hashes pass.
+First86f2725 registry run failed two stale fixture census expectations; three
+fixture-only lines were corrected, the failure retained, and all14 cases rerun
+fresh on b69e91f. Production corrections remain0/1. No acceptance or cap weakened.
+Frozen contract follows. Archive and exact cleanup recorded below at closure.
+Card4 Main pilot integration remains open; no next assignment selected here.
+
+Closeout: source bundle and every raw/failed-attempt member are preserved in
+`/srv/mudds-work/utopia-berth-20261117/records.tar.gz`:44,500,708bytes,
+SHA256 `5563434df1bb87dad4328de9437cf3280c42266e6663e30378e9a2d8d52baca7`,
+900 members independently re-read and verified. Accepted source is contained in
+pushed Main; exact-tip local branch deleted, remote task branch confirmed absent,
+worktree removed and owned processes reaped. Scratch reduced to archive plus
+closeout.json at08:33:00UTC, before08:43:55deadline. Only retained branch exception
+is unaccepted Paradox gunner c743f585d0a70beb0e6100b34a47147d16280e08,
+local/remote with no worktree. No next card is selected. Card4 Main pilot
+integration remains open; all36 parent outcomes/ten phase gates remain open.
+The following frozen contract is retained as delivered scope.
+
+Visible result: signed13×30m deck at identity **(144,.38,-30)**,2.5m stern apron
+and guarded2.8m station approach through a new supported Titan north portal.
+One normal Main Player walks the entire existing Titan station prefix, reaches
+and operates the Utopia control, then reverses fully to actual spawn. Infrastructure
+only:14berths/13flyables; Utopia stays outside Main until card4.
+
+Baseline70a456530; branch `work/utopia-berth-1117`, worktree
+`/srv/mudds-work/utopia-berth-20261117/worktree`. HIGH implementer owns new Utopia
+module/scene/fixture/UID, narrow ShipyardWorld integration and six necessary old
+fixture census/seam consumers; HIGH independent reviewer. Root owns tests/release/
+docs/integration/cleanup. Sole existing-geometry adaptation: Titan default-false
+`utopia_spur_open`, productiontrue, splits ConnectorSidePort into two1.6m segments
+at localz16.8/21.2, opening exactworldx133.6..136.4. Preserve default north guard,
+existing Paradox south opening and all13old home poses/leases/audits/craft. Budget
+9+flags bodies/shapes and75+2newflag mesh ceiling (actual74). No Main/GameFlow/
+ship/definition/authority change. Katana72,-30 and Salyut-80,-30 sites preserved.
+
+Original directeast proposal intersected the rotated Habitat; a2m alternative was
+rejected against adopted2.4m minimum before accepted production edits. Frozen
+three disjoint floors: deckx137.5..150.5/z-45..-15; northspinex133.6..136.4/
+z-17.8..36.6; linkx136.4..137.5/z-17.8..-15, topY.38. Exterior outline
+(133.6,36.6),(133.6,-17.8),(137.5,-17.8),(137.5,-45),(150.5,-45),
+(150.5,-15),(136.4,-15),(136.4,36.6), openstationmouth. Exact10bodies/12shapes/
+110meshes/1physicallymounted sign onSafetyEdge05. Hub(135,.38,37.6), approach
+(135,.38,36.1) give actual1.5m connected edge;12modules/66markers/12slots.
+
+Route is the entire unchanged Titan fixture prefix through(135,.38,38), then
+(135,.38,-16.4)→(140.6,.38,-16.4)→controloperator(140.6,.38,-19.9), fullreverse.
+Every completed Player tick requires support/capsule/head clearance and continuity
+<.2m with original body/masks/gravity; queryskinonly.005radius/.01height. No pose/
+velocity/clock forcing. Actualnew2.4m standingclearance boxes protect the approach.
+Exact adopted strictcenter0/half(5.5,6,14),utopia_supply,capture(0,8,-20)/half
+(18,14,32),speed28/tilt70/lift4/landing10.5. Actualclosed/deployedfullconvex and
+chasecamera casts cover lift4/forward20/staging8/alignment/descent andallreverse
+legs; strictrootinsideoverhang and independent speed refusals remain. Real empty/
+reserve/occupy/wrongtag/foreign/stale/reuse leases preserve every old home state.
+
+Required fresh source14: new+four existing berth fixtures240each, threefoundations
+90each, bothUtopiaaccess180each, definitions/boarding120each, registry/feedback180.
+Full ordinary Titan Main300source andactualWindowsPCK300ALONE require normalQuit/
+actual clean_shutdown/clean/session_ended. Exactcommitted actualPCK berth240,
+Utopiafoundation90 andbothaccess180 retain all cases/source isolation. Pairedclean
+exports/strictstartup3(exactoneSTARTUP_MENU_READY_OK/exit0/raw0), Linuxexact6members/
+modes/ELFequality, completeequalWinLinuxmaps/delta/audit9/eightartifacts,
+independentFINAL_GO/PACKAGE_GO, merge/push/archive/exactownedcleanup beforePASS.
+Cold3Mainviews90total/fixed960×540/eightframes: camera(126,11,-15)look(144,2,-30),
+open(153,7,-11)look(144,1.5,-22.5),FOV52;actualUtopiaeye/FOV/near/far. PrivateXvfb
+960×540/x11/GLES/Dummy, explicitintendedWindow/contentdimensions before/afterfirst
+processframe; no material/light/feature cutback. Separate west-camera graphics
+and Salyut berth gates stay parked; native/human/fullrelease gates open, CI off.
+
+Window **2026-11-17 07:28:55→08:43:55UTC**,75minutes ALL-IN; definition frozen
+07:42:16 before07:43:55limit. Productionrepair0/1. Stopdependentchecksatfirst
+failure/retainactualoperands; same-clockcompiler/caller/assertionmaintenance
+retainsallcases/caps. Harddeadline/unresolvedproductfailure parkswholecard;
+no automaticrenewal. Raw/frozen `/srv/mudds-work/utopia-berth-20261117/`.
+
+### Utopia continuous physical stern access — card2 DONE
+
+Accepted source **f17268bf12354233ebaac05092856264551669c7**, merged via
+**5ca1818d91442e485ca99a4a43268df5304c88e5**, checkpoint **f17268b**.
+The seven same-source focused cases pass: both complete access profiles61.672/
+61.635s, Utopia/Dynamic/Salyut foundations24.547/21.562/22.900s, definitions2.431s
+and boarding8.098s. Full ordinary Titan source164.434s and PCK157.355s pass normal
+Quit with actual clean_shutdown/clean/session_ended. ActualPCK Utopia foundation
+23.872s and access60.547/60.559s pass at original caps with exact committed
+fixtures/source isolation. Both complete walking cycles/101fraction geometry and
+every completed Player tick are proved without pose/mask/clock forcing.
+Cold3fixedviews9.304s/90, strictstartup3, equal1603-entry complete Windows/Linux
+maps, Utopia-only production delta plus80 typed node_ids-only scene changes,
+existing package audit9 and independent FINAL_GO/PACKAGE_GO pass. Eight artifacts
+are published with verified hashes. Production repair0/1; no failed runtime retry.
+The Main test's ten-completed-physics-tick FIRE observer retains every original
+weapon/receipt/cadence/full-journey requirement. Frozen contract below is retained;
+archive and exact owned cleanup closeout follow. No next card is selected here.
+
+Result: one real Player reaches Utopia's stern control, opens, walks the supported
+ramp/bridge/aisle to the fixed helm stand and the entire reverse route/seals,
+twice at identity and elevated35degree yaw. Adopted Utopia card2 only; Main stays
+13craft/13berths. No pilot-seat, passenger, cargo, supply or travelling-frame grant.
+Baseline478019a1e; branch `work/utopia-access-1117`, worktree
+`/srv/mudds-work/utopia-access-20261117/worktree`. HIGH implementer owns only
+Utopia script and one new journey fixture/UID; HIGH independent review. Root owns
+release/docs/integration and the already-reviewed Main cannon fixture ten-completed-
+physics-tick maintenance, retaining every original shot/damage/replay/cadence gate.
+No shared HeroShip/GameFlow/Main/othercraft/definition changes.
+
+Frozen closed9×17×4.8m and deployedsternonlytoz12.5. CargoDeckrear8 replaces8.5
+so rampz8..12.5/top.8→0 meets actual floor/bridge without overlap. Hatch2halves
+width1.2 first aft+.3 over0..08 then outward±1.2 over.08..16. Three rigid1.5m
+leaves,width2.4,top.8*(12.5-z)/4.5,underside.72*(12.5-z)/4.5; stowtheta
+-PI/2-atan(.8/4.5),hingeY.8/Z7.65,7.8,7.95. Outer.16..44,middle.44..72,
+inner.72..1; each localfraction lift.04/slide.08/lower.04/rotate.08/settle.04.
+Raise.15, slide uprightY.95 to targetZ, lowerYtarget+.15, rotate with exact
+endZ-max(rotatedvertexZ) clamp, settle-.15. Exact reverse; hatchminimum1.2s.
+All actual mesh vertices/convex/rootposes/normals/SAT101fractions and real motion
+ticks must retain bounds/no positive overlap and the1.6m aisle/eight future rack/
+two chair reservations. Preserve16fields,3.45startup,650m/70/.62 pulse and exact
+muzzle/pilot/eye/stand/identity receiver.
+
+Physical control bracketx[-3.55,-3.25],y[2.2,2.4],z[8,8.3] meets port housingtop;
+interaction(-3.4,2.4,8.3),operator(-3.4,0,10.1), normal2.5m reach. InitialPlayer
+(0,0,14.5), closedcrossingrefusal/walkback. Route operator→(-3.4,0,13.3)→
+(0,0,13.3)→(0,.8,8)→(0,.8,7.5)→(0,.8,0)→fixedstand(.8,.8,-5.8), full
+reverse/seal twice perprofile. Secondfixtureyaw35/origin(23,7,-19), oneactual
+actor/setup. Everycompletedtick support/capsule/head/continuity<.2m, unchanged
+body/masks/gravity; queryskinonly.005radius/.01height. No pose/velocity/clockforcing.
+Controller-only public injectedcommands prove moving/open start/throttle/turn/FIRE
+neutralization (unchanged shots/heat/timer), positive closed ONLINE pulse, real
+closed startup/flight/brake/neutral idle and airborneOFFLINE opening refusal.
+
+Required source: Utopia/Dynamic/Salyut foundations90each, both full access180each,
+definitions/boarding120each; complete Titan Main300ALONE/normalQuit/actual clean
+terminal primary. ActualWindowsPCK exactcommittedUtopiafoundation90/access180x2
+andfullTitan300ALONE with source isolation. Paired clean exports/strictstartup3
+(exit0/exactoneSTARTUP_MENU_READY_OK/raw0), exact Linux6members/modes/ELFequality,
+complete equal Win/Linux maps/reviewed delta/audit9/eightartifacts and independent
+FINAL_GO/PACKAGE_GO before merge/push/verifiedarchive/exactcleanup.
+Standalone cold3views90total,960×540/eightframes,matching visible/physical32×40m
+probe deck: closedcamera(14,9,21)look(0,2,1), opencamera(9,7,19)look(0,1.5,7.5),
+FOV52; exactactualcockpiteye/FOV/near/far. PrivateXvfb/x11/GLES/Dummy only. Known
+Main software first-frame gate and native/human/full-craft gates remain open;
+this standalone card does not waive or retry them. CI stays disabled.
+
+All-in window **2026-11-17 06:51:12→08:06:12UTC**,75minutes including definition,
+checks/build/review/integration/archivecleanup; definitiondeadline07:06:12.
+Productionrepair0/1 under owner17Nov05:12:56 reset. Retain firstunexpectedfailure
+and stop dependentchecks; same-clock compiler/caller/assertion maintenance keeps
+all cases/caps. Unresolved production failure or harddeadline parks the wholecard.
+No automaticreset/successor. Complete frozen/raw/source bundle and scoped passes
+are retained in `/srv/mudds-work/utopia-access-20261117/records.tar.gz`:
+**22,972,785 bytes**, SHA256
+`a09c8f339fd3b01e3df6f258dadf0c9eb787a9a1e37a1accf6c57332bcf194f5`,
+**390 members individually verified**. Eight published artifact hashes remain
+verified; accepted source tip is contained in pushed Main. Exact completed task
+branch, worktree, owned processes and scratch removed; remote task branch absent.
+Only separate unaccepted Paradox gunner backup `work/paradox-gunner-1116` remains
+locally/remotely at c743f585d0a70beb0e6100b34a47147d16280e08. Adjacent
+`closeout.json` records final all-in closure and pushed Main; parked Salyut berth
+and cold Main graphics gates remain unchanged/open.
+
+### Main cold first-frame blocker — direct consumers mapped, no renderer acceptance
+
+Bounded03:18 causal result on acceptedmain567233084/runtime7801f6b: one original
+Operations90s instrumentedcoldGLcapture exits124/marker0/images0 in91.953s with
+ownedreap. Source/HEAD/clean unchanged; actual960×540/FOV52/fullworld/eightframe
+recipe/privateXvfb/x11/GLES/Dummy preserved. This is not renderer completion.
+New bridge captures actualnative texture handles/active samplers/worldtransform/
+materialUBO3 bytes and geometrycounts, not another shader-family survey.
+OneacceptedEGLcontext/oneGLthread/203freshprograms;6196drawbegins/6195ends.
+Programs535/538/544 uniquely match AftUpperFloor, OperationsFloor andCombTrunk,
+each with active texture IDs/world/count and16decoded canonical scalars.
+Finalunfinished583 matches OperationsRoom/ServiceWall/CabinetStatus uniquely by
+transform/324vertices/14materialscalars; independentreview confirms that surface,
+but rawparser retains candidate qualification because its textures are renderer
+defaults. Instanced draws remain candidates. No claim that one material alone
+caused90s failure; timingsinstrumented, not nativeperformance. No productionfix
+selected, allowance0/1unused; old costs/source/failures remain attached. Next
+productionchoice needs mathematically equivalent optimization at these actual
+producers and full unchanged cold-view proof, not another blind/warmcapture.
+Selected window02:59→03:19UTC20min included archive/cleanup. Cleanup took
+20.026311minutes, narrowly overrunning it; finaldocs/push/verification also remain
+charged in closeout. The timebox did not pass; only actual causal findings are
+retained, with no production/renderer completion credit. Verified archive
+`/srv/mudds-work/main-render-owner-20261118/records.tar.gz`:
+9075106bytes/656members, SHA256`6fe0702a04f66c6759dbc26d3c57c0ef8431970f18f3cce790ba075b593c0d1b`.
+Allmembersverified; sourceacceptedalreadyreachableinpushedmain. Detachedowned
+worktree/process/profile/helpers cleaned; rootonlyarchive+closeout. No localbranch
+created; protectedParadoxc743 remains. Main/checkpoint780 unchanged; CI off,
+all native/listening/human/fullgame gates open. No Arrow/Vulkan cause inferred.
+
+### Earlier Main cold first-frame definition — stopped, historical
+
+
+**2026-11-17 causal trace update:** accepted Main ee1b48e68, unchanged
+Operations camera(43,3,18)→(43,1,24.8), FOV52, actual physical/content960×540,
+full world and original90s cap reproduces exit124/no image. Read-only EGL/GL
+interception captured attached sources and timed calls; a live gdb sample again
+shows LLVM SelectionDAG compilation. The trace contains192programs/384sources:
+completed draw calls40.641857s, shader compile2.100041s, link7.529282s.
+This is cumulative first-draw compilation across material variants, not evidence
+of a single permanently hung shader. Timings are diagnostic/instrumented, not
+native performance acceptance.
+
+The dominant identical material-body family accounts for23.728147s completed
+draws across22programs: world-triplanar albedo/metal/roughness/normal/clearcoat/AO,
+owned by StationSurfaceKit.apply_panel_triplanar/apply_panel_orm and station
+material factories. Final unmatched program586 instead uses plain UV emission
+and clearcoat. Several production factories generate the same body; the exact
+draw node/material instance remains **unproven**. A packed ORMMaterial3D swap
+would discard existing scalar metalness/roughness/specular, so it is rejected as
+an equivalent optimization. The earlier failed custom-panel binding is not
+repeated. No justified bounded production correction was established; no source,
+checkpoint, renderer completion or native qualification credit. Owner16:53:33
+renewal remains0/1 used; all earlier failures/costs remain attached.
+
+Finite investigation selected16:50:33UTC, evidence and cleanup completed before
+its17:05:33 definition deadline. Diagnostic source/raw/GLSL/material census and
+live stacks are preserved in
+`/srv/mudds-work/main-gl-owner-20261117/records.tar.gz`:
+**6,664,077bytes**, SHA256
+`b256dde3ec6f527343aff2298bd8283d56e127602820e74f22dffd737615d06b`,
+**412members reread/verified**. No production source changed; clean owned worktree,
+exact local branch and all owned processes/scratch removed; remote task branch
+absent. Only the separate unaccepted Paradox gunner branch remains retained.
+Adjacent closeout records final all-in time and pushed documentation commit.
+Next repair needs an equivalent optimization addressing the measured families
+and their actual consumer/update contract, plus unchanged full cold-view proof;
+no blind render retry, warmed-cache result or reduced visual gate is authorized.
+
+Earlier bounded definition (historical):
+
+Accepted Main243a6e518 (13craft/13berths) reproduces the west-camera first-draw
+software-renderer delay without the parked Salyut candidate. Direct-Main capture
+reaches process_frame; native samples show LLVMInstSimplify then SelectionDAG /
+MCJIT finalization through stock Mesa25 libgallium before physics_frame/HUD start.
+This establishes active renderer compilation work, not the exact shader/material
+owner. The earlier station-shader archive does not establish that owner either.
+
+A separate harness defect is measured: production RuntimeSettings synchronously
+fits its requested1280window and schedules another fit on process_frame, undoing
+before-Main capture sizing. A private960×540 display plus after-Main content setup
+holds actual Window/content960×540 before and after process_frame. That corrected
+cold probe still exits124 at90.288s; viewport repair does not resolve the required
+90s gate. No material, geometry, light, frame count, driver or deadline was relaxed.
+No production code, checkpoint or parked task was retried/integrated here.
+
+Finite definition ran2026-11-17 **06:33:02→06:46:14UTC**, ending before06:48:02
+limit. A production repair assignment was not started: exact active GL program /
+attached vertex+fragment shader and actual material/texture/feature owner remain
+missing. Another candidate edit or render retry requires that measured causal
+link; do not repeat viewport or archived shader attempts. All prior station shader
+68.187minutes and Salyut berth72.591minutes/failures remain retained. This record
+adds no feature-completion credit; the underlying graphics/capture gate stays open.
+
+Verified archive `/srv/mudds-work/main-cold-render-20261117/records.tar.gz`:
+**29,291,296 bytes**, SHA256
+`2b0dec397611ad64861689719556071450d37c1f7747a2cbd7758e87fe6695e4`,
+**2,253 members individually verified**, including all native stacks, failed
+causal probes, isolated profiles and reviewed historical comparisons. Diagnostic
+branch/worktree/process/scratch cleaned; remote branch absent. Adjacent
+`closeout.json` records actual all-in closure/pushed docs. Separate unaccepted
+Paradox gunner local/remote backup remains. Main and latest accepted checkpoint
+**1637b51 remain unchanged**; native/human/full-release gates stay open, CI off.
+
+### Salyut physical home berth — card3 PARKED (cold render gate)
+
+**Unmerged candidate723561c54b0e6e1fc855f4649eeb1f5c4266bc56 is PARKED.**
+All14 focused source cases pass under their actual4ef17e6 IDs with reviewed
+byte-equivalence; full current source Titan165.266s and PCK Titan158.201s pass
+normal Quit/actual clean_shutdown/clean/session_ended. ActualPCK berth91.177s,
+foundation21.865s and access50.426/50.485s, pairedexports and strictstartup3 pass.
+These are retained results, not delivery: all three cold Main captures exceeded
+original90s before producing an image (90.254/90.288/90.255s). Milestones isolate
+FIRST_FRAMES before HUD start. Moving complete960×540 setup before Main load did
+not resolve it. The first-frame stall's cause is unresolved; do not retry without
+new measured causal evidence. Cold views, payload delta, final audit9, publication
+and integration are not passed. Independent FINAL_GO/PACKAGE_GO were withheld.
+**Main stays13usablecraft/13occupiedberths; latest accepted checkpoint1637b51.**
+Candidate source, four exported candidate artifacts, every failed attempt and
+actual scoped passes are preserved in the verified archive recorded below.
+Salyut card4 remains gated on an accepted berth. No new task or retry is selected.
+Archive `/srv/mudds-work/salyut-berth-20261117/records.tar.gz` is
+**388,461,934 bytes**, SHA256
+`2111f741a64ad371e2aa77562ce8b1ef62580ab466e2c01d22cb710c58740643`;
+**2,675 members individually verified**, including exact source/history bundle,
+four candidate exports and every failed attempt/current scoped result. Unique
+unmerged changes are accounted for in that verified archive. Candidate branch
+and worktree, owned processes and scratch are removed; remote task branch absent.
+No candidate artifact was published or code merged. Only separate unfinished
+Paradox gunner backup `work/paradox-gunner-1116` remains locally/remotely at
+c743f585d0a70beb0e6100b34a47147d16280e08. Adjacent `closeout.json` records final
+all-in cost and pushed documentation; all prior costs/caps/failures remain.
+
+Frozen intended result (not delivered): a signed, collision-backed12×26m home deck at identity
+**(-80,-.02,-30)**, connected to the real PortBerthNode by a supported2.8m spur.
+The same normal Main Player walks from spawn to the stern control/apron and the
+entire reverse route. This adds infrastructure only: **14berths/13flyables**;
+Salyut stays outside Main until card4. Existing13home leases/craft/geometry and
+the reserved parked Katana positive-x site remain unchanged.
+
+Baselineb2cb888ff; branch `work/salyut-berth-1117`, worktree
+`/srv/mudds-work/salyut-berth-20261117/worktree`. One HIGH implementer owns only
+new Salyut module/script/scene/UID and focused berth fixture, narrow ShipyardWorld
+berth/route/census wiring and necessary census-only existing assertions. One HIGH
+independent reviewer; root owns tests/release/docs/integration/cleanup. No Main,
+GameFlow, ship geometry/controller or shared berth authority changes.
+
+Frozen four disjoint floor rectangles: deckx[-86,-74]/z[-43,-17]; entry
+x[-45.4,-42.6]/z[-13.4,7]; westx[-74,-45.4]/z[-13.4,-10.6]; northjoin
+x[-76.8,-74]/z[-17,-10.6]. Matching visible/collision floor tops-.02, physical
+exterior rails with open station mouth and a physically mounted sign;13bodies,
+15matching collision shapes,114meshes,1label/no process loops.
+Exact route after normal spawn: (8,11)→(8,13.5)→(-35.5,13.5)→(-35.5,8.5)→
+(-44,8.5)→(-44,7)→(-44,-12)→(-75.4,-12)→(-75.4,-18.4)→(-80,-18.4)→
+(-82.3,-18.4)→control(-82.3,-21.4), then full reverse; new floorY-.02.
+Each completed real Player tick must retain support/capsule/head clearance,
+continuity<.2m and original body/masks/gravity. Query skin only.005radius/.01height;
+no Player pose/velocity/clock forcing or jump/rescue. Approach marker(-44,-.02,5.5)
+meets hub(-44,-.02,7) with actual1.5m edge; registry12modules/66markers/12slots.
+
+Exact adopted strictcenter0/half(5,5,11), salyut_transport tag, capturecenter
+(0,7,-16)/half(17,12,26), speed26/tilt65/lift4/landing12.5. One independent actual
+Salyut at exact dock proves full closed/deployed strictfit and root-inside-overhang
+refusal; every hull convex and actual chase camera casts complete4m lift/16m
+forward/7m staging/arrival/descent and all reverse legs against real neighbours.
+Actual empty/reserve/occupy/wrong-tag/foreign/stale/release/reuse leases preserve
+all13old complete tokens/occupants/audits and craft poses.
+
+Required: complete new berth240s and unchanged Dynamic berth240s; Salyut/Dynamic/
+Utopia foundations90each; both full Salyut access profiles180each; definitions and
+boarding120each. Complete affected Titan/Predator/Paradox berth240each, route
+registry180 and feedback-world180 regressions preserve all original cases. Full
+ordinary Titan source300ALONE and actualWindowsPCK300ALONE
+must end normal Quit/actual clean_shutdown/clean/session_ended. ActualWindowsPCK
+new berth240, Salyut foundation90 and both full access180 use exact committed
+fixtures with source isolation. Paired clean exports/strictstartup3(exit0,one
+STARTUP_MENU_READY_OK,raw0), exact Linux six-member archive/modes/ELFequality,
+complete equal Windows/Linux maps and reviewed delta; existing audit9/eight
+artifacts, independent FINAL_GO/PACKAGE_GO, merge/push/verified archive/exact cleanup.
+Cold three fixed960×540/eight-frame Main views90s total under privateXvfb/x11/Dummy:
+closedoverview camera(-98,10,-17)look(-80,2,-30); openstern camera(-87,6,-15)
+look(-80,1.6,-25); actual Salyut cockpit eye. Main13flyables/14berths with temporary
+standalone capture/probe hull only; no production Salyut spawn/seat claim.
+
+All-in window **2026-11-17 05:19:38→06:34:38UTC**,75minutes including definition,
+release/review/integration/cleanup; definition deadline05:34:38. Production repair
+**0/1** under owner reset17Nov05:12:56. Stop dependent checks at first unexpected
+failure; retain raw operands/cost. Same-clock compiler/assertion maintenance keeps
+all cases/caps; unresolved product failure or hard deadline parks whole card.
+No automatic renewal. Native Windows/GPU/human/full-craft gates stay NOT_RUN/open;
+hosted CI disabled. Frozen/raw records `/srv/mudds-work/salyut-berth-20261117/`.
+First candidate8e1b1d0 stopped35.060s into the new berth fixture, before walking:
+the2m-wide turn box atz=-18 touched SafetyEdge02's exactz=-17 endpoint. Original
+raw/import/status/source remain in `attempt-8e1-route-tangency`. Independent review
+confirmed routine fixture route placement; d1c1cd0 moves only three intermediate
+turn targets toz=-18.4, adding clearance/distance on the same deck. Fixed control,
+full reverse,2m box, all assertions/caps and production bytes remain unchanged.
+Production correction0/1 and hard06:34:38deadline remain binding. All affected
+checks rerun fresh on the new clean commit; no mixed-commit results retained.
+The d1c1cd0 run passed twelve full cases, then registry37.719s failed because its
+manual `_module_nodes` caller still omitted Salyut, supplying11modules to12hub
+endpoints. Complete raw/source/reports remain in `attempt-d1c-registry-caller`.
+Independent review confirms fixture-only maintenance: 4ef17e6 adds the new node
+without changing any old entry, assertion, red/deepcopy case, cap or production
+byte. All fourteen cases and later Main/package gates rerun fresh on4ef17e6;
+production0/1 and original06:34:38deadline remain binding.
+The4ef17e6 fourteen focused cases all passed. Full Titan Main then stopped135.620s
+at the first-shot cannon assertions: ten render-coupled waits covered60physics
+ticks. An exact fixture plus one operand print diagnostic passed165.282s when the
+same waits covered12ticks, recording one70damage shot85→15. Both raw runs remain
+preserved; the diagnostic is not substituted for acceptance. Candidate723561c
+changes only Main's initial FIRE observer to ten completed actual ship physics
+ticks, with exact10assertion and concise operands. All original one-shot/damage/
+replay/38–39tick cadence predicates, other waits and full300s journey remain.
+Independent SOURCE_GO/RETENTION_GO verifies the entire repository byte-identical
+except that Main fixture, including all14 focused fixtures/dependencies. Their
+actual4ef17e6 reports remain labelled4ef with explicit byte-equivalence proof;
+full affected Main source/PCK and every export/view/delta/audit gate run fresh
+on723561c. Production repair0/1 and the same absolute deadline remain unchanged.
+
+### Salyut continuous physical stern access — card2 DONE
+
+Accepted source **1637b51cb974069f5f7546663bdc96f3a915c3b9**, merged via
+**55c1018ac242b621a6636db6befba412a3bceebc**, checkpoint **1637b51**.
+All seven focused source cases and both full ordinary Titan regressions pass;
+source Titan164.744s and packaged Titan157.361s each end through normal Quit with
+actual clean_shutdown/clean/session_ended. Actual Windows PCK Salyut foundation
+and both full access profiles pass; strict startup3, equal1603-entry Windows/Linux
+maps, reviewed Salyut-only production delta plus80 node_ids-only scene metadata,
+cold3views9.668s/90, independent FINAL_GO/PACKAGE_GO and package audit9 pass.
+Eight artifacts are published with verified hashes. One retained fixture parser
+error was repaired by an explicit bool type; production corrections **0/1**.
+Frozen assignment and original checks below are retained. Archive/cleanup closeout
+is recorded at the end of this card; no successor is selected here.
+
+Result: the real Player starts on a supported outside apron, operates the reachable
+stern hatch, walks the ramp/vestibule/aisle to the fixed helm stand and walks the
+entire reverse route to seal, twice, at identity and elevated35degree yaw. Adopted
+Salyut card2; accepted foundation04a0de1. No Main integration, pilot-seat claim,
+passenger/travelling-frame/cargo/specialist fitting. Main remains13craft/13berths.
+
+Baseline4bf5bf91a; WT `/srv/mudds-work/salyut-access-20261117/worktree`, branch
+work/salyut-access-1117. One HIGH implementer owns only Salyut script and one new
+journey fixture/UID; HIGH independent physics/source/release review. Root owns
+release/docs/integration/cleanup. Shared HeroShip/GameFlow, other craft and existing
+foundation assertions stay unchanged. Preserve all16fields, real2.9s startup,
+pilot/eye/stand/receiver and trulyUNARMED/direct/status/no-emitter/no-heat behavior.
+
+Definition frozen before production edits after actual source/shear review and
+offline101fraction full-convex-SAT precheck (proposal only, not engine evidence).
+Closedx±4,z±7,y0..4.5; deployed stern only toz10, same width/height. Cabin floor.9,
+clearx±2/z±5.6/ceiling≥3.4; opening≥2×2.4, continuous aisle≥1.4. The real vestibule
+x±1.1/z6.4..7/y.82..9 meets actual KeelFloorrear6.4 without overlap/hidden floor.
+Two exact1.1wide sheared closure halves first translate-.2Z over0..15%, then
+±1.1X over15..30%; openx[-2.2,-1.1]/[1.1,2.2] stays outside aisle. Door original
+Y/shear remains; sheath/header/roof do not move.
+
+Ramp: two rigid1.5m leaves,totalwidth2.2,z7..10,top.9→0/underside.82→.41→0.
+Vertical stow theta=-PI/2-atan(.3): innerhingez7-.08abs(sin theta), outerhingez
+6.82-.04abs(sin theta),bothY.9/tips2.46605. Outer sidesteps+2.2X0..15%, shifts
+aft/lowershingetoz8.5/Y.6 at15..30%, recenters30..40%, rotates40..60% raised.15Y
+with hingeZ=min(8.5,10-max(rotatedvertexZ)), lowers60..65%. Inner holdsuntil65%,
+raises.15/advancestoz7 over65..75%, rotates75..95% raised with hingeZ=min(7,
+8.5-max(rotatedvertexZ)), lowers95..100%. Exact reverse on seal. Strict actual
+ARRAY_VERTEX/convex/poses/outwardnormals/separation at101fractions and every actual
+motion tick; no tolerance/bounds expansion.
+
+Control(-2,1.6,6.72),portoperator(-2.3,0,8.6). Actual sheared bracket
+x[-2.15,-1.85],z[6.4,6.65],y[1.5,1.7] meets jamb rear; operator is inside original
+2.5m reach and clear of starboard ramp sidestep. InitialPlayer(0,0,12), closed
+crossing/refusal and normal walkback. Positive route: operator→(-2.3,0,10.8)→
+(0,0,10.8)→(0,.9,7)→(0,.9,5.6)→(0,.9,0)→fixedstand(-.75,.9,-3.3), then
+all points reversed/controlseal/returninitialapron, twice. Transformed fixture
+origin(23,7,-19),yaw35; same actual actor/body/inputs after one initial setup.
+
+| Case | Initial state/action | Expected | Actual |
+| --- | --- | --- | --- |
+| Physical identity/transformed | Sealed crossing refusal/walkback; real Interact open; entire route+reverse/seal twice at each pose | Every completed Player tick supported/actual capsule+head clear/continuity<.2m; normal masks/gravity unchanged; queryskin.005radius/.01height only | PASS source51.265s/PCK50.330s; transformed51.384s/PCK50.237s, two cycles each |
+| Motion/safety | Actual101fractions+real tween geometry; non-vacuous injected-controller moving/open throttle/start, active/unsupported refusal | Exact matching solids/meshes/bounds/no overlap; supported/OFFLINE-only opening and no open/moving propulsion | PASS strict101fractions/every actual motion tick; actual supported/active/airborne refusals |
+| Existing controller/fleet | Complete Salyut/Dynamic/Utopia foundations90each, definitions120, boarding120 | Original17profiles/16fields/real controller/geometry preserved; Salyut trulyUNARMED/noBoardingArea/frame/seat grants | PASS all seven focused suites, unchanged original assertions |
+| Main regression | Complete unchanged Titan source300 and actualWindowsPCK300 ALONE/normal HUD Quit | Same full journey, actual primary clean_shutdown/clean/session_ended | PASS source164.744s/PCK157.361s, both actual clean terminal states |
+| Actual package | Same Salyutfoundation90/bothfullaccess180 from actualWindowsPCK, pairedexports/startup3/maps/delta/audit9/eightartifacts | Exact committed fixture/source isolation/originalcaps; strict menu-ready exit0/marker1/raw0, inspected current checkpoint | PASS source-isolated actual fixtures, startup3/maps/delta/views/audit9/eight artifacts |
+
+Controller-only negative probes use public set_remote_piloted with injected real
+commands: no Player seating, camera/input takeover or actual networking claim.
+After physical cycles, actual closed2.9s startup/flight/brake/idle establish active
+and airborneOFFLINE opening refusals; no hull/player pose or clock forcing. The
+positive product proof remains ordinary on-foot access, not pilot flight.
+
+Fixed views: closedstern(12,8,17)look(0,2,1), openstern(7,6,15)look(0,1.6,5), both
+FOV52; actual cockpit-eye transform/FOV/near/far. Cold3views90s total, actual960×540,
+eightframes/privateXvfb/x11/GLES/Dummy on standalone ship and supported probe deck.
+Every Godot Dummy/headless or isolated; independent abort/released inputs. Native/
+GPU/human/fullcraft gates NOT_RUN/open; CI disabled. Same complete profiles/caps
+in source and PCK; no evidence-only/versioned-validator work.
+
+Window2026-11-17 **04:40:44→05:55:44UTC**,75minutes ALL-IN from first source read;
+definitiondeadline04:55:44. Productioncorrection0/1. Retain firstunexpectedfailure
+and stop dependentchecks; same-clock compiler/caller/assertion repairs retain full
+original cases/thresholds/caps. Exhaustion/unresolvedproductionfailure/deadline
+parks whole card. Actual build/review/merge/push/archive/exact branch/worktree/
+process/scratch cleanup are required before PASS. No automatic successor/reset.
+Raw/frozen contract, failed parser attempt, complete current reports and verified
+source bundle are retained in `/srv/mudds-work/salyut-access-20261117/records.tar.gz`:
+**31,333,985 bytes**, SHA256
+`b88a62840da1492c302d9d6153dbd356d8054a59643ad23e0538caa82e783b9b`,
+**441 members individually verified**. Accepted source is contained in pushed Main.
+Completed task branch, worktree, owned processes and scratch are removed; the
+remote task branch was absent. Eight published artifact hashes remain verified.
+Separate unaccepted Paradox gunner backup `work/paradox-gunner-1116` is retained
+locally/remotely at c743f585d0a70beb0e6100b34a47147d16280e08; no other task worktree
+remains. Final all-in completion and pushed Main are recorded in adjacent
+`closeout.json`; native/human/full-craft gates remain open.
+
+<a id="dynamic-main-delivered"></a>
+
+### Dynamic ordinary Main pilot loop — card4 DONE; early card5 pilot package delivered
+
+Accepted source **aae5aa880e1f435d5297ac5e41afccf0e0724138**, merged via
+**2664d52aa4e034762878e9ff13ee325452ff7d1e**, checkpoint **aae5aa8**; eight artifacts published with verified hashes.
+Main now has **13 usable craft and 13 occupied physical home berths**. From normal
+Boot/Begin Shift, the same Player walks the full station/spur/port ramp to Dynamic,
+claims/seals, completes real 2.1 s startup and 3.5 m lift, flies, uses normal own-home
+capture/strict landing, idles OFFLINE, opens the supported ramp while still seated,
+revalidates current ownership and physically releases/walks outside/seals. Both
+sorties and a fresh third boarding pass, including the real >7 m corridor walk.
+
+Complete Dynamic Main source **154.068 s** and actual Windows-PCK **147.203 s**
+pass at the same source, with three physical claims, two releases, four actual
+centre-muzzle pilot pulse events and normal HUD Quit. Actual approved Bulwark
+pilot profile is bound only to unique source1112 (50damage/360m/.30s); no generic
+Torrent/crew-lance fallback or guest/cabin grant. All twelve older craft/home
+poses, source IDs, leases/owners/tokens and settings remain preserved. Geometry,
+all16fields and exact pilot/eye/stand/home contracts are unchanged.
+
+All11focused source cases pass; complete legacy Titan164.846s, Predator171.175s
+and Paradox197.403s source Main journeys run ALONE and pass normal Quit. Actual
+PCK occupiedberth106.700s, foundation20.835s, both full access58.335/58.235s and
+full Titan157.606s pass with source isolation. All six actual Main primaries end
+clean_shutdown/clean/session_ended. Pairedexports/strictstartup3, cold3fixed
+actual-Main views72.703s at960×540, equal1603-entrymaps, exactlyMain.scn/
+GameFlow.gdc/Dynamic.gdc intended changes plus79strictnode_ids-only scenes,
+audit9/eightartifacts pass independent review. No runtime/source repair or retry;
+production correction0/1. This current playable pilot package also fulfils the
+early card5 checkpoint outcome; no duplicate package-only task remains.
+
+Full target-damage/comparative-handling, component service/recovery/save/network,
+whole-craft and full-game gates remain open. Normal HUD overlays limit capture
+readability inspection; native/GPU/human/readability qualification remains
+NOT_RUN/open, CI disabled. Original frozen assignment follows as historical scope.
+Verified archive: `/srv/mudds-work/dynamic-main-20261117/records.tar.gz`,
+37,296,856 bytes, SHA256
+`26eb958543ce2680a1b940158b78383a905c3a286f6062ac47fdbb32ee947f49`.
+All 788 members verified, including the source bundle, complete actual source/
+packaged/legacy journeys, primary payloads, captures, export/audit/review records
+and eight published-artifact hashes. Owned cleanup completed 2026-11-17T04:39:32.462902+00:00:
+exact task branch retired after pushed Main containment; worktree/process/
+scratch removed. Only archive and closeout remain in its scratch directory.
+The separate unfinished Paradox gunner backup remains retained. Final all-in
+elapsed cost and final pushed head are in adjacent `closeout.json`.
+No next task is selected by this closure.
+
+
+Result: Dynamic becomes the thirteenth usable Main craft at its already accepted
+home berth. Actual Boot/Begin Shift → normal Player spawn → full supported
+station/port-ramp/helm walk → Interact claim/seal → real2.1second start/launch/
+flight → own strict home landing/neutral OFFLINE → normal inside release and
+physical walkout/seal, twice, then fresh physical reboard and normal HUD Quit.
+Card2f3cb99a/card3b328418 accepted. Keep all12 oldcraft poses/source IDs/leases/
+settings and existing routes; no extra Player, guest, crew or moving-cabin grant.
+
+Baselinee7637618b; WT `/srv/mudds-work/dynamic-main-20261117/worktree`, branch
+work/dynamic-main-1117. One HIGH implementer owns GameFlow, Dynamic script,
+Main scene and existing Dynamic journey fixture(--main; default access retained).
+HIGH independent review. Root owns old exact13fleet-count consumers, existing
+Dynamic berth-fixture migration, source/PCK/export/capture/release/integration/
+cleanup. No shared HeroShip changes, resource retuning, new framework or
+registered-six role-policy expansion.
+
+Definition frozen before code: scene instance DynamicGunship/home dynamic_home_berth;
+source ID1112 is unused. Proper unique pilot binding uses only unchanged Bulwark
+pilot pulse (50damage/360m/.30s, original policy/cyan/audio), not generic Torrent
+or crew-lance paths. Full actual target-damage/comparative-handling qualification
+stays card6. Dynamic-only physical approach uses exact stand(-.9,.55,.4), real
+normal capsule/head support and unchanged access geometry/16fields/pilot/eye.
+The outside control is4.33m from the inside stand, beyond existing2.5m reach:
+safe supported home/OFFLINE release opens ramp fully WHILE the current pilot
+remains seated, then revalidates actor/area/current generation/strict occupied
+home lease/token/phase/stand before normal disembark. Existing Predator/Paradox
+sealed inside exit stays unchanged. No direct cabin or unsupported exit grant.
+
+Initial full station route: (8,11),(8,13.5),(35,13.5),(35,15.5),(43,15.5),
+(43,7),(43,-12),(55,-12),(55,-44),(99.6,-44),(99.6,-30),(101,-30),
+(102.1,-32.4), on accepted support; then candidate-local operator(-5.9,0,-2.4),
+(-5.9,0,0), fixedstand(-.9,.55,.4). Flight uses ordinary controls toward local
+(0,8,-20), actual airborne/OFFLINE exit refusal, normal wake/brake and L landing.
+After each exit, walk ramp→(-8.4,0,0)→(-8.4,0,-2.4)→operator before sealing;
+this real accepted-spur walk clears the unchanged>7m reboard guard. No block
+mutation, actor pose/velocity/clock forcing, direct positive boarding/landing
+calls or travel-to-staging bypass may supply the journey.
+
+| Case | Actual initial state/action | Expected | Actual |
+| --- | --- | --- | --- |
+| Main Dynamic | Ordinary Boot/Begin Shift; full route/two real sorties/home/OFFLINE/physical exits/seal/fresh third reboard/normal HUD Quit | Same Player, correct HUD/console/unique source+profile, exact home leases and safe current claims; actual clean terminal primary | PASS154.068source/147.203actualPCK; two sorties/thirdclaim/cleanprimary |
+| Negative ownership/access | Outside/throughwall/duplicate/foreign/stale claims, open/moving launch, airborne OFFLINE exit | Atomic refusal with current actor/lease/generation preserved; no crew/cabin grant | PASS all original negative actor/lease/generation/airborne cases |
+| Existing berth/standalone | Occupied actualMain Dynamic berth route240; same full independent exact-production-component empty-ledger cycles plus live occupied refusal/state conservation; Dynamicfoundation90/bothaccess180 | All original fit/cast/lease/walk cases retained; all12oldstates unchanged,13/13fleet; standalone scope remains standalone | PASS occupiedberth113.292source/106.700PCK plus all original ledger/cast/route cases; foundation/access complete |
+| Existing world | Definitions120, registry180, feedback180, fullTitan/Predator/Paradoxhome240each | Same original physical routes/negative cases;13berths/13craft, graph11/63; sixfeedback/twelvematerials stable | PASS definitions/registry/feedback/all3oldhomes with original cases/caps |
+| Existing Main | Full unchanged Titan/Predator/Paradox Main300each ALONE | Same full journeys and normal clean Quit; original fixtures only exact13-roster maintenance | PASS164.846Titan/171.175Predator/197.403Paradox, actualcleanprimaries |
+| Actual package/release | Full DynamicMain300/berth240/foundation90/bothaccess180 and fullTitan300 ALONE against actual WindowsPCK; pairedexports/startup3/maps/delta/audit9/eightartifacts | Source isolation/exact same full committed fixtures/caps/clean terminal primaries; inspected current checkpoint | PASS exactPCKfullcases/Titan157.606; startup3/maps/delta/audit9/eightartifacts |
+
+Fixed actualMain views: closedoverview(90,10,-17)look(108,2,-30), openport(92,7,-28)
+look(105,1,-30), bothFOV52; actual cockpit-eye transform/FOV/near/far. Cold
+three-view90s at actual960×540/eightframes/privateXvfb/x11/GLES/Dummy; use the
+actual Main Dynamic, no extra staged duplicate. Every Godot Dummy/headless or
+isolated, independent abort and released inputs. Native/GPU/human/fullcraft
+qualification stays NOT_RUN/open; CI stays disabled.
+
+Window2026-11-17 **03:44:50→04:59:50UTC**,75minutes ALL-IN from first mapping;
+definition deadline03:59:50. Production corrections0/1. Stop dependent checks on
+first unexpected failure and retain actual operands; routine compiler/caller/
+assertion maintenance keeps original clock/caps/full gates. Exhaustion, unresolved
+production failure or hard deadline parks whole card. Merge/push/checkpoint and
+verified archive/exact branch/worktree/process/scratch cleanup are completion.
+Raw/frozen contract `/srv/mudds-work/dynamic-main-20261117/`.
+
+<a id="dynamic-berth-delivered"></a>
+
+### Dynamic own reachable home berth — card3 DONE, infrastructure only
+
+Accepted source **b3284183d3945041b53187f04835f69c41f361f1**, merged via
+**65de367d15b12f83ec84112ca027e88ccfb35e4e**, checkpoint **b328418**; eight artifacts published with verified hashes.
+The normal Main-spawn Player walks the full station prefix and five-plate spur to
+Dynamic's port apron/control, then every endpoint in reverse to the original
+spawn. Source113.406s and actual Windows-PCK107.029s both pass, with4710 adjacent
+completed walking-tick support/capsule/head/continuity audits. All twelve old
+berth poses/centres/leases/owners/tokens/occupants and craft poses stay intact.
+
+The signed14×14m deck at identity(108,-.02,-30) has fifteen outside-edge rails and
+an actual1.5m connected graph edge. Exact adopted centreZERO/half(6.2,5.8,6),
+assist/speed/tilt/lift3.5/landing16.5 stay fixed. Actual closed/deployed fit,
+strict misses, exclusive/foreign/stale lease refusal, complete500 body-shape
+casts, ten SpringArm casts and twenty camera casts pass in source/PCK. Module
+has21body/shapes,177meshes,1label,0lights/loops. Katana's reserved deck/spur remains
+unconsumed. Main now has13physical berths and12flyables; Dynamic is not spawned or
+selectable until card4. This staged fit/preview is not its Main pilot journey.
+
+All ten focused source cases and complete ordinary Titan source164.200s pass;
+actual PCK foundation20.672s, both full access50.440/50.235s and full Titan157.178s
+pass at the same source commit. Both actual Main primaries finish clean_shutdown/
+clean/session_ended. Paired exports/strictstartup3, cold fixed3views73.121s at
+actual960×540, complete equal1603-entry maps,4new module paths/2intended World
+changes plus78strict node_ids-only scene differences, one newUID/class, audit9
+and8artifacts pass independent review. Normal HUD overlays limit presentation/
+readability inspection; native/GPU/human/fullcraft gates remain NOT_RUN/open.
+Sole production correction1/1 completes exact initial10/final13 audit cache
+rosters; the original99a401d25 review finding/partial source are retained. No
+acceptance case, threshold, original cap or route endpoint was dropped.
+
+Verified archive: `/srv/mudds-work/dynamic-berth-20261117/records.tar.gz`,
+36,896,719 bytes, SHA256
+`9be91f04d347e65851ad773344cadf6ec5a47f9ef1fe3eab66d0263cb8648b1b`.
+All 771 members verified, including source bundle/partial review finding,
+actual inventory, source/PCK/capture/build/audit/review records and eight
+published-artifact hashes. Owned cleanup completed 2026-11-17T03:43:47.306888+00:00:
+exact task branch retired after pushed Main containment; worktree/process/
+scratch removed. Only archive and closeout remain in its scratch directory.
+The separate unfinished Paradox gunner backup remains retained. Final all-in
+elapsed cost and final pushed head are in adjacent `closeout.json`.
+Original frozen assignment follows as historical scope; no next task selected
+by this closure.
+
+
+Result: one signed14×14m physical Dynamic deck and supported≥2.8m spur reached
+by the normal Main-spawn Player, with compatible `dynamic_home_berth`. Card2
+f3cb99a accepted. Main stays12flyables while physical berths become13; no Dynamic
+spawn/selection/pilot journey until card4. Preserve all12 olddock poses/centres,
+leases/owners/tokens/occupants,12craftposes and existing routes. Do not consume
+existing berths or the parked Katana deck/spur reservation.
+
+Baseline08c57d894; branchwork/dynamic-berth-1117; WT
+`/srv/mudds-work/dynamic-berth-20261117/worktree`. One HIGH implementer owns only
+new Dynamic berth script/UID, module scene and one focused berth test/UID. HIGH
+reviewer independently checks site/geometry/fit/route/authority and final scope.
+Root owns ShipyardWorld script/scene, exact old roster consumers and full release/
+integration/cleanup. No shared HeroShip/Player/GameFlow or candidate edits.
+
+Actual baseline inventory:1404live WORLD|SHIP shapes, all12occupiedberths;
+headless Dummy, exit0/raw0/source-cache-HEAD-clean. Independent inventory filtering
+finds no existing above-feet obstructions in the proposed support/flight regions.
+Definition frozen before production edits: identity dock(108,-.02,-30), deckworld
+x101..115,z-37..-23/top-.02/thickness.4. Five disjoint spur tiles, all2.8mwide:
+Entryx41.6..44.4,z-13.4..7; Turnx44.4..56.4,z-13.4..-10.6;
+Southx53.6..56.4,z-45.4..-13.4; Eastx56.4..101,z-45.4..-42.6;
+Northx98.2..101,z-42.6..-28.6. Floors meet boundaries only. Fifteen outer-edge
+rails trace the exact union outline (recorded in task-start.json), leaving old
+mouthz7 open and no transverse turn/deck-join rails. Rails.16thick/1.24high,
+centres.12outside floor; endposts inset.06. Module caps21bodies/shapes,320meshes,
+1label,0lights/loops. Old NodeFloorx37..49,z7..24/top-.01999998 butts newEntry atz7.
+Hub(43,-.02,7) to approach(43,-.02,5.5) is a supported1.5m graph edge.
+
+Exact receiverZEROidentity; strictcentreZERO/half(6.2,5.8,6), assistcentre(0,8,-18)
+/half(18,12,26), speed27/tilt68/lift3.5; landing16.5 unchanged. Full deployed
+Dynamicx[-5.2,4.5],z±5,y0..5.3 and fixed pilot/eye/stand/operator remain unchanged.
+Routeslocalapproach(-65,0,35.5), port-apron(-7,0,0), hatch-control(-5.9,0,-2.4).
+Full ordinary Player route, beginning actual unposed Main spawn: (8,0,11),
+(8,0,13.5),(35,0,13.5),(35,0,15.5),(43,0,15.5),(43,0,7),(43,0,-12),
+(55,0,-12),(55,0,-44),(99.6,0,-44),(99.6,0,-30),(101,0,-30),
+(102.1,0,-32.4), then every endpoint reversed to the same actual spawn.
+
+Independent source review found the first production composition omission in
+99a401d25 before a combined candidate ran: World initial caches now contain10
+berths, but the existing audit initial roster still named9 while final roster
+named13. Sole production correction1/1 appends Dynamic to the exact initial
+roster, preserving both exact initial10/final13 states and all rejection checks.
+Original partial commit remains in source history; this was a review finding,
+not an invented runtime failure. Every full gate remains required.
+
+| Case | Initial state/action | Expected endpoint | Actual |
+| --- | --- | --- | --- |
+| Normal access/return | Main ordinary spawn, whole route above, port-apron/control then full reverse | Supported every adjacent completed Player tick, actual capsule/head clearance, continuity<.2m; masks/gravity unchanged, no actor pose bypass | PASS113.406source/107.029actualPCK; full4710tickroute+return |
+| Own fit/authority | Stage actual standalone candidate only at exact dock, closed/deployed fit, strict miss/wrongtag/foreign/occupied/stale lease attempts | Compatible full-envelope fit; refusals atomic; all12old dock/craft/lease state conserved | PASS actualsource/PCKfit/refusals; all12oldstatesintact |
+| Departure/camera | Every actual hull/access shape through full3.5m lift/18mforward/staging/approach/descent and inherited SpringArm+camera queries | No station/neighbour/rail intersections; no marker-only substitute | PASS500bodycasts/10SpringArm/20camera plusinitial/endclearance |
+| Existing world/source | Full newberth240, Dynamicfoundation90, bothaccess180each, definitions120, registry180, feedback180, oldTitan/Predator/Paradoxhome240each | All old cases retained; graph11modules/11slots/11hubends/63markers,13berths/12craft; existing sixfeedback/twelvematerials unchanged | PASS all10fullsourcecases at same b328commit/guards |
+| Ordinary Main | Complete unchanged Titan source300 and actualWindowsPCK300 ALONE, normal Quit | Actual primary clean_shutdown/clean/session_ended, no concurrent engine | PASS164.200source/157.178actualPCK; cleanterminalprimaryboth |
+| Package/views | ActualWindowsPCK same complete newberth240/foundation90/bothaccess180; pairedexports/startup3/maps/delta/audit9/eightartifacts; original3views | Source isolation/full same cases, menu-ready exit0/marker1/raw0; fixed real960×540 captures inspected | PASS actualPCKfullcases; startup3/maps/delta/audit9/eightartifacts/fixedviews |
+
+Fixed views: closedoverview(90,10,-17)look(108,2,-30), openport(92,7,-28)
+look(105,1,-30), bothFOV52; actual cockpit-eye transform/FOV/near/far. All3 at
+actual960×540/eightframes each/cold privateXvfb/x11/GLES/Dummy90s total. Every
+Godot invocation Dummy/headless or isolated; CI disabled; native/human/fullcraft
+NOT_RUN. Query-only capsule skin.005radius/.01height never changes the actor.
+Existing stale roster literals are updated exactly for this13/12world; no cases,
+comparisons, thresholds, journeys or caps may be removed.
+
+Window2026-11-17 **02:59:27→04:14:27UTC**,75minutes ALL-IN from first mapping,
+including definition, implementation, every release gate, merge/push/archive/
+cleanup. Definition deadline03:14:27. Substantive correction1/1. Firstunexpected
+failure retains actualoperands and stops dependentchecks; same-clock routine
+compiler/caller/assertion maintenance requires full affected gates. Exhaustion/
+unresolvedproductionfailure/deadline parks whole card; no automatic reset or
+successor. Raw/frozen contract `/srv/mudds-work/dynamic-berth-20261117/`.
+
+<a id="dynamic-access-delivered"></a>
+
+### Dynamic physical port access and pilot claim — card2 DONE, standalone
+
+Accepted source **f3cb99a1ff87adb6a29af053fa5d07faf32c93c9**, merged via
+**1e227e89bdbef29e24423f644fed969fce7f7cae**, checkpoint **f3cb99a**; all eight artifacts published with verified hashes.
+The same actual Player completes both full identity and elevated35degree profiles:
+normal Interact/open, supported ramp/recess walk, exclusive pilot claim/seal,
+real2.1second startup/neutral OFFLINE, supported release/walkout/seal, twice,
+then real-command airborne OFFLINE refusal. All original negative cases and
+adjacent completed-Player support/capsule/head/continuity audits pass.
+
+Seven focused source cases pass; complete ordinary Titan source164.119s and
+actual Windows-PCK157.152s finish with actual clean_shutdown/clean/session_ended.
+Actual PCK Dynamic foundation20.512s, both access50.379/50.314s pass with raw-source
+isolation. Both full source access51.371/51.309s retain the same committed fixture.
+Paired exports/strictstartup3, cold fixed3views8.904s at actual960×540,
+complete equal1599-entrymaps, one intended Dynamic.gdc change plus79 strict
+node_ids-only scene differences, audit9 and8artifacts pass independent review.
+One production correction1/1 raises sidepanel.7m before hinging above the shoulder;
+original b494collision and routine root inventory-shape failure remain preserved.
+All16fields and closed/deployed bounds/anchors stay fixed. Main remains12/17 and
+12physical berths; Dynamic berth/Main/combat/service/recovery/network/fullcraft
+remain open. Native/hardware/human gates remain NOT_RUN; CI remains disabled.
+
+Verified archive: `/srv/mudds-work/dynamic-access-20261117/records.tar.gz`,
+31,271,391 bytes, SHA256
+`a192b5b4227e882081cef24c0af60a86cca8c62b89c89a10202cc7b95821e1ee`.
+All 440 members verified, including the source bundle, both retained failed
+attempts and actual source/PCK/capture/release/review records. Eight published
+artifacts remain in this repository's builds directories. Owned cleanup completed
+2026-11-17T02:58:00.002275+00:00: exact branch retired after pushed Main containment;
+worktree/process/scratch removed. Only archive and closeout remain in its scratch
+directory. The separate unfinished Paradox gunner backup remains retained.
+Final all-in elapsed cost and final pushed head are in adjacent `closeout.json`.
+Original frozen assignment and failure history follow; no next task selected by
+this closure.
+
+
+Contract: adopted [Dynamic card2](docs/design/DYNAMIC_IMPLEMENTATION_PROPOSAL.md),
+foundation04a0de1 accepted. Real Player walks port ramp/recess, claims one helm,
+seals, starts for the unchanged2.1seconds, returns neutral OFFLINE, releases
+inside, walks out, seals and repeats. Standalone only; Main stays12craft/12berths.
+Baselinebb6dabf33; branchwork/dynamic-access-1117 and
+`/srv/mudds-work/dynamic-access-20261117/worktree`. One HIGH implementer owns
+only Dynamic script and one focused journey fixture/UID; HIGH independent review.
+Root owns existing foundation's exact conditional boarding assertion, all engine
+checks, release, integration and cleanup. No shared HeroShip/Player edits.
+
+Definition frozen before production changes after analytic independent GO:
+closed9×10×3.6m; deployedx[-5.2,4.5],z±5,y[0,5.3]. Exact2m-wide rampx-5.2..-1.5
+rises0..55cm; recessx±1.5,z±2/floor.55, aperture2×2.3m, beside-chair≥1.2m.
+CentralFloor port edge trims to-1.5; port sill drops.5m in first60% motion.
+Port glass rotates90degrees clockwise aboutZ at(-1.6,3.4,0). Roofx±1.5 hinges
+about aftedge(0,3.4,2.12), with front/top bound
+3.4+4.24sin(angle)+.2cos(angle)≤5.3. Two equal1.85m ramp leaves meet at-3.35;
+outer stows offset(+.7,+.5), extends first60%, lowers80..100%; inner stows-.15m
+and extends60..80%. Actual matching mesh ARRAY_VERTEX/convex shapes, outward
+normals and no positive-volume overlap throughout. Closed/deployed extrema,
+all16 approved fields, exact pilot(0,.50,-.8)/eye(0,2.26,-1.05)/stand(-.9,.55,.4)
+and identity receiver retained. Hatch(-4.2,1.6,-2.4) on visible bracket
+x[-4.3,-1.6],z[-2.5,-2.3],y[1.5,1.7]; safe operator(-5.9,0,-2.4).
+
+**Measured first failure and sole production repair:** b494f8960 passes all
+three foundation cases, but access trajectory fails5.571s atfraction.01:
+PortSealedAccess sweeps its.85m lower edge into PortShoulder (z1.2..2/top1.5).
+First raw attempts are retained unchanged. Independent repair GO raises the side
+panel.7m vertically during0..60%, then hinges90degrees about(-1.6,4.1,0) during
+60..100%; hinge minimumy1.54804 clears shoulder1.5. This revises intermediate
+motion/open-side height only; fixed closed/deployed bounds, ramp/aperture,
+operator/stand/pilot/eye, every case/cap and03:40:47deadline remain unchanged.
+One production correction1/1; complete fresh source/PCK matrix still required.
+
+| Case | Initial state and action | Expected | Actual |
+| --- | --- | --- | --- |
+| Physical identity | Real Player initially(-7,0,0), closed crossing attempt and walk back; operator→open Interact→(-5.9,0,0)→fixed stand; normal claim/seal/start/OFFLINE/release; reverse route/seal, twice | Exclusive existing reservation/seating APIs, adjacent completed walking-tick support/capsule/head audit, continuity<.2m, restored masks/gravity; no pose/clock bypass | PASS51.371s; exactsourcef3cb99a, raw0/marker1/guards4 |
+| Physical transformed | Same complete route/cases with fixture35degree yaw and origin(23,7,-19) | Same supported two-cycle result | PASS51.309s; samecompletefixture/guards |
+| Refusals/motion | Foreign/duplicate/stale claims, closed crossing, open/moving launch, active/unsupported opening and final real-command airborne OFFLINE exit; actual intermediate geometry/collision | Atomic refusal, no free cabin; all original bounds/clearance checks | PASS101fractions plusactualmotion/walkticks; allrefusals |
+| Foundation regression | Existing full Dynamic/Utopia/Salyut foundation fixtures90s each, definitions120, boarding120 | Same17 profiles/16fields/real controllers/weapon state/full geometry and old policies; only Dynamic now has boarding area | PASS21.689/24.573/22.745s; definitions2.519/boarding8.125 |
+| Ordinary integration | Complete unchanged Titan Main source300s and actual Windows-PCK300s ALONE, normal HUD Quit | Actual primary clean_shutdown/clean/session_ended; no other engines concurrent | PASS164.119/157.152s; actualbothprimarycleanterminal |
+| Package/captures | Actual Windows-PCK Dynamic foundation90s/both full access180s; paired exports/strictstartup3, complete payload delta/maps/audit9/eight artifacts | Source isolation, same assertions/caps; exports menu-ready; no unexpected payload change | PASS actualPCK20.512/50.379/50.314; startup3/maps/audit9/eightartifacts |
+
+Fixed views: closedcamera(10,7,12)look(0,1,0), openport(-10,6,-1)look(-.5,1,0),
+bothFOV52; actual cockpit-eye transform/FOV/near/far. All3 at actual960×540,
+eight frames each, cold private Xvfb/x11/GLES/Dummy90s total. No capture
+resizing/quality/camera workaround. Every Godot Dummy/headless or isolated;
+CI disabled, native/hardware/human/fullcraft gates remain NOT_RUN.
+
+Budget02:25:47→03:40:47UTC2026-11-17,75minutes ALL-IN, including definition,
+checks/build/review/merge/push/archive/cleanup. Definition deadline02:35:47.
+Substantive correction1/1; first unexpected failure retains operands and stops
+dependent checks. Routine caller/assertion/compiler repairs retain same clock
+and all full gates. Unresolved production failure/exhaustion/deadline parks whole
+card; no silent successor/reset. Proof/raw/task-start in
+`/srv/mudds-work/dynamic-access-20261117/`. Close with actual source/package
+commits, measured cumulative cost and exact-tip cleanup.
+
+### Historical stop: earlier Katana home-berth attempt (2026-11-17)
+
+**2026-11-17 deadline stop; not integrated or published.** The fixed
+00:52:39→02:22:39UTC all-in window expired before final review, package audit9,
+eight-artifact publication and integration/cleanup were complete. Source
+`7e8c177cad339932da67cc290b77833198360f7b` and runtime/export
+`8db7ea0c47e43830c633415e035532eb164716c7` are unaccepted candidates.
+Ten focused source cases passed at their actual recorded commits (the final
+change only updates Predator's excluded graph-count fixture); full ordinary
+Titan source165.208s and Windows-PCK157.202s both ended with actual clean
+terminal saves. Four focused actual PCK cases, paired exports/strict startup3,
+complete pair/payload delta and corrected original960×540 three-view
+capture74.246s passed. These do not substitute for the missing final gates.
+Production corrections remain0/1; every prior caller/roster/capture failure is
+preserved. No runtime changes were merged; latest accepted checkpoint remains
+5ae5879, Main12craft/12physical berths. Cleanup after the deadline is recorded
+as overrun, not excluded from cost. No successor/retry or extended clock is
+selected. Candidate source, unpublished build inputs, logs and frozen contract
+are preserved in the verified archive at
+`/srv/mudds-work/katana-berth-20261117/records.tar.gz`.
+Archive372175575bytes, SHA256
+`4ad49d12d37dcb1d33b6d4269cd36acd1adeda65cd7d9627e3da78a2dcdc52f1`;
+all1499members verified, including a verified candidate source bundle and
+unpublished EXE/ELF/Linux archive.
+Owned cleanup completed2026-11-17 02:25:02.312898UTC: actual all-in
+92.388548minutes (2.388548minutes overrun). Both clean worktrees and the exact
+local task branch were removed after archive verification; remote task branch
+was absent. Only archive/closeout remain in its scratch directory. The separate
+unaccepted Paradox gunner backup remains retained.
+
+Original frozen assignment (historical, not currently running):
+
+Result: a signed physical Katana deck/spur and compatible `katana_home_berth`
+are reachable by the normal Main-spawn Player and usable by the actual standalone
+candidate. Keep all twelve existing dock transforms/leases/routes/craft; Main
+stays12flyable craft while the physical berth registry becomes13. Katana spawn,
+selection and Main pilot journey remain card4. Card2 dependency5ae5879 is accepted.
+
+Baselineb403e0749; WT `/srv/mudds-work/katana-berth-20261117/worktree`, branch
+work/katana-berth-1117. One HIGH implementer first maps current occupied geometry
+and proposes one measured site/route, then owns only new Katana berth module
+script/UID/scene and its focused runtime berth test/UID after root freezes pose.
+HIGH reviewer checks geometry/fit/support/authority independently. Root owns
+ShipyardWorld script/authored scene, route registry expectations, necessary exact
+old-berth-count test updates, all engine commands/release/integration/cleanup.
+No shared ship/player/GameFlow/authority edits, nested agents or agent engines.
+
+Fixed adopted contract: root-local identity DockingReceiver; strict final centre
+ZERO/half-extents(7,6.5,7), exact candidate root dock. Clear physical deck≥16×16m,
+port ramp x-6..-1.5/z±1.1/y0..0.6, supported apron tolocalx-8, approach≥2.2m.
+Deployed complete hullx[-6,5.5],z±6,y[0,5.8]; assistlocalcentre(0,8,-18),
+half-extents(20,14,30), speed28/tilt70°, lift4; final landing-speed15 unchanged.
+Do not consume an existing/deferred berth or change the approved craft geometry.
+Exact world dock pose, supported route endpoints, old-neighbour sweep/camera
+checks and fixed views MUST be frozen here before production edits. First15m
+mapping ends at those concrete fields or a named absent safe site; no rolling
+research. Its time is included in the same all-in window below.
+
+Cases: normal Main-spawn actor walks whole unchanged station prefix/new spur to
+port-control/apron and returns with completed-tick floor/capsule/head/continuity
+checks, no actor pose/clock/mask/gravity bypass. Actual standalone Katana at the
+exact candidate dock satisfies deployed/stowed strict bounds and support; broad
+assist cannot accept a strict final miss, wrongtag/foreign/occupied/stale leases
+refuse atomically, old12 dock poses/occupants/leases stay exact. Query full4m
+lift/forward departure/approach/camera geometry against actual station/neighbours;
+inspect original fixed-source geometry views. No hidden floating floor/gap/rail
+across a live route. New module is a real connected registry/graph endpoint,
+without ship ownership or gameplay authority beyond its ShipBerth.
+
+Acceptance includes new full-world berth test240s, same Katana foundation90s and
+both full access180s profiles, definition/berth120s, full existing route-registry
+and Titan/Predator/Paradox home cases at their recorded caps, full unchanged Titan
+Main300s ALONE/actual clean terminal primary. Freeze literal existing home/route
+caps during definition, before tests/code. Clean paired exports/startup3, actual
+WindowsPCK new full berth/foundation/bothaccess/fullTitan with identical caps and
+source isolation, complete pair/payload delta/audit9, eight checkpoint artifacts,
+independent review, merge/push/archive/exact-tip branch/worktree/process cleanup.
+Every Godot Dummy; headless/private Xvfb x11/GLES; original whole routes/caps and
+source/cache/head guards retained. CI disabled; native/human/fullcraft NOT_RUN.
+
+Window2026-11-17 **00:52:39→02:22:39UTC**,90minutes ALL-IN from first mapping;
+definition deadline**01:07:39UTC**. Substantive corrections0/1; no clock reset.
+Stop dependent checks at first unexpected failure, retain exact operands and
+measure cause before correction; exhausted repair/deadline parks the full card.
+Raw/task-start `/srv/mudds-work/katana-berth-20261117/`.
+
+**Definition frozen after actual baseline inventory and independent placement GO.**
+Identity dock(72,-.02,-30); deckworldx63..81,z-39..-21,top-.02; slabs A
+x45.6..48.4,z-9.4..7; B x48.4..65.4,z-9.4..-6.6; C x62.6..65.4,z-21..-9.4,
+allwidth2.8/top-.02 andphysicaledgejoins. Hub(47,-.02,8.5) onexisting
+StarboardBerthNode, moduleapproach(47,-.02,7), one1.5m graphconnection.
+Actual oldnodefloorx37..49,z7..24/top-.01999998 is the only exit-region collider;
+no oldrail/prop needs removal. Actual deck and complete assist/departure regions
+contain zero oldcolliders; all65 neighbouring spurcollider AABBs clear proposed
+slabs/railmargins, nearest Garden separation.590m. Do not change any oldmodule.
+
+Frozen ordinary route from unchanged Main spawn(-8.5,.18,11): (8,0,11),
+(8,0,13.5),(35,0,13.5),(35,0,15.5),(39,0,15.5),(47,0,15.5),(47,0,8.5),
+(47,0,7),(47,0,-8),(64,0,-8),(64,0,-22),(64,0,-30)apron,(65.4,0,-28.4)control,
+then same supported reverse return. The first actual caller hit the legacy
+Habitat rail atworldz12.87/x45..48.8. Routine caller263a63b inserts(39,0,15.5),
+(39,0,8.5) after the retained(47,0,15.5), before retained(47,0,8.5), and includes
+the same detour in reverse. Every frozen endpoint/order, full240s cap and every
+actor/support/clearance predicate stay intact; no old geometry is altered. First
+failure/raw operands remain preserved; production corrections remain0/1. Registry2cf1922 also completes the
+existing probe helper and both exact authority dictionaries for the frozen11
+modules/4 berth owners; all original deepcopy/red-mutation/reentry predicates
+remain. Its earlier failed run is retained; no production repair is consumed. Keep safe rail openings at both L turns and
+deck entry; actorcapsule .38 must remain supported/clear. One independent
+candidate initial fixture at exact dock proves actual receiver/deployed fit,
+strict miss/wrongtag/foreign/occupied/stale lease refusal and query sweeps;
+it does not register Katana in Main or replace the normal Player route.
+
+Freeze source caps: newberth240, Katanafoundation90, bothfullaccess180each,
+definitions120, route-registry180, Titan/Predator/Paradoxberths240each,
+fullTitanMain300ALONE. Existing feedback-world180 also protects the changed
+canonical cache roster, retaining all six displays/twelve material IDs. Actual PCK repeats newberth240/foundation90/bothaccess180/
+fullTitan300ALONE with raw-source guards and exact excluded constants inlined.
+New full berth checks preserve all12actualdock/transforms/occupants/leaseowners;
+registry13berths/12flyable, graph11modules/11slots/11hubends/63route markers,
+newroutesapproach/port-apron/hatch-control. Source registration/count caller
+updates preserve every legacy case/threshold and explicit old IDs.
+
+Freeze views: closedoverviewcamera(54,10,-15)look(72,2,-30), openport(56,7,-28)
+look(69,1,-30), bothFOV52; third actual candidate cockpit-eye transform/FOV/near/far.
+Project960×540 viewport, eight frames each, fullthreeview90s cold private
+Xvfb/x11/GLES/Dummy; no camera/quality/cap workaround. Staged probe for geometry
+captures is not Main registration. Actual4m lift then18m forward and staged
+assist(72,7.98,-48) approach hull/camera queries use original collision shapes;
+no enlarged volume or hidden floor. Newmodule caps≤20bodies/shapes,≤200meshes,
+1label,0lights/process/physicsloops. Production edits may now start under the
+same02:22:39UTC absolute deadline and0/1 substantive correction budget.
+
+<a id="katana-access-delivered"></a>
+
+### Katana physical port access and pilot claim — card2 DONE, standalone
+
+Accepted source **5ae5879d9d27f4090788e15daeae93d7565a95a7**, merged/pushed via
+**80cf73e1eff5974edda230077e7482fae8f30f45**, checkpoint**5ae5879**. Same real Player
+walks apron/control/port ramp/recess, claims the exclusive pilot through existing
+APIs, completes sealed2.3s startup/neutral OFFLINE, safely releases, walks out and
+seals, twice at identity and separately elevated35degree yaw. Original foreign/
+duplicate/stale, closed crossing, unsafe propulsion/opening and airborne-exit
+refusals pass. No actor pose/clock/mask/gravity bypass replaces normal controls.
+
+Actual retracted ramp clears the sill; staged sill/inner/outer motion preserves
+approved hull/deployed bounds, exact open ramp/recess/eye/anchor and all16 fields.
+The sill travels an additional.1m as the measured geometry repair; intermediate
+poses intentionally change. Renewed production correction**1/1**. The original
+moving-vertex test wrongly read rounded derived get_faces triangles; same-instance
+ARRAY_VERTEX and collision agree at distance0. Its routine API correction retains
+original comparisons/bounds/skin/cases/caps. All earlier failed raw runs remain.
+
+Five focused source cases and full Titan164.321s pass; actual Windows-PCK
+foundation19.236s, both complete access profiles50.406/50.540s and full Titan
+157.178s pass from blank source-isolated directories. Both actual Main primaries
+end clean_shutdown/clean/session_ended. Three fixed source views, clean paired
+exports, three strict startups, complete equal1599-entry Win/Linux maps, reviewed
+one intended Katana script change plus79 typed node_ids-only scene differences,
+existing audit9 and all eight published artifacts pass independent source/package
+review. Native/human/fullcraft/network/comparative handling stay open/NOT_RUN;
+Katana is not in Main, which remains12/17. Card3 berth work is now dependency-ready
+for bounded selection; it has not been implemented by this card.
+
+Verified archive `/srv/mudds-work/katana-access-renewal-20261117/records.tar.gz`,
+33,039,942bytes, SHA2564fb9cceb50fab433e4d58adfd7f6deae164d5e6fe53130f94093b8178cdf6d22,
+440members, all member hashes verified. Exact source bundle, original failed
+archive and all current failure/source/PCK/build/review records are retained.
+Final cost, pushed head and owned cleanup are recorded in adjacent closeout.json;
+original37.844minutes are preserved in addition to the renewal's actual cost.
+Owned task branch/worktree/processes are retired after verified archive and pushed
+Main containment; the separate unfinished gunner backup remains retained. Hosted
+CI stays disabled. Original renewal contract follows as historical scope:
+
+
+Goal/result: approved Katana card2, same real Player walks apron→portcontrol→
+ramp/recess→helm, Interact reserves/seats one pilot, sealed2.3s startup/neutral
+OFFLINE, safe normal release, supported walkout/seal; repeat twice, separately
+identity and elevated35degree fixture. Full original Katana card below supplies
+all unchanged cases, coordinates, guards and thresholds. Main stays12/17;
+Katana berth/Main/remote/free-cabin remain separate and gated.
+
+Current baseline35a4b5696 plus restored unacceptedbf5834b22 only in unchanged
+Katana script/journey test. Prior37.844minutes and both failures stay attached.
+Measured cause: closed PortSill/PortRamp0 overlap area.21999645233154m², witness
+(-1.55,.78,0). Fix actual stowed/moving geometry; do not relax non-overlap or
+change approved resource values, hull/aperture/ramp/recess/eye/anchor/reach.
+
+HIGH implementer owns only Katana script/scene and existing journey test/UID;
+HIGH independent reviewer checks actual moving geometry and claim/exit lifecycle.
+Root owns existing focused/fullMain/package commands, release/integration/docs/
+cleanup. No sharedruntime edits, nestedagents or agentengines. WT/branch:
+`/srv/mudds-work/katana-access-renewal-20261117/worktree`,work/katana-access-1117.
+One initial actor/ship/apron setup per process, original(-8,0,0) and safecontrol
+(-6.6,0,1.6); all later movement/Interact/boarding/release use existing APIs.
+Closed11×12×3.8; deployedx-6..5.5,z±6,y0..5.8; ramp2.2wide x-6..-1.5/y0..0.6;
+original opening/recess/helm/docking transforms and all16 fields remain fixed.
+
+Required: defaultjourney90s; --access180s; --access --transformed180s; definitions/
+berth120s; boardingarea120s; unchanged complete Titan Main300s ALONE/actual
+clean terminal primary. Every on-foot tick retains completed-Player audit,
+continuity<.2m, support, fullcapsule/headclearance; only original query skin
+.005radius/.01height allowed, actor unchanged. All original negative reservations,
+unsafe start/open/airborneexit and secondusableclaim cases remain. Fixed closed/
+open/piloteye private Xvfb/x11/GLES images. Clean pairedexports/startup3; actual
+WindowsPCK foundation/bothfullaccessprofiles/fullTitan with identical caps from
+blank isolated directories; complete maps/audit9, eight checkpointartifacts,
+independent review, merge/push/archive/cleanup. Each check exit0/one marker/raw0,
+clean source/cache/HEAD guards. Dummy audio always; CI disabled; native/human/
+fullcraft gates NOT_RUN. No source-only or subset acceptance.
+
+Window2026-11-17 **00:03:55.922432→01:33:55.922432UTC**,90minutes ALL-IN including
+mapping/restoration/checks/checkpoint/review/cleanup. Causal correctionb93f10015
+is delivered; renewed allowance**1/1 used**. Import14.469s/raw0 and exactsource
+review pass; complete runtime/render/package gates pending. Renewed counts are
+recorded separately from historical1/1. Stop at first unexpected failure,
+retain actual operands, require measured cause before repair; exhausted repair/
+deadline parks this fullcard. Raw root `/srv/mudds-work/katana-access-renewal-20261117/`.
+
+### Vortex continuous physical access — renewed card2 PARKED, unmerged
+
+Final candidate **49217b6fa2d33c76e57c5362d58036f74c5efb0c** imports cleanly
+(14.617s) and passes foundation/controller/geometry (22.823s/1027checks), zero
+diagnostics and all source/cache/HEAD guards. Source review accepts the causal
+moving-toe correction and genuine supported side-control walk; no gameplay
+acceptance is implied. The same real Player opens, walks inbound and reaches
+the helm, but the first return fails the unchanged full capsule-clearance query.
+At local(0,.518733,9.970517), fully open/OFFLINE/on_floor, actual contact is
+SternRampFirstCollision, normal(0,.970142,.242538), depth.00038754337584m.
+Identity access exits1 after16.895s; the complete route/reuse has not passed.
+Small depth is not a tolerance waiver or proof of a harmless numerical cause.
+
+Renewed correction**1/1** is consumed. Transformed/reuse completion, remaining
+regressions/full Titan/captures/exports/startups/PCK/package audit/checkpoint are
+**NOT_RUN**. No source merge or new checkpoint; latest validated213a2d8 remains.
+Verified archive `/srv/mudds-work/vortex-access-renewal-20261116/records.tar.gz`,
+11,603,132bytes, SHA256f0a287fc4cb997a1d945783b4fbcbebd94f38a9d3788878a1ca86230f60e005b,
+60members, all member hashes verified; exact candidate bundle and original failed
+archive included. Closed2026-11-17 00:00:51.828606UTC,14.406minutes this renewal,
+49.296 cumulative including original34.89. Owned processes/worktree/exact local
+branch and scratch cleaned after verification; no remote task branch created.
+Reopening needs the actual return-contact cause and an authorized repair budget,
+with every original route/clearance/geometry/package gate intact. Card3 stays
+gated. Original renewal contract follows as historical scope:
+
+
+Outcome: same real Player walks fixture apron→physical stern hatch/ramp→aisle→
+helm approach→outside, seals and reopens twice, without jumps, pose staging or
+collision bypass. Existing sealed/start/moving/unsupported safety remains intact.
+Approved [card2](docs/design/VORTEX_IMPLEMENTATION_PROPOSAL.md) and full original
+card/cases below remain binding. Main stays12craft; berth/Main/roles are separate.
+
+Baseline accepted Main6aba2b189 plus exact archived unaccepted1416c9ece candidate
+(only five original owned files; no concurrent changes to those files). Preserve
+original34.89minutes, original envelope failure and archived raw. Measured cause:
+rigid ramp toe reachesz12.078866 at fraction.909 and contacts the real apron
+operator. Renewed repair must keep the complete animated ramp inside original
+z≤12.0001 and clear the ordinary actual capsule throughout opening/closing;
+no reach, floor flag, endpoint, tolerance or geometry-baseline inflation.
+
+Owner: HIGH implementer owns only Vortex script, existing Vortex foundation/access
+tests+UID and existing definition evidence-notes wording; approved numeric values
+unchanged. No shared runtime edits. HIGH independent reviewer checks actual rigid
+mesh/collider trajectory and support/engine lifecycle; root owns commands/release/
+integration/cleanup. No nested agents or agent engines. Worktree/branch:
+`/srv/mudds-work/vortex-access-renewal-20261116/worktree`,work/vortex-access-1116.
+One initial production ship/deck/Player pose per process; identity and separately
+translated/yaw35fixture(30,.38,-20), same composed apron. All later movement uses
+real Player controls and discovered/reachable hatch interaction. Preserve entire
+original inbound/return/reuse, closed refusal, capsule/head/support sampling,
+interior registration/retirement and engine safety cases.
+
+Required checks, each exit0/exact success marker/zero unexpected diagnostics:
+Vortex foundation90s; access identity180s; access transformed180s; definition/berth
+120s; moving interior120s; unchanged complete Titan Main300s/actual clean terminal
+primary. Fixed closed/open/helm-eye private Xvfb/x11/GLES views; exact visible and
+collider transforms through intermediate motion. Clean paired exports and strict
+startup3; actual Windows-PCK foundation/both complete access profiles/full Titan
+from blank isolated directories with same limits; full payload delta/audit9,
+fresh EXE/ZIP/notes/preview and paired Linux before review/merge/push/cleanup.
+All engines Dummy; native Windows/GPU/human/full-craft/network gates stay NOT_RUN;
+hosted CI remains disabled. No source-only or fixture-only full craft claim.
+
+Window **2026-11-16 23:46:27.459059→2026-11-17 01:16:27.459059UTC**,90minutes
+ALL-IN including restoration/mapping/checks/package/review/cleanup. Owner-reset
+allowance initially0/1, consumed1/1 by49217b6 as recorded above. Stop at first
+unexpected failure; retain actual operands, measure cause before correction;
+exhausted repair or deadline parks this same full card. No dependent card3 starts.
+Raw/closeout root `/srv/mudds-work/vortex-access-renewal-20261116/`.
+
+### Station panel shader compilation — PARKED, unmerged
+
+Final candidate **afd6048bd8f1f6771de6f687d12537720ae5ea4e** fails the unchanged
+stock-Mesa25 cold five-view capture: exit124 after90.342s, first four images
+saved, fifth mount close-up absent. Exact final import and focused binding suite
+pass (6.583s/2.621s, zero diagnostics); independent review accepts only the source
+correction's identity/lifecycle handling. No production or package acceptance.
+
+The measured late material-assignment gap was corrected with one deferred retry
+and final non-Activity discovery; Activity snapshots retain their captured actual
+renderer identities. This consumes the **1/1 substantive correction** and does
+not resolve the required rendering outcome. The remaining shader owner/cause is
+not established. No more changes or retries were selected after this failure.
+Remaining station regressions, full Titan, paired exports/startups, actual-PCK
+checks/five views, package audit and a new checkpoint are **NOT_RUN**. Candidate
+source is not in Main; latest validated checkpoint remains213a2d8. Gunner card8
+remains independently parked with its original gates and cost.
+
+Verified source/raw archive:
+`/srv/mudds-work/station-panel-shader-20261116/records.tar.gz`,71,819,845bytes,
+SHA25668a18bfde32bb12705dae3b2660f9cee8fbb219a17c02bcea5fd0a6167ce73a2,
+4,715members, every member hash verified. Includes a verified exact candidate
+bundle, binary source diff, baseline/earlier/final failures, partial captures,
+source/cache inventories and focused results. Reconstructible imported caches
+are inventoried rather than copied. Closed2026-11-16 23:44:36.208730UTC,
+**68.187minutes** against original90-minute all-in window; original failures and
+cap retained. Both owned worktrees/processes and the exact local branch are
+cleaned after archive verification; no remote candidate branch was created.
+The separate local/remote gunner backup branch remains an explicit unfinished
+exception. Native/human/full-release gates remain open and hosted CI stays off.
+
+Reopening requires a measured remaining renderer/shader cause and a justified
+production correction within an authorized allowance; do not repeat this failed
+candidate or weaken views, cameras, features, frame counts or the90s limit.
+The original selected task contract follows as historical scope:
+
+
+Outcome: accepted Main renders all five existing fixed camera views, including
+the close view that stalls GL shader linking, within the original90s cap under
+stock Mesa25/private Xvfb/x11/GLES/Dummy with fresh shader/user/config caches.
+Preserve the exact cameras/eight frames/geometry, world grain, original texture
+paths/mipmap sampling, normalstrength.32/sharpness4, roughness/metal/AO response,
+clearcoat families and animated door UV phase. No feature/light/quality cutback.
+The accepted Main baseline also reproduces the failure independently of gunner.
+
+Bounded production seam: a supported panel shader with the same material math,
+bound to canonical StandardMaterial source values through a world-owned render
+binding. Native Resource.changed does not emit for the required setters, so
+render-frame synchronization and explicit lifecycle ownership are necessary.
+Do not mutate native material RIDs. Unsupported materials retain their original
+renderer; source/actual renderer identities stay explicit. Producer-owned audit
+fingerprints must be recorded after intended binding, or their subtree remains
+outside this change. Original gunner card stays parked and unmerged.
+
+One HIGH implementer owns StationSurfaceKit/new shader/material/binding and its
+focused runtime test; root owns selected world/door producer integration and
+necessary existing material-test consumers. One HIGH independent reviewer
+checks shader equations, mip/filter parity, identity and lifecycle. Worktree
+/srv/mudds-work/station-panel-shader-20261116/worktree, branch
+work/station-panel-shader-1116, baseline10a695150. No recursive agents/engines.
+
+Acceptance: stock accepted-baseline failure retained; targeted runtime material
+and source↔renderer/update/reentry/teardown checks; original station triplanar,
+finish, playability and door checks; complete Titan source300/actual primary;
+five full source cold-render views90 with original frames/cameras and inspected
+PBR response. Clean paired exports/startup3, actual exported Windows-PCK station
+checks/Titan/five cold-render views with source isolation, complete package delta,
+audit9/fresh checkpoint/independent review before merge/push/archive/cleanup.
+Native Windows/GPU/device/human/full-release gates remain NOT_RUN, hosted CI off.
+
+Window2026-11-16 22:36:25→2026-11-17 00:06:25UTC90minutes ALL-IN including mapping;
+substantive corrections0/1. Stop and retain the first unexpected failure; require
+measured cause before correction, no reduced visual/case gate or clock reset.
+Shader-owner mapping and supported API probes are included in this window.
+
+### Durable save float roundtrip — dependency DONE
+
+Accepted source **213a2d8849ab5972ffcf7d03f60bb6134d8e1e10**, checkpoint
+**213a2d8**. Valid timestamps commit/reload and later terminal events persist;
+existing reader/schema/digest verification and exact recovery-stage bytes remain
+intact. Eight focused suites and full Titan source164.036s pass; safe-start
+retains exactly three deliberate fault-fixture warnings with zero unexpected
+warnings. Actual Windows-PCK store and full Titan157.211s pass, including primary
+clean_shutdown/clean/session_ended. Paired exports, strict startups3,1599equal
+payload maps (one intended script change), existing audit9 and seven artifacts
+pass independent review. Native Windows/GPU/hardware/human/full-release gates
+remain NOT_RUN. The original runner warning rejection and original Titan failure
+are preserved; the unobserved original handoff tick is not retrospectively proven.
+
+Verified archive: /srv/mudds-work/save-float-roundtrip-20261116/records.tar.gz,
+14,033,256bytes, SHA256700565989be0d277fe91d4cca4b28fade3a6cec1509fbaac7e85e7400d1743dc,
+208members, all member hashes verified. Closed21:25:18.899495UTC in20.315minutes;
+merged/pushed main460cc941b, completed branch/worktree/process/scratch cleaned.
+Substantive repairs0/1. Original task
+card and acceptance contract follow for historical reference.
+
+
+Outcome: valid runtime diagnostic timestamps survive a committed save, reload,
+subsequent events and normal shutdown. Actual Godot JSON decoding can change a
+floating-point value by one ULP; the existing writer hashes the pre-encoded value,
+then its own reader rejects the staged file (`temp_verification_failed`). A
+reproducer using the failed Titan primary records tick5996/99.9333333333289s,
+then CLEAN_SHUTDOWN: both commits reject and leave generation59/event count3.
+This is a reproduced persistence defect; the original Titan event tick was not
+captured, so its exact causal attribution remains unproven.
+
+Scope: only production `scripts/persistence/user_data_store.gd` and its existing
+numeric/legacy regression cases in `tests/user_data_store_test.gd`. Preserve the
+schema, old valid saves/readers, full-precision numeric boundary, strict digest
+verification, transaction authority and rotation/recovery behavior. Hash the
+payload as decoded from the actual wire document. No validator/schema family.
+One HIGH implementer, one independent HIGH reviewer; root owns checks, package,
+integration and cleanup. Branch `work/save-float-roundtrip-1116`, worktree and
+raw records `/srv/mudds-work/save-float-roundtrip-20261116`.
+
+Acceptance: deterministic regression fails against unchanged writer and passes
+candidate; original failed primary plus bad-float event and terminal event commit
+and reload; existing store/rotation/crash-point and diagnostic record/lifecycle/
+production/Main integration and safe-start suites pass. Full ordinary Titan
+Main ends with actual clean_shutdown/clean/session_ended. Clean paired checkpoint
+exports, three strict startup checks, actual Windows-PCK store and full Titan
+checks, package delta and independent review before merge/push. Native Windows,
+GPU, hardware and human gates remain NOT_RUN; hosted CI stays disabled.
+
+Budget: 2026-11-16 21:05:00→22:35:00UTC, 90 minutes all-in, renewed substantive
+repair0/1. Stop on first unexpected failure, preserve actual operands and causal
+repair; no weakened checksum or skipped acceptance. Prior gunner cost/failures
+stay with that card. No product completion or accepted gunner build claimed.
+
+### Paradox physical gunner cannon — card 8 PARKED, unmerged
+
+The complete candidate **c743f585d0a70beb0e6100b34a47147d16280e08** is preserved
+on local/remote `work/paradox-gunner-1116`. This is the single retained unfinished
+branch for this task. It is not in Main or the latest checkpoint213a2d8.
+The idle worktree/processes and scratch are removed at closeout; no unaccepted
+source is merged to retire its branch.
+
+All **16 source cases pass** on this exact candidate, including the actual
+physical gunner's two3.2s startups/50damage hits, normal stand/reseat, passenger
+refusals and both original armed pilot sorties. Full default196.801s,
+crew252.013s, Titan163.923s and Predator171.109s Main journeys pass and their
+actual primaries are clean_shutdown/clean/session_ended. Focused simultaneous
+pilot/gunner streams retain exact650/70/.62 and360/50/.30, independent persistent
+clocks, arc/readiness/physical-owner/range/faction/obstruction and cleanup checks.
+These passes do not close the full card.
+
+**Failed gate:** the fixed fifth mount close-up does not complete within the
+original90s five-view capture cap. The four original views save, but the close-up
+at local(0,8,-12) looking at(0,5.7,-8),FOV60 stalls at shader program linking.
+No camera, eight-frame settling period, endpoint or cap was relaxed. Mesa25
+llvmpipe, Zink/lavapipe and a private checksum-verified Mesa26.1.6 copy reproduce
+the failure; a permitted shader-cache-only preparation also fails. All attempts,
+partial images, profiles, real native maps/stacks, shader dumps and exact cache
+inputs are retained. The system graphics installation was not changed.
+
+Native symbolization locates NIR range-analysis/algebraic optimization inside
+GL program linking. The last dumped pair uses world-space triplanar mapping,
+normal mapping and clearcoat, matching the shared station surface recipe;
+the particular material instance is not yet established. Paradox's untextured
+mount materials do not match. A candidate-only cosmetic change is not a causal
+repair. **No production correction was made or consumed (0/1).**
+
+Exports, strict package startups, all12 actual Windows-PCK cases, full package
+delta/audit and new gunner artifacts remain **NOT_RUN** after the failed gate.
+There is no FINAL_GO/PACKAGE_GO. Native Windows/GPU/device/human/readability,
+network/full moving cabin/full craft and full-release gates remain NOT_RUN/open;
+hosted CI remains disabled. All36 parent outcomes remain open.
+
+Verified archive:
+`/srv/mudds-work/paradox-gunner-renewal-20261116/records.tar.gz`,
+164,636,136bytes, SHA256
+799401a266ea0327c29b1e47115b2e615bb720aad98649616493c798f4a8671d,
+9,128members, every member hash verified. It includes the exact source bundle
+and nested original-attempt archive (SHA58799edd23f3fc9ab518046f8e49ec6435bbe1392543b7e3c43b47ef2a6749b0),
+full frozen card, all16 raw cases/four actual Main primaries and all render
+failures. Original first-attempt71.367minutes and failures remain attached;
+accepted save prerequisite20.315minutes is separate. Renewed all-in window
+21:25:48→22:55:48UTC was not extended; adjacent closeout records actual total
+cost and cleanup. The earlier default-aim fixture correction, compiler annotation
+and missing diagnostic ring failure are preserved rather than relabeled PASS.
+
+Reopening requires a causal shared-shader repair or a complete original visual
+gate in an eligible environment, followed by explicit selection of this same
+full card with cumulative cost/allowance and all fresh required checks. The
+approved [proposal/card8](docs/design/PARADOX_IMPLEMENTATION_PROPOSAL.md) remains
+the scope: full16source/12PCK/fiveviews/pairedexports/startup3/maps/audit9/eight
+artifacts before integration. No smaller subset is accepted. No successor is
+selected here.
+
+### Paradox pilot primary — card 7 DONE
+
+Accepted source **86c5a9024f58d1564aa83829207f0f03a193f07d**, merged by **dae47aa707e453108d133a86e25443b38e406d23**; paired checkpoint **86c5a90**.
+The actual physical pilot now fires the approved heavy forward primary with
+ordinary FIRE. The unchanged Jovian resource resolves hitscan at 650m, 70 damage,
+1.61290322580645 shots/s and nominal .62s interval. Its two exact nose anchors
+alternate one firing stream: one accepted hit/event per shot. Source 1111 is
+unique; earlier source IDs and all eleven earlier craft remain unchanged.
+No ammunition, charge, travelling bolt or heat mechanic is invented.
+
+The production pilot prefab opts in; the standalone foundation remains unfitted.
+Current actual seated pilot/reservation, sealed live craft, ONLINE/component
+readiness and the existing timer fence emission. A synchronous exact emission
+is consumed once, so manual/stale callback replay cannot mint damage. Crew and
+passenger cannot operate this primary. Real faction/world obstruction rules
+protect friendly/occluded targets; candidate nose/hull guard refuses inward fire.
+Refusals present honest primary feedback through the existing HUD/audio owners.
+
+Fifteen exact clean-source cases pass: focused primary, the existing complete
+live combat regression, default full Paradox Main (197.197s), full crew-mode
+Main (218.245s), full Titan/Predator Main and preserved original berth,
+foundation/access/carry/routes. Ordinary Main stages production targets only;
+actual pilot/body/ship follow unchanged full physical boarding and two-sortie
+flight/strict own-home/OFFLINE/inside-stand/physical-exit/reboard/UI-Quit routes.
+Each sortie exercises ordinary FIRE for 70 damage plus friendly/world/miss refusal.
+All four physical crew sit/stand/reseat cycles and no-action cases remain.
+Eleven actual Windows-PCK cases under pinned Linux Godot pass, including these
+same complete contracts (crew Main 211.669s). Every Main actual primary is
+clean_shutdown/clean/session_ended. Four fixed source views, fresh paired exports,
+three strict startups, equal complete payload maps, existing package audit 9 and
+eight published artifacts pass independent HIGH review.
+
+Main remains 12/17 flyable craft in 12 berths. **The gunner cannon remains NOT FITTED**;
+card 8, full moving cabin, damage/service/recovery/save/network/full-craft and all
+36 parent outcomes remain open. Native Windows/GPU/device/audio/human/readability/
+full-release gates stay NOT_RUN; CI remains disabled. No successor is assigned.
+
+Original all-in window 18:52:40–20:22:40 UTC on 2026-11-16 includes mapping, code,
+checks, package, review, integration/push/archive/cleanup. Production repairs
+0/1; all actual earlier attempts/failures and costs are preserved.
+Exact source bundle, frozen card, every raw source/PCK log/profile/view/package
+record and review are retained in verified
+`/srv/mudds-work/paradox-primary-20261116/records.tar.gz`; adjacent closeout records
+actual elapsed cost and exact owned worktree/branch/process/scratch cleanup.
+
+### Paradox local physical crew — card 6 DONE (local roles)
+
+Accepted source **b2183752e67c951d072f3574cf533ca5c9962bd0**, merged by **26c5a35ac0f91039b74b9c9944b5acc6dfd54871**; paired checkpoint **b218375**.
+Paradox now has its approved physical gunner and passenger chairs. The actual
+normal-spawn Player walks the complete station/Titan/spur/hatch/ramp/bridge route,
+then uses normal Interact to sit, stand at the supported aisle pose and reseat.
+Two cycles per role pass before the same Player completes both original pilot
+sorties, strict home landings, OFFLINE shutdowns, physical exits and reboarding.
+
+Existing CrewSeatRoleAuthority and MovingInteriorFrame own the exact seat,
+avatar, generation, metadata and body handoff. Distinct sealed pilot/gunner/
+passenger records reject foreign, occupied, duplicate, mismatched and stale
+requests. Crew input does not drive the ship or grant another pilot. The
+passenger has no fitted action. At that local-role handoff, both weapons were
+NOT FITTED; the pilot cannon delivery above supersedes its primary status. Gunner FIRE
+cannot start propulsion or create a shot, damage, heat or cooldown. Its HUD names
+the unfitted defensive cannon instead of an inherited siege lance.
+
+A separate actual two-Player carrier fixture proves both bodies stay seated,
+stand on supported poses, walk more than a metre, return and reseat while a
+valid command producer moves and turns the real sealed craft. There are no
+post-setup body/ship pose or velocity writes. This is fixture carry, not a remote
+client, multiplayer capacity or full released moving-cabin journey qualification.
+All adopted tuning, hull/ramp, berth, camera, pilot-eye and old eleven craft
+contracts remain unchanged; new matching chair geometry stays within the cabin.
+
+Thirteen exact clean-source gates pass, including the full crew-mode Main
+journey (210.816 s), original default pilot, carrier, full Titan/Predator
+Main and all original berth/foundation/access/routes. Nine actual Windows-PCK
+cases under pinned Linux Godot pass, including full crew-mode Main
+(203.417 s), default pilot, carrier and complete preserved cases. Every
+Main path uses normal clean Quit and actual primary clean_shutdown/clean/
+session_ended. Four source views include the actual new interior. Fresh paired
+exports, three strict startups, equal complete payload maps, all nine existing
+package audit checks and eight published artifacts pass independent HIGH review.
+
+**Main remains 12/17 flyable craft in 12 physical berths.** Primary card 7,
+gunner weapon card 8, full moving cabin, damage/service/recovery/save/network,
+full craft and all 36 parent outcomes remain open. Native Windows/GPU/device/
+audio/human/readability/full-release gates stay NOT_RUN; GitHub Actions stays
+disabled. No successor is assigned here.
+
+Original all-in window: 2026-11-16 17:40:55–19:10:55 UTC, including mapping,
+implementation, checks, build, review, merge/push/archive and cleanup. Production
+repairs used: 0/1. Source review corrected a case-sensitive HUD test
+assertion before runtime; its original source/import/review record is retained.
+The first packaged pilot run completed cleanly, but its wrapper refused two ignored
+Python cache files created by the independent review during the manifest window.
+The causal review command, exact added files and failed wrapper remain archived;
+only those generated files were removed before the unchanged full nine-case retry.
+The frozen card, every actual attempt/failure, exact source bundle, raw source/
+PCK logs, profiles, views and package records are preserved in verified
+`/srv/mudds-work/paradox-local-crew-20261116/records.tar.gz`; adjacent closeout
+records actual cost and owned branch/worktree/process cleanup. Prior accepted
+card 4's 76.45 minutes and archives remain separate prerequisite history.
+
+### Paradox ordinary Main pilot — card 4 DONE, early pilot package delivered
+
+Accepted source **976824fb3c62c07dfa536079f61b80f7abd6de18**, merged by **044f85a1788d4f3292d112d3018032c30f2a89f1**; paired checkpoint **976824f**.
+Paradox is now the **twelfth flyable Main craft**, in its own occupied home berth.
+The actual normal-spawn Player walks the complete existing station/Titan/spur
+route, opens the stern hatch, walks the ramp and bridge, takes the physical helm,
+flies, strictly lands at its own berth, waits for neutral OFFLINE shutdown, stands
+inside, opens the interior hatch control and physically walks out. Fresh reboard
+and a second complete sortie pass. All eleven earlier craft retain their poses,
+leases, firing identities and settings.
+
+The adopted 3.2 s startup, 8 m lift, handling, hull/ramp/camera and berth bounds
+remain unchanged. Physical hull, helm and pilot eye stay aligned through turns;
+solid exhaust remains visible OFFLINE with separate cosmetic glow. The actual
+registry/HUD identifies the Cruiser candidate. **The primary is NOT FITTED**;
+held/direct/generic firing cannot create offensive authority or effects. The
+craft remains damageable. At that pilot-only handoff, gunner/passenger roles,
+both weapons, full moving-cabin qualification and damage/service/recovery/save/
+network journeys remained later cards; the local roles delivery above supersedes
+that role status. This is an approved modern candidate, not historical reconstruction.
+
+All eleven exact clean-source gates pass, including full new Main
+(189.287 s), the complete existing Titan and Predator Main journeys,
+whole berth, standalone foundation, both full access variants and preserved
+berth/routes. Seven actual Windows-PCK cases under pinned Linux Godot pass,
+including the full new Main (181.819 s), whole berth, foundation, both
+access variants and complete Titan/Predator Main. All three Main journeys use
+normal clean Quit and actual primary clean_shutdown/clean/session_ended.
+Three fixed production views were inspected; fresh paired exports, three strict
+startup checks, equal complete payload maps, all nine existing package audit predicates
+and eight published artifacts pass independent HIGH review.
+
+**Main is 12/17 implemented craft, with 12 physical berths; full craft acceptance
+and all 36 parent outcomes remain open.** Native Windows/GPU/device/audio/human/
+readability/full-release gates remain NOT_RUN. GitHub Actions remains disabled.
+Earlier empty-berth and parked references below describe their dated handoff.
+
+Initial C1 Main testing copied a z20 crossover from the larger standalone floor
+into the production stern rail. A query confirmed the capsule/rail contact and
+the existing safe SternApron marker at z19. The four-point test caller correction
+changes no production code, tolerance or original journey endpoint; every source
+gate was rerun on C2. The failed run and actual diagnostic remain archived.
+
+Original all-in window: 2026-11-16 16:23:36–17:53:36 UTC, including mapping,
+implementation, checks, build, review, merge/push/archive and cleanup. Substantive
+repairs used: 0/1. The original frozen card, every actual
+attempt/failure, exact source bundle, source/PCK raw logs, profiles, views and
+release records are retained in verified
+`/srv/mudds-work/paradox-main-20261116/records.tar.gz`; adjacent closeout records
+actual elapsed cost and owned branch/worktree/process cleanup. Prior card 3's
+106.75 minutes and archives remain separate accepted prerequisite history.
+At that pilot-only handoff, local roles card 6 remained open; the current delivery above supersedes that state.
+
+### SOLO-AURORA ordinary access/outbound — PASS, outbound capability only
+
+Accepted source **455c15c9f5c7813ca0c20f574c0fb2bac30aa586**, integrated by
+**8ff44c0939e8d00e810752194689d615fd4caf50**; paired checkpoint **455c15c**.
+The ordinary OS-input route now keeps Halyard level until its aft hull clears
+both the actual dock apron and Upper Operations collision geometry, then uses
+the original climb. No world/physics/default-provider change supplied the route.
+
+Full packaged Boot/access/boarding/destination/cruise/strict Aurora landing/
+OFFLINE/exterior walking/normal HUD Quit passes: **12,011,130.831772m**,1163
+rebases,47462 consecutive observations, maximum ship/Player steps333.331435/
+333.332412m (<335),staging0. Climb706/1800ticks,alignment219/900,outward44444/
+48000,corridor4723/12000,landing32.883333s/60 all retain the original limits.
+Actual same controlled capsule walks20supported ticks/1.293092m after normal
+exterior exit. OS0,rawdiagnostics0; actual primarygen15/backup14 both retain
+crashclean/safeclean_shutdown. Inputs and owned game/Xvfb/helper are reaped.
+Independent HIGH full-raw/source review GO; full323native/9package Python,
+compiler/whole CLI privacy, paired exports/strictstartup3/equal1575maps/reviewed
+payload delta and all9package predicates pass. Seven published artifacts match
+the audited bytes. These are Linux/Xvfb/XTest/Dummy results, not native Windows
+or GPU/device/audio/human qualification.
+
+Renewed allowance **1/2 used**; prior131.341minutes and every earlier failure
+remain retained. Current source/raw/release records and closure cost are at
+`/srv/mudds-work/aurora-outbound-20261116/`; prior Nov6/Nov15 archives remain.
+Main11/17 is unchanged. **Surface survey, reward/save, complete physical return
+and full SOLO-AURORA remain OPEN.** No automatic successor is selected. The
+selected window and dated failed-attempt records below describe their earlier
+state; their failures are not reclassified as passes.
+
+**Selected renewal 2026-11-16 13:46:38→15:16:38UTC,90minutes ALL-IN.**
+Same contract and archived b7371e0db lineage; owner reset grants0/2 corrections,
+with all prior131.341minutes/source/failures retained. One bounded implementer
+owns the existing native runner/tests/passive observer; root owns full release
+and integration; one independent HIGH reviewer checks source and final raw.
+The correction binds level departure to actual enabled UpperOperations collision
+bounds as well as the apron and actual aft extent, then the original climb.
+No world/physics/input-provider change or dropped acceptance case is selected.
+Full existing source/privacy, paired exports/startup3/maps, one complete ordinary
+Aurora journey, audit9/checkpoint/merge/push/archive/owned cleanup remain required.
+Original1800climb/900alignment/>500m departure and2700/2760 route/member caps
+are unchanged. First failure stops dependent gates; causal corrections use the
+remaining renewed allowance and same deadline. Full task card and current raw:
+`/srv/mudds-work/aurora-outbound-20261116/`. Earlier stops follow as history.
+
+**Latest continuation stop, 2026-11-15: b7371e0dbb9bdbc360882e1ffc98e89f1e29b3dc
+is unaccepted and unmerged.** The approved additional correction keeps ordinary
+W and home attitude until actual aft geometry clears the apron, then pitches;
+no world/physics change. Full323 native Python/9 package, compiler/CLI privacy,
+paired exports/startup3/equal1575maps pass. The full native run fails95.800s at
+same1800-tick climb gate: entry2298,trigger4099,1801ticks, maximum38.327007m
+instead of>500m. Passive readbacks directly identify AftBayDeckCollision against
+UpperOperations/SolidBatch02/Collision01 at(37.63,5.70,23.11),depth.630349m,
+normal(0,.598235,.801321),zero travel. Apron-only clearance was insufficient;
+the same aft sweep catches the forward roof. Rawdiagnostics0/all4cleanuptrue.
+No full outbound pass, retry, package finalizer/audit, publication or runtime merge.
+
+The earlier exact-pose staged probe confirms apron/rung/slab intersections and
+raised-pose clearance; its first invalid body-removal probe is retained as invalid.
+An observation-only replay cleared the original apron without contact and was
+stopped before acceptance; this never counted as a fix. Both native failures,
+all diagnostic source/raw/packages and prior records remain in the verified
+continuation archive; only archive/closeout remain after owned cleanup.
+
+Same original finishing deadline12:51:33UTC and all cumulative cost remain.
+Both substantive corrections are now used2/2. Further guidance changes require
+explicit owner authorization; no automatic successor, clock reset, narrowed
+route or threshold change. The concrete remaining correction is to include
+UpperOperations in the physical clearance condition, followed by every original
+source/package/journey/checkpoint/integration gate. Latest accepted build remains
+cc38736; Main11/17 and full survey/reward/save/return/native/hardware gates unchanged.
+
+**Owner-authorized continuation, 2026-11-15 11:51:33→12:51:33 UTC.**
+Resume the same archived candidate4e9ec1de2 for one 60-minute finishing window.
+Owner additionally approved contact diagnosis and ONE additional substantive
+correction on2026-11-15 at12:03:55UTC after the departure failure below. The
+same12:51:33UTC deadline and full original cases remain; allowance is now1/2
+used before the cause-specific repair. First failed continuation remains archived.
+All original cases,2700/2760s route caps, tighter member limits, earlier failures
+and95.817minutes spent remain attached. Substantive repair allowance stays1/1
+used; this approval extends time, not scope or the repair allowance. Root owns
+restoration, unchanged full packaged run, release/integration/cleanup; one HIGH
+reviewer checks the original contract and final result. Existing five-file
+ownership and all cases in the retained frozen card remain binding. No other
+parked task is reopened. Acceptance still requires full arrival/landing/supported
+surface walking/normal Quit, original source/package gates, reviewed audit,
+merge/push and owned cleanup; first unexpected failure stops dependent gates.
+Current continuation record: `/srv/mudds-work/aurora-outbound-resume-20261115/`.
+**Continuation result: first-failure stop, unmerged.** Fresh unchanged-source
+322 native Python/9 package checks, import/direct observer/loader, full CLI
+privacy, paired exports and all three strict startups pass; complete1575-entry
+maps match, with only the two intended scripts and typed node_ids metadata.
+The complete native route stops91.958s after launch at its original climb cap:
+entryframe2282, triggering observation4083 (1801ticks against1800), maximum
+actual departure4.522889m against required>500m. Ordinary thrust, ONLINE engine,
+default sampler and released home lease are observed. Initial authored lift
+works; position remains near home after pitching despite increasing velocity.
+Exact contact collider/normal is absent; obstruction is plausible, not proven.
+Independent review NO-GO: no routine assertion/caller correction is established.
+Raw diagnostics0; inputs/game/Xvfb/helper cleanup all pass. No blind retry,
+weakened threshold, extra repair, package finalization, runtime merge or checkpoint
+publication. Repair1/1 remains used. Closure cost and archive are recorded in the
+adjacent continuation closeout. Reopening needs exact physical contact cause
+and explicit authorization for an additional substantive correction, retaining
+both windows, all failures and complete original acceptance. The earlier
+parked result follows unchanged.
+
+Unmerged candidate **4e9ec1de22dd16c55077b15203646c653eb4280b** adds the explicit ordinary Aurora driver/observer,
+private CLI admission and regression checks. Source review GO;322 native Python
+and9 package tests, import/direct observer/loader/whole CLI privacy, paired safe
+exports, three strict startups and reviewed equal1575-entry maps pass. No
+checkpoint is published and none of this candidate is merged into Main.
+
+First candidatea2de33aa7 stops24.464s before input on optional absent metadata;
+actual source operands also correct authored-versus-settled spawn and Halyard8°
+look normalization. Candidate0097d192b physically walks/boards/selects/departs and
+travels1141rebases, then rejects valid initial approachgeneration0. Producer
+starts0/arm retains0/retire increments; binding accepts>=0. No gameplay defect
+is established. Full origin-registry dumps also produce6.527GB logs and unbounded
+whole-file replay/diagnostic processing; postfailure scan is manually reaped.
+All original raw bytes are losslessly gzip/hash verified and retained.
+
+Final candidate4e9ec1de2 accepts exact current generation0 binding, projects
+only required receipt scalars and streams every original raw line/check. It
+reaches fresh Boot,actual idle-convoy UI/full Halyard walk/boarding/90neutral/
+departure/destination UI and continuous unstaged travel. At task-budget stop,
+frame26989,outbound orbit_ticks23687,
+703rebases. **Arrival, surface exit/walk,
+normal Quit and full outbound PASS remain unperformed.** No limit or physical
+predicate was removed; no survey/reward/full return is claimed.
+
+Original14:38→16:08UTC90minute ALL-IN clock and1/1 substantive pipeline IO repair
+retained, including both prior stops and final partial trial. Remaining distance
+and cleanup cannot fit the original window. Owner extension to16:30 was requested
+but unanswered before stopping; no approval inferred and no clock reset. Native
+execution stopped16:05:11; archive/ref/worktree cleanup finished16:08:52.364,
+already52.364s past the original deadline. This overrun and final verification
+cost remain recorded in the adjacent closeout rather than claimed within budget. Reopen
+only after explicit owner reprioritization retaining all source/failures/cost and
+passing the complete original2700/2760 route plus tighter members/checkpoint/
+audit/review/cleanup. No unchanged retry or successor is selected automatically.
+
+Verified source bundle, exact rejected/partial ELF packages, all raw/source/
+privacy/build/map data and task-budget snapshot are retained in
+`/srv/mudds-work/aurora-outbound-20261106/records.tar.gz`; adjacent closeout records
+actual cost and exact owned ref/worktree/process cleanup. Latest accepted
+checkpoint **cc38736**,Main11/17 and all earlier eight PARKED records remain
+unchanged. NativeWindows/GPU/device/audio/human/fullworld/final gates stay open.
+
+### Predator local guard/detainee chairs and consent — card6 PARKED, unaccepted
+
+Unmerged clean candidate **6f1fb71aac5273130bf81b1e01fa7edba2e302c0** extends
+accepted0ef216d65/cc38736 with physical GUARD/DETAINEE chairs, the approved open
+partition passage, explicit voluntary Interact consent, FIRE/Interact withdrawal,
+blocked-stand protection and ordinary on-foot cleanup. No cell sealing, travelling
+occupants, network or full-craft claim. **None of this candidate is in Main.**
+
+Eight focused source cases and full original Titan Main passed. Full extended
+Predator Main retains ordinary local-chair routes and both original complete
+sorties. Three staged production geometry views, paired safe exports, three
+strict startup checks and equal1577-entry maps/reviewed payload delta passed.
+The actual Windows PCK under Linux passed full Predator Main, occupied berth,
+foundation and both access profiles. Original cases/limits/guards were retained.
+
+Release stopped at the final Titan PCK clean-Quit gate. Gameplay exited0 with
+one success marker, no raw diagnostics, locker4/ship0 and clean_shutdown/clean,
+but its saved diagnostic ring ended at sequence3/tick5082/84.69999999999648s,
+**control_source_changed instead of required session_ended**. Saved generations
+55–59 confirm missing terminal persistence, not an event appended after closure.
+Existing GameFlow3427–3472 can close the marker while diagnostic persistence
+fails; HUD25073–25077 quits regardless. The actual rejection is not in the first
+run's log, and no cause in the Predator changes has been demonstrated.
+
+A bounded2026-11-18 readiness check confirms save fix213a2d8 used the different
+Paradox gunner primary (ring tick5090/84.8333333333298), not this Predator failure
+(tick5082/84.69999999999648). Shared writer applicability does not recover the
+missing original rejected write/status. That causal reopening condition remains;
+no Predator replay, restoration or new branch was selected.
+
+One separate full read-only diagnostic replay passed155.632s and showed normal
+observation_persisted/clean close. That does not resolve the original155.069s
+failure. A cloned-ring restore/append also passed. No assertion was weakened and
+no retry was accepted as proof of a fix. Final package audit/publication/merge
+were not run. Latest accepted checkpoint remains **cc38736**, Main11/17 craft
+and11 berths. Existing native/hardware/human/full-craft gates remain open.
+
+Original **13:36→14:51UTC,75minutes ALL-IN**, two-substantive-repair limit
+(**0 used**) and all failures/cost remain attached to this card. Remaining time
+cannot cover an underlying source fix and the full original same-source suite,
+fresh exports/PCK and closure. Do not rename, shorten or restart it automatically.
+Reopen only after explicit owner reprioritization: capture the exact rejected
+runtime diagnostic write, repair its cause, then pass all original gates. No
+parked predecessor or Salyut/trio source is included and no next task is selected.
+
+Verified source bundle, exact rejected EXE/profile, original raw cases, separate
+diagnostic replay and build/metadata records are retained in
+`/srv/mudds-work/predator-local-seats-20261106/records.tar.gz`; adjacent closeout
+records actual cumulative cost and exact owned branch/worktree/process cleanup.
+
+### Predator physical presentation alignment — ART-FINDINGS DONE (scoped graphics checkpoint)
+
+Source **cc387367b**, merged/pushed via **424297cf2**, keeps Predator's physical hull,
+helm and cockpit eye aligned with its collision frame through actual turns.
+Both solid exhaust panels remain visible OFFLINE. Separate nonphysical glow
+overlays follow existing engine state, and the authored4-degree cosmetic bank
+acts only on the presentation root. Existing hull hide/restore ownership is
+forwarded to the separated physical visuals. No roles or moving cabin are added.
+
+Seven complete clean-source cases pass: foundation90s, both access180s profiles,
+occupied berth240s, definitions120s, registry180s and ordinary Predator Main600s
+ALONE. Five source-isolated actual Windows PCK cases repeat full foundation,
+identity/transformed access, occupied berth and ordinary Main at original limits.
+Main retains both complete sorties, physical exit/reboard and normal clean Quit
+(clean_shutdown/clean/session_ended) in source and PCK. Every case exits0 with
+one exact marker/raw0 and source/cache/head/worktree guards. Actual controller
+startup, turns and shutdown assert solid mesh/collider and physical helm/eye
+agreement without pose, velocity or clock overrides; original cases are retained.
+
+Three inspected private Xvfb/x11/GLES/Dummy views offline-exhaust, online-bank
+and cockpit-eye use the actual production prefab and inherited3.8s startup/yaw
+fixture with staged ambient/sun lighting. Production lighting,
+native GPU, device/audio and human readability remain NOT_RUN/unqualified.
+Fresh paired checkpoint **cc38736** passes three strict startup checks, equal
+complete payload maps, reviewed one-production-file delta and all nine existing
+package predicates. Eight artifacts include the Windows EXE/ZIP/notes/alignment
+preview and paired Linux executable/archive/export result/notes.
+
+**Main remains11/17 flyable craft and11 physical berths.** This scoped graphics
+repair is a prerequisite to local chairs; card6 remains unstarted. Moving cabin,
+guard/detainee/cell detention, networking, full damage/service/recovery/save,
+whole Main re-entry and full craft/release qualification remain pending. All historical
+parked attempts stay closed; no Salyut fix or trio source is included.
+Original12:45→13:45UTC60minute all-in budget and two-production-repair allowance
+(1 used) retained. Source bundle, baseline/compiler,
+all7source/5PCK raw cases,8supervisor statuses, views and export/map/audit records
+are retained in verified `/srv/mudds-work/predator-render-alignment-20261106/records.tar.gz`;
+adjacent closeout records publication and exact process/ref/worktree cleanup.
+No retry or next assignment is selected.
+
+### Dynamic/Utopia/Salyut foundation batch — cards1 PASS
+
+Accepted source **04a0de13cb607de025d2830ebfe23923d5c69e0a**, merged by
+**37cd5d25f013a51e41a946dcd32116f96b24cbbd**; checkpoint **04a0de1**.
+This closes BUILD-SPLIT-DYNAMIC/card1, BUILD-SPLIT-UTOPIA/card1 and
+BUILD-SPLIT-SALYUT/card1 in their complete original standalone scopes.
+
+All48 adopted resource values, seventeen actual profiles/registered-six policy,
+editable exact collision/render hulls and stable physical helm/eye frames pass.
+Footprints: Dynamic9×10×3.6m/22sections, Utopia9×17×4.8m/13sections,
+Salyut8×14×4.5m/18sections. Actual2.1/3.45/2.9s startup, thrust/turn/brake,
+neutral OFFLINE and a second usable cycle pass; Dynamic/Utopia retain one centre
+pulse origin, Salyut remains unarmed with no shots/heat/cooldown/emitter. Salyut
+solid drive panels now remain visible and collidable OFFLINE without changing
+geometry/materials/profile. These are labelled modern foundations, not historical
+model authentication or combat-damage qualification.
+
+All seven source cases and all three source-isolated Windows-PCK foundations
+pass, along with full ordinary Predator Main source169.297s and PCK162.438s
+(two sorties/normal Exit/actual clean primary/session_ended). Original90/120/
+180/300/600s caps and every fixture case/comparator remain. Exact markers1,
+rawdiagnostics0, source/cache/head/worktree guards pass. Seven staged exterior/
+eye/preview images inspected; paired exports/three strict startups/complete1593
+entry equalmaps/reviewed18newpaths and all9package predicates pass. Eight
+published artifacts match their audited bytes. Independent HIGH review GO.
+
+Renewed repairs used: Dynamic0/1,Utopia0/1,Salyut1/1. Prior33.878minutes and all
+failed source/raw remain retained. Current release/archive/closure cost:
+`/srv/mudds-work/fleet-foundations-renewal-20261116/`.
+**Main remains11/17.** Physical access, own berths, normal Main pilot journeys,
+passengers/cargo/functions, lifecycle/network and complete craft qualification
+remain later cards; nativeWindows/GPU/device/audio/human remainNOT_RUN. No
+automatic successor is selected. Dated selection and previous stop below remain
+history of those earlier candidates, not a reclassification of failed snapshots.
+
+**Owner-reset renewal2026-11-16 14:33:05→16:03:05UTC,90minutes ALL-IN.**
+Same BUILD-SPLIT-DYNAMIC/UTOPIA/SALYUT card1 contracts; archiveda0446136e restored
+on accepted main75fd90059/Aurora455c15c. All prior33.878minutes/source/failures
+remain preserved. Renewed allowance0/1 per craft; Salyut nowuses1/1 to remove
+solid drive-panel registration from the engine-glow array, keeping exact meshes/
+collision/materials/approvedvalues. Dynamic/Utopia use0/1. One MEDIUM implementer
+owns only that Salyut change; root owns integration/release, one HIGH reviewer
+checks source and actual results. Candidate04a0de13cb607de025d2830ebfe23923d5c69e0a.
+Original complete fixture remains byte-identical: allthree source90s, definitions
+120s,registry180s,switching300s,full ordinary PredatorMain600s ALONE; six inspected
+exterior/eye images+preview; freshpairedexports/startup3/equalmaps/revieweddelta;
+actualWindowsPCK allthree90s andfullPredatorMain600s ALONE; audit9/eightpublished
+artifacts/merge/push/verifiedarchive/ownedcleanup. No old case/limit/tolerance is
+removed. Main remains11/17 until later access/berth/Main cards pass. Fresh
+records/card: `/srv/mudds-work/fleet-foundations-renewal-20261116/`. Older stop
+below describes the historical candidate, not current acceptance.
+
+Combined unmerged candidate **a0446136e** retains the three new original craft
+scenes/controllers and the shared runtime fixture. Dynamic and Utopia each pass
+the complete standalone fixture at clean96ceb4be3: exact adopted values, all17
+actual numeric profiles/registered-six policy, actual geometry/entry/eye,
+real startup/flight/turn/brake/OFFLINE and second flight, one center fire origin
+and cooldown, stable physical mesh/helm/eye through actual turns. They have not
+passed the complete combined release card and are not merged or Main-registered.
+Main remains11/17; latest playable checkpoint stays16a6361.
+
+Salyut stops the combined sequence. Actual OFFLINE startup shows PortDriveCore
+and StarboardDriveCore **visible=false, collidable=true**: the script registers
+solid engine panels in HeroShip's cosmetic glow visibility array. Proposed
+one-line removal is retained for owner review; it has NOT been applied. Salyut's
+ONE substantive allowance was already used correcting cosmetic bank moving solid
+meshes/physical helm frames. Dynamic's bank fix likewise uses1/1; Utopia uses0/1.
+Additional Salyut repair requires explicit owner reprioritization and a renewed
+bounded allowance, retaining cumulative original cost and every original case.
+No automatic continuation, renaming or smaller subset reopens this candidate.
+
+Two caller errors were measured and corrected without relaxing comparators:
+world inverse roundtrip at179m produced15micrometre local-pose error while the
+actual hierarchy was exact; cached Mesh.get_faces vertices differed61.807micrometres
+while actual render-buffer vertices matched collision EXACTLY. Fixture now reads
+physical hierarchy/render buffers and explicitly requires visible solid meshes.
+Corrected final fixture sourcea0446136e is retained, not claimed runtime-validated.
+Earlier runner directory collision was corrected and original worktree restored;
+all attempts and exact operands remain retained.
+
+Remaining source definitions/registry/physical-switching/full ordinary Predator
+Main, captures, exports/startup3, actual PCK fixtures/Main, audit9 and publication
+are NOT_RUN for this candidate. No unaccepted runtime is merged and no new
+checkpoint published. Original12:10→12:55UTC45minute all-in budget, frozen cases,
+source histories, proposed patch and failure records are retained in verified
+`/srv/mudds-work/fleet-foundations-20261106/records.tar.gz`; adjacent closeout
+records actual cost and exact process/ref/worktree/scratch cleanup. Owner question
+for one further Salyut repair remains unanswered at closure. Full craft/access/
+berth/function/lifecycle/network and native/human gates stay open/NOT_RUN.
+
+### Predator ordinary Main pilot loop — build card4 DONE (first live pilot checkpoint)
+
+Source **16a6361a4**, merged/pushed via **0c5bb67b8**, adds the eleventh usable Main
+craft at its own reachable `predator_home_berth`. Main uses the authored production
+pilot-fitout prefab extending the accepted standalone base: one actual physical
+pilot chair and boarding area, with the real capsule, eye and aisle clear. The
+same actual normal-spawn Player walks the complete accepted station/spur/ramp/aisle
+route, operates the real stern hatch and claims the exact supported physical helm.
+Normal controls run the inherited3.8s spool, launch and fly. Candidate identity,
+Detention transport role and UNARMED cockpit/readiness feedback remain correct.
+
+Two complete ordinary sorties each return to exact strict own home, release
+controls to automatic shutdown/OFFLINE, stand through normal generation-fenced
+Player disembarkation at supported inside(1,1,-5.5), then physically walk to the
+stern control, open, walk out and seal. Physical reboard and a second usable sortie
+are demonstrated with the same body. Full normal walking body restoration and
+support/head/capsule/continuity checks pass. Through-wall/outside-helm claims and
+unsafe/active/airborne exit refuse; no moving frame/cabin authority is added.
+Predator has no offensive source ID, weapon profile or outgoing projectile/damage
+from FIRE, including direct generic callback refusal, while existing lifecycle
+damageability remains. All16 approved fields/all14 compared definitions and all
+old10 craft poses/leases remain unchanged. The dynamic console lists11 unique craft.
+
+Nine exact-clean-source cases pass: ordinary Predator Main600s ALONE, foundation90s,
+access identity/transformed180s each, occupied berth240s, definitions120s,
+registry180s, full Titan berth240s and physical switching300s. Full original Titan
+Main300s ALONE retains all cases with livecount11 only. Actual Windows PCK repeats
+the same complete Predator Main600s ALONE, full Titan Main300s ALONE, berth240s,
+foundation90s and both access180s profiles; adapters only inline excluded same-commit
+route/old-transform constants and add source-isolation guards. Both Main source/PCK
+journeys finish normal clean Quit with clean_shutdown/clean/session_ended state.
+Every case has exit0/one marker/raw0 and original source/cache/head/worktree guards.
+
+Three private Dummy-audio views production-fitout/berth-ready/cockpit-eye are
+inspected using the retained staged ambient/sun profile with world local lights
+disabled. Production lighting, target-GPU and human readability stay unqualified.
+Fresh paired checkpoint **16a6361** passes strict startup3, complete equal
+Windows/Linux maps and all nine existing package predicates. Eight artifacts include
+EXE/ZIP/notes/pilot preview and paired Linux executable/archive/export result/notes.
+This early package satisfies the scoped card5 pipeline without full-release credit.
+
+**Main now11/17 flyable craft and11 physical berths.** Card4 first pilot checkpoint
+is delivered. Cards6+ moving cabin, guard/detainee/cell detention, networking,
+full damage/service/recovery/save and full-craft qualification remain pending.
+Whole Main re-entry is not qualified by this card. Native Windows/GPU/device/audio/
+readability/human/capacity/world/full-release gates remain OPEN/NOT_RUN. All four
+parked attempts remain closed; no failed source/retry or next assignment is selected.
+Original11:07:00→12:22:00UTC75minute all-in budget, clean base1fabe6388 and TWO-
+production-repair limit (0 used), source bundle, all9source/5PCK
+Predator checks plus full Titan Main source/PCK,10statuses, views and package records
+are retained in verified `/srv/mudds-work/predator-main-20261106/records.tar.gz`;
+adjacent closeout records publication and exact process/ref/worktree cleanup.
+
+### Predator own reachable home berth — build card3 DONE (infrastructure scope)
+
+Source **3bd0c0619**, merged/pushed via **c93cc9e05**, adds the unique compatible
+`predator_home_berth`, signed13x26m deck and2.8m supported spur at world
+(39,-.02,-30),yaw0. The independent StarboardBerthNode branch changes no
+Titan/Paradox connector rails. The same actual normal-spawn Main Player walks the
+cabinet-avoiding existing route to the new spur/deck and normal-range fixture hatch,
+opens/seals through the existing API, and physically returns. Every completed
+movement tick retains support, capsule/head clearance and continuity; no actor staging.
+The candidate is initially placed solely as a geometry/control fixture, without
+Main registration or production craft claim. Production infrastructure is unoccupied.
+
+Exact shared strict-volume centre(0,2.5,1.5),half(5.5,4,11.5) contains the entire
+closed/deployed hull. DefaultZERO preserves every legacy berth; invalid centres
+fail closed and transformed point/full-hull containment is covered. Parked root,
+assist capture defaults and departure semantics remain unchanged. Complete actual
+hull/access shapes, full5m departure/inverse landing sweeps, forward approach lane,
+stern headroom and actual chase-camera clearance pass against live Main neighbours.
+Wrong-tag/foreign/occupied/duplicate/stale leases refuse atomically; legitimate
+reserve/occupy/release/reuse passes. All old10 berth poses and leases are conserved.
+Graph now has9 modules/endpoints/slots and57 route markers, new supported edge1.5m.
+
+Seven focused source checks pass: berth240s, unchanged foundation90s, complete
+access identity/transformed180s each, definitions120s, registry180s and full
+Titan berth240s with legitimate roster changes only. Complete ordinary Titan Main
+source and actual Windows PCK loops pass separately ALONE at300s with clean Quit.
+Actual Windows PCK repeats exact new berth240s (only same-commit old-transform
+constant inlining and isolation guard), unchanged foundation90s and both full
+access180s profiles using the same guard-only access adapter. Every case has
+exit0/exactlyone marker/raw0 and source/cache/head/worktree guards.
+Three private Dummy-audio views berth-approach/berth-closed/berth-open are inspected.
+Fresh paired checkpoint **3bd0c06** passes strict startup3, complete equal
+Windows/Linux maps and all nine existing package predicates. Eight artifacts include
+EXE/ZIP/notes/berth preview and paired Linux executable/archive/export result/notes.
+
+**Main remains10/17 flyable craft; physical berths are now11. Predator is not
+registered/selectable in Main.** Card3 own reachable home infrastructure is delivered;
+card4 Main integration is pending. Pilot claims, moving cabin, guard/detainee/cell
+and detention, damage/service/recovery/save/network and full journeys remain open.
+No pilot/role/detention/three-player capacity credit is granted. Native Windows/GPU/
+device/audio/readability/human/full-release gates remain NOT_RUN/unqualified.
+All earlier parked attempts remain closed with original failures and allowances.
+Original10:13:09→11:13:09UTC all-in budget, clean base2320bb7e9 and TWO-production-
+repair limit (0 used), source bundle, all7source/4PCK raw
+checks and9statuses, views and package records are retained in verified
+`/srv/mudds-work/predator-berth-20261106/records.tar.gz`; adjacent closeout records
+publication and owned process/ref/worktree cleanup. No next assignment selected.
+
+### Predator continuous stern access — build card2 DONE (standalone landed scope)
+
+Source **b803cd377**, merged/pushed via **d8620b1d7**, adds continuous physical stern
+access to accepted foundation53201f8e09dc8b94ce3f22b776c7e30906c57267. The same actual
+Player walks apron→reachable physical stern control→real Interact→deployed ramp
+and bridge→full starboard aisle→exact helm stand(1,1,-5.5), returns and seals,
+twice at identity and elevated35degree yaw. Every completed Player walking/motion
+physics tick is observed for support, actual capsule/head clearance and continuity.
+Closed crossing and unsupported/moving/active/airborne exterior opening refuse;
+open or moving access blocks manual/automatic start and throttle. Original
+closed9x16x5m hull/pods/secure-wall/window, floor1, aisle and anchors are retained;
+ramp x[-.2,2.2],z7..11,surfacey1→0 stays within deployedz11 through complete motion.
+Actual visible/collision geometry agrees without overlapping interiors.
+
+Five focused source checks cover full default Predator foundation, full access
+identity and transformed cases, definition/berth and boarding-area. Foundation
+retains all16fields/all14profiles/registered6, inherited3.8s startup and UNARMED.
+Full ordinary Titan Main source and actual Windows PCK loops pass separately ALONE
+with original300s limits and clean Quit. The source-isolated actual Windows PCK
+also passes unchanged foundation90s and BOTH full access180s profiles, using one
+exact committed external access test plus isolation guard only. Three fixed views
+closed-aft, open-stern and cockpit-eye are inspected privately with Dummy audio.
+Fresh paired checkpoint **b803cd3** passes strict startup3 and all nine package
+predicates with complete matching Win/Linux payload maps. Eight published artifacts
+include EXE/ZIP/notes/access preview and paired Linux executable/archive/export
+result/notes. VM/Linux-PCK evidence does not qualify native Windows/GPU performance.
+
+**Predator remains standalone, not registered/selectable in Main; Main10/17 and
+10physical berths are unchanged.** Continuous landed physical access is delivered.
+Card3 own home berth, pilot seat claims, moving cabin, guard/detainee/cell/detention,
+production integration, damage/service/recovery/save/network and full journeys
+remain open. No seated claim or three-player capacity is established.
+Native Windows/GPU/device/audio/readability/human/full-release gates remain open.
+Katana access bf5834b22, Paradox berth9d124e5cd, Vortex access1416c9ece and Titan
+remote867565997 remain parked/unmerged with their original failures and allowances.
+Original09:37:37→10:37:37UTC all-in budget, clean base5684b3ef4, frozen card and
+one-production-repair allowance (0 used), source bundle,
+raw source/PCK checks/cache guards/views and package records are retained in verified
+`/srv/mudds-work/predator-access-20261106/records.tar.gz`; adjacent closeout records
+publication and owned process/ref/worktree cleanup. No next assignment is selected.
+
+### Predator standalone hull and pilot — build card1 DONE (foundation scope)
+
+Source **53201f8e0**, merged/pushed via **2140a1a22**, adds the approved original Predator
+provisional definition, editable chamfered cabin/twin side pods/port observation
+window and separate matched convex collision within the closed9x16x5m envelope.
+Cabin floor y1, room/aisle/corridor reservations and pilot anchor(0,1.45,-5.5)
+are preserved. All16 approved fields are applied to the actual HeroShip, including
+3.8s manual and automatic-demand startup. Actual commands produce flight,
+rotation, braking/arrest, neutral OFFLINE/audio retirement and a second usable
+start. FIRE/direct-fire paths are unarmed: readable UNARMED, no projectile,
+muzzle or charge emitter. This original modern hull is not authenticated history.
+
+Five focused checks cover Predator, unchanged Katana and Paradox foundations,
+definition/berth and boarding-area. All14 combined profiles retain14-axis
+separation/non-dominance/sibling signatures; registered-six is unchanged.
+The full ordinary Titan Main source loop passes serially with clean Quit.
+Three fixed source views closed-aft, port-cabin and cockpit-eye were inspected
+under isolated display/Dummy audio. Fresh paired checkpoint **53201f8** passes
+strict startup3 and all nine package predicates with complete matching payload
+maps. Actual Windows PCK under pinned Linux Godot separately passes the exact
+committed Predator fixture plus isolation guard and the full ordinary Main loop
+from source-isolated directories. Eight published artifacts include the EXE,
+Windows ZIP/notes/preview and paired Linux executable/archive/export-result/notes.
+
+**Predator is standalone content and is not registered/selectable in Main.
+Main remains10/17 and10 physical berths.** Continuous physical access, own berth,
+production integration, guard/detainee roles, consent/cell function, networking,
+damage/service/recovery/save and full ordinary craft journeys remain open.
+Room geometry and standalone pilot flight do not prove detention or capacity.
+Native Windows/GPU/device/audio/readability/human/full-release gates remain open.
+All four parked attempts—Katana access bf5834b22, Paradox berth9d124e5cd,
+Vortex access1416c9ece and Titan remote867565997—remain archived/unmerged with
+original failures and allowances. No retry or next assignment is selected.
+Original09:13:23→09:58:23UTC all-in budget, clean base9cba1a85e, frozen card,
+source bundle, raw checks/source-cache guards/views and package records are
+retained in verified `/srv/mudds-work/predator-foundation-20261106/records.tar.gz`;
+adjacent closeout records actual publication and owned process/ref/worktree cleanup.
+
+### Katana physical port access and pilot claim — build card2 PARKED (historical first attempt)
+
+This dated failed attempt is preserved unchanged below. The accepted full renewal
+is recorded at [Katana access delivered](#katana-access-delivered); its current
+source/checkpoint supersede this historical PARKED status.
+
+Goal / contract: approved Katana card2 in docs/design/KATANA_IMPLEMENTATION_PROPOSAL.md. Foundation b0f97baf1 is accepted. Paradox berth, Vortex access and Titan remote remain parked; pending reprioritization is unchanged. This is candidate-only access, not Main integration or a travelling cabin.
+Result: the same real Player walks supported apron → port control → ramp/recess → helm approach, claims the single pilot through existing ShipBoardingArea/Player APIs, safely releases to the supported stand pose, walks outside, seals and repeats. Sealed crossing and unsafe launch/access/exit refuse. No jump, through-hull shortcut or free-standing flight/cargo/crew capability.
+Candidate / start: clean4936877ea; one initial ship/apron/actualPlayer/command-source placement per process. Identity and elevated35degree-yaw profiles run separately. Initial Player local(-8,0,0), safe control approach(-6.6,0,1.6), return apron(-8,0,0), exact stand/boarding pose(-.9,.6,0). Pilot anchor(0,.55,-1), eye(0,2.31,-1.25) and identity root DockingReceiver unchanged. Complete walk/claim/release/return/seal repeats twice on both profiles.
+Owner / files: one high implementer owns only scripts/ships/katana_fighter.gd, scenes/ships/katana_fighter.tscn, existing tests/katana_fighter_journey_test.gd and UID. All16 resource values/provenance/tags fixed. Independent high reviewer covers moving geometry and pilot/exit composition. Root owns docs, gates, release, merge/push/archive/cleanup. No shared HeroShip/GameFlow/Player/registry/world/weapon/cargo/role-framework edits. Existing public APIs suffice; a discovered shared gap stops for concrete scope reconciliation.
+Fixed geometry: closed11x12x3.8m, x±5.5,z±6,y0..3.8; deployed x-6..5.5,z±6,y0..5.8. Actual ramp2.2m wide,z±1.1,x-6..-1.5, risingy0..0.6. Opening atx-1.5 at least2x2.3m. Recess x±1.5,z-2..2.5,floor.6, with at least1.2m beside the chair. Retain original tub/blunt nose/aft outriggers. Reachable existing hatch control fits closed bounds and 2.5m reach from safe approach outside the sweep. Visible hull/ramp/canopy/furniture agrees with actual physical shape/poses through inherited motion; all fractions bounded, no hidden unsupported floor/full-room collider/sweep inflation. Measure the whole trajectory and critical fractions before freeze, then observe actual animated poses; fix geometry rather than reach/masks/gravity.
+Claim/exit scope: real Player Interact operates discovered/reachable hatch. Only at the physically reached helm approach does a standalone coordinator compose existing ShipBoardingArea.try_reserve(actualPlayer) and Player.begin_boarding(entry,actualAnchor,normalDuration,ship). Existing normal seating animation is allowed; no direct actor pose/velocity/state changes replace it. This fixture composition does not qualify Main. Boarding completion binds the actual command source/piloted state and normal coordinator sealing; only the reserved seated pilot drives. Release requires landed/supported/OFFLINE, normal Input edge and existing Player.begin_disembark(exactStandPose,normalDuration,ship), normal collision/control restoration and reservation retirement. No positive direct door opening replaces on-foot hatch Interact; seated coordinator sealing/release opening are the normal seat handoff. Foreign/duplicate/stale reservations cannot steal. No airborne stand/free cabin. Record actual seated camera/anchor/current claim and every walking tick; legitimate Player-owned boarding/seated/disembark collision changes are allowed, while walking mask/layer/gravity/full capsule restore unchanged. No invented pilot authority owner or test-only success.
+Cases: closed real-capsule crossing refusal and return; port Interact open, continuous supported ramp/recess walk to stand pose, real Input pilot claim, sealed2.3s start/neutral OFFLINE, safe normal release, continuous walk out and seal; repeat twice. Every ON_FOOT tick has adjacent completed-Player audit, continuity<.2m, support and actual capsule/head clearance. Query-only contact skin .005radius/.01height is allowed; never change actor shape. Negative foreign/duplicate/stale claim, open/moving start/throttle, unsupported/active opening and airborne exit refuse. After positive cycles, a final real-command airborne/OFFLINE attempt may test no-free-cabin refusal, then cleanup; no pose reset. Same full transformed case. Preserve all16 tuning fields,13 profiles and default foundation behavior.
+Proof / commands: /srv/mudds-work/katana-access-20261106/. Extend the SAME journey file: default foundation90s markerKATANA_FIGHTER_JOURNEY_TEST_OK; --access180s markerKATANA_FIGHTER_ACCESS_TEST_OK; --access --transformed180s same access marker. Production preloads only, no excluded-test dependencies. Existing ship_definition_berth120s and ship_boarding_area120s, unchanged complete ordinary Titan Main300s ALONE. Three fixed source views closed/open/actual pilot eye. Actual Windows PCK repeats full foundation and BOTH full access profiles with the same timeouts, plus full ordinary Main300s ALONE, from blank source-isolated directories. Fresh paired safe exports, strictstartup3 each exit0/oneSTARTUP_MENU_READY_OK/raw0, complete Win/Linux maps, existing package audit9 and eight checkpoint artifacts/notes/preview. Every Godot uses Dummy; headless or private Xvfb/GLES explicitx11, independent suite_process abort/reap and released inputs. Clean exact commit/source/cache guards. Native/GPU/device/human/fullcraft/Main/comparative handling/combat/recovery/network stay open.
+Budget / stop: original start08:35:14UTC2026-11-06 (mapping/reading included), absolute deadline09:35:14UTC,60minutes ALL-IN including implementation, full source/package checks, fresh build, merge/push/archive and exact-tip branch/worktree/process/scratch cleanup. One substantive production correction. Routine compiler/caller/assertion corrections preserve all original cases/endpoints/thresholds/durations/deadline. First unexpected failure retains operands and stops dependent checks. Exhaustion/deadline/contract conflict parks the original card; no renamed retry, subset acceptance, silent relaxation or automatic parked-work reopening.
+Close: PARKED, unmerged source bf5834b2221bfc9f5976b096cf1da3a4075c51ca. The closed retracted ramp intersects the port sill; production repair1/1 was already consumed correcting moving-mesh winding. Source, both raw attempts and exact operands are retained in verified `/srv/mudds-work/katana-access-20261106/records.tar.gz`; adjacent closeout records pushed status, actual elapsed cost and exact-ref/worktree/process cleanup. No runtime merge or new checkpoint. Latest accepted playable remains b0f97ba; Main10/17 and10 physical berths.
+
+First source67dc2d508 failed outward generated normals on PortSill. The sole bf5834 correction reverses only moving-leaf triangle submission; vertices, colliders, motion, timing and acceptance remain unchanged. The full original default foundation rerun then fails actual PortSillCollision/PortRamp0Collision overlap, projected area0.21999645233154m². Sill spans x[-1.6,-1.5], y[.6,1], z[-2,2.5]; closed ramp spans x[-3.75,-1.5], z[-1.1,1.1]. At x=-1.55 its bottom/top are .754222/.793333: point(-1.55,.78,0) lies strictly inside both. Independent review confirms a production defect, not an assertion error. All dependent walking/claim/transformed/Main/render/export/PCK/package checks are NOT_RUN.
+
+Reopening requires explicit owner reprioritization and a newly bounded repair budget, retaining original08:35:14 start/cost, both failures and every original acceptance case. Correct actual closed geometry; do not relax non-overlap or rename/retry automatically. Card2 is unaccepted; dependent Main integration remains gated. Paradox berth, Vortex access and Titan remote remain parked. No next assignment is selected.
+
+| Case | Initial state and action | Expected result | Actual result and proof |
+| --- | --- | --- | --- |
+| Closed/support/access | Same Player closed refusal/control/Interact/open/continuous ramp+recess walk and return | No closed hull crossing; support and clear actual capsule/head every walking tick, no jump/warp/reach/mask/gravity bypass | NOT_RUN |
+| One pilot/reuse | Reached stand pose Interact/exclusive reservation/Player seating, sealed start/idle, safe release, walk out/seal, repeat | Exact anchor/camera/current claim,2.3s clock, pilot-only commands, restored walking body/claim cleanup and second usable claim | NOT_RUN |
+| Transformed/unsafe | Same full profile35yaw/elevated; foreign/duplicate/stale, unsupported/active opening, airborne exit | Same ordinary route/claims, atomic refusals, no travelling cabin/extra authority | NOT_RUN |
+| Geometry/motion | Actual closed/open/intermediate shape queries, pure trajectory and fixed images | Fixed envelopes/aperture/ramp/recess/aisle, matching bounded motion and clear eye; no hidden floor/full void box | FAIL default foundation: actual closed ramp/sill overlap after sole winding repair. Remaining motion checks NOT_RUN. |
+| Regression/package/closure | All named cases/full Main, fresh paired export/actual PCK foundation+both access+Main/startup3/audit9/publish/cleanup | One marker/exit0/raw0/source-cache guards; eight artifacts/notes/preview, merged/pushed/owned cleanup; Main10/17/later cards open | NOT_RUN |
+
+
+### Katana standalone hull and pilot — build card1 DONE (standalone scope)
+
+Source **b0f97baf1**, merged/pushed via **4b1c19777**, adds the approved original Katana
+definition, editable procedural hull/scene and existing HeroShip pilot controller.
+Its broad central cockpit pod, blunt squared nose and compact aft outriggers fit
+the exact closed11×12×3.8m envelope. Actual convex sections match visible
+vertices, face outward, do not overlap and leave the reserved cockpit recess
+and eye clear. All16 approved values remain unchanged, including braking64,
+landing15 and engine start2.3s. PilotSeatAnchor is exactly(0,.55,-1), cockpit
+eye(0,2.31,-1.25), with identity DockingReceiver at the root. Actual command-source
+flight completes inherited manual and automatic timed startup, translation,
+turning, braking/arrest and normal neutral OFFLINE with engine audio retired,
+then a second usable timed start. No runtime pose/velocity/clock override,
+access/cargo/specialist/moving-cabin/guest/combat grant or historical-model claim.
+
+Four source checks and unchanged complete ordinary Titan Main pass on the exact
+clean commit with source/cache guards and clean Quit. All ten current Main craft
+plus accepted standalone Vortex, Paradox and Katana (13 profiles) pass unchanged
+14-axis/non-dominance/signature constraints; the registered-six audit is unchanged.
+An independently reviewed external adapter asserts exact live Main10, then runs
+all original legacy-nine cases/floors/waits unchanged. Vortex, Paradox and Katana
+are excluded from Main. This is legacy-nine regression inside ten-craft Main,
+not full current-ten/Titan handling qualification. Numeric braking64 establishes
+no equal-speed comparative braking/turn/boost/weapon tradeoff qualification;
+actual comparative handling remains Katana card6. Three fixed source views were
+inspected using private Xvfb/OpenGL ES with Dummy audio.
+
+Fresh paired checkpoint **b0f97ba** passes strict startup3 and all nine existing
+package predicates; complete Windows/Linux payload maps match. Actual Windows
+packaged content under pinned Linux Godot separately passes the unchanged full
+standalone Katana fixture and complete ordinary Titan Main loop from blank
+source-isolated directories. Native Windows/GPU/device/audio/human/full-craft
+and full-game gates remain open.
+
+**Katana is standalone content, not selectable in Main. Main remains10/17 and
+10 physical berths.** The checkpoint includes its runtime scene and companion
+preview. Ordinary physical access, berth/Main registration, real emitter damage,
+comparative handling, component service, recovery/save and remote pilot journeys
+remain later cards. Paradox berth9d124, Vortex access1416 and Titan remote867
+remain PARKED/archived/unmerged; their text and exhausted allowances are retained
+below. The pending Paradox reprioritization question remains unanswered. No
+parked attempt is retried and no next assignment is selected.
+Original08:01:12→08:46:12UTC all-in budget, clean based5132eaa1, frozen card,
+source bundle, raw checks/source-cache guards/views and package records remain
+in verified `/srv/mudds-work/katana-foundation-20261106/records.tar.gz`; adjacent
+closeout records actual publication and owned branch/worktree/process cleanup.
+
+### Paradox own reachable home berth — card3 DONE (berth scope)
+
+Accepted source **5e7db655248b925b334e7542b7da0830a8e4b44d**, integrated by **0900a07521ffca5ba9d2d5f04a00fb899122e381**; paired checkpoint **5e7db65**.
+Paradox now has an empty 20 × 38 m supported home deck, a 2.8 m spur from the existing
+Titan connector, safety rails, approach sign and its own conserved
+`paradox_home_berth` reservation/occupancy lease. The actual normal Main Player
+walks the full unchanged Titan route, new spur and future stern-control approach,
+then physically returns. Every completed walk tick retains support, clearance,
+continuity and ordinary 2.5 m reach. All 11 old craft/berth poses and leases survive.
+
+The production repair opens the actual south Titan rail onto new support;
+north stays intact. Tight landing volume center (0,3,2), half-extents (9,4,17) fits closed
+and deployed candidate; ship root, broad capture and departure stay root-based.
+Actual hull/access queries, complete 8 m lift, 28 m forward path/staging lane and default
+chase camera clear. Wrong-tag, occupied and stale leases refuse atomically.
+Eight exact source suites, full ordinary Titan Main, three inspected fixed views,
+fresh paired exports, all three strict startup checks and equal complete payload maps pass.
+Actual Windows PCK under pinned Linux Godot separately passes the complete new
+berth fixture and full Titan Main from blank source-isolated directories.
+Actual primary state is crashclean/safeclean_shutdown/session_ended. Existing
+nine package audit checks and all eight published artifacts pass independent HIGH review.
+
+**Main remains 11/17 flyable craft, now with 12 physical berths.** Paradox is empty
+and unregistered in production; the once-staged test candidate proves geometry,
+not a Main craft journey. Card 4 ordinary Main boarding/flight/home/exit/reboard
+is the next dependency, not completed by this card. Crew, weapons, lifecycle,
+network, native Windows/GPU/device/audio/human/fullcraft/fullrelease gates remain
+open/NOT_RUN. GitHub Actions remains disabled. No successor is assigned here.
+
+Fresh owner-reset window 2026-11-16 15:09:02→16:39:02UTC; production repair 1/1.
+Prior 33.262 minutes and original failed source/raw archive remain preserved.
+First renewal candidate a8 passed eight source suites but full Main exposed a late-frame
+muzzle measurement: ship drift 0.022345 m over nine ticks versus emission error 0.00000574 m.
+Routine test-only 5e captures local origin in its existing emission callback;
+all actions/counts/damage/ownership, .01m tolerance and per-case caps remain.
+All eight source suites and full Main were rerun on 5e before dependent release gates.
+Earlier 90 s capture timeouts and Intro-only images were rejected; routine external
+camera-order/normal-HUD-start corrections retain the original three views, full world,
+quality, settling waits and 90 s cap. Final actual images show the intended geometry.
+The failed run, causal diagnostic, exact source bundle, fresh raw runs, actual
+reviews/views/package records and allowance ledger are preserved in verified
+`/srv/mudds-work/paradox-berth-renewal-20261116/records.tar.gz`; adjacent closeout
+records actual cumulative cost and owned branch/worktree/process cleanup.
+
+**Historical Nov6 attempt below:** retained as failed, with its original count,
+clock, source and causal gate. Current accepted result is above.
+
+Goal / contract: [approved Paradox card3](docs/design/PARADOX_IMPLEMENTATION_PROPOSAL.md#bounded-implementation-cards--after-owner-approval-only). Foundation/access cards1–2 accepted; Vortex access/Titan remote remain parked. This card adds actual station geometry and docking authority, not Main craft registration.
+Result: normal Main Player walks existing station route through Titan connector to a new supported Paradox spur/deck/sign and future stern-control approach; own valid unoccupied paradox_home_berth supports exact modern candidate geometry and compatible conserved lease. Main flyable fleet remains10/17; no candidate spawn/role/combat integration.
+Candidate / start: clean c46bac90b. Site source-inspected at root(154,.38,90),yaw−90deg, new floor.38; own local deck x±10,z−18..20 gives20×38m, full ramp tipz18 plus2m apron. New2.8m-wide supported spur at worldx135 fromexistingTitanconnectorz38 toParadoxapronz90; one default-closed Titan connector rail option enabled only inproduction opens its south side atworldx135/z39.52 onto real new support. Preserve all10old berth/craft transforms/leases and existingroutes; no other deck or deferredmarker commandeered.
+Owner / files: medium implementer owns new scripts/world/paradox_cruiser_berth.gd, scenes/world/modules/paradox_cruiser_berth.tscn/UID only. Root integrates shared scripts/world/ship_berth.gd, shipyard_world.gd, titan_transport_berth.gd and scenes/world/shipyard_world.tscn; root owns new tests/paradox_cruiser_berth_test.gd, extends existing ship_definition_berth_test.gd, titan_transport_berth_test.gd and station_route_registry_integration_test.gd/UID ifrequired. Independent high reviewer for spatial/layout/shared landing semantics. No Paradox hull/resource/profile/GameFlow/fleet-registry/weapon/role edits.
+Dependencies / exact fit: ownShipBerthIDparadox_home_berth, exclusivetagparadox_cruiser, exact parked shiprootmoduleorigin; geometric landing center(0,3,2), halfextents(9,4,17), so permitted volume x±9,y−1..7,z−15..19. Add finite default-zero landing_volume_center to consolidatedShipBerth; only tight containment uses dock*center, while dockplacement/departure/broadassist remainroot-based; defaultzero preserves everyoldberth. Markerat(0,3,2) mustagreeactualAPI. Root authored broadcapturecenter(0,12,−28),half(28,18,42),speed25,tilt65,lift8; broadcapture separatefromtight fit. Preserve Paradox16×28×6stowed/deployedrampz18/all16fields/camera/ordinaryaccess. Unoccupiedownberthisnewworldoutcome; latercard4ownsMaincraftspawn/ordinaryflightlanding.
+Cases / proof: /srv/mudds-work/paradox-berth-20261106/, pinnedGodot4.7.1headlessDummy orprivateXvfb/GLES explicitx11, suite_processindependentabort/reap/inputrelease. One full newberthfixture(300s): actualMain normalPlayer noinitialposewrite walks unchangedTitanroute to(135,.38,38) thennewspur(135,.38,50),(135,.38,70),(135,.38,90),apron(139.5,.38,91.9); ordinarylook/move only, everycompletedphysicaltick adjacent/support/capsule/headclear, finalwithin normal2.5reachofactualParadoxcontrol in separate stagedcandidategeometryfixture. Sameactor physically returns tooldconnector. Candidategeometry is installedONCEatownexactdock forfit/collisionqueries, not registeredflyable; distinguishfixturecraft fromproductionfleet. Testwrongtag/occupied/staleleaseatomicrefusal, correctreserve/occupy/release/reuse, root/volume separation/closed+deployed fit/outside-cornerrefusal, livealloldneighbors/chasecamera andcontinuous8mdeparturecasts plusforward/staginglane.
+Existing gates: Paradoxfoundation90s, fullaccessidentity180s +transformed180s, extendeddefinition/berth120s, existingTitanberth300s andstationrouteintegration120s (update exact newworldmodule/11berthroster only; oldroute/thresholds/cases preserved), complete unchangedordinaryTitanMain300s ALONE. Threefixedsourceviews newdeck/spur/defaultchase. Freshpairedsafeexports/strictstartup3 each exit0/oneSTARTUP_MENU_READY_OK/raw0; actualWindowsPCK exactnewberthfixture300s +fullordinaryMain300s ALONE, sourceisolatedblankdirs; existingpackageaudit9/completeWinLinuxmaps,8checkpointartifacts/notes/preview. Native/human/fullcraft/release gates stayopen.
+Budget / stop: originalstart07:23:29UTC2026-11-06 (mappingincluded); harddeadline08:23:29UTC,60minutesALLIN includingchecks/build/merge/push/archive/exactref/worktree/process/scratchcleanup. One substantiveproductionrepair, routinecompiler/caller/assertionfixesretainalloriginalendpoints/thresholds/durations/deadline. Firstunexpectedfailure retainsoperands/stopsdependentchecks. Exhaustion/deadline/designconflict parksoriginalcard; no renamedretry/subsetacceptance/silentfieldrevision orautomaticparkedworkreopening.
+Close: PARKED, unmerged source9d124e5cd; production repair1/1 exhausted. Rawsource/attempts/diagnostics retained in verified `/srv/mudds-work/paradox-berth-20261106/records.tar.gz`; adjacent closeout records originalcost, pushed park status and exactref/worktree/process cleanup. No new checkpoint or runtime merge. Accepted production remains10physical berths/10flyable craft (10/17); latest playable2898b63. Paradox Main card4 is GATED.
+
+Confirmed final failure: the real supported Main Player is at(135.0051,.381211,39.05958), mask7/layer2/gravity_multiplier1, against `/root/Main/ShipyardWorld/TitanTransportBerth/ConnectorSideStarboard`, contact(135.0051,1.62,39.44), normal−Z/depth.000125885; all four forward capsule probes hit the same rail. The productionflag is enabled, but yaw−90 maps local+X toworld+Z: side<0 opens NORTH z36.48, leaving the SOUTH z39.52 rail intact. Its nearface39.44 minus capsule.38 predicts39.06 exactly. This is a production geometry failure, not a missing caller, tolerance or need for a jump.
+
+Earlier1c5baa0's new spur rails crossed the old z38 connector and stoppedx133.0195. The sole63f9 correction shortens both rails toworldz39.6..80 (mesh103), preserving floors/routes/endpoints/masks, and the original crossing then passes. Source9d124 adds only failure operands; productionbytes remain63f9. No further production change is authorized under this exhausted card. Reopen only after explicit owner reprioritization and a newly bounded repair budget, retaining original07:23:29 start/cost/allcases/thresholds/failures, and changing the actual south opening while preserving north safety. Do not rename/retry or start dependent Main integration automatically.
+
+| Case | Initial state and action | Expected result | Actual result and proof |
+| --- | --- | --- | --- |
+| New own authority/lease | Actual world discovers ownberth, reserve/occupy/release/reuse withcompatiblecandidate; wrongtag/occupied/staletoken | Exactly11physicalberths/10flyablecraft, old10posesunchanged, ownunoccupieduntilfixture; atomicrefusals/no borrowedlease | PARTIAL: own11-candidate-berth/10flyable discovery, old10poses/defaultzero, compatible/wrongtag/occupied/stale/freshlease checks PASS. Final post-return oldlease conservation NOT_RUN because route fails. |
+| Root versus volume | Exactdockroot +center(0,3,2),half(9,4,17), closed/openwholecandidatebounds andoutsidecorner | Fullfixedhull/ramp fits tightvolume; outsidecornerrefuses; dock/departure/capture rootunchanged, olddefaultzero contracts pass | PASS in63f9: definition regression plus complete actual closed/deployed fit and outsidecorner refusal; same production in diagnostic9d124. |
+| Physical reach/return | ActualnormalMainPlayer spawn→unchangedTitanroute→newspur/deck/controlapproach→oldconnector usingordinarycontrols | Everycompletedtick observed/support/headclear, no warp/jump/reach/mask/gravity bypass; normalreach≥actualdistance; oldroute remainsusable | FAIL: initial1c5baa0 stopsx133.0195 atnewspurrail acrossoldconnector. Sole63f9 repair clearsleg17; leg18 then stopsz39.05958 on actual Titan ConnectorSideStarboard. Fullnewspur/control/return NOT_RUN. |
+| Spatial/camera safety | Actualclosed/openconvexshapequeries/casts againstlivedeck/rails/oldships/world,8mlift andforward/staginglane; inspectfixedviews | Onlysupportdeckcontactexcluded, nootherneighborintersection; actualdefaultchasecamera/selfboundaryclear, fullcaptureseparatefromtight | PARTIAL: actualshape8mlift/forward28/vertical4/staging/defaultchase queries PASS; rendered inspection NOT_RUN after route failure. |
+| Preserved/package/closure | Literalexistingsuites +fullMain; freshpairedexports/actualPCKnewwholefixture+Main/strictstartup3/audit9 | Allmarkersonce/exit0/raw0/source-cacheguards;8publishedartifacts+notes, merged/pushedandownedcleanup. Main10/17/latercardsopen | Definition suite PASS; fullnewberthfixture FAIL. Subsequentfoundation/accessI/T/Titanberth/route/fullMain/render/export/startups/PCK/audit NOT_RUN. No failed runtime merged or checkpoint published; verified archive and cleanup recorded in closeout. |
+
+
+### Paradox continuous physical access — build card2 DONE (standalone scope)
+
+Source **2898b63d1**, merged/pushed via **0cf71a5d4**, adds the approved stern hatch,
+matched moving ramp, supported vestibule and bounded MovingInteriorFrame.
+The same actual Player walks the complete apron→reachable existing hatch
+control→ramp→bridge→helm approach→apron route, seals and repeats. Closed
+crossing refuses. Every sampled walk retains actual support and capsule/head
+clearance with unchanged masks/gravity/reach, and real automatic frame
+admission/retirement follows the supported cabin boundary. The complete case
+also passes in a separate elevated35degree-yaw fixture. No positive-route
+teleport, jump, direct door call, seat warp or controller-state forcing.
+
+Actual intermediate ramp/door mesh and collision transforms stay within the
+approved16×28×6m stowed and ramp-only z18 extended bounds. Open/moving access
+rejects start/throttle, unsupported/airborne/active opening refuses, and sealed
+3.2s timed startup remains usable. All16 numeric definition values/provenance,
+12-profile separation/non-dominance/signatures and existing pilot controller
+remain unchanged. Shared runtime/Main/role owners are untouched.
+
+Five exact clean-source focused suites and unchanged complete ordinary Titan
+Main pass, with clean source/cache guards and normal Quit. Three source views
+(closed/open/actual cockpit) were inspected under privateXvfb/GLES/Dummy audio.
+Actual WindowsPCK under pinned Linux Godot independently passes the full
+foundation and BOTH complete access cases plus full ordinaryMain from blank
+source-isolated directories. Paired checkpoint **2898b63**, strictstartup3,
+complete matching Win/Linux payload maps and existing package audit9 pass.
+EXE/ZIP/notes/preview and companion Linux files are in builds; notes retain
+standalone limits and actual validation. Native Windows/GPU/device/human and
+fullcraft/release gates remain open/NOT_RUN.
+
+**Paradox remains standalone/unselectable in Main; fleet10/17.** Its own home
+berth, Main integration, crew chairs, weapons, service/recovery/save and network
+journeys remain later cards. Vortex access and Titan remote remain PARKED and
+unmerged; this card does not reopen/reset either. No new task selected here.
+Original06:37:57→07:37:57UTC all-in budget and frozen cases/source/raw runs/
+review/captures/package records are preserved in verified
+`/srv/mudds-work/paradox-access-20261106/records.tar.gz`; adjacent closeout
+records actual publication and owned branch/worktree/process/scratch cleanup.
+
+### Paradox standalone hull and pilot — build card1 DONE (standalone scope)
+
+Source **f3c20bf10**, merged/pushed via **624761483**, adds the approved original
+Paradox definition, editable procedural scene/hull and existing HeroShip pilot
+controller. Its faceted long foredeck, raised aft bridge, twin compact stern
+engine blocks and inset stern well fit the exact16×28×6m envelope;21
+actual convex sections match visible vertices, face outward, do not overlap
+and leave the reserved bridge/cockpit eye clear. All16 approved values remain
+unchanged, including landing speed11 and engine start3.2s. The pilot anchor is
+exactly(0,1.65,-3.8). Actual command-source flight completes inherited manual
+and automatic timed startup, forward translation/turning, braking/arrest and
+normal idle OFFLINE with engine audio retired. No runtime pose/velocity/clock
+override, cargo/crew/combat grant or historical-model claim.
+
+Four source checks and unchanged complete ordinary Titan Main pass on the exact
+clean commit with source/cache guards and clean Quit. All ten current craft
+plus accepted standalone Vortex and Paradox (12 profiles) pass unchanged
+14-axis/non-dominance/signature constraints. The registered-six audit remains
+unchanged. An independently reviewed external adapter asserts exact live Main10
+then runs all original legacy-nine cases/floors/waits unchanged; neither Vortex
+nor Paradox is in Main. This is legacy-nine regression inside ten-craft Main,
+not full current-ten/Titan handling qualification. Three fixed source views
+were inspected using private Xvfb/OpenGL ES/Dummy audio.
+
+Fresh paired checkpoint **f3c20bf** passes strict startup3 and all nine existing
+package predicates; Windows/Linux payload maps match. Actual Windows packaged
+content under pinned Linux Godot separately passes the unchanged standalone
+Paradox fixture and full ordinary Titan Main loop from source-isolated blank
+directories. Native Windows/GPU/device/human/full-craft gates remain open.
+
+**Paradox is standalone content, not selectable in Main. Main remains10/17.**
+The checkpoint includes its runtime scene and a companion preview; continuous
+physical access, berth/Main registration, gunner/passenger roles, both weapons,
+damage/service/recovery/save and network journeys remain later cards. Vortex
+access and Titan remote attempts remain PARKED/archived/unmerged; this delivery
+neither retries nor resets either allowance. No new work is selected here.
+Original06:13:39→06:58:39UTC all-in budget, clean base53c1ed7f2, frozen card,
+source bundle, raw checks/images and package records are retained in verified
+`/srv/mudds-work/paradox-foundation-20261106/records.tar.gz`; adjacent closeout
+records actual publication and owned branch/worktree/process cleanup.
+
+### Vortex continuous physical access — build card2 PARKED
+
+Goal / contract: [approved Vortex card2](docs/design/VORTEX_IMPLEMENTATION_PROPOSAL.md#bounded-implementation-cards--only-after-approval), supported fixture apron→stern hatch/ramp→aisle→helm approach→same physical return. Accepted card1 source0c2f322e4 is the dependency; Vortex Main/berth/seat/network integration remains separate and Main stays10/17.
+Result: the same real Player opens the physical hatch through normal Interact, walks the continuous supported route without jump/teleport/collision bypass, reaches the helm approach, then walks outside and seals/reopens the access. Closed hatch blocks passage. Existing controller cannot launch through open/moving access.
+Candidate / start: cleanfbbcb0677; existing Vortex geometry/controller, one staged initial fixture ship/deck/Player pose per independent process. Identity fixture and separately translated/yaw-rotated fixture with ship origin(30,0.38,-20), yaw35degrees; deck/apron composes the same transform. After setup no caller changes actor/ship pose, velocity, gravity, masks, clocks or floor flags. Physical Interact dispatch may be fixture-routed from actual Player.interact_requested to the existing discovered/reachable ShipCabinHatch; no direct positive ship-door call substitutes for the ordinary route.
+Owner / files: one high-effort physical/lifecycle implementer owns only `scripts/ships/vortex_troop_transport.gd`, `scenes/ships/vortex_troop_transport.tscn`, Vortex resource evidence-notes wording (all approved numeric fields unchanged), existing `tests/vortex_troop_transport_test.gd`, and new `tests/vortex_troop_transport_access_test.gd`/UID. Independent bounded review for geometry/support/access gates. Root owns release/integration/docs/cleanup. Reuse existing HeroShip/MovingInteriorFrame/ShipCabinHatch/Player owners without editing shared runtime or reopening parked Titan role retirement.
+Dependencies / geometry: cabin floor1m; clear x±2.2,z±7.5,ceiling≥3.6; minimum1.4m aisle. Ramp is2.4m wide,4m run atz8..12,y1..0 with supported bridge/no gap; hatch clear opening≥2.0×2.4m. Preserve original10×20×5m stowed envelope; only the deployed ramp extends toz12, no other deployed extension. Actual hull/collision/camera/support must agree; correct candidate geometry rather than enlarging reach or disabling collisions.
+Proof: `/srv/mudds-work/vortex-access-20261106/`, actual source and source-isolated Windows-PCK fixtures under pinned Linux Godot; real physics samples and matching visible/collider transforms, private Xvfb/OpenGL ES views and strict package gates. Every Godot call Dummy, rendered display explicitx11; no active desktop/native GPU/human qualification.
+Budget: original start05:37:40UTC2026-11-06, absolute deadline06:37:40UTC,60minutes all-in including mapping, implementation, complete source/package checks, checkpoint, merge/push/archive/exact-tip branch/worktree/process cleanup. One substantive production repair; routine compiler/caller/assertion fixes preserve every endpoint and the absolute deadline. Stop at first unexpected failure, retain operands and stop dependent checks; independent supervisor aborts/reaps and releases inputs. No renamed retry/subset pass or silent shape/handling baseline revision.
+Cases / commands: focused source existing Vortex controller/geometry(90s), new physical access identity and `--transformed` in separate processes(180s each), existing `ship_definition_berth_test.gd`(120s), existing `moving_interior_frame_test.gd`(120s); complete unchanged ordinary Titan Main(300s, run alone). New access tests preload production resources only. Repeat Vortex foundation plus both full access profiles and complete ordinary Main against actual Windows PCK from blank source-isolated directories, retaining those limits. Existing safe paired exports, strict startup3 and existing nine package predicates remain required.
+Close: PARKED, unmerged source1416c9ece. The new ramp toe exceeds the frozen intermediate z≤12.0001 envelope; production repair1/1 is already consumed. Source/raw attempts/diagnostic operands are preserved in verified `/srv/mudds-work/vortex-access-20261106/records.tar.gz`; adjacent closeout records actual push/archive/ref/worktree/process cleanup and elapsed cost. No new access checkpoint is published; accepted standalone build remains0c2f322.
+
+Confirmed final failure: the first actual opening contacts `SternRampToeCollision` at localz12.07887/y.56953 (normal+Z, depth.004470825m), not merely the apron. At the recorded inherited fraction.909 the unchanged authored rigid transforms reconstruct toez12.0788662, exceeding the existing `_geometry_motion` limit12.0001. The centreline caller also stood partly inside the planned sweep; a normal side-control approach could avoid that contact but would still violate the SAME envelope check. No caller change or tolerance waiver can make this card pass. Reopen only after explicit owner reprioritization, a measured trajectory inside the original envelope with a physically clear normal operating approach, and a newly frozen repair budget preserving original cases/thresholds/failures/cost. Card3 is GATED; no automatic successor/retry.
+
+Earlier attempts: e245 could not instantiate because the approach marker was not allocated;8fa adds only its mechanical constructor allocation. Actual new ramp inward normals then failed;7815's sole substantive correction reverses only triangle winding, preserving all vertices/colliders/poses/tests. That source passes the complete foundation geometry/profile/controller check. The access test then fails during first opening;1416 adds failure-only contact operands without changing production/query/assertion/flow, proving the envelope defect. One production repair1/1 remains consumed; original05:37:40→06:37:40UTC window never extended.
+
+| Case | Initial state and action | Expected result | Actual result and proof |
+| --- | --- | --- | --- |
+| Closed refusal | Fresh supported Player on fixture apron walks toward closed stern and back using ordinary controls | Actual door/collision blocks crossing; same capsule remains supported outside and can walk to hatch control, with unchanged masks/gravity/reach | PARTIAL: same real Player remains supported outside closed assembly and physically returns toward control; no inbound access pass. |
+| Physical inbound/return/reuse | Actual Player Interact opens existing hatch, walks apron/ramp/vestibule/aisle to helm approach, walks back outside, seals and repeats opening/return | No jump/teleport/seat warp; every movement sample supported and capsule/head clear. Same Player automatically registers only while inside the actual bounded MovingInteriorFrame and retires on exterior return. Same complete case passes on identity and elevated35degree fixture | FAIL before first complete opening: actual moving ramp contacts capsule; full inbound/return/reuse and transformed case NOT_RUN. |
+| Geometry and motion | Query actual open/stowed hull/ramp/aperture and intermediate inherited animation fractions; inspect fixed open/closed/helm-eye views | Approved envelope/opening/ramp/aisle, matching mesh and convex collision through motion, no sealed hull bypass/room blocker, continuous supporting floor, clear camera; no volume/reach inflation | FAIL: actual contactz12.07887 matches reconstructed ramp-toe z12.0788662 at fraction.909, beyond12.0001 limit. Stowed foundation geometry/controller passes7815; full motion cannot qualify. |
+| Access/engine safety | Request start/throttle while open and during motion; seal access then use normal3.6s startup and idle shutdown; attempt opening without supporting apron and under actual active/moving flight | Open/moving access retains OFFLINE/no movement; sealed controller clock/flight preserved; unsupported/airborne/active opening refuses with unchanged safe access. Negative API fixtures do not replace ordinary walking proof | NOT_COMPLETE: failing opening observes OFFLINE/no hull movement, but full sealed/start/unsupported/flight negatives gated after failure. |
+| Existing source + package | Run all literal focused cases and unchanged full Titan Main; fresh paired exports, actual PCK foundation+identity/transformed access+Main, strict startup3/audit9 | Each invocation exits0/one exact marker/raw diagnostics0 and final clean-source/cache guards. Proper Windows/Linux checkpoint/notes/preview, source merged/pushed, verified archive and owned cleanup; Main remains10/17 | Foundation passes7815; final1416 diagnostic fails identity opening. Transformed/definition/frame/fullMain/newcapture/export/startups/PCK/audit NOT_RUN. Verified source/archive retained before cleanup; no runtime merge. |
+
+
+### Vortex standalone hull and pilot — build card1 DONE (standalone scope)
+
+Source **0c2f322e4**, merged/pushed via **cde60feb6**, adds the approved original
+Vortex definition, editable procedural scene/hull and existing HeroShip pilot
+controller. Its broad chamfered pod, two engine housings and recessed stern fit
+the exact10×20×5m envelope;15 actual convex sections match visible vertices,
+face outward, do not overlap and leave the reserved cabin/cockpit eye clear.
+All16 approved fields remain unchanged. Actual command-source flight completes
+the3.6s inherited manual and automatic startup, forward translation/turning,
+braking/arrest and normal idle OFFLINE with engine audio retired. No runtime
+pose/velocity/clock override, cargo/specialist grant or historical-model claim.
+
+Four source checks and unchanged complete ordinary Titan Main pass on the exact
+clean commit with source/cache guards and clean Quit. Combined profiles for all
+ten current craft plus Vortex pass the unchanged14-axis/non-dominance/signature
+constraints. The old fleet audit's obsolete9craft setup was corrected only by
+an independently reviewed external adapter: exact live Main10 assertion, then
+all original nine cases/floors/waits unchanged. This is **legacy-nine regression
+inside ten-craft Main**, not full current-ten/Titan handling qualification. Its
+original failure and exact source/adapter hashes remain archived. Three fixed
+source views were inspected using private Xvfb/OpenGL ES/Dummy; initial GLX
+V-Sync warning captures are retained, final capture exits0 with no diagnostics.
+
+Fresh paired checkpoint **0c2f322** passes strict startup3 and all nine existing
+package predicates; Windows/Linux payload maps match. Actual Windows packaged
+content under pinned Linux Godot separately passes the unchanged standalone
+Vortex fixture and full ordinary Titan Main loop from source-isolated blank
+directories. Native Windows/GPU/device/human/full-craft gates remain open.
+
+**Vortex is standalone content, not selectable in Main. Main remains10/17.**
+The checkpoint includes its runtime scene and a companion preview; ordinary
+access, home berth/Main registration, four chairs, weapon, lifecycle/recovery
+and network journeys remain later cards. Vortex card2 continuous
+physical fixture access is now PARKED above. Titan's parked remote attempt remains unmerged.
+Original05:02:41→05:47:41UTC all-in budget, frozen card, source bundle, raw
+checks/images and package records are retained in verified
+`/srv/mudds-work/vortex-foundation-20261106/records.tar.gz`; adjacent closeout
+records actual publication and owned branch/worktree/process cleanup.
+
+### Titan host and one remote passenger — child 11 PARKED
+
+Goal / contract: [Titan child 11](docs/design/TITAN_IMPLEMENTATION_PROPOSAL.md#bounded-implementation-children), actual playing-host pilot plus one remote passenger. Child10 is accepted in2213baf66; child12 two remote passengers/host loss stays separate.
+Result: a joined remote uses either authored Titan passenger chair during host flight, can stand/walk/reseat, and can physically exit after normal home docking. Disconnect retires the old claim; reconnect must earn a fresh claim and cannot acquire the occupied helm.
+Candidate / start: clean6f6d179b7; two independent Main/ENet OS processes with separate fresh profiles, ordinary Intro/Begin and station spawn. No actor/ship pose, velocity, clock, hull or seat-state assignment in the ordinary journey.
+Owner / files: titan_remote_seam_1106 implements `scripts/game/game_flow.gd`, `scripts/network/network_halyard_passenger_binding.gd`, `scripts/network/network_jovian_engineer_binding.gd`, Titan-local adapters in `scripts/ships/titan_medium_transport.gd`, the exact Titan OFFLINE supported-cabin hatch admission in `scripts/interaction/ship_cabin_hatch.gd`, and `tests/network/titan_network_passenger_route_test.gd` (plus its UID). Independent network/lifecycle reviewer; root owns card, release, integration and cleanup. No shared authority redesign, sibling handling changes, specialist roles or cargo authority expansion.
+Dependencies: accepted Titan berth/Main/cabin/chairs/cargo/cannon/component/lifecycle children1–10. Existing production ENet, remote walking-body simulation, boarding/seat authority and moving-interior replication owners are reused. No new external input required.
+Proof: `/srv/mudds-work/titan-remote-passenger-20261106/`, silent headless/private Xvfb x11/Dummy peers. Raw OS exit0, explicit terminal success, zero raw diagnostics, actual host and client manifests and process cleanup; source scope and actual source-isolated Windows packaged content under Linux only.
+Budget: original start04:23:28UTC2026-11-06, absolute deadline05:23:28UTC,60minutes all-in including mapping, implementation, full affected checks, fresh paired checkpoint, merge/push/archive/ref/worktree cleanup. Existing peer stage waits and300s total/10s abort grace stay unchanged. One substantive production repair after first observed runtime failure; routine compiler/caller/assertion repairs retain this deadline and every affected gate.
+Stop: retain first unexpected failure and actual operands, stop dependent checks; no shortened route, pose staging, direct seat claims or simulated peers as ordinary proof. Unresolved production failure after allowance or deadline parks the whole card with original cost. Independent supervisor terminates/reaps owned peers and releases inputs.
+Close: PARKED on clean867565997 after actual unsolicited remote chair-claim retirement during departure. The single production repair1/1 was already consumed; no second repair, source merge, checkpoint or successor is authorized by this closure. Source bundle/raw attempts are preserved in verified `/srv/mudds-work/titan-remote-passenger-20261106/records.tar.gz`; adjacent closeout records actual cleanup, remote refs and elapsed cost. Latest accepted playable checkpoint remains2213baf.
+
+First actual attempt9fd45cc4e reached remote station/ramp walking and standing cabin admission, then failed the physical chair claim: shared `NetworkHalyardPassengerBinding.claim` calls absent Titan `get_moving_interior_component()`. Exact host backtrace/guest timeout and source bundle are retained under the task's `attempt-9fd45cc4e`. Sole substantive correction1/1 is db401d32b's Titan-local alias returning its existing `_interior_frame`; no second frame/authority is created. Full ordinary Main and five focused suites passed that earlier source. The sixth existing Jovian regression also exposed a root invocation mistake (its explicit-x11 child had no display); a private Xvfb wrapper fixes only the invocation. Actual processes were reaped before edits. All required source and package cases remain required on the repaired clean commit; original05:23:28UTC deadline and exhausted production correction allowance remain binding.
+
+Confirmed final failure: `host.helm` retains body3787657857150/entity1, passenger claim1 and seated=true; `host.moving` retains that same body/entity but has assignment={} and seat_state=standing, while last_interaction_id remains1. The guest's stand observation occurs later. The host therefore retired the physical passenger claim without a new interaction. The existing passenger-binding `advance()`→`stand_crew_body()`/release path can produce this transition. Strict floor-boundary roundtrip in the physical role contract is a plausible cause, **not proven**: the exact failing contract coordinate was not captured. Full ordinary remote travel is FAIL, reconnect and package gates remain NOT_RUN. Reopen only after explicit owner reprioritization, measured reconciliation of this exact support/role-contract retirement cause and a new bounded repair budget preserving all original endpoints, attempts and cumulative cost. Child12 remains GATED; no automatic retry is scheduled.
+
+Frozen source commands (all through existing `tools/release/suite_process.py`, owned isolated profiles, `godot --headless --audio-driver Dummy --path <clean-worktree> --script res://...`): `tests/titan_medium_transport_test.gd` (100s), `tests/titan_cargo_custody_test.gd` (100s), `tests/network/network_crew_role_authority_test.gd` (60s), `tests/network/game_flow_moving_interior_network_integration_test.gd` (60s), `tests/network/game_flow_halyard_crew_role_bridge_test.gd` (60s), `tests/network/jovian_network_passenger_seat_test.gd` (300s), and `tests/game_flow_titan_integration_test.gd` (300s). New ordinary and `--reconnect` profiles of `tests/network/titan_network_passenger_route_test.gd` each retain300s total plus existing10s owned exit grace. These two profiles and the complete ordinary Titan Main loop are repeated against actual Windows packaged content from a blank directory, with excluded test constants/adapters inlined only as needed and no source runtime fallback. Native Windows is NOT_RUN.
+
+| Case | Initial state and action | Expected result | Actual result and proof |
+| --- | --- | --- | --- |
+| Ordinary host/remote travel | Two fresh Main processes, host starts session and guest joins using existing production UI/ENet; both Begin and walk station route to Titan; guest walks hatch/ramp to chair and Interacts, host reaches helm and starts normally | Same physical actors; host is sole pilot, one remote owns the selected exact passenger anchor/current claim and supported host body; no pose staging or API seat claim | PARTIAL: actual ordinary station/hatch/ramp, exact remote chair claim and sole host helm reached; complete travel NOT qualified. Raw source-remote host/client logs. |
+| Moving stand/walk/reseat | Host physically departs more than existing5m threshold; guest stands, walks more than existing0.6m within moving cabin, approaches and reseats through ordinary controls | Moving authoritative and consumed hull, same guest body/frame, fresh seat claim, no helm/fire authority gained; original8s boundary waits retained | FAIL: same host body loses claim1 during departure before guest stand, interaction cursor unchanged1. Confirmed raw host.helm/host.moving operands; no GO. |
+| Dock and physical exit | Normal host neutral/shutdown and own L home landing; guest stands and walks continuous cabin/ramp route outside | Exact own occupied berth; supported unseated remote outside, old chair assignment cleared, no duplicate craft or cargo; normal clean Quit | NOT_RUN: dependent on failed moving-cabin ownership case. |
+| Disconnect/reconnect and stale refusal | Separate actual host/remote run, current remote chair claim; guest disconnects through normal session owner, reconnects/joins and physically reboards | Host clears prior seat/body/claim; old generation cannot reclaim or steal helm, rejoined peer earns fresh body/seat authority through physical interaction; host pilot retained | NOT_RUN: dependent on failed ordinary remote journey. |
+| Existing behavior | Existing Titan medium/custody suites; existing network crew-role, moving-interior GameFlow integration and physical passenger binding regressions; complete existing ordinary Titan Main test | Each selected suite exits0 with its one success marker/zero diagnostics; original local chairs/cargo/service/cannon/home/Quit behavior retained | PASS final867: six focused suites and unchanged full ordinary Titan Main (serial) exit0/one marker/raw0 with source/cache guards and normal clean Quit. Earlier failures preserved. |
+| Fresh package and cleanup | Clean final commit, existing safe paired exports; actual Windows PCK ordinary Titan Main and both new remote profiles; strict startups and existing nine package predicates | EXE/Windows ZIP/notes plus paired Linux files in builds; all scoped checks pass, merge/push verified, accepted branch/worktree/processes removed and failed attempts archived; native/GPU/human/full-craft gates remain open | Package/startups/audit NOT_RUN: unaccepted source. Bundle/archive verified before owned branch/worktree/process cleanup; adjacent closeout records actual outcome. No runtime merge or new build. |
+
+
+### Titan destruction, regeneration and custody — child 10 DONE in local scope
+
+Source **2213baf66**, merged/pushed via **50f542377**, seals Titan's exact live cargo
+manifest through existing authority reassignment and tree detachment. Dead UI
+and direct authority requests refuse; ordinary scene reentry cannot unseal it.
+The actual normal pending/home regeneration owner restores that same manifest
+with fresh handles and unchanged2/2 quantities. No reseed, second spendable pile,
+shared cargo framework or new persistence slot. Public early, occupied and stale
+reset attempts refuse before gameplay/berth/custody mutation. The sole substantive
+correction requires an actual active attempt and elapsed real deadline; existing
+Hero pending capability fences synchronous lease reentry.
+
+Three local physical Player fixtures exercise moving pilot/passenger claims,
+seat/camera/fire/frame cleanup, supported on-foot recovery and fresh role
+rosters. Actual Main separately retains the full original service/cannon/cargo
+journey and runs a lifecycle journey: physical load2/2/departure/cannon, real
+registered terminal incoming damage, normal supported Player recovery, unchanged
+regeneration timer, one nominal220-hull Titan at its exact own occupied berth,
+physical return/reboard/start/OFFLINE/exit and actual UI Quit. Old service and
+shared-authority handles remain refused; the same manifest and quantities survive.
+Custody isolation preserves save bytes; normal death/activity/session writers
+remain permitted and are separately recorded in the integrated journey.
+
+Eight final-source invocations pass with guarded source/cache and clean SHA,
+including existing destruction/reentry and actual-store fault checks, both full
+Main modes and two distinct cold processes. Cold probes consume the actual
+post-death committed2/2 envelope: fresh Main and repeated replacement project
+exactly four existing parcels to locker4/Titan0, with safe on-foot continuation
+and no pilot/seat/camera/in-flight/hull authority resume or duplicate stock.
+Fresh paired checkpoint **2213baf** passes three strict startups and all nine
+existing package predicates. All1,545 Win/Linux payload entries
+match; actual Windows packaged content under pinned Linux Godot independently
+passes ordinary/lifecycle Main and two cold processes from source-isolated blank
+directories. This proves packaged content under Linux, not native Windows.
+
+Main remains10/17. Next is bounded host/remote passenger composition; complete
+role/handling, full craft/world/capacity/final-release and applicable hardware
+qualification stay OPEN. Prior Jovian engineer admission failure remains
+unchanged/unqualified. Titan remains an approved modern interpretation, not an
+authenticated historical reconstruction. Frozen card, source bundle, failure
+operands/raw profiles and package records are in verified
+`/srv/mudds-work/titan-lifecycle-20261106/records.tar.gz`; adjacent closeout records
+actual publication/cleanup and original03:25:54→04:25:54UTC all-in budget.
+
+### Titan component damage and berth service — child 9b DONE
+
+Source **9b5491ef4**, merged/pushed via **babe104ab**, installs Titan's existing shared
+localized damage/recovery presentation and a Titan-local adapter over the same
+five-component ledger. Anchors now sit on its actual nose, both side engine
+boxes, core roof and aft header, retaining inherited radii. Nose performance
+caps engine mobility through min(engine,nose) using existing1/.62/0 stages;
+side weapon sections and core targeting retain their existing consumers. No
+shared/sibling damage or handling tuning changes, new service role or cargo heal.
+The single production repair handles measured floor roundoff at local0.799997
+against nominal0.8: Titan accepts at most0.0001m below its floor, keeps walls/
+ceiling strict and rejects0.001m below. Player containment/reporting reuse only
+the live registered exact matching coordinator predicate; bounds/reach/generation
+ownership remain unchanged. The failed c032 packaged candidate is retained.
+
+All seven selected existing suites pass with guarded final source/cache. Physical
+rays identify all five surfaces, localized feedback tracks actual ledger damage,
+and matched real controller/fire/aim inputs prove impairment and recovery.
+Ten-craft berth repair/regeneration parity and unchanged shared model/integration
+checks pass. In ordinary Main, the complete original cargo/chairs/start/cannon
+journey precedes genuine incoming opponent resolver damage. Real automatic
+OFFLINE and physical pilot leave/reboard preserve the same Player and damaged
+hull/components. Own normal L landing and existing intact landed service restore
+nominal components within the unchanged4s window; exact hull damage remains.
+Physical cargo return/exit/reboard proves usable helm without seat healing, and
+actual UI Quit persists clean recovery/session markers and locker4/Titan0.
+
+Paired checkpoint **9b5491e** passes all three strict startups and all nine
+existing package predicates. All1,545 Windows/Linux payload entries
+match; only the source-owned Titan/Player runtime changes, with unrelated typed-node
+metadata differences separately inspected. The complete Main test passes against
+actual packaged Windows content under pinned Linux Godot, blank directory and
+source isolation guard. This proves packaged content under Linux. It does not
+qualify native Windows/GPU/device/audio/rendered readability/human/full release.
+The prior Jovian engineer admission failure remains unchanged and unqualified.
+
+Main remains10/17. Local destruction/regeneration/cold policy is delivered above; remote crew,
+complete role/handling and full craft qualification stay OPEN. Titan remains an
+approved modern interpretation, not an authenticated historical reconstruction.
+Frozen card, raw results/failed attempts and source bundle are in verified
+`/srv/mudds-work/titan-service-20261106/records.tar.gz`; adjacent closeout records
+actual publication/cleanup and original02:24:30→03:39:30UTC all-in budget.
+
+### Titan pilot cannon — child 9a DONE
+
+Source **bd6938683**, merged/pushed via **f7f629c85**, gives Titan its approved centre
+pilot cannon through the existing command, combat and damage owners. The unchanged
+Jovian resource supplies650m range,70 damage and0.62s cooldown. Titan owns
+source1110; prior1101..1109 identities and weapon resources are retained. The
+centre bore at(0,1.1,-8.9) clears a matched skin/collision recess; complete hull
+bounds remain12x18x5m. Normal held FIRE drives actual damage and heat/cycling.
+
+All six selected existing suites pass on the final clean source with guarded
+source/cache. The complete ordinary Begin/walk/parcel/chair/start/flight journey
+adds a staged production opponent at the real pilot reticle: one held-fire shot
+emits one70-damage event, subsequent held fire waits38–39 physics ticks and then
+misses without target damage. This staged target does not qualify encounter
+discovery. Tests retain same Player, healthy220 hull, real3.4s startup, own-home
+landing,90 neutral OFFLINE ticks, locker4/Titan0, physical exit and actual UI Quit
+with durable clean recovery/session markers. Direct authority cases cover replay,
+self/friendly/world blocking, wrong/unregistered/spoofed/inactive/client sources.
+Queued real Titan owner refuses source_unavailable and then unregistered_source,
+retiring only its registration while protected health/other sources remain intact.
+
+Fresh paired checkpoint **bd69386** passes three strict startup probes and all
+nine existing package predicates. All1,545 Windows/Linux payload
+entries match. The complete unchanged-input Main test also passes against the
+actual Windows package under pinned Linux Godot, blank directory and source
+isolation guard. This is packaged-content proof under Linux. Native Windows,
+GPU/device/audio/readability/human and full release gates remain open/NOT_RUN.
+The prior Jovian engineer admission failure is unchanged and unqualified here.
+
+Child9b component/service is now delivered above. Complete role/handling and
+full craft qualification remain OPEN, followed by broader lifecycle and remote crew. Main stays10/17; this is
+an approved modern interpretation, not an authenticated historical reconstruction.
+Frozen card, raw results, source bundle and failure records are preserved in
+`/srv/mudds-work/titan-cannon-20261106/records.tar.gz`; adjacent closeout records
+actual publication/cleanup and original01:58:12→03:13:12UTC all-in budget.
+
+### Titan finite parcel transport and cold custody — DONE in parcel scope
+
+Source **2794cfa4c**, merged/pushed via **27f57a620**, delivers four inert sealed repair-kit
+parcels, a supported stern supply locker and compact port hold panel. Normal E
+loads at supply and returns at hold; both show current stock. Existing cargo
+quantity authority owns the pair; no new mission, reward, healing or shared-stock
+mutation. Both quantities and safe on-foot recovery commit together before
+success. Stale/duplicate/range/actor/seat/lease/quantity/capacity and write failures
+refuse without a second spendable pair. Opaque panels/pedestal have solid collision;
+status labels clear the surfaces.
+
+Cold restoration returns the four already committed parcels to locker4/Titan0,
+using first-use markers and fresh scoped endpoints rather than additive refill.
+Corrupt/missing initialized data and unresolved storage recovery fail closed for
+cargo/launch. Actual-file refusal/interruption/corruption tests pass. Other ships'
+saved recovery contexts remain verbatim in both durable data and live GameFlow;
+new actual-store/Main-startup and packaged checks cover that regression.
+
+Safely docked Titan passenger stand now releases cabin/boarding containment into
+ordinary supported on-foot movement. Actual full Main input proof loads2/2,
+cycles both chairs, returns4/0 after standing, physically exits/reloads2/2/reenters,
+then completes healthy flight, own home landing,90 OFFLINE ticks, return4/0,
+physical exit and UI Quit. Moving passenger containment remains intact in flight.
+Fresh source and packaged retained profiles confirm clean shutdown/recovery.
+The packaged route observes 4,493 supported/capsule-clear walking samples.
+Two separate packaged cold processes restore the actual physical2/2 commit to4/0,
+repeat Main replacement without duplication and reject old scoped requests.
+
+Core immutable checks at037f5bf73 pass; later label/context changes have focused
+proof plus final-source full Main and final packaged replay/cold/captures. Legacy
+Jovian cargo passes176 checks on the preceding implementation; its mission/authority
+code is unchanged and unrelated recovery preservation is separately proved. The
+previous Jovian engineer admission failure remains an unqualified gate, not fixed.
+Three strict startups and all nine package predicates pass; all1,545 Win/Linux
+payload entries match. Three isolated local packaged panel/cabin views inspected;
+Main/native GPU/device/audio/human/art and full craft qualification remain open.
+No full-project green claim or new craft count: Main remains10/17.
+
+Verified records, failed candidates, source bundles, profiles and captures:
+`/srv/mudds-work/titan-parcels-20261106/records.tar.gz`. Adjacent closeout records
+actual publication/cleanup and original00:42:59→01:57:59UTC all-in budget. Owned
+branch/worktree/process/scratch cleanup is part of closure. Next dependency-ready
+construction at that checkpoint was Titan child9a pilot cannon, now delivered
+above. Child9b component/service work remains next.
+
+### Titan's two physical passenger chairs — DONE in local scope
+
+Source **c3ba813d7**, merged/pushed via **8bd3e70f3**, adds two visible, collidable
+ordinary chairs at the approved distinct port/starboard anchors. Normal E sits;
+E stands into the supported aisle. One existing role ledger owns all three
+pilot/passenger identities; the narrow optional seal configuration preserves
+existing roster defaults. Duplicate, stale, wrong-identity/frame/anchor/generation
+claims refuse without mutation. Passengers gain no helm, weapon, repair, cargo
+or specialist navigation action.
+
+The actual component fixture seats two Player bodies, then stands, walks and
+reseats them while Titan's controller genuinely translates and rotates. The
+normal Main loop physically walks from spawn through hatch/ramp, performs
+port/starboard/port sit/stand cycles, then retains the complete pilot departure,
+flight, own-home landing, 90 neutral OFFLINE ticks, physical exit and UI Quit.
+Independent persistent-profile source run passes 3,672 supported/clear walking
+samples and clean shutdown/recovery/session-ended markers, with stable full
+source/cache hashes. The identical packaged loop passes 3,671 observations,
+OS0/one sentinel/zero diagnostics and durable clean markers from a blank source
+directory under the pinned Linux engine. This is not native Windows proof.
+
+**12 selected suites pass 957 checks; the full 13-suite selection is not green.**
+Jovian's existing engineer ordinary-interaction and dependent hull-loss-admission
+test remains FAIL (8 passes, 2 failures). The untouched f200a993f baseline produces
+a byte-identical complete raw log, with stable source/cache; no introduced
+regression was observed. That failed gate remains OPEN and is recorded in notes.
+Existing Halyard and Bulwark crew-owner checks pass. Source review GO is scoped
+to the new Titan passenger behavior, not full release qualification.
+
+Fresh paired checkpoint **c3ba813** passes three strict startups and all nine
+package-audit predicates. All 1,541 Windows/Linux entries match: four intended
+runtime script changes, 68 typed-node-metadata-only scene changes, no added or
+removed paths/UID/class mappings. Three packaged local chair/cabin fixture views
+inspected on isolated Xvfb/X11/llvmpipe/Dummy (OS0, one environment V-Sync warning).
+This does not close Main readability, art, native GPU, device/audio or human gates.
+Remote passengers, cargo, combat, lifecycle and full craft qualification remain
+OPEN. The fleet count remains 10/17.
+
+Complete frozen card, failed attempts, source bundle, raw results/profiles and
+captures are in verified `/srv/mudds-work/titan-passengers-20261106/records.tar.gz`.
+Owned branch/worktree/processes/scratch are removed at closure; adjacent
+`closeout.json` records actual hashes and publication. Original 00:11:50→01:11:50UTC
+2026-11-06 all-in deadline retained and met.
+
+Next dependency-ready construction child: **Titan's four-parcel loading controls
+(proposal child 7)**. Freeze the exact existing cargo authority/item/manifests and
+physical panel route, conservation/capacity/remote-refusal checks before work.
+Cold custody/persistence remains the separate child 8; no whole cargo completion
+is inferred from a loading checkpoint.
+
+### Titan minimum Main pilot loop — DONE in pilot scope
+
+Source **af0199339**, merged and pushed via **fe3455ecc**, adds exactly one live
+`titan_provisional` at its own berth.
+Normal Begin Shift, the 21-leg station walk, physical hatch/ramp/cabin entry,
+helm claim, sealed access, timed 3.4s startup, actual flight, own home landing,
+90 neutral OFFLINE ticks and physical cabin/ramp exit pass with the same Player.
+The final loop records 204 startup physics ticks and 3,369 supported/capsule-clear
+walking observations; actual UI Quit exits 0 and persists clean shutdown/recovery.
+The final 12-suite regression matrix passes 1,138 checks with stable source/cache.
+The original nine craft remain unchanged. Titan has no offensive combat source.
+At that checkpoint passengers were not fitted; local chairs are now delivered
+above. Cargo, combat, lifecycle/network and full craft qualification remain open.
+
+The station connector producer now separates the coincident navigation markers
+by 1.5m, restoring the valid graph/minimap without changing its edge limits or
+moving the berth. Earlier berth qualification did not catch that graph defect.
+
+The same full loop passes against actual Windows packaged content under the
+pinned Linux engine from an empty source directory: 3,399 supported/clear walking
+observations, actual UI Quit, OS0, zero diagnostics and persisted clean markers.
+All 1,541 Windows/Linux payload entries match; the existing nine-predicate package
+audit passes. Native Windows execution is not established by this Linux probe.
+
+Actual Main software-rendered capture remains **TIMEOUT / unqualified**: private
+Xvfb/X11/Dummy/llvmpipe attempts at 120s and 360s produced no image; the second
+last reported startup stage was Routing the station. Both owned process groups
+were reaped. This is recorded in the build notes; earlier standalone renders
+do not establish current Main readability or native GPU performance.
+
+Original readiness 23:17:40 UTC November 5 and hard deadline
+00:17:40 UTC November 6 are unchanged. The complete frozen task card, failed
+attempts, raw results and verified source bundle are retained in
+`/srv/mudds-work/titan-main-20261106/records.tar.gz`. Owned branch/worktree/processes and scratch are removed; the adjacent
+`closeout.json` records archive hashes, publication and the retained visual gate.
+The original all-in deadline was retained and met.
+
+The subsequent local passenger child3 is delivered above. Cargo and the
+remaining full transport/network scope follow through their own bounded cards.
+
+### Titan own reachable berth — DONE in berth scope
+
+Source **6bb77845f**, pushed via **e3d42b6a8**. Own compatible berth/deck at
+(154,.38,38), yaw−90°, plus6m supported connector and default-closed/production-open
+spur gate. The new eighth module is registered through the normal world hub;
+10berths are discovered while old nine craft placements/compatibility and six
+feedback placements stay unchanged. Wrong-tag reserve and rogue audit refusal
+pass. Actual Main Player traverses all21 frozen route legs from normal spawn,
+reaches the normal-range control and opens the staged Titan hatch:2589 source
+observations supported/capsule-clear. Complete closed/deployed shape sweeps,
+continuous5m lift and actual inherited20m/.55m camera sphere/arm/near boundary pass.
+
+Final committed matrix176checks/OS0/sentinel1each/diagnostics0/guards stable;
+spur default/enabled72checks pass. Windows packaged-content replay from a blank
+source directory passes25checks and2562 supported/clear observations; excluded
+tests and raw runtime.gd are absent. Three strict startup probes and all nine
+paired package-audit predicates pass; full1541-entry Win/Linux raw maps match.
+Four authored-module render views inspected at production poses on private
+llvmpipe/X11/Dummy (OS0, one environment V-Sync warning). Staged hull image is
+fit evidence; at that checkpoint the actual production bay remained empty.
+Source/artifact review GO.
+
+Seven checkpoint files are published above. Complete records/source/captures are
+in verified `/srv/mudds-work/titan-berth-20261105/records.tar.gz`; owned branch,
+worktree/processes and scratch removed. Original22:39:21→23:39:21UTC all-in
+budget retained and met. At that checkpoint, the bay was empty and count remained
+9/17. Main/pilot composition is now delivered above; full craft/native/human gates
+remain OPEN. The coincident navigation endpoint defect found subsequently is
+corrected in af0199339 above; that was not proved by the earlier berth checks.
+
+### Titan construction — standalone children1 and2 DONE
+
+**Hull/pilot foundation834cc50a3**, pushed via dded94bda: original editable
+12×18×5m hull, exact approved definition/pilot/eye, convex shell/engine collision,
+clear cabin volume and inherited spool/thrust/braking/neutral shutdown. Focused
+suite40checks PASS; all committed hashes match guarded inputs. Source and two
+inspected software-rendered views retained in the verified standalone task archive.
+
+**Physical access3b9f5617c**, pushed via4621bf485: real folding stern ramp,
+vertically sliding hatch with roof slot, matching moving collision, continuous
+floor and existing cabin frame. Actual Player walks apron→helm→apron after
+neutral shutdown; all224 inbound and222 outbound frames supported and capsule
+clear, endpoints within5cm. Actual unsupported exterior-access opening and
+open/moving-access departure refuse. Focused suite63checks/30.109s, OS0,
+sentinel1/diagnostics0/source-and-cache-stable; independent review GO. Closed/open
+renders inspected on isolated llvmpipe/X11/Dummy (OS0, one environment V-Sync
+warning). Complete raw/source/captures preserved in verified
+`/srv/mudds-work/titan-access-20261105/records.tar.gz`; owned branch/worktree and
+scratch removed. Original22:22:07→23:22:07UTC all-in budget retained and met.
+
+These are standalone children of the [approved Titan proposal](docs/design/TITAN_IMPLEMENTATION_PROPOSAL.md).
+At those standalone checkpoints the count remained 9/17. Reachable berth and
+minimum Main pilot/physical exit composition are now delivered above. Passenger,
+cargo, weapon, lifecycle and full craft qualification remain OPEN; native
+Windows/GPU/human gates remain NOT_RUN.
+
+### Hauler ordinary mass-driver hit, miss and home — PARKED, unaccepted
+
+Final retained source **8c56e9d15**. No source from this attempt is merged and
+no checkpoint is published. Actual native **c94f4867f** passes ordinary approach,
+boarding, neutral90, departure/clearance and a genuine travelling hit: source1109,
+correct weapon/sequence/current target, positive-age advancing flight,26damage
+and100→74health. The run then stops after80.504s in `miss_aim`: the caller
+asserts terminal+42ticks before waiting. Diagnostics0; every input/process cleaned.
+The final Python-only wait-gate fix passes317 tests but has no native run.
+Distinct lifetime miss, reverse route, strict home, physical exit, normal Quit
+and final nine-predicate package audit remain **NOT_RUN**. Full craft and the
+ordinary member remain OPEN. Seven source suites, paired exports/three strict
+startups pass on c94; those do not close the missing full journey.
+
+Original20:40:26UTC start and22:10:26UTC all-in deadline retained; one substantive
+correction used, with routine observer/float/caller repairs recorded separately.
+No time reset, smaller endpoint or automatic successor. Unique source, all raw
+runs and exact false-miss/fixed-hit Linux packages are preserved in the verified
+`/srv/mudds-work/hauler-weapon-20261105/records.tar.gz` with closeout metadata.
+The frozen contract below is retained for audit, not an active assignment.
+Next construction selection is Titan proposal child1 (standalone authored hull,
+definition and pilot fixture), with a new concrete card required before starting.
+
+**CRAFT-ACCEPT-CINDER-HAULER / travelling pilot weapon member**, reusing the
+[existing firing-role map](docs/WEAPON_DEFINITION_CONTRACT.md) and accepted
+Hauler admission/home99f2717ee. Deliver its missing executable ordinary caller
+and terminal observation, not cargo replay or full craft/eleven-binding closure.
+
+- **Candidate/start:** clean e67299a53; fresh normal Boot/private empty profile,
+  ordinary E/18 `CinderHaulerSupplyPilot.INITIAL_GOALS`/actual Dock04 boarding
+  and90 neutral ticks. No activity arm/load, state/pose/health write or injected
+  shot/packet. Ordinary default pilot input only; no parked route retry.
+- **Owners/files:** one high-effort implementer owns existing
+  `tools/release/run_native_sortie.py`, `tools/release/test_native_sortie.py`,
+  `scripts/diagnostics/native_sortie_observer.gd`,
+  `scripts/game/startup_loader.gd`, `tests/startup_cli_privacy_test.gd`.
+  Root owns card/commands/package/integration/cleanup; one independent high
+  reviewer checks terminal attribution, actual input and complete outcomes.
+  No gameplay tuning change or missing-original/crew/remote scope.
+- **Literal source-owned route binding:** from actual departed Dock04 use its
+  accepted live capture→capture+world-UP60m clearance, then station-local
+  (0,120,-200)→(0,30,-75), reaching each at≤2m/≤.5m/s. Query actual complete
+  current hull/geometry before each leg; fail a blocker, never teleport or
+  substitute another goal. Station coordinates follow the live World transform.
+  Brake at the firing point; aim from actual muzzle to the current supported
+  moving target, using real mouse and measured motion/lead. Missile-style
+  camera or actor pose writes are prohibited. Return through (0,120,-200),
+  the same live clearance point and original capture/home path.
+- **Hit/miss binding:** actual `ExteriorTargetRange/TargetDrone01`, `DRONE-01`,
+  base(-13,7,-95), real moving collider radius2.35m, starts100 health. Exactly
+  one accepted real FIRE flight must travel then commit26 once (100→74).
+  After normal cooldown, ordinary input aims the same muzzle station-UP;
+  passively query its actual .45m-radius/180m swept corridor excluding own hull.
+  Exactly one second FIRE flight must genuinely miss/expire after the authored
+ 1.2s/180m, with health74 unchanged. No fabricated target/empty-space receipt.
+  Weapon stage45s from settled firing arrival through both terminals; total
+  original CAP300/independent360 remains from process launch, never reset.
+- **Source facts:** registered source1109/current Hauler, weapon
+  cinder_cargo_mass_driver,180m/26/.70s,150m/s/1.2s/.45m; actual3-slot pool.
+  Preserve inherited heat/component/ONLINE/cadence gates. Do not use
+  get_last_player_shot_result's launch dictionary as a terminal proof. Passive
+  pool bolt_launched/resolved/abandoned callbacks and real authoritative
+  terminal ShotRequest/adapter hit context must correlate exact flight/source/
+  weapon/sequence; slot identity alone does not establish source attribution.
+- **Literal executable command:** `python3 -B tools/release/run_native_sortie.py
+  ABS_LINUX_ELF --output /srv/mudds-work/hauler-weapon-20261105/ordinary
+  --route hauler-weapon`. Add exactly this opt-in selector under existing
+  x11/Dummy/private-input admission; preserve all old selectors/order/defaults.
+  Existing native private Xvfb/dummy renderer/abort/input release/reaping stays.
+  Normal output result must contain success=true and NATIVE_HAULER_WEAPON_OK
+  only after every stage/normal OS0. No rendered/GPU/device/human qualification.
+- **Complete checks:** existing full Python native suite; seven full headless
+  matrix scopes: startup_cli_privacy_test, cinder_cargo_mass_driver_bolt_test,
+  cinder_cargo_hauler_test, weapon_definition_test, live_combat_integration_test,
+  combat_resolver_test, main_reentry_quality_test. Pinned Godot4.7.1, Dummy,
+  jobs1/timeout300, first import always then never, original marker once,
+  raw diagnostics0/OS0/stable source+imports. Compile actual observer via
+  startup/privacy preload, without calling instance-only methods on its class.
+  Clean paired exports/three strict --startup-check probes/full inventory+
+  all nine existing package audit predicates remain required before publication.
+- **Proof/close:** one exact immutable source/package, actual PID/input/actor/
+  muzzle/target/flight/authority/impact/terminal/home/support/stock/reward/claim
+  operand records and normal durable clean close. Root retains verified records
+  and unique source; merge/push accepted work, seven repository checkpoint files
+  with actual scope notes; exact owned worktree/ref/process/scratch cleanup.
+  No validators/schema versions/new evidence family, Downloads or hosted CI.
+- **Budget/stop:** readiness costs retained from20:40:26UTC2026-11-05;
+ 90min all-in estimate/absolute22:10:26UTC deadline. Freeze **three corrections
+  total** for this cross-component input/flight/terminal capability, each only
+  after concrete cause plus cumulative-cost GO. First unexpected failure stops
+  dependent work; final failed correction/deadline parks complete delivery.
+  Original input/home sublimits remain:15s/walk goal,12s boarding,15s home
+  alignment,120s landing,10s exit,90 neutral OFFLINE observations. No cost or
+  correction reset, smaller endpoint or automatic successor. Prior parked
+  station/Cinder attempts retain their distinct costs and owner gates.
+
+| Frozen case | Actual action | Expected endpoint | Result |
+| --- | --- | --- | --- |
+| Physical admission/departure | Normal Boot/E/supported18-goal walk/actual E boarding/neutral90/W departure/live clearance and fixed firing route | Same production Dock04 Hauler/Player/source/default controls, ONLINE/home lease released, healthy hull and unchanged cargo/reward/other claims; real full-hull route queries pass | NOT_RUN |
+| Genuine travelling hit | Native FIRE once at actual DRONE-01 with real muzzle/motion aim | One correlated current source1109/weapon/sequence/flight; launch health100, positive-age displaced flight observation before actual terminal; supported adapter commits26 once, health74, no duplicate damage | NOT_RUN |
+| Genuine miss/retirement | Wait normal .70s gate; physically aim/query station-UP corridor, native FIRE once | Distinct flight, real positive-age travel then lifetime miss; health74 stable, pool/authority active counts0, no abandonment/resurrection/duplicate, authored weapon/heat behavior retained | NOT_RUN |
+| Complete home and delivery | Fixed reverse route, original captured L/strict lease,90 neutral OFFLINE, physical E exit/apron walk/normal UI Quit | Exact occupied dock_04_cargo/root error≤.05m/speed≤.05m/s, supported same Player walk≥1m to accepted apron(8.8,4.18,90); actual OS0/both clean markers/diagnostics0; all source/native/package gates pass, pushed source/checkpoint and owned cleanup complete | NOT_RUN |
+
+Hauler correction1/3 authorized21:57UTC: actual travelling impact reached the
+moving target, but the authoritative re-query ended at a rounded surface point
+roughly1µm outside its collider and returned a miss. Repair only the runtime
+terminal-segment handoff in `travelling_bolt_projectile.gd`, extend the existing
+oblique target regression in `cinder_cargo_mass_driver_bolt_test.gd`, and retain
+the original range/occlusion/source/faction/once-only damage rules. Observer and
+Python timing/representation repairs retain real airborne proof and exact26
+once-only damage. The original22:10:26UTC all-in deadline is unchanged; failed
+native records remain retained. Full hit/miss/home delivery remains unaccepted; the actual hit later passed but the caller stopped before miss/home.
+
+### Station Reduced Flash ordinary package/UI episode — integrated
+
+Source **e3880319c**, pushed in main **a7538b24e**. Actual packaged ordinary
+Boot/E, supported spawn, settings OFF→ON→OFF→ON, unchanged actor/resource
+identities and gameplay authority, exact presentation caps, explicit Save and
+independent durable settings, normal Exit and both clean markers pass in71.645s;
+zero diagnostics and all synthetic inputs/processes cleaned up. Six focused
+Godot suites pass on unchanged Godot sources;310 Python checks pass. The store
+negative-fixture suite deliberately produces four expected warnings; ordinary
+package/startup checks produce none. Paired exports, three strict startup probes
+and all nine package audit predicates pass. EXE/ZIP/notes and paired Linux
+checkpoint are in builds/. This is property/UI qualification, not pixel,
+native Windows/GPU or full COMFORT-FLASH acceptance.
+
+Original start20:17:08UTC and21:32:08UTC all-in deadline retained. Runtime,
+package audit, integration and push finished before the deadline; archive and
+branch housekeeping overran it. Do not count this as an on-budget completed
+sprint or reset its cost. Earlier failures remain in the preserved task archive
+and [initial failure record](docs/history/ROADMAP_DELIVERIES.md#station-flash-startup-test-compile-stop-20261105).
+No more station scope is opened by this result.
+
+### Cinder remote pilot exterior-body handoff — PARKED, unaccepted
+
+The selected ROLE-CINDER-LOADMASTER pilot-body member stopped on its final
+allowed correction. Candidates7a356bd18→a98e3b7ac→677c5c4f2→ae24ec526 remain
+unmerged. **No gameplay from this attempt is accepted; no checkpoint exported.**
+
+Final actual client/host ENet run exits1 after16 passing assertions: cabin-body
+promotion retirement, trusted fresh generation2 handoff, actual host pilot-anchor
+birth, early cargo-authorization refusal, real seat-exit completion, restored
+collision and on-floor state. Its next required check fails: the actual support
+is Hauler `CinderCargoVisual/BoardingRampSupport`, while the frozen assertion
+requires support beneath current Cinder access. Actual body position:
+(35.21464,-66.98969,-700). This is a measured support-owner mismatch, not proof
+of missing floor, a complete physical handoff or an accepted alternative.
+
+Walking/client binding, post-exit cargo eligibility, stale/foreign input,
+ordinary A reboard and all four retirement cuts remain **NOT_RUN**. Initial
+7a356's complete remote-body suite passes190 assertions/245.002s with stable
+source/import guards and zero diagnostics; it does not qualify the corrected
+final candidate. Remaining source suites and every package gate are NOT_RUN.
+
+Three corrections are spent: preserve the existing same-A pilot return (review
+found an unconditional boarding refusal), repair two multiline fixture lambda
+predicates, then explicitly type three WeakRef declarations under warnings as
+errors. No failed predicate, original case, threshold or deadline was waived.
+The fixed90-minute budget starts19:27:45UTC and ends20:57:45UTC2026-11-05;
+actual failure occurs before the deadline. Closure cost and verified retained
+source/results are in the [delivery record](docs/history/ROADMAP_DELIVERIES.md#cinder-pilot-exterior-support-owner-stop-20261105).
+
+**Reopening requires explicit user reprioritization**, retaining all prior cost
+and exhausted allowance, plus a bounded reconciliation of the actual supported
+Hauler-ramp exit with the original live-exit/Cinder support contract. Establish
+whether an actual further supported step is required; do not simply loosen the
+support-owner assertion. All original walking, eligibility, replay, pilot return,
+retirement, regression and checkpoint cases remain required. No retry or next
+implementation is selected by this closure. Parked B passenger work is separate.
+
+### Next delivery chain: remote Cinder pilot and terminal
+
+These are separate members of the existing
+[ROLE-CINDER-LOADMASTER contract](docs/ROADMAP_BACKLOG.md#cinder-remote-crew-moving-handback),
+not new roadmap IDs. Execute in order only after the recorded selection gates
+are satisfied. The first member is now PARKED above; the other members remain
+GATED. No readiness resurvey or automatic retry is selected.
+
+| Goal | Player-visible result | Fixed proof endpoint | Dependency / selection state |
+| --- | --- | --- | --- |
+| Host-authoritative pilot exit and walking body | Remote A leaves the Hauler pilot seat at the occupied Cinder berth and walks the same exterior actor on client and host | Host creates exactly one production body at its actual pilot anchor; real seat-exit completes onto support; authenticated input moves that same body≥1m; client/publication generations agree; host Player/camera stays unchanged. Foreign, duplicate and retired-generation input cannot move/recreate it; lease/source loss and disconnect retire it. Stock/payment unchanged. | Existing live Cinder berth/source/attachment and authenticated pilot grant. PARKED/unaccepted at the support-owner predicate above; six-case contract below remains binding. Parked B passenger exit/readmission is not a prerequisite or a retry authorization. |
+| Remote terminal interaction and one conserved transfer | A uses normal terminal E after its physical exit and delivers one existing crate | Real host body passes live exit≤2.5m eligibility; current terminal action reaches existing cargo owner; source/hold2→1, destination0→1, exactly one completion/reward. Duplicate/stale/foreign attempts change neither stock nor payment. Existing120s activity limit retained. | GATED on accepted pilot body handoff and the existing load/clear-gate/dock phases. Readiness alone is not cargo authority. |
+| Complete Loadmaster moving-crew journey | A pilots while B uses Loadmaster, then both complete the specified home/rejoin/handback route with the conserved delivery | Every original moving/chair/action/home/owner-loss/standing-rejoin/physical-exit/reuse case passes, all three processes exit0, no diagnostics, within original900s internal/960s outer bounds | GATED on both capabilities above, accepted standing readmission, guest ramp/exit and the missing ordinary caller. Two prerequisite attempts remain PARKED; their explicit reopening conditions still apply. |
+
+The first delivery has this finite case membership. This is the acceptance
+contract, **not a claim of execution or a completed start card**:
+
+| Case | Setup/action | Expected observation |
+| --- | --- | --- |
+| 1. Actual pilot exit | Actual Main, authenticated ENet A, exact current Hauler pilot grant and occupied attached Cinder berth; request ordinary confirmed departure | Exactly one host production Player starts at the actual host pilot anchor and follows existing seat-exit motion; collision restored and floor support established at the live exit. No fixture spawn at the exit or actor teleport. |
+| 2. Walk and publication | After physical completion, send fresh authenticated walking input | Same body moves≥1m under host simulation; publication advances with matching client/body generation. Host local Player/camera and stock/payment snapshots remain unchanged. |
+| 3. Physical eligibility | Try existing cargo actor authorization before and after completion | No authorization before completion; actual completed body qualifies only under the existing live source/lease/attachment and≤2.5m exit rule. This does not perform or prove a transfer. |
+| 4. Rejected ownership/replay and preserved pilot return | Submit foreign-peer input, duplicate departure and old body-generation/stream input; then same A walks to the actual supported boarding hatch and requests normal pilot BOARD | No second body, unauthorized movement, authorization, debit or reward. Replacement generation is authority-issued and retires the old input stream. Legitimate same-A/same-craft reboard obtains one current pilot grant and usable helm; old exterior body/publication/client prediction retire once before the ordinary boarding presentation. |
+| 5. Retirement | Separately disconnect A, invalidate the berth lease and remove the current source/attachment | Each cut retires its body, movement authority and publication once; later packets cannot resurrect or authorize it. |
+| 6. Integration and delivery | Run complete existing Halyard remote-pilot/body regressions and the new Cinder cases, then clean-commit checkpoint export and isolated startup | Original regression cases pass; each required command exits0 with its exact success marker and zero diagnostics. Package startup exits0 with exactly one STARTUP_MENU_READY_OK. Accepted source is merged/pushed; build notes state the scoped result; owned cleanup completes. |
+
+Implementation owners are GameFlow, NetworkRemoteBodySimulation and the ENet
+adapter, with the existing remote-pilot test extended. Freeze exact paths,
+commands, per-case limits, remaining correction allowance and absolute≤90-minute
+all-in deadline on the selected card **before code**. If that cannot fit, stop
+selection and split the production capability; do not quietly omit a case.
+No full-role, cargo, native-hardware or general exterior-networking completion
+is implied by the pilot-body member.
+
+### Closed work and retained exceptions
+
+| Result | Status / retained boundary | Proof |
+| --- | --- | --- |
+| Checkpoint duplicate cleanup | 298 verified duplicates removed /50.2GB reclaimed; five permission mismatches retained and three Linux candidates NOT_RUN at cutoff. Remaining cleanup PARKED. | [Accounting, archive and restore checks](docs/history/ROADMAP_DELIVERIES.md#checkpoint-duplicate-cleanup-cutoff-20261105) |
+| Jovian distant exterior | Scoped runtime/image/package PASS; complete craft and native qualification OPEN | [Delivery](docs/history/ROADMAP_DELIVERIES.md#jovian-whole-lod-delivered-20261105) |
+| Hauler distant exterior | Scoped runtime/image/package PASS; complete craft and native qualification OPEN | [Delivery](docs/history/ROADMAP_DELIVERIES.md#hauler-whole-lod-delivered-20261105) |
+| Bomber distant exterior | Scoped runtime/image/package PASS; complete craft and native qualification OPEN | [Delivery](docs/history/ROADMAP_DELIVERIES.md#bomber-whole-lod-delivered-20261105) |
+| Shared retained-Main all-nine | Source identity/claim/home/repair scope PASS; ordinary journey/restart/networking OPEN | [Delivery](docs/history/ROADMAP_DELIVERIES.md#main-nine-component-claims-home-qualified-20261105) |
+| Bulwark editable source | Scoped handoff/reproduction PASS; gameplay/art/LOD OPEN | [Delivery](docs/history/ROADMAP_DELIVERIES.md#bulwark-editable-source-handoff-accepted-20261105) |
+| Player-motion retained images | Nine image hashes match; source/run/inspection binding missing. GATED; no unchanged search or recapture selected. | [Exact missing artifacts and search boundary](docs/history/ROADMAP_DELIVERIES.md#player-motion-retained-binding-stop-20261105) |
+
+These are selection constraints, **not a list of tasks running in parallel**:
+
+| Existing goal/member | Current result or blocker | Condition before further work |
+| --- | --- | --- |
+| [Cinder Light role-choice card](#cinder-light-choice-current) | DONE 6e15126: exact trade-off, instructions/facts/state fit both states in all six cells; source/PCK/package gates pass | Scoped choice member complete; full normalized roles/craft and native/human gates remain open; prior failures/cost retained |
+| [Bulwark whole-craft LOD runtime](docs/history/ROADMAP_DELIVERIES.md#bulwark-lod-cockpit-clearance-stop-20261105) | PARKED: required capture fails two unchanged cockpit-clearance assertions despite source and dimension passes | Log exact failed operands, reconcile original clearance contract, explicitly reprioritize with prior cost/exhausted allowance; no subset acceptance |
+| [Halyard whole-craft LOD runtime](docs/history/ROADMAP_DELIVERIES.md#halyard-lod-capture-viewport-stop-20261105) | PARKED: source passes,but captured strip/panel dimensions crop the staged review layout | Explicitly reprioritize exact harness viewport/content scaling;unchanged image/geometry/camera/package gates and prior cost remain |
+| [Rime solo access/outbound caller](docs/history/ROADMAP_DELIVERIES.md#rime-solo-outbound-alignment-stop-20261105) | PARKED: consumed look continues after alignment stage changes; four-tick tolerance fails | Measured input cause/correction and explicit reprioritization; no tuning or tolerance change inferred |
+| [Cinder remote terminal handoff](docs/ROADMAP_BACKLOG.md#cinder-remote-crew-moving-handback) | Pilot-body attempt is PARKED at the measured support-owner mismatch; terminal transfer remains GATED | Explicit reprioritization plus exact support-contract reconciliation is required before retry; all six cases and prior cost remain; parked B egress remains separate |
+| [Eight missing craft baselines](docs/ROADMAP_BACKLOG.md#owner-design-baselines-20261105) | Owner ADOPTED all eight prepared modern designs2026-11-05; Titan minimum pilot loop now brings Main to10/17 | Select dependency-ready build capabilities; no repeat design approval or false construction credit |
+| [Halyard fresh-Main re-entry](docs/history/ROADMAP_DELIVERIES.md#halyard-fresh-main-offtree-stop-20261105) | PARKED: off-tree cabin-transform errors during actual HUD Restart Shift; no complete re-entry pass | Focused repair/retry request unanswered; original12:47:51UTC deadline expired. Requires explicit reprioritization, retaining cost and exhausted allowance |
+| [Jovian first kit-delivery caller](docs/history/ROADMAP_DELIVERIES.md#jovian-native-caller-pause-epoch-stop-20261105) | PARKED: observer motion epoch jumps across Resume before walking; no movement defect established | Concrete pause/freshness correction and explicit reprioritization; original limits/cost remain |
+| [Guided flight-observation caller](docs/history/ROADMAP_DELIVERIES.md#guided-flight-observation-stimulus-stop-20261105) | PARKED: requested120px input observed as about150px; exact cause unmeasured | Demonstrated input-unit cause and explicit reprioritization; no renamed retry |
+| [Cinder Light whole-craft LOD](docs/history/ROADMAP_DELIVERIES.md#cinder-light-whole-lod-render-stop-20261105) | PARKED: capture timed out without an image; declared internal watchdog missing | Retry request unanswered and11:12:11UTC deadline expired; explicit reprioritization required |
+| [Arrow whole-craft LOD](#arrow-whole-lod-renewal-current) | PARKED8337feec1: all5fullsource/geometry12,374≤25% pass; requireddefaultcapture110s timeout/exit124/marker0/images0 | Cause-backed plan for original fixed capture/cap; no identical warm replay or renderer/material waiver, remaining render/PCK/release NOT_RUN; same01:40→03:10window1/1used/priorcost retained |
+| [Zenith modern-airframe LOD](#zenith-modern-lod-current) | DONE09e0ece: complete modern roots/source+PCK234each/render10/package gates pass | Scoped runtime/component member closed; ordinary/native/Player/Main/fullcraft gates remain open; original failures/cost retained |
+| [Cinder retained-cabin readmission](docs/history/ROADMAP_DELIVERIES.md#cinder-standing-readmission-initial-chair-stop-20261105) | PARKED: initial Navigator chair Interact fails before rejoin | Diagnose that rejection, preserve landing guard, explicitly reprioritize |
+| [Cinder guest egress](docs/history/ROADMAP_DELIVERIES.md#cinder-guest-egress-home-gate-stop-20261105) | PARKED: host home-ramp eligibility fails before guest launch | Satisfy the recorded causal reopening and cumulative-cost conditions |
+| [Landed-crew browser entry](docs/history/ROADMAP_DELIVERIES.md#landed-crew-admission-ui-entry-stop-20261105) | PARKED: failed before admission; no joining feature accepted | Satisfy its recorded reopening conditions; no subset pass |
+
+Every parked source/result remains recoverable from its linked delivery record.
+Owned branches/worktrees/scratch for the closed attempts are cleaned up. Their
+complete routes, failures, original budgets and correction limits stay binding;
+a new label or automatic continuation cannot reset them.
+
+Previously accepted [Rime arrival guidance](docs/history/ROADMAP_DELIVERIES.md#rime-arrival-guidance-delivered-20261105),
+[retired-world residency](docs/history/ROADMAP_DELIVERIES.md#retired-world-residency-delivered-20261105)
+and [Ember passive progress](docs/history/ROADMAP_DELIVERIES.md#ember-passive-progress-delivered-20261105)
+remain closed in their recorded scopes. Aurora/Rime settled resume retirement,
+Ember Save Progress, Arrow guidance and exported dedicated startup also retain
+their accepted scopes. Halyard physical egress and Ember outbound remain parked
+at their previously recorded station-spawn and planetary-gravity caller failures.
+Do not reselect accepted components or use them to pass an unperformed full journey.
+
+## Read this as a delivery plan
+
+The [canonical backlog](docs/ROADMAP_BACKLOG.md#concrete-child-outcomes)
+retains the original requirements and their detailed acceptance contracts.
+Its 337 records include containers, definitions and decisions; **337 is not the
+number of coding tasks left**. The [36 original outcomes and ten phase gates](docs/ROADMAP_BACKLOG.md#coverage-of-the-original-remaining-outcomes)
+remain open. Accepted and failed attempts belong in the
+[delivery history](docs/history/ROADMAP_DELIVERIES.md), not in the next-work queue.
+
+Use these three levels:
+
+| Level | What it means | When it closes |
+| --- | --- | --- |
+| Product outcome | A complete craft, activity, world journey or release requirement | Every named child and its complete integration gate passes |
+| Delivery goal | One independently usable game behavior or executable build capability | The fixed player/build action passes, accepted code is merged/pushed, required checkpoint is available and owned cleanup is complete |
+| Qualification goal | One named journey, package, hardware or device check | Its original complete cases pass on the declared candidate and environment |
+
+A source map, specification, test fixture or passing component check does not
+close a delivery goal for a behavior it has not demonstrated. A completed child
+does not close its parent. An unavailable owner decision or device is a named
+blocked dependency, not an indefinite coding assignment.
+
+<a id="current-planning-goal-finish-the-executable-breakdown"></a>
+
+## One goal, one result, one stopping point
+
+The existing [337-record backlog](docs/ROADMAP_BACKLOG.md#concrete-child-outcomes)
+retains the requirements and their acceptance contracts. The backlog inventory
+and goal classification are closed; do not repeat them. Missing acceptance
+fields and owner inputs remain blocked as recorded in their contracts. The
+records include completed work, broad containers, implementation, qualification
+and owner decisions. They are not 337 unfinished coding tasks. The eight delivery groups below organize that scope;
+none is an executable assignment.
+
+Select a bounded child or an explicitly named member of its existing contract.
+Give independently deliverable behaviors separate cards. Keep the complete
+ordinary journey as a required integration goal; smaller checks never replace
+it. No implementation may start from “finish the ship”, “improve multiplayer”
+or another broad heading.
+
+## How we will work from this roadmap
+
+### Task card required before starting
+
+Keep the selected card in [Current work](#current-work-and-next-selection),
+using the existing goal ID and contract. Fill every field before editing code:
+
+```text
+Goal / contract: existing ID and exact member; link to its acceptance contract
+Result: one observable player behavior or executable build/release result
+Candidate / start: source or package, initial state, location and participants
+Owner / files: implementer and exact files; reviewer when needed
+Dependencies: prerequisite IDs and accepted results; missing input + owner
+Cases: complete finite list, with ordered ordinary actions or literal commands
+Expected: observable endpoint/value for EACH case, including preserved behavior
+Proof: output location, environment and which scope it can establish
+Budget: all-in estimate, absolute start/deadline, original test limits
+Stop: correction allowance, independent abort, first-failure endpoint
+Close: actual versus expected, status, elapsed cost, merge/push/build/cleanup
+```
+
+**A link alone does not fill a field.** Resolve the linked contract to its actual
+cases and expected observations on the card. Reuse its values and limits; do not
+invent numerical thresholds. A case should read “given this state, perform these
+actions, observe this result”. Words such as “polished”, “robust”, “usable” or
+“all applicable” need the literal observation that makes them pass or fail.
+
+Use this small table for the cases, then fill the last column at closure:
+
+| Case | Initial state and action | Expected result | Actual result and proof |
+| --- | --- | --- | --- |
+| Each named case | Exact setup and steps/command | Observable endpoint/value and preserved state | NOT_RUN until performed; then measured result and artifact |
+
+### Missing information has an endpoint
+
+| Situation | Required next action | When that action ends |
+| --- | --- | --- |
+| Contract field missing | Codex supplies that exact field in its existing contract, using a 15–30 minute bounded definition pass | Finite answer recorded, or exact absent value/artifact, completed search boundary and owner recorded; no rolling research |
+| Product choice or external resource missing | State the exact question/artifact and its owner using the [existing input contracts](docs/ROADMAP_BACKLOG.md#blocking-decisions-and-resources) | Answer/resource recorded; no inferred approval and no blocked implementation |
+| Runtime or ordinary caller missing, but behavior defined | Select its bounded implementation with a fixed check | Implemented result passes that check, or failure is parked; a caller/component check alone cannot qualify the ordinary journey |
+| Prerequisite unfinished | Name its existing ID and required result | Dependency actually passes before dependent work launches |
+| Earlier attempt parked | Retain its failure, source, cumulative cost and causal reopening condition | Apply the owner allowance reset above where eligible, then satisfy actual causal/dependency conditions and record the renewed allowance and fresh bounded window |
+
+An undefined goal is **BLOCKED definition**; an unavailable choice/resource is
+**BLOCKED input**; an unfinished prerequisite is **GATED**. OPEN and UNSCHEDULED
+never mean READY. No missing field authorizes an open-ended assignment.
+
+### Fixed budget and failure boundary
+
+Estimate implementation, checks, required checkpoint, integration and cleanup
+**together**, at no more than 90 minutes per implementation assignment. Split
+larger production capabilities before starting. Full journeys and soaks retain
+their original durations; do not shorten them to fit an implementation card.
+Default correction allowance is one; freeze it and the absolute deadline first.
+For unfinished tasks covered by the latest owner reset, use the renewed
+allowance above rather than carrying forward an exhausted historical count.
+
+Stop dependent checks at the first unexpected failure and retain its actual
+operands/output. Every correction needs a demonstrated cause and cumulative-cost
+decision. **Routine compiler errors and incorrect test assertions are normal
+implementation repairs inside the unchanged absolute time budget. They do not
+require owner permission or consume the substantive-behavior correction limit.**
+They still require a clean candidate and rerunning the complete affected gates;
+no check, threshold or endpoint may be dropped to obtain a pass.
+
+Frozen correction allowances apply to substantive production/behavior repairs.
+Exhausting the renewed allowance, an unresolved product requirement or the new
+window's hard deadline parks the task. New names, branches or smaller subsets
+never reset cumulative cost or extend a deadline. The owner reset supersedes
+historical allowance/deadline permission barriers; actual causal reopening
+conditions and dependencies remain. No dependent check starts before its
+prerequisites pass; unrelated defects return to their existing owner. Ask the
+user for real product/scope/resource decisions, not approval already supplied
+by the reset or approval to repair a mistake in a test.
+
+### What counts as finished
+
+A goal is PASS only when **every frozen case passes in the declared scope**,
+accepted changes are merged and pushed, any required playable checkpoint is in
+`builds/windows/`, and owned branches/worktrees/processes/scratch are cleaned.
+Preserve unique rejected source and results before deleting their task refs.
+Report retained exceptions. An unfinished task closes as FAIL, BLOCKED or PARKED
+with the exact next input/reopening condition; do not quietly move to another
+branch. No automatic successor is scheduled by closing a card.
+
+Source tests establish their source scope; staged setup does not establish
+ordinary access, and Linux/software rendering does not establish native Windows
+or target-GPU performance. Required physical-device and human checks stay open
+until performed, subject to the recorded owner exclusions. A completed definition
+or child never closes an unperformed gameplay journey or its parent container.
+
+Progress reports use **goal → player/build result → status → proof → blocker →
+elapsed cost → next action**. Definitions, validators, test counts and commits
+are not a project percentage. Do not invent a finish date from the row count.
+
+## What finishing means
+
+The full original scope is retained. A smaller release would require an explicit
+scope decision; this plan does not make one.
+
+| Delivery | Concrete finish line | Canonical goals |
+| --- | --- | --- |
+| Complete game loop and station | Final-package Guided 3/3, original all-nine/54-waypoint Sandbox/recovery 1/1 and original Settings/re-entry 1/1; all nine named station branches physically usable, required interactions/revisit complete | [Core and station proof](docs/ROADMAP_BACKLOG.md#proof-core) |
+| All 17 craft | All twelve originals plus five modern additions exist; each passes its specified boarding, flight, actual functions, damage/recovery, strict home landing/exit/reuse, cross-craft and Main re-entry checks | [Craft proof and missing specifications](docs/ROADMAP_BACKLOG.md#proof-craft) |
+| Combat and twelve activities | Real player weapons achieve the named encounter results; every activity completes its actual objective, durable result and usable home return; all twelve required ten-run repeats and Hulk revisit pass | [Combat](docs/ROADMAP_BACKLOG.md#proof-combat), [activity proof](docs/ROADMAP_BACKLOG.md#proof-activity) |
+| Three worlds and shared travel | Complete Ember, Aurora and Rime canonical physical round trips, required survey/reward/save/abandonment outcomes and all 21 explicitly named shared-world cases | [World proof](docs/ROADMAP_BACKLOG.md#proof-world) |
+| Supported multiplayer | Complete server/two-client baseline and remaining role/helm/actor/browser/reconnect cases; original 30-minute session with required adverse networking; chosen supported capacity qualified | [Multiplayer proof](docs/ROADMAP_BACKLOG.md#proof-network) |
+| Durable recovery | Named real-file interruptions restart in the settled supported state, preserve accepted progress/debt, pay once and permit ordinary continuation; migration/corrupt/unsupported data handled correctly | [Recovery proof](docs/ROADMAP_BACKLOG.md#proof-recovery) |
+| Presentation and hardware quality | Existing 13 capture sets/143 PNGs reviewed; required UI/device/comfort/audio cases pass; representative actual hardware meets declared performance budgets | [Quality proof](docs/ROADMAP_BACKLOG.md#proof-quality) |
+| Ship the exact candidate | Unfiltered local matrix, required ordinary routes, packages/install transactions, rights, trusted signing and authorized downloadable-byte identity pass on one integrated candidate | [Release proof](docs/ROADMAP_BACKLOG.md#proof-release) |
+
+Parents 3/27 share the same 21 world cases; 6/35 share one final matrix; 11/21
+share the damage work. Breach/Torpedo combat and activity journeys are reused,
+not counted as duplicate deliveries. [All 36 promises and ten gates](docs/ROADMAP_BACKLOG.md#coverage-of-the-original-remaining-outcomes).
+
+[Final defect reconciliation](docs/ROADMAP_BACKLOG.md#final-candidate-defect-inventory)
+now specifies the existing ledger/result inputs, candidate build-note inventory
+and exact blocking verdict. Actual candidate review and implementation/qualification
+remain open; zero known bugs alone cannot pass unfinished release journeys.
+
+[Torrent remaining damage](docs/ROADMAP_BACKLOG.md#torrent-remaining-contact-repair-contract)
+now fixes hit budgets and actual component consumers. It also identifies the
+missing legitimate return path after wing/engine failure: the defender phase
+blocks landing, so those cases cannot yet be selected for execution.
+
+Existing [docking recovery](docs/ROADMAP_BACKLOG.md#installed-recovery-exact-cuts),
+[Halyard engineer](docs/ROADMAP_BACKLOG.md#halyard-engineer-moving-return),
+[Zenith contact/repair](docs/ROADMAP_BACKLOG.md#zenith-remaining-contact-repair-contract)
+and [caption episode](docs/ROADMAP_BACKLOG.md#caption-ordinary-episode-contract)
+contracts already define their acceptance fields. Their remaining work is the
+named implementation and qualification, with parked prerequisites preserved;
+do not restart those definition surveys from stale status wording.
+
+[Packaged Ember abandonment](docs/ROADMAP_BACKLOG.md#ember-packaged-physical-abandon-contract)
+now names the real pause-menu action, incomplete checkpoint/data checks and
+physical home/reuse endpoint. Its normal Save integration and complete input
+caller remain missing; the parked outbound gate remains a prerequisite.
+
+[Exported dedicated authority](docs/ROADMAP_BACKLOG.md#packaged-dedicated-authority-contract)
+now has a concrete Boot/CLI, listening, orderly one-session exit and packaged
+two-client acceptance contract. The accepted source harness remains narrower;
+normal Boot launch and optional orderly session exit are delivered on24ed6bc86;
+packaged gameplay participation and full qualification remain open.
+
+## Selecting work after the breakdown
+
+Select one ready delivery or qualification goal from an existing row; fill its
+card before editing or running checks. A broad craft/activity/world container is never one assignment. Follow
+literal prerequisite IDs; independent ready capabilities may run in parallel
+with disjoint ownership. A parked task needs its recorded causal reopening
+condition and cumulative-cost decision before selection. Apply the owner reset
+above to historical exhausted allowances and expired windows; it supplies that
+authorization without another permission question.
+
+Close each assignment before moving on: actual result and proof, merge/push
+accepted changes, required playable checkpoint, and owned branch/worktree/process
+cleanup. Preserve unique rejected source without merging it. Report retained
+exceptions explicitly. A new failure belongs to its existing goal; it does not
+automatically enlarge the current task.
+
+## Validation and final release
+
+Automated Godot always uses Dummy audio, headless or private Xvfb with explicit
+x11. Audible output requires authorization. GitHub Actions remains disabled.
+Native Windows execution and mandatory human review remain owner-excluded;
+unperformed facts stay NOT_RUN. Applicable Linux/native GPU/device/audio gates
+remain; simulated checks cannot supply physical measurements.
+
+The final exit is one accepted candidate with zeroP0/P1, explicitP2 dispositions,
+required complete ordinary journeys and unfiltered local matrix, matching
+installable artifacts, settled rights/signatures and authorized downloaded-byte
+identity. All [ten phase exits](docs/ROADMAP_BACKLOG.md#original-phase-gates-and-completion)
+remain binding. Missing design decisions or hardware access stay named blockers;
+they do not become indefinite implementation tasks.

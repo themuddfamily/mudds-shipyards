@@ -1,3 +1,4 @@
+## test-matrix-display: input-only
 extends SceneTree
 
 ## Production proof for the modern Jovian fabrication-kit delivery. Activity
@@ -48,6 +49,18 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	if "--ordinary-jovian-kit-deliver" in OS.get_cmdline_user_args():
+		await _run_ordinary_jovian_kit_board(true, true)
+		return
+	if "--ordinary-jovian-kit-depart" in OS.get_cmdline_user_args():
+		await _run_ordinary_jovian_kit_board(true)
+		return
+	if "--ordinary-jovian-kit-board" in OS.get_cmdline_user_args():
+		await _run_ordinary_jovian_kit_board()
+		return
+	# Input-only display mode has no vsync; retain normal presentation cadence
+	# for the existing frame-bounded assertions over real-time HUD tweens.
+	Engine.max_fps = 60
 	var game := MAIN_SCENE.instantiate() as GameFlow
 	_filesystem = MemoryFilesystem.new()
 	var store := Store.new(STORE_PATH, _filesystem) as UserDataStore
@@ -84,6 +97,7 @@ func _run() -> void:
 		_finish()
 		return
 
+	await _test_freight_terminal_interactions(game, freight_berth, 6, 0)
 	await _test_player_selection_and_atomic_failure(
 		game, hud, jovian, freight_berth
 	)
@@ -99,6 +113,845 @@ func _run() -> void:
 	await _test_interrupted_cargo_recovery()
 	await _test_unsaved_cargo_reset_recovery()
 	_finish()
+
+
+## Staged actual-Main interaction regression, not an ordinary walking journey.
+## The existing KIT-BOARD/DEPART/DELIVER and parked reload limits are unchanged.
+func _test_freight_terminal_interactions(game: GameFlow, berth: JovianFreightBerth, aboard: int, received: int) -> void:
+	var terminals := berth.get_freight_job_terminals()
+	_check(terminals.size() == 2, "Freight exposes exactly two adapters on the existing dispatch screen and manifest kiosk")
+	if terminals.size() != 2:
+		return
+	var actor := game.player as PlayerController
+	var original_transform := actor.global_transform
+	var original_camera := actor.get_camera().transform
+	var original_yaw := (actor.get("_camera_yaw") as Node3D).transform
+	var original_pitch_transform := (actor.get("_camera_pitch") as Node3D).transform
+	var original_pitch: float = actor.get("_pitch")
+	var original_camera_active: bool = actor.get("_camera_active")
+	var original_mouse_mode := Input.mouse_mode
+	var hud := game.get_node("HUD") as GameHUD
+	# A fresh Main observes the preceding staged teardown as an interrupted
+	# process. Resolve its genuine blocking notice through the current button,
+	# retaining the saved cargo rather than hiding or bypassing that modal.
+	var recovery_panel := hud.get("_recovery_prompt_panel") as Control
+	if recovery_panel != null and recovery_panel.visible:
+		var resume := (hud.get("_session_recovery_action_buttons") as Dictionary).get(&"continue") as Button
+		_check(resume != null and not resume.disabled, "fresh Main offers its genuine Resume Last Save action")
+		if resume != null and not resume.disabled:
+			resume.pressed.emit()
+			await process_frame
+			await process_frame
+		_check(not recovery_panel.visible, "accepted recovery choice releases the blocking input owner before Freight interaction")
+	var intro := hud.get("_intro") as Control
+	var hud_layer := hud.get("_hud") as Control
+	var original_started: bool = hud.get("_started")
+	var original_intro_visible := intro.visible
+	var original_hud_visible := hud_layer.visible
+	var original_focus := hud.get_viewport().gui_get_focus_owner()
+	# Use the same title bypass as the existing staged integration fixture.
+	# Physics, interaction discovery and key delivery still run in Player.
+	hud.set("_started", true)
+	intro.visible = false
+	hud_layer.visible = true
+	if is_instance_valid(original_focus):
+		original_focus.release_focus()
+	var original_phase := game.phase
+	var game_physics := game.is_physics_processing()
+	var player_physics := actor.is_physics_processing()
+	var player_control := actor.is_control_enabled()
+	game.set_physics_process(false)
+	actor.set_physics_process(true)
+	actor.set_camera_active(true)
+	actor.set_control_enabled(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	game.phase = GameFlow.Phase.APPROACH_SHIP
+	var owner := game.cargo_delivery_activity
+	var authority := game.cargo_transfer_authority
+	var generation := owner.get_generation()
+	var source := game.get_activity_integration_report().cargo_source_entity as HeroShip
+	var source_parent := source.get_parent()
+	var source_index := source.get_index()
+	source_parent.remove_child(source)
+	_check(not bool((terminals[0].get_state_snapshot() as Dictionary).get("available", true)),
+		"the physical dispatch refuses an absent real source instead of treating its cached manifest as live")
+	source_parent.add_child(source)
+	source_parent.move_child(source, source_index)
+	_check(bool(game.call("_restore_cargo_delivery_bindings")), "the exact ship returns to its existing conserved cargo pair")
+	for terminal in terminals:
+		var source_endpoint: bool = terminal.endpoint_role == &"source"
+		var position := berth.to_global(Vector3(18.4, 0.05, 27.6) if source_endpoint else Vector3(12.6, 0.05, 24.25))
+		actor.teleport_to(Transform3D(Basis.IDENTITY, position))
+		for _settle_tick in 12:
+			await physics_frame
+		# Aim from the interaction origin, as ordinary mouse look does. Pointing
+		# the offset chase camera at a close screen can face away from that
+		# screen when measured from the player's actual interaction origin.
+		for _aim_tick in 4:
+			root.grab_focus()
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			var desired: Vector3 = actor.global_basis.inverse() * (terminal.global_position - actor.get_interaction_origin()).normalized()
+			var current: Vector3 = actor.global_basis.inverse() * actor.get_interaction_direction().normalized()
+			var yaw := wrapf(atan2(-desired.x, -desired.z) - atan2(-current.x, -current.z), -PI, PI)
+			var pitch := asin(clampf(desired.y, -1.0, 1.0)) - asin(clampf(current.y, -1.0, 1.0))
+			var motion := InputEventMouseMotion.new()
+			motion.relative = Vector2(-yaw, pitch * (1.0 if actor.invert_mouse_y else -1.0)) / actor.mouse_sensitivity
+			Input.parse_input_event(motion)
+			await physics_frame
+			await process_frame
+		var state: Dictionary = terminal.get_state_snapshot()
+		var handle := state.get("owner_handle", {}) as Dictionary
+		var candidate := game.call("_find_station_interaction_candidate") as Node3D
+		print("FREIGHT_TERMINAL_INTERACTION ", JSON.stringify({
+			"endpoint": terminal.endpoint_id, "floor": actor.is_on_floor(),
+			"overlap": actor.get_nearby_interactables().has(terminal), "can_interact": terminal.can_interact(actor),
+			"candidate": str(candidate.get_path()) if is_instance_valid(candidate) else "",
+			"candidate_matches": candidate == terminal, "prompt": terminal.get_interaction_prompt(),
+			"local_player_position": berth.to_local(actor.global_position),
+			"facing_dot": actor.get_interaction_direction().dot((terminal.global_position - actor.get_interaction_origin()).normalized()),
+			"control": actor.is_control_enabled(), "camera_active": actor.get("_camera_active"), "paused": paused,
+			"mouse_mode": Input.mouse_mode, "window_focused": root.has_focus(),
+			"recovery_visible": recovery_panel != null and recovery_panel.visible,
+		}))
+		_check(actor.is_on_floor() and actor.get_nearby_interactables().has(terminal) and terminal.can_interact(actor)
+			and game.call("_find_station_interaction_candidate") == terminal
+			and "[ E ]" in terminal.get_interaction_prompt(),
+			"the real Player discovers and aims at the physical %s endpoint through normal interaction queries" % terminal.endpoint_id)
+		_check(handle.get("entity_id") == (&"jovian_provisional" if source_endpoint else &"jovian_freight_berth")
+			and handle.get("manifest_id") == (&"jovian_provisional_manifest" if source_endpoint else &"jovian_freight_berth_manifest")
+			and state.source_quantity == aboard and state.destination_quantity == received
+			and state.source_manifest.capacity == 6 and state.destination_manifest.capacity == 64
+			and not state.owns_inventory and not state.manual_transfer_authority,
+			"the independent fitting exposes its real cargo owner/manifest and conserved stock without becoming an owner")
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_E
+		key.pressed = true
+		Input.parse_input_event(key)
+		await physics_frame
+		await process_frame
+		key = InputEventKey.new()
+		key.physical_keycode = KEY_E
+		key.pressed = false
+		Input.parse_input_event(key)
+		await physics_frame
+		var result: Dictionary = terminal.get_state_snapshot().last_result
+		_check(bool(result.get("accepted", false)) if aboard >= 2 else (not bool(result.get("accepted", true)) and result.get("reason") == &"insufficient_source_quantity"),
+			"ordinary E selects the existing job or honestly refuses the depleted hold")
+		_check(not terminal.interact(berth), "a non-Player actor cannot operate the Freight fitting")
+		berth.set_module_enabled(false)
+		_check(terminal.collision_layer == 0 and terminal.get_interaction_prompt().is_empty() and not terminal.interact(actor)
+			and not bool((game.call("_get_freight_terminal_snapshot", terminal) as Dictionary).get("available", true)),
+			"a disabled Freight module withdraws endpoint prompts and requests")
+		berth.set_module_enabled(true)
+		_check(terminal.collision_layer == PhysicsLayers.INTERACTABLE_AREA_LAYER,
+			"re-enabling Freight restores its physical endpoint query layer")
+		var fitting := terminal.get_parent()
+		fitting.remove_child(terminal)
+		_check(terminal.get_interaction_prompt().is_empty() and not terminal.interact(actor), "detached Freight endpoints reject cached interactions")
+		fitting.add_child(terminal)
+		await physics_frame
+		await physics_frame
+		_check(terminal.can_interact(actor) and terminal.get_state_snapshot().owner_handle == handle,
+			"endpoint re-entry retains the same owner identity and becomes usable again")
+		actor.teleport_to(Transform3D(Basis.IDENTITY, position + Vector3(0, 8, 0)))
+		_check(not terminal.interact(actor), "cached endpoint calls cannot bypass physical interaction range")
+		if received > 0:
+			var receipt: Dictionary = terminal.get_state_snapshot().saved_receipt
+			_check(int(receipt.get("receipt_id", 0)) == received / 2
+				and str(receipt.get("transfer_id", "")).begins_with(str(GameFlow.CARGO_DELIVERY_ACTIVITY_ID) + "_g")
+				and "SAVED #" in terminal.get_interaction_prompt(),
+				"the reloaded physical endpoint reads the actual committed transfer receipt")
+	_check(game.cargo_delivery_activity == owner and game.cargo_transfer_authority == authority
+		and owner.get_generation() == generation
+		and authority.get_manifest_snapshot(game.get_activity_integration_report().cargo_source_handle).used_capacity == aboard
+		and authority.get_manifest_snapshot(game.get_activity_integration_report().cargo_destination_handle).used_capacity == received,
+		"repeated physical interaction and re-entry preserve the one activity/authority, generation and stock")
+	if aboard >= 2:
+		_check(game.get_activity_integration_report().selected_activity_kind == GameFlow.ACTIVITY_KIND_CARGO_DELIVERY,
+			"Freight dispatch selected the genuine existing Jovian delivery job")
+		game.select_activity_kind(GameFlow.ACTIVITY_KIND_TIMED_RACE)
+	actor.teleport_to(original_transform)
+	actor.get_camera().transform = original_camera
+	(actor.get("_camera_yaw") as Node3D).transform = original_yaw
+	(actor.get("_camera_pitch") as Node3D).transform = original_pitch_transform
+	actor.set("_pitch", original_pitch)
+	game.phase = original_phase
+	actor.set_control_enabled(player_control)
+	actor.set_camera_active(original_camera_active)
+	Input.mouse_mode = original_mouse_mode
+	hud.set("_started", original_started)
+	intro.visible = original_intro_visible
+	hud_layer.visible = original_hud_visible
+	if is_instance_valid(original_focus) and original_focus.is_visible_in_tree():
+		original_focus.grab_focus()
+	actor.set_physics_process(player_physics)
+	game.set_physics_process(game_physics)
+	await physics_frame
+
+
+# Selected ordinary routes share the accepted KIT-BOARD approach. The default
+# staged integration/recovery fixture below retains its original contract.
+# KIT-DEPART continues from the accepted seat using only ordinary flight input.
+const ORDINARY_WALK_ACTIONS := [&"move_forward", &"move_back", &"move_left", &"move_right"]
+const ORDINARY_STATION_APPROACH := [
+	Vector3(0.0, 0.0, 13.5), Vector3(-35.0, 0.0, 13.5),
+	Vector3(-35.0, 0.0, 22.0), Vector3(-48.0, 0.0, 22.0),
+	Vector3(-48.0, 0.38, 24.0), Vector3(-49.0, 0.38, 26.0),
+	Vector3(-51.5, 0.38, 26.0), Vector3(-53.0, 0.38, 27.5),
+	Vector3(-53.0, 0.38, 33.5), Vector3(-53.0, 0.38, 40.0),
+	Vector3(-42.0, 0.38, 40.0),
+]
+var _ordinary_game: GameFlow
+var _ordinary_player: PlayerController
+var _ordinary_ship: HeroShip
+var _ordinary_player_id := 0
+var _ordinary_deadline := 0
+var _ordinary_directory := ""
+var _ordinary_board_completed := false
+var _ordinary_depart_selected := false
+var _ordinary_depart_completed := false
+var _ordinary_deliver_selected := false
+var _ordinary_deliver_completed := false
+var _ordinary_transfer_receipts: Array[Dictionary] = []
+var _ordinary_source: LocalShipInputSource
+var _ordinary_home_berth: ShipBerth
+var _ordinary_home_lease: StringName
+var _ordinary_home_id: StringName
+var _ordinary_hull := 0.0
+var _ordinary_initial_position := Vector3.ZERO
+var _ordinary_initial_nose := Vector3.ZERO
+var _ordinary_start_snapshots: Array[Dictionary] = []
+var _ordinary_start_step := -1
+var _ordinary_previous_elapsed := 0.0
+
+
+func _run_ordinary_jovian_kit_board(depart: bool = false, deliver: bool = false) -> void:
+	_ordinary_depart_selected = depart
+	_ordinary_deliver_selected = deliver
+	_ordinary_deadline = Time.get_ticks_msec() + 300000
+	_ordinary_directory = "user://jovian-kit-ordinary-%s-%d-%d" % ["deliver" if deliver else ("depart" if depart else "board"), OS.get_process_id(), Time.get_ticks_usec()]
+	_ordinary_game = MAIN_SCENE.instantiate() as GameFlow
+	await _ordinary_board_scenario()
+	_ordinary_require(_ordinary_board_completed, "ordinary boarding scenario reached its terminal acceptance")
+	if depart and _ordinary_board_completed and _failures.is_empty():
+		await _ordinary_depart_scenario()
+	if depart:
+		_ordinary_require(_ordinary_depart_completed, "ordinary departure scenario reached its terminal acceptance")
+	if deliver and _ordinary_depart_completed and _failures.is_empty():
+		await _ordinary_deliver_scenario()
+	if deliver:
+		_ordinary_require(_ordinary_deliver_completed, "ordinary delivery scenario reached its terminal acceptance")
+	# Always release input/capture and destroy Main, including the first failed
+	# boundary. Do not use the staged fixture's piloting-state mutation cleanup.
+	for action in ORDINARY_WALK_ACTIONS + [&"interact", &"sprint_boost", &"brake", &"ui_accept", &"fire", &"pause", &"landing_assist"]:
+		_ordinary_action(action, false)
+		Input.action_release(action)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	Input.parse_input_event(release)
+	paused = false
+	if is_instance_valid(_ordinary_game):
+		_ordinary_game.release_mouse_capture()
+		if _ordinary_game.is_inside_tree():
+			_ordinary_game.queue_free()
+		else:
+			_ordinary_game.free()
+	await process_frame
+	await process_frame
+	_ordinary_require(not is_instance_valid(_ordinary_game), "ordinary Main has actually been freed before success")
+	if deliver:
+		# KIT-RELOAD must consume this actual production save in a new process.
+		print("JOVIAN_KIT_ORDINARY_DELIVER_STORE: ", ProjectSettings.globalize_path(_ordinary_directory.path_join("settings.json")))
+	else:
+		var directory := DirAccess.open(_ordinary_directory)
+		if directory != null:
+			for filename in directory.get_files():
+				var removal := DirAccess.remove_absolute(_ordinary_directory.path_join(filename))
+				if not _ordinary_require(removal == OK, "private ordinary store artifact removed: " + filename):
+					break
+			var directory_removal := DirAccess.remove_absolute(_ordinary_directory)
+			_ordinary_require(directory_removal == OK, "private ordinary store directory removed")
+	print(_ordinary_marker_prefix() + "_ASSERTIONS: ", _assertions)
+	if _failures.is_empty():
+		# The external isolated coordinator additionally requires actual exit 0.
+		print(_ordinary_marker_prefix() + "_OK")
+	quit(0 if _failures.is_empty() else 1)
+
+
+func _ordinary_board_scenario() -> void:
+	# MemoryFilesystem above is a failure-injection wrapper over real FileAccess.
+	# This selected route instead uses the unmodified production filesystem.
+	var store := Store.new(_ordinary_directory.path_join("settings.json"), UserDataFilesystem.new()) as UserDataStore
+	if not _ordinary_require(bool(store.load().get("accepted", false)), "fresh private real-file store loads"):
+		return
+	if not _ordinary_require(_ordinary_game.configure_runtime_settings_persistence(
+		store, _ordinary_directory.path_join("legacy.cfg")), "private settings configured before Main enters tree"):
+		return
+	root.add_child(_ordinary_game)
+	await _ordinary_ticks(4)
+	_ordinary_player = _ordinary_game.get_node_or_null(^"Player") as PlayerController
+	_ordinary_ship = _find_ship(_ordinary_game, &"jovian_provisional")
+	if not _ordinary_require(_ordinary_game.hud is GameHUD and _ordinary_game.world is ShipyardWorld
+		and _ordinary_player != null and _ordinary_ship != null and _ordinary_game.phase == GameFlow.Phase.INTRO,
+		"fresh production Main exposes original Player, Jovian and ordinary intro"):
+		return
+	_ordinary_player_id = _ordinary_player.get_instance_id()
+	if not await _ordinary_button("IntroBeginShiftButton"):
+		return
+	if not await _ordinary_boundary(func(): return (_ordinary_game.phase == GameFlow.Phase.APPROACH_SHIP
+		and _ordinary_player.is_control_enabled() and _ordinary_player.is_on_floor()), 5.0,
+		"ordinary Begin Shift starts supported authored station spawn"):
+		return
+	var dismiss := _ordinary_game.hud.find_child("RuntimeStatusDismissButton", true, false) as Button
+	if dismiss != null and dismiss.is_visible_in_tree() and not dismiss.disabled:
+		if not await _ordinary_activate(dismiss):
+			return
+	var spawn: Transform3D = _ordinary_game.world.get_player_spawn()
+	if not _ordinary_require(_ordinary_same_player() and _ordinary_player.global_position.distance_to(spawn.origin) < 0.8,
+		"same original Player begins at normal authored spawn"):
+		return
+	await _ordinary_press(&"pause")
+	if not _ordinary_require(paused, "ordinary pause input opens the menu"):
+		return
+	for node_name: String in ["ActivityBoardButton", "CargoDeliveryActivityButton", "ActivitySelectionBackButton", "ResumeButton"]:
+		if not await _ordinary_button(node_name):
+			return
+	if not _ordinary_require(not paused and _ordinary_cargo_is_initial(), "focused Activity Board selects initial idle fabrication-kit delivery and resumes"):
+		return
+	for target: Vector3 in ORDINARY_STATION_APPROACH:
+		if not await _ordinary_walk_to(target):
+			return
+	var boarding := _ordinary_ship.get_boarding_position()
+	for target: Vector3 in [Vector3(-42.0, 0.38, boarding.z), boarding]:
+		if not await _ordinary_walk_to(target):
+			return
+	await _ordinary_look(_ordinary_ship.get_boarding_position() + Vector3.UP * 1.2)
+	await _ordinary_press(&"interact")
+	if not await _ordinary_boundary(func(): return (_ordinary_game.phase == GameFlow.Phase.START_ENGINES
+		and _ordinary_player.is_seated_at(_ordinary_ship.get_pilot_seat_anchor())), 12.0,
+		"ordinary hatch Interact completes production animated boarding directly into pilot seat"):
+		return
+	var source := _ordinary_ship.get_command_source()
+	var area := _ordinary_game.get("_boarding_area") as ShipBoardingArea
+	if not _ordinary_require(_ordinary_same_player() and _ordinary_game.active_ship == _ordinary_ship
+		and _ordinary_ship.is_piloted() and not _ordinary_ship.is_remote_piloted()
+		and area != null and area.get_ship() == _ordinary_ship and area.is_reserved()
+		and area.get_reservation_token() == _ordinary_player
+		and source is LocalShipInputSource and source == _ordinary_ship.get_local_input_source()
+		and source.enabled and source.is_enabled_owner() and _ordinary_ship.get_camera().current,
+		"original Player owns actual Jovian pilot seat, hatch claim and enabled current default local InputMap source"):
+		return
+	if not _ordinary_require(_ordinary_home_berth_is_current(), "Jovian remains physically parked in its valid occupied home freight berth"):
+		return
+	_ordinary_board_completed = _ordinary_require(_ordinary_game.phase == GameFlow.Phase.START_ENGINES and _ordinary_cargo_is_initial()
+		and not bool(_ordinary_game.get("_sortie_departed_berth"))
+		and str(_ordinary_ship.get_telemetry().get("engine_state", "")).to_upper() == "OFFLINE",
+		"stop before thrust/departure/start: cargo IDLE generation zero, initial manifest generations one, six source kits and zero destination kits")
+
+
+func _ordinary_marker_prefix() -> String:
+	if _ordinary_deliver_selected:
+		return "JOVIAN_KIT_ORDINARY_DELIVER"
+	return "JOVIAN_KIT_ORDINARY_DEPART" if _ordinary_depart_selected else "JOVIAN_KIT_ORDINARY_BOARD"
+
+
+func _ordinary_depart_scenario() -> void:
+	_ordinary_source = _ordinary_ship.get_command_source() as LocalShipInputSource
+	_ordinary_home_id = _ordinary_ship.get_home_berth_id()
+	_ordinary_home_berth = _ordinary_game.world.get_berth_node(_ordinary_home_id) as ShipBerth
+	_ordinary_home_lease = _ordinary_home_berth.get_reservation_token(_ordinary_ship)
+	_ordinary_hull = float(_ordinary_ship.get_telemetry().get("hull", 0.0))
+	_ordinary_initial_position = _ordinary_ship.global_position
+	_ordinary_initial_nose = -_ordinary_ship.global_basis.z.normalized()
+	if _ordinary_deliver_selected:
+		_ordinary_game.cargo_transfer_authority.transfer_committed.connect(func(receipt: Dictionary):
+			_ordinary_transfer_receipts.append(receipt.duplicate(true)))
+	# Observe the production owner; never invoke start or submit a phase here.
+	_ordinary_game.cargo_delivery_activity.started.connect(func(snapshot: Dictionary):
+		_ordinary_start_snapshots.append(snapshot.duplicate(true))
+		_ordinary_start_step = int(_ordinary_game.get_activity_integration_report().get("cargo_physics_step_count", -1)))
+	if not _ordinary_depart_integrity():
+		return
+	_ordinary_action(&"move_forward", true)
+	var departure_deadline := mini(Time.get_ticks_msec() + 10000, _ordinary_deadline)
+	var departed := false
+	var forward_sampled := false
+	while Time.get_ticks_msec() < departure_deadline:
+		await _ordinary_ticks(1)
+		if not _ordinary_depart_integrity():
+			return
+		var command := _ordinary_ship.get_last_ship_command()
+		forward_sampled = forward_sampled or (command != null and command.throttle > 0.0 and not command.brake)
+		if _ordinary_berth_released() and _ordinary_departure_distance() >= 5.0 and _ordinary_cargo_is_departed():
+			departed = true
+			break
+	_ordinary_action(&"move_forward", false)
+	if not _ordinary_require(departed and forward_sampled,
+		"ordinary sampled forward demand releases original berth and starts ACTIVE generation one, then travels at least five metres along initial nose within ten seconds"):
+		return
+	_ordinary_action(&"brake", true)
+	var brake_deadline := mini(Time.get_ticks_msec() + 10000, _ordinary_deadline)
+	var settled_seconds := 0.0
+	var settled_since := -1
+	var braked := false
+	while Time.get_ticks_msec() < brake_deadline:
+		# Sample every physics boundary so a render-frame gap cannot count an
+		# unobserved interval as continuously settled. Read the completed tick.
+		await physics_frame
+		if not _ordinary_depart_integrity():
+			return
+		if not _ordinary_depart_check(_ordinary_berth_released() and _ordinary_cargo_is_departed(),
+			"braking retains actual released berth and original active return objective"):
+			return
+		var command := _ordinary_ship.get_last_ship_command()
+		var frame_index := Engine.get_physics_frames()
+		if command != null and command.brake and is_zero_approx(command.throttle) and _ordinary_ship.velocity.length() <= 0.5:
+			if settled_since < 0:
+				settled_since = frame_index
+			settled_seconds = float(frame_index - settled_since) * _ordinary_game.get_physics_process_delta_time()
+		else:
+			settled_since = -1
+			settled_seconds = 0.0
+		if settled_seconds >= 1.0:
+			braked = true
+			break
+	_ordinary_action(&"brake", false)
+	_ordinary_depart_completed = _ordinary_require(braked and _ordinary_departure_distance() >= 5.0
+		and _ordinary_previous_elapsed > 0.0 and _ordinary_berth_released() and _ordinary_cargo_is_departed(),
+		"neutral thrust with ordinary sampled brake holds at most 0.5 m/s for one physics second within ten seconds, without resetting the original 180-second cargo deadline")
+
+
+func _ordinary_deliver_scenario() -> void:
+	# Departure queued its brake release; let normal input sampling consume it.
+	await _ordinary_ticks(2)
+	var capture: Dictionary = _ordinary_game.call(&"_get_landing_assist_report_for_ship", _ordinary_ship)
+	if not _ordinary_require(_ordinary_deliver_integrity() and _cargo_receipts(_ordinary_game) == 0
+		and int(_ordinary_game.cargo_transfer_authority.audit().get("committed_transfer_count", -1)) == 0
+		and bool(capture.get("valid", false)) and capture.get("selected_berth_id") == _ordinary_home_id
+		and bool(capture.get("assist_capture_accepted", false)) and bool(capture.get("docked_hull_fits", false))
+		and bool(capture.get("berth_available", false)) and bool(capture.get("compatibility_accepted", false))
+		and bool(capture.get("preview_non_mutating", false)) and _ordinary_berth_released(),
+		"unchanged stopped departure has accepted home capture/fit, free berth, zero transfers and zero reward receipts"):
+		return
+	var acceptance_deadline := mini(Time.get_ticks_msec() + 8000, _ordinary_deadline)
+	await _ordinary_press(&"landing_assist")
+	if not await _ordinary_deliver_wait(func():
+		var contract := _ordinary_ship.get_landing_contract_report()
+		return (_ordinary_ship.is_landing_active() and bool(_ordinary_game.get("_landing_request_active"))
+			and _ordinary_game.get("_active_landing_berth_id") == _ordinary_home_id
+			and bool(contract.get("contract_accepted", false)) and contract.get("berth_id") == _ordinary_home_id
+			and bool(contract.get("reservation_token_bound", false))),
+		acceptance_deadline, "one ordinary landing_assist input accepts the physical home contract within eight seconds"):
+		return
+	if not await _ordinary_deliver_wait(_ordinary_deliver_docked,
+		mini(Time.get_ticks_msec() + 120000, _ordinary_deadline),
+		"physical return reaches strict same-hull occupied home dock and SHUT_DOWN within 120 seconds"):
+		return
+	if not _ordinary_require(_ordinary_delivery_is_complete(),
+		"offline physical landing completes generation one: source six to four, destination zero to two, one exact transfer and one paid reward with none owed"):
+		return
+	# This is the production automatic idle timer, not an engine-stop request.
+	if not await _ordinary_deliver_wait(func(): return (_ordinary_deliver_docked()
+		and _ordinary_ship.get_telemetry().get("engine_state") == HeroShip.ENGINE_OFFLINE),
+		mini(Time.get_ticks_msec() + int((HeroShip.AUTOMATIC_ENGINE_IDLE_SHUTDOWN_SECONDS + 1.0) * 1000.0), _ordinary_deadline),
+		"neutral sampled controls retain physical home docking until actual automatic ENGINE_OFFLINE"):
+		return
+	var exit_seconds := 2.0 * _ordinary_game.canopy_motion_time + _ordinary_game.disembarking_motion_time + 1.0
+	var exit_deadline := mini(Time.get_ticks_msec() + int(exit_seconds * 1000.0), _ordinary_deadline)
+	await _ordinary_press(&"interact")
+	if not await _ordinary_deliver_wait(_ordinary_exterior_is_usable, exit_deadline,
+		"ordinary Interact completes authored exterior disembark within two canopy motions plus disembark motion plus one second", false):
+		return
+	var walk_origin := _ordinary_player.global_position
+	var walk_deadline := mini(Time.get_ticks_msec() + 15000, _ordinary_deadline)
+	_ordinary_action(&"move_forward", true)
+	var walked := false
+	while Time.get_ticks_msec() < walk_deadline:
+		await _ordinary_ticks(1)
+		if not _ordinary_deliver_integrity(false, false) or not _ordinary_depart_check(
+			_ordinary_exterior_is_usable() and _ordinary_delivery_is_complete(),
+			"same unseated controllable Player remains supported outside while walking; completed transfer/reward cannot duplicate"):
+			break
+		if (_ordinary_player.global_position - walk_origin).slide(Vector3.UP).length() >= 0.5:
+			walked = true
+			break
+	_ordinary_action(&"move_forward", false)
+	if not _failures.is_empty() or not _ordinary_require(walked,
+		"ordinary ground movement carries the supported original controllable unseated Player at least half a metre within fifteen seconds"):
+		return
+	# Normal production ticks exercise retry/persistence owners without calling
+	# completion, transfer, reward, or retry APIs from this route.
+	for _index in 60:
+		await _ordinary_ticks(1)
+		if not _ordinary_deliver_integrity(false) or not _ordinary_depart_check(
+			_ordinary_exterior_is_usable() and _ordinary_delivery_is_complete(),
+			"normal post-delivery ticks preserve exterior control and exactly one transfer/reward"):
+			return
+	_ordinary_deliver_completed = _ordinary_require(Time.get_ticks_msec() < _ordinary_deadline
+		and _ordinary_delivery_is_complete(), "delivery retains original 300-second route cap and unreset 180-second activity clock with no duplicate cargo or reward")
+
+
+func _ordinary_deliver_wait(predicate: Callable, deadline: int, description: String, seated: bool = true) -> bool:
+	while Time.get_ticks_msec() < deadline:
+		if not _ordinary_deliver_integrity(seated):
+			return false
+		if seated and not _ordinary_depart_check(not _ordinary_ship.has_manual_flight_intent(),
+			"sampled flight command remains neutral through physical landing and automatic shutdown"):
+			return false
+		if bool(predicate.call()):
+			return _ordinary_require(true, description)
+		await _ordinary_ticks(1)
+	return _ordinary_require(false, description)
+
+
+func _ordinary_deliver_integrity(seated: bool = true, neutral: bool = true) -> bool:
+	var snapshot := _ordinary_game.cargo_delivery_activity.get_snapshot()
+	var report := _ordinary_game.get_activity_integration_report()
+	var elapsed := float(snapshot.get("elapsed_seconds", -1.0))
+	var expected := float(int(report.get("cargo_physics_step_count", -1)) - _ordinary_start_step) * _ordinary_game.get_physics_process_delta_time()
+	var complete := _ordinary_game.cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.COMPLETED
+	if not _ordinary_depart_check(_ordinary_same_player() and _ordinary_game.active_ship == _ordinary_ship
+		and _ordinary_ship.get_home_berth_id() == _ordinary_home_id
+		and is_equal_approx(float(_ordinary_ship.get_telemetry().get("hull", -1.0)), _ordinary_hull)
+		and _ordinary_start_snapshots.size() == 1 and _ordinary_game.cargo_delivery_activity.get_generation() == 1
+		and (complete or _ordinary_game.cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.ACTIVE)
+		and float(snapshot.get("deadline_seconds", 0.0)) == 180.0 and elapsed >= _ordinary_previous_elapsed
+		and elapsed < 180.0 and absf(elapsed - expected) < 0.00001
+		and absf(float(snapshot.get("deadline_remaining_seconds", -1.0)) - (180.0 - expected)) < 0.00001
+		and report.get("cargo_source_entity") == _ordinary_ship
+		and report.get("cargo_destination_entity") == _ordinary_game.world.get_jovian_freight_berth()
+		and _manifest_quantity(report.get("cargo_source_manifest", {}) as Dictionary) == (4 if complete else 6)
+		and _manifest_quantity(report.get("cargo_destination_manifest", {}) as Dictionary) == (2 if complete else 0),
+		"return retains same Player, hull, home, original single generation and exact unreset physics clock with conserved kits"):
+		return false
+	_ordinary_previous_elapsed = elapsed
+	if seated:
+		var area := _ordinary_game.get("_boarding_area") as ShipBoardingArea
+		if not _ordinary_depart_check(_ordinary_player.is_seated_at(_ordinary_ship.get_pilot_seat_anchor())
+			and _ordinary_ship.is_piloted() and not _ordinary_ship.is_remote_piloted()
+			and _ordinary_ship.get_command_source() == _ordinary_source and _ordinary_source.enabled
+			and _ordinary_source == _ordinary_ship.get_local_input_source() and _ordinary_source.is_enabled_owner()
+			and _ordinary_source.get_input_provider() == null and _ordinary_ship.get_camera().current
+			and _ordinary_source.get_authority_peer_id() == 1 and _ordinary_source.get_local_peer_id() == 1
+			and area != null and area.get_ship() == _ordinary_ship and area.is_reserved() and area.get_reservation_token() == _ordinary_player,
+			"return retains original seated pilot, default local Input source, camera and hatch claim"):
+			return false
+	if neutral:
+		for action: StringName in ORDINARY_WALK_ACTIONS + [&"pitch_up", &"pitch_down", &"roll_left", &"roll_right",
+			&"sprint_boost", &"brake", &"hover", &"fire", &"barrel_roll", &"landing_assist", &"interact"]:
+			if not _ordinary_depart_check(not Input.is_action_pressed(action), "return controls remain neutral: " + str(action)):
+				return false
+	return true
+
+
+func _ordinary_deliver_docked(require_shutdown: bool = true) -> bool:
+	var contract := _ordinary_ship.get_landing_contract_report()
+	var dock := _ordinary_home_berth.get_dock_transform()
+	var token := StringName((_ordinary_game.get("_berth_tokens") as Dictionary).get(_ordinary_ship.get_instance_id(), &""))
+	return (not require_shutdown or _ordinary_game.phase == GameFlow.Phase.SHUT_DOWN) and _ordinary_home_berth_is_current() \
+		and not _ordinary_ship.is_landing_active() and _ordinary_ship.velocity.length() <= 0.05 \
+		and _ordinary_ship.global_position.distance_to(dock.origin) <= 0.05 \
+		and rad_to_deg(_ordinary_ship.global_basis.orthonormalized().get_rotation_quaternion().angle_to(
+			dock.basis.orthonormalized().get_rotation_quaternion())) <= 0.5 \
+		and bool(contract.get("contract_accepted", false)) and bool(contract.get("strict_dock_acceptance", false)) \
+		and contract.get("phase") == HeroShip.LANDING_PHASE_DOCKED and contract.get("berth_id") == _ordinary_home_id \
+		and bool(contract.get("reservation_token_bound", false)) and not token.is_empty() \
+		and _ordinary_home_berth.has_valid_lease(_ordinary_ship, token, _ordinary_ship.get_ship_id()) \
+		and (_ordinary_game.get("_reserved_berth_ids") as Dictionary).get(_ordinary_ship.get_instance_id()) == _ordinary_home_id
+
+
+func _ordinary_delivery_is_complete() -> bool:
+	var snapshot := _ordinary_game.cargo_delivery_activity.get_snapshot()
+	var report := _ordinary_game.get_activity_integration_report()
+	var receipt := snapshot.get("accepted_receipt", {}) as Dictionary
+	var reward_record := (_ordinary_game.get_activity_reward_report().get("authority", {}) as Dictionary).get("record", {}) as Dictionary
+	var reward := reward_record.get("last_receipt", {}) as Dictionary
+	return _ordinary_game.cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.COMPLETED \
+		and int(snapshot.get("generation", 0)) == 1 and bool(snapshot.get("phases_complete", false)) \
+		and _manifest_quantity(report.get("cargo_source_manifest", {}) as Dictionary) == 4 \
+		and _manifest_quantity(report.get("cargo_destination_manifest", {}) as Dictionary) == 2 \
+		and _ordinary_transfer_receipts.size() == 1 and _ordinary_transfer_receipts[0] == receipt \
+		and bool(receipt.get("accepted", false)) and receipt.get("transfer_id") == &"jovian_fabrication_kit_delivery_g1" \
+		and int(receipt.get("quantity", 0)) == 2 and receipt.get("item_id") == GameFlow.CARGO_DELIVERY_ITEM_ID \
+		and int(_ordinary_game.cargo_transfer_authority.audit().get("committed_transfer_count", -1)) == 1 \
+		and _cargo_receipts(_ordinary_game) == 1 and int(reward_record.get("total_receipts", 0)) == 1 \
+		and reward.get("activity_id") == "jovian_fabrication_kit_delivery" and int(reward.get("activity_generation", 0)) == 1 \
+		and reward.get("reward_id") == "return_fabrication_kits_to_shipyard" and bool(reward.get("granted", false)) \
+		and not bool(reward.get("replay_allowed", true)) \
+		and (_ordinary_game.get("_owed_game_flow_activity_rewards") as Array).is_empty() \
+		and not bool(_ordinary_game.call(&"_has_pending_jovian_cargo_reward"))
+
+
+func _ordinary_exterior_is_usable() -> bool:
+	return _ordinary_same_player() and not _ordinary_player.is_seated() and _ordinary_player.is_control_enabled() \
+		and _ordinary_player.is_on_floor() and _ordinary_player.get_camera().current \
+		and not _ordinary_ship.is_piloted() and not bool(_ordinary_game.get("_transition_busy")) \
+		and _ordinary_game.get("_boarding_area") == null and _ordinary_deliver_docked(false) \
+		and _ordinary_game.phase == GameFlow.Phase.APPROACH_SHIP
+
+
+func _ordinary_departure_distance() -> float:
+	return (_ordinary_ship.global_position - _ordinary_initial_position).dot(_ordinary_initial_nose)
+
+
+func _ordinary_berth_released() -> bool:
+	var ship_id := _ordinary_ship.get_instance_id()
+	return bool(_ordinary_game.get("_sortie_departed_berth")) \
+		and not bool(_ordinary_ship.get_telemetry().get("landed", true)) \
+		and bool(_ordinary_home_berth.audit().get("valid", false)) \
+		and _ordinary_home_berth.get_occupant() == null and _ordinary_home_berth.get_reservation_owner() == null \
+		and _ordinary_home_berth.get_reservation_token(_ordinary_ship).is_empty() \
+		and not _ordinary_home_berth.has_valid_lease(_ordinary_ship, _ordinary_home_lease, _ordinary_ship.get_ship_id()) \
+		and not (_ordinary_game.get("_berth_tokens") as Dictionary).has(ship_id) \
+		and not (_ordinary_game.get("_reserved_berth_ids") as Dictionary).has(ship_id)
+
+
+func _ordinary_cargo_is_departed(include_presentation: bool = true) -> bool:
+	var report := _ordinary_game.get_activity_integration_report()
+	var snapshot := _ordinary_game.get_active_activity_snapshot()
+	var marker := _find_minimap_marker(_ordinary_game.get_minimap_snapshot().get("objective_markers", []) as Array, &"active_jovian_delivery_return")
+	return _ordinary_game.phase == GameFlow.Phase.FREE_FLIGHT \
+		and report.get("selected_activity_kind") == GameFlow.ACTIVITY_KIND_CARGO_DELIVERY \
+		and bool(report.get("selection_locked", false)) and report.get("active_activity_id") == GameFlow.CARGO_DELIVERY_ACTIVITY_ID \
+		and int(report.get("active_generation", 0)) == 1 \
+		and _ordinary_game.cargo_delivery_activity.get_state() == CargoDeliveryActivity.State.ACTIVE \
+		and _ordinary_game.cargo_delivery_activity.get_generation() == 1 \
+		and snapshot.get("state_id", &"") == &"active" and snapshot.get("phase_id", &"") == &"return" \
+		and int(snapshot.get("completed_checkpoint_count", 0)) == 1 \
+		and (not include_presentation or (int(marker.get("generation", 0)) == 1 \
+			and (marker.get("position", Vector3.INF) as Vector3).is_equal_approx(_ordinary_home_berth.get_dock_transform().origin) \
+			and "DELIVERY  RETURN  1/2" in str(_ordinary_game.hud.get_activity_objective_report().get("text", ""))))
+
+
+func _ordinary_depart_check(condition: bool, description: String) -> bool:
+	# Ongoing invariants emit evidence at the first failure; terminal assertions
+	# report acceptance once rather than printing identical per-tick passes.
+	return true if condition else _ordinary_require(false, description)
+
+
+func _ordinary_depart_integrity() -> bool:
+	var source := _ordinary_ship.get_command_source() as LocalShipInputSource
+	var area := _ordinary_game.get("_boarding_area") as ShipBoardingArea
+	var report := _ordinary_game.get_activity_integration_report()
+	if not _ordinary_depart_check(_ordinary_same_player() and _ordinary_game.active_ship == _ordinary_ship
+		and _ordinary_player.is_seated_at(_ordinary_ship.get_pilot_seat_anchor())
+		and _ordinary_ship.is_piloted() and not _ordinary_ship.is_remote_piloted()
+		and area != null and area.get_ship() == _ordinary_ship and area.is_reserved() and area.get_reservation_token() == _ordinary_player
+		and source != null and source == _ordinary_source and source == _ordinary_ship.get_local_input_source()
+		and source.enabled and source.is_enabled_owner() and source.get_authority_peer_id() == 1 and source.get_local_peer_id() == 1
+		and source.get_input_provider() == null and _ordinary_ship.get_camera().current
+		and _ordinary_ship.get_home_berth_id() == _ordinary_home_id
+		and is_equal_approx(float(_ordinary_ship.get_telemetry().get("hull", -1.0)), _ordinary_hull),
+		"departure retains same original seated Player, current default Input-backed owner, hatch claim, home and hull"):
+		return false
+	if not _ordinary_depart_check(report.get("cargo_source_entity") == _ordinary_ship and report.get("cargo_destination_entity") == _ordinary_game.world.get_jovian_freight_berth()
+		and _manifest_quantity(report.get("cargo_source_manifest", {}) as Dictionary) == 6
+		and _manifest_quantity(report.get("cargo_destination_manifest", {}) as Dictionary) == 0
+		and _ordinary_start_snapshots.size() <= 1, "departure conserves six source kits, zero destination kits and one automatic start"):
+		return false
+	if _ordinary_start_snapshots.is_empty():
+		return _ordinary_depart_check(_ordinary_cargo_is_initial(), "cargo remains initial until production automatically starts it")
+	var started := _ordinary_start_snapshots[0]
+	var snapshot := _ordinary_game.cargo_delivery_activity.get_snapshot()
+	var elapsed := float(snapshot.get("elapsed_seconds", -1.0))
+	var expected_elapsed := float(int(report.get("cargo_physics_step_count", -1)) - _ordinary_start_step) * _ordinary_game.get_physics_process_delta_time()
+	var valid_clock := int(started.get("generation", 0)) == 1 and int(started.get("state", -1)) == CargoDeliveryActivity.State.ACTIVE \
+		and is_zero_approx(float(started.get("elapsed_seconds", -1.0))) and float(started.get("deadline_seconds", 0.0)) == 180.0 \
+		and float(snapshot.get("deadline_seconds", 0.0)) == 180.0 and elapsed >= _ordinary_previous_elapsed \
+		and absf(elapsed - expected_elapsed) < 0.00001 \
+		and absf(float(snapshot.get("deadline_remaining_seconds", -1.0)) - (180.0 - expected_elapsed)) < 0.00001
+	_ordinary_previous_elapsed = elapsed
+	# HUD/minimap publication may converge after start; the existing bounded
+	# departure predicate and final acceptance still require both presentations.
+	return _ordinary_depart_check(valid_clock and _ordinary_cargo_is_departed(false) and _ordinary_berth_released(),
+		"first automatic ACTIVE generation one retains return checkpoint, released leases and exact unreset 180-second physics clock")
+
+
+func _ordinary_same_player() -> bool:
+	return is_instance_valid(_ordinary_player) and _ordinary_player.is_inside_tree() \
+		and _ordinary_player.get_instance_id() == _ordinary_player_id and _ordinary_game.player == _ordinary_player
+
+
+func _ordinary_cargo_is_initial() -> bool:
+	var report := _ordinary_game.get_activity_integration_report()
+	var activity := _ordinary_game.cargo_delivery_activity
+	var source := report.get("cargo_source_handle", {}) as Dictionary
+	var destination := report.get("cargo_destination_handle", {}) as Dictionary
+	return report.get("selected_activity_kind") == GameFlow.ACTIVITY_KIND_CARGO_DELIVERY \
+		and activity != null and activity.get_state() == CargoDeliveryActivity.State.IDLE and activity.get_generation() == 0 \
+		and not bool(report.get("selection_locked", true)) \
+		and report.get("active_activity_id") == GameFlow.CARGO_DELIVERY_ACTIVITY_ID and int(report.get("active_generation", -1)) == 0 \
+		and int(source.get("entity_generation", 0)) == 1 and int(source.get("manifest_generation", 0)) == 1 \
+		and int(destination.get("entity_generation", 0)) == 1 and int(destination.get("manifest_generation", 0)) == 1 \
+		and report.get("cargo_source_entity") == _ordinary_ship \
+		and report.get("cargo_destination_entity") == _ordinary_game.world.get_jovian_freight_berth() \
+		and _manifest_quantity(report.get("cargo_source_manifest", {}) as Dictionary) == 6 \
+		and _manifest_quantity(report.get("cargo_destination_manifest", {}) as Dictionary) == 0
+
+
+func _ordinary_home_berth_is_current() -> bool:
+	var berth := _ordinary_game.world.get_berth_node(_ordinary_ship.get_home_berth_id()) as ShipBerth
+	var collision := _ordinary_ship.get_landing_collision_report()
+	return berth != null and berth.get_berth_id() == &"jovian_freight_berth" \
+		and bool(berth.audit().get("valid", false)) and berth.get_occupant() == _ordinary_ship \
+		and berth.get_reservation_owner() == _ordinary_ship \
+		and berth.has_valid_lease(_ordinary_ship, berth.get_reservation_token(_ordinary_ship), _ordinary_ship.get_ship_id()) \
+		and bool(collision.get("valid", false)) \
+		and berth.contains_oriented_bounds(_ordinary_ship.global_transform, collision.get("local_bounds", AABB()) as AABB) \
+		and bool(_ordinary_ship.get_telemetry().get("landed", false))
+
+
+func _ordinary_walk_to(target: Vector3) -> bool:
+	await _ordinary_look(target + Vector3.UP * 1.4)
+	var deadline := Time.get_ticks_msec() + 15000
+	var settled := 0
+	while Time.get_ticks_msec() < deadline and Time.get_ticks_msec() < _ordinary_deadline:
+		var delta := (target - _ordinary_player.global_position).slide(Vector3.UP)
+		if delta.length() <= 0.30:
+			_ordinary_release_walk()
+			await _ordinary_ticks(1)
+			settled = settled + 1 if _ordinary_player.is_on_floor() and _ordinary_player.velocity.slide(Vector3.UP).length() < 0.1 else 0
+			if settled >= 15:
+				return _ordinary_require(absf(target.y - _ordinary_player.global_position.y) < 0.8 and _ordinary_same_player(),
+					"ordinary supported continuous walk reaches goal: " + str(target))
+			continue
+		settled = 0
+		var forward := (-_ordinary_player.get_camera().global_basis.z).slide(Vector3.UP).normalized()
+		var right := forward.cross(Vector3.UP).normalized()
+		var axis := Vector2(delta.normalized().dot(right), -delta.normalized().dot(forward))
+		axis *= clampf(delta.length() / 1.5, 0.35, 1.0)
+		_ordinary_release_walk()
+		_ordinary_action(&"move_left" if axis.x < 0.0 else &"move_right", true, absf(axis.x))
+		_ordinary_action(&"move_forward" if axis.y < 0.0 else &"move_back", true, absf(axis.y))
+		await _ordinary_ticks(1)
+	_ordinary_release_walk()
+	return _ordinary_require(false, "ordinary walk reaches supported goal within 15 seconds: " + str(target))
+
+
+func _ordinary_release_walk() -> void:
+	for action in ORDINARY_WALK_ACTIONS:
+		_ordinary_action(action, false)
+
+
+func _ordinary_look(target: Vector3) -> void:
+	for _index in 4:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = true
+			Input.parse_input_event(click)
+			await _ordinary_ticks(1)
+			click = InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = false
+			Input.parse_input_event(click)
+		var desired := _ordinary_player.global_basis.inverse() * (target - _ordinary_player.get_interaction_origin()).normalized()
+		var current := _ordinary_player.global_basis.inverse() * _ordinary_player.get_interaction_direction().normalized()
+		var yaw := wrapf(atan2(-desired.x, -desired.z) - atan2(-current.x, -current.z), -PI, PI)
+		var pitch := asin(clampf(desired.y, -1.0, 1.0)) - asin(clampf(current.y, -1.0, 1.0))
+		var event := InputEventMouseMotion.new()
+		event.relative = Vector2(-yaw, pitch * (1.0 if _ordinary_player.invert_mouse_y else -1.0)) / _ordinary_player.mouse_sensitivity
+		Input.parse_input_event(event)
+		await _ordinary_ticks(1)
+
+
+func _ordinary_action(action: StringName, pressed: bool, strength: float = 1.0) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = pressed
+	event.strength = strength if pressed else 0.0
+	Input.parse_input_event(event)
+
+
+func _ordinary_press(action: StringName) -> void:
+	_ordinary_action(action, true)
+	await _ordinary_ticks(2)
+	_ordinary_action(action, false)
+	await _ordinary_ticks(3)
+
+
+func _ordinary_button(node_name: String) -> bool:
+	if not await _ordinary_boundary(func():
+		var button := _ordinary_game.hud.find_child(node_name, true, false) as Button
+		return button != null and button.is_visible_in_tree() and not button.disabled,
+		5.0, "visible enabled HUD action: " + node_name):
+		return false
+	return await _ordinary_activate(_ordinary_game.hud.find_child(node_name, true, false) as Button)
+
+
+func _ordinary_activate(button: Button) -> bool:
+	# Activating a transient notice may retire its button before the next frame.
+	var button_name := str(button.name)
+	root.grab_focus()
+	button.grab_focus()
+	await process_frame
+	if not _ordinary_require(root.gui_get_focus_owner() == button, "actual HUD button receives keyboard/controller focus: " + button_name):
+		return false
+	var activated := [false]
+	button.pressed.connect(func(): activated[0] = true, CONNECT_ONE_SHOT)
+	_ordinary_action(&"ui_accept", true)
+	await process_frame
+	_ordinary_action(&"ui_accept", false)
+	await process_frame
+	return await _ordinary_boundary(func(): return activated[0], 5.0, "focused ui_accept activates real HUD button: " + button_name)
+
+
+func _ordinary_ticks(count: int) -> void:
+	for _index in count:
+		await physics_frame
+		await process_frame
+
+
+func _ordinary_boundary(predicate: Callable, seconds: float, description: String) -> bool:
+	var deadline := mini(Time.get_ticks_msec() + int(seconds * 1000.0), _ordinary_deadline)
+	while Time.get_ticks_msec() < deadline:
+		if bool(predicate.call()):
+			return _ordinary_require(true, description)
+		await _ordinary_ticks(1)
+	return _ordinary_require(false, description)
+
+
+func _ordinary_require(condition: bool, description: String) -> bool:
+	if not condition and _failures.is_empty():
+		var snapshot := {"description": description, "paused": paused, "elapsed_deadline_msec": _ordinary_deadline - Time.get_ticks_msec()}
+		if is_instance_valid(_ordinary_game) and _ordinary_game.is_inside_tree():
+			snapshot["phase"] = _ordinary_game.phase
+			snapshot["boarding_confirmation"] = _ordinary_game.get_boarding_confirmation_presentation_report()
+			snapshot["cargo"] = _ordinary_game.get_activity_integration_report()
+			if _ordinary_game.cargo_delivery_activity != null:
+				snapshot["cargo_activity"] = _ordinary_game.cargo_delivery_activity.get_snapshot()
+			var area := _ordinary_game.get("_boarding_area") as ShipBoardingArea
+			snapshot["claim"] = {"area": str(area), "reserved": area.is_reserved() if area != null else false,
+				"token": str(area.get_reservation_token()) if area != null else "none"}
+		if is_instance_valid(_ordinary_player):
+			snapshot["player"] = {"id": _ordinary_player.get_instance_id(), "original_id": _ordinary_player_id,
+				"position": _ordinary_player.global_position, "velocity": _ordinary_player.velocity,
+				"floor": _ordinary_player.is_on_floor(), "seated": _ordinary_player.is_seated()}
+		if is_instance_valid(_ordinary_ship) and _ordinary_ship.is_inside_tree():
+			var source := _ordinary_ship.get_command_source()
+			snapshot["seat"] = {"anchor": str(_ordinary_ship.get_pilot_seat_anchor()),
+				"player_at_anchor": _ordinary_player.is_seated_at(_ordinary_ship.get_pilot_seat_anchor()) if is_instance_valid(_ordinary_player) else false}
+			snapshot["source"] = {"node": str(source), "default_local": source == _ordinary_ship.get_local_input_source(),
+				"enabled": source.enabled if source != null else false, "owner": source.is_enabled_owner() if source != null else false}
+			snapshot["ship"] = _ordinary_ship.get_telemetry()
+			if _ordinary_deliver_selected:
+				snapshot["delivery"] = {"contract": _ordinary_ship.get_landing_contract_report(),
+					"capture": _ordinary_game.call(&"_get_landing_assist_report_for_ship", _ordinary_ship),
+					"transition_busy": _ordinary_game.get("_transition_busy"),
+					"transfers": _ordinary_transfer_receipts, "rewards": _ordinary_game.get_activity_reward_report(),
+					"landing_request": _ordinary_game.get("_landing_request_active"),
+					"landing_berth": _ordinary_game.get("_active_landing_berth_id")}
+			var berth := _ordinary_game.world.get_berth_node(_ordinary_ship.get_home_berth_id()) as ShipBerth
+			snapshot["berth"] = berth.audit() if berth != null else {}
+		snapshot["inputs"] = {"forward": Input.get_action_strength(&"move_forward"), "brake": Input.is_action_pressed(&"brake")}
+		if _ordinary_depart_selected:
+			snapshot["departure"] = {"initial_position": _ordinary_initial_position, "initial_nose": _ordinary_initial_nose,
+				"starts": _ordinary_start_snapshots, "start_physics_step": _ordinary_start_step, "previous_elapsed": _ordinary_previous_elapsed}
+			if is_instance_valid(_ordinary_ship):
+				snapshot["sampled_command"] = _ordinary_ship.get_last_ship_command().to_dictionary()
+		print(_ordinary_marker_prefix() + "_FIRST_FAILURE: ", JSON.stringify(snapshot))
+	return _check(condition, description)
 
 
 func _test_player_selection_and_atomic_failure(
@@ -599,6 +1452,11 @@ func _test_failure_expiry_reset_and_authority(game: GameFlow, hud: GameHUD) -> v
 	)
 	var final_reset := game.reset_active_activity()
 	_check(final_reset, "the drained delivery resets")
+	_check(
+		hud.get_activity_selection_report().get("status", "")
+		== "UNAVAILABLE  //  INSUFFICIENT FABRICATION KITS",
+		"the reset cargo board reports insufficient kits instead of READY"
+	)
 	game.phase = GameFlow.Phase.FREE_FLIGHT
 	var empty_start := game.request_activity_start(GameFlow.CARGO_DELIVERY_ACTIVITY_ID)
 	_check(
@@ -606,6 +1464,11 @@ func _test_failure_expiry_reset_and_authority(game: GameFlow, hud: GameHUD) -> v
 		and empty_start.get("reason", &"") == &"insufficient_source_quantity"
 		and game.get_active_activity_snapshot().get("state_id", &"") == &"idle",
 		"an empty Jovian hold refuses the run at departure instead of failing it on landing"
+	)
+	_check(
+		hud.get_activity_selection_report().get("status", "")
+		== "UNAVAILABLE  //  INSUFFICIENT FABRICATION KITS",
+		"a refused empty-hold departure preserves the board's insufficient-kits status"
 	)
 	_check(final_reset and game.get_active_activity_snapshot().get("state_id") == &"idle",
 		"the actual completed cargo run retains IDLE after its accepted ordinary reset")
@@ -628,6 +1491,12 @@ func _test_failure_expiry_reset_and_authority(game: GameFlow, hud: GameHUD) -> v
 			and _manifest_quantity(chosen.cargo_source_manifest) == 0
 			and _manifest_quantity(chosen.cargo_destination_manifest) == 6,
 			"ordinary %s HUD adoption preserves depleted cargo, generation and one route owner" % kind)
+		if kind == GameFlow.ACTIVITY_KIND_CARGO_DELIVERY:
+			_check(
+				hud.get_activity_selection_report().get("status", "")
+				== "UNAVAILABLE  //  INSUFFICIENT FABRICATION KITS",
+				"ordinary HUD Cargo reselection retains insufficient-kits status instead of READY"
+			)
 
 
 
@@ -647,6 +1516,7 @@ func _test_saved_cargo_reentry(saved_generation: int) -> void:
 		and _manifest_quantity(report.cargo_source_manifest) == 0
 		and _manifest_quantity(report.cargo_destination_manifest) == 6,
 		"fresh Main restores the actual reset generation and depleted conserved freight pair without refilling")
+	await _test_freight_terminal_interactions(fresh, fresh.world.get_jovian_freight_berth(), 0, 6)
 	var before := fresh.cargo_delivery_activity.capture_persistence_state()
 	var malformed := {"schema_version": 1, "activities": [{"activity_id": "jovian_fabrication_kit_delivery",
 		"reward_requested": false, "reward_granted": false, "progress": {}, "wrong_generation": 1, "wrong_state": 0}]}

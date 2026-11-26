@@ -212,6 +212,18 @@ func _run() -> void:
 	)
 	actor.global_position = board.global_position + Vector3(1.5, 0.0, 0.0)
 	var started: bool = board.interact(actor)
+	var armed_snapshot := content.get_snapshot()
+	var armed_save := world.save_station_defense_session(session_store.generation, "station-defense-armed-history")
+	_check(started and bool(board.get_launch_arm_snapshot().armed)
+		and armed_snapshot.host.activity.state_id == &"idle" and armed_snapshot.host.active_entity_count == 0
+		and bool(armed_save.get("accepted", false))
+		and not (session_store.payload.get("session", {}) as Dictionary).has("launch_arm")
+		and not (session_store.payload.get("session", {}) as Dictionary).has("sortie_armed"),
+		"Deploy arms runtime-only intent while saving only the existing idle session format")
+	# This contract fixture exercises the existing owner/combat/reward pipeline;
+	# ordinary physical launch is covered by game_flow_station_defense_interaction_test.
+	var owner_start := content.start(content.get_generation())
+	started = started and bool(owner_start.get("accepted", false))
 	var started_snapshot := content.get_snapshot()
 	_check(
 		started
@@ -219,7 +231,7 @@ func _run() -> void:
 		and started_snapshot.host.activity.state_id == &"active"
 		and int(started_snapshot.host.active_entity_count) == 1
 		and authority.get_resolver().get_registered_source_count() == 4,
-		"embodied board interaction starts the externally combat-owned encounter and its first authored wave"
+		"the disclosed content-owner fixture starts the externally combat-owned encounter and its first authored wave"
 	)
 	generation = content.get_generation()
 	var active_save := world.save_station_defense_session(
@@ -470,7 +482,8 @@ func _verify_terminal_history_reload(
 		and authority.get_resolver().get_registered_source_count() == before_sources
 		and int(content_snapshot.host.active_entity_count) == 0
 		and _reward_requests.size() == reward_before
-		and not bool(board.get_session_persistence_snapshot().reward_replayable),
+		and not bool(board.get_session_persistence_snapshot().reward_replayable)
+		and not bool(board.get_launch_arm_snapshot().armed),
 		"reload restores terminal history as pristine idle without enemies, damage, new sources, leases, or reward replay"
 	)
 	content.snapshot_changed.emit({"host": {"activity": persisted_history.duplicate(true)}})
@@ -487,12 +500,14 @@ func _verify_terminal_history_reload(
 	reload_root.add_child(actor)
 	actor.global_position = board.global_position + Vector3(1.5, 0.0, 0.0)
 	var started: bool = board.interact(actor)
+	# Retain the existing rebased owner/combat fixture after the physical arm.
+	var rebased_start := content.start(content.get_generation())
 	_check(
-		started
+		started and bool(rebased_start.get("accepted", false))
 		and content.get_generation() > int(persisted_history.generation)
 		and authority.get_resolver().get_registered_source_count() == before_sources
 		and _reward_requests.size() == reward_before,
-		"the restored board starts a fresh higher generation after an origin rebase without replaying the prior reward or duplicating sources (%s)"
+		"the restored board arms the rebased owner fixture without replaying the prior reward or duplicating sources (%s)"
 			% str(board.get_last_result().get("reason", &""))
 	)
 	var rebased_tick := content.advance_physics(0.0, content.get_generation())
@@ -550,7 +565,10 @@ func _complete_main_defense(game: GameFlow) -> int:
 	var content := game.world.get_station_defense_content() as StationDefenseEncounterContent
 	var board := game.world.get_station_defense_activity_board() as StationDefenseActivityBoard
 	game.player.global_position = board.global_position
-	_check(board.interact(game.player), "ordinary physical board starts the real Main defense")
+	_check(board.interact(game.player) and bool(board.get_launch_arm_snapshot().armed),
+		"the physical board arms the Main completion fixture")
+	# Disclosed existing-owner combat/reward fixture; this is not an ordinary sortie.
+	_check(content.start(content.get_generation()).accepted, "the content owner starts the Main completion fixture")
 	var torrent := TORRENT_SCENE.instantiate() as HeroShip
 	torrent.ship_definition = TORRENT_DEFINITION
 	game.add_child(torrent)
@@ -677,6 +695,9 @@ func _verify_main_unpaid_recovery() -> void:
 		and "PENDING" in board.get_presentation_snapshot().text
 		and "SAVE RECOVERY REQUIRED" not in board.get_presentation_snapshot().text and _main_receipts(second) == 1,
 		"fresh Main visibly retains the exact genuine unpaid terminal without combat replay")
+	_check(board.get_physical_interaction_action() == &"retry_reward"
+		and board.get_interaction_prompt().contains("REPORT PENDING"),
+		"physical E selects only settlement retry for the genuine cold unpaid terminal")
 	var sources := second.combat_authority.get_resolver().get_registered_source_count()
 	var blocked := board.abort_and_reset(second.player, second.world.get_station_defense_content().get_generation())
 	board.interact(second.player)
@@ -741,6 +762,9 @@ func _verify_main_unpaid_recovery() -> void:
 		and FileAccess.get_file_as_bytes(path) == corrupt_primary_bytes
 		and FileAccess.get_file_as_bytes(path + ".bak") == recovery_backup,
 		"cold defense recovery cannot adopt or repay the older unpaid backup")
+	_check(cold_board.get_physical_interaction_action() == &"save_recovery"
+		and cold_board.get_interaction_prompt() == "SAVE RECOVERY REQUIRED",
+		"physical E protects the genuine refused session rather than offering Deploy or Reset")
 	var repaired := FileAccess.open(path, FileAccess.WRITE)
 	repaired.store_buffer(paid_primary)
 	repaired.close()
@@ -752,9 +776,15 @@ func _verify_main_unpaid_recovery() -> void:
 		and not cold_board.get_reward_handoff_snapshot().reward_pending,
 		"repaired valid paid primary clears the cold board recovery status without reward replay")
 	await _dispose_main(cold)
+	var before_retry_generation: int = second.world.get_station_defense_content().get_generation()
+	_check(board.get_physical_interaction_action() == &"retry_reward",
+		"repaired live pending debt continues to select a settlement-only E retry")
 	_check(board.interact(second.player) and _main_receipts(second) == 2 and not board.get_reward_handoff_snapshot().get("reward_pending", true)
 		and "SAVE RECOVERY REQUIRED" not in board.get_presentation_snapshot().text,
 		"ordinary board interaction pays the restored generation exactly once after write recovery")
+	_check(second.world.get_station_defense_content().get_generation() == before_retry_generation
+		and board.get_physical_interaction_action() == &"deploy",
+		"settlement-only action retains cold idle generation and exposes Deploy for a separate press")
 	_check(JSON.parse_string(FileAccess.get_file_as_string(path)).payload.runtime_settings == settings_before
 		and JSON.parse_string(FileAccess.get_file_as_string(path)).payload.jovian_cargo_session == cargo_before
 		and published.game_flow_reward_store.reward_counts[String(GameFlowRewardAuthority.CINDER_ASTEROID_RUN_REWARD_ID)] == 1,
