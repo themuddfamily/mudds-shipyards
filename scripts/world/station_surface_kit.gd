@@ -443,6 +443,10 @@ static func is_cylindrical_mesh(mesh: Mesh) -> bool:
 		return true
 	return mesh is ArrayMesh and mesh.resource_name == CHAMFERED_CYLINDER_RESOURCE_NAME
 
+## Six faces x nine quads x two triangles: the chamfered box's fixed topology,
+## and the count `structural_bevel_contract` holds a submitted mesh to.
+const ROUNDED_BOX_VERTEX_COUNT := 324
+
 ## Floor of the older proportional-only rule the four station modules and the
 ## hub still use. It exists only to keep a sub-centimetre sliver from collapsing
 ## to a zero-width chamfer; it is not the perceptual floor `MINIMUM_BEVEL` is.
@@ -583,8 +587,18 @@ static func rounded_box_mesh_with_bevel(
 		maxf(0.0, half.y - bevel),
 		maxf(0.0, half.z - bevel)
 	)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Six faces of nine two-triangle quads. The attribute streams are written
+	# straight into packed arrays and handed to `SurfaceTool` in one call: the
+	# station builds roughly a thousand of these boxes while it loads, and
+	# feeding 324 vertices through three `SurfaceTool` calls each was a large
+	# share of the cost. The committed surface is byte-identical either way.
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	vertices.resize(ROUNDED_BOX_VERTEX_COUNT)
+	normals.resize(ROUNDED_BOX_VERTEX_COUNT)
+	uvs.resize(ROUNDED_BOX_VERTEX_COUNT)
+	var cursor := 0
 	var faces: Array[Array] = [
 		[Vector3.RIGHT, Vector3.UP, Vector3.BACK],
 		[Vector3.LEFT, Vector3.BACK, Vector3.UP],
@@ -652,12 +666,31 @@ static func rounded_box_mesh_with_bevel(
 				# the kit box was a black shell where the engine box was a normally
 				# shaded cube. Vertices, normals, UVs and tangents are untouched;
 				# only the order they are emitted in is reversed.
-				_emit_rounded_vertex(tool, rounded_points[grid_index], rounded_normals[grid_index], Vector2(u0, v0))
-				_emit_rounded_vertex(tool, rounded_points[grid_index + 5], rounded_normals[grid_index + 5], Vector2(u1, v1))
-				_emit_rounded_vertex(tool, rounded_points[grid_index + 4], rounded_normals[grid_index + 4], Vector2(u1, v0))
-				_emit_rounded_vertex(tool, rounded_points[grid_index], rounded_normals[grid_index], Vector2(u0, v0))
-				_emit_rounded_vertex(tool, rounded_points[grid_index + 1], rounded_normals[grid_index + 1], Vector2(u0, v1))
-				_emit_rounded_vertex(tool, rounded_points[grid_index + 5], rounded_normals[grid_index + 5], Vector2(u1, v1))
+				var point_00 := rounded_points[grid_index]
+				var point_11 := rounded_points[grid_index + 5]
+				var normal_00 := rounded_normals[grid_index]
+				var normal_11 := rounded_normals[grid_index + 5]
+				var uv_00 := Vector2(u0, v0)
+				var uv_11 := Vector2(u1, v1)
+				vertices[cursor] = point_00
+				normals[cursor] = normal_00
+				uvs[cursor] = uv_00
+				vertices[cursor + 1] = point_11
+				normals[cursor + 1] = normal_11
+				uvs[cursor + 1] = uv_11
+				vertices[cursor + 2] = rounded_points[grid_index + 4]
+				normals[cursor + 2] = rounded_normals[grid_index + 4]
+				uvs[cursor + 2] = Vector2(u1, v0)
+				vertices[cursor + 3] = point_00
+				normals[cursor + 3] = normal_00
+				uvs[cursor + 3] = uv_00
+				vertices[cursor + 4] = rounded_points[grid_index + 1]
+				normals[cursor + 4] = rounded_normals[grid_index + 1]
+				uvs[cursor + 4] = Vector2(u0, v1)
+				vertices[cursor + 5] = point_11
+				normals[cursor + 5] = normal_11
+				uvs[cursor + 5] = uv_11
+				cursor += 6
 	# Without this the committed surface still carries a tangent array, but every
 	# tangent is the SurfaceTool default rather than the face's own U direction,
 	# so a normal map is resolved in an arbitrary frame. The station panel family
@@ -669,8 +702,7 @@ static func rounded_box_mesh_with_bevel(
 	# this call changes no pixel today. It is what keeps the mesh correct if
 	# triplanar is ever turned off (verified: with triplanar off the same tangent
 	# change moves 2.3% of pixels).
-	tool.generate_tangents()
-	return tool.commit()
+	return _commit_with_tangents(vertices, normals, uvs)
 
 
 ## Physical rim chamfer for a cylinder or frustum of these dimensions, in metres.
@@ -766,8 +798,11 @@ static func chamfered_cylinder_mesh(
 	var chamfer_bottom := cap_bottom and width > 0.0 and (bottom_radius < widest or is_equal_approx(top_radius, bottom_radius))
 	var top_y := half_height - (width if chamfer_top else 0.0)
 	var bottom_y := -half_height + (width if chamfer_bottom else 0.0)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Attribute streams are appended to packed arrays and committed in one call,
+	# for the same reason and with the same byte-identical result as the box.
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
 	var ring_count := maxi(0, rings) + 1
 	# Lateral wall, smooth around the ring exactly as CylinderMesh shades it.
 	for step in ring_count:
@@ -776,7 +811,8 @@ static func chamfered_cylinder_mesh(
 		var v0 := (y0 + half_height) / maxf(height, 0.0000001)
 		var v1 := (y1 + half_height) / maxf(height, 0.0000001)
 		_add_cylinder_band(
-			tool, segments, _radius_at(top_radius, bottom_radius, half_height, y0),
+			vertices, normals, uvs,
+			segments, _radius_at(top_radius, bottom_radius, half_height, y0),
 			y0, _radius_at(top_radius, bottom_radius, half_height, y1), y1, v0, v1
 		)
 	# The chamfer bands take their own slice of the same 0..1 axial UV range as the
@@ -785,22 +821,29 @@ static func chamfered_cylinder_mesh(
 	var safe_height := maxf(absf(height), 0.0000001)
 	if chamfer_top:
 		_add_cylinder_band(
-			tool, segments, _radius_at(top_radius, bottom_radius, half_height, top_y), top_y,
+			vertices, normals, uvs,
+			segments, _radius_at(top_radius, bottom_radius, half_height, top_y), top_y,
 			maxf(0.0, top_radius - width), half_height,
 			(top_y + half_height) / safe_height, 1.0
 		)
 	if chamfer_bottom:
 		_add_cylinder_band(
-			tool, segments, maxf(0.0, bottom_radius - width), -half_height,
+			vertices, normals, uvs,
+			segments, maxf(0.0, bottom_radius - width), -half_height,
 			_radius_at(top_radius, bottom_radius, half_height, bottom_y), bottom_y,
 			0.0, (bottom_y + half_height) / safe_height
 		)
 	if cap_top:
-		_add_cylinder_cap(tool, segments, maxf(0.0, top_radius - (width if chamfer_top else 0.0)), half_height, true)
+		_add_cylinder_cap(
+			vertices, normals, uvs,
+			segments, maxf(0.0, top_radius - (width if chamfer_top else 0.0)), half_height, true
+		)
 	if cap_bottom:
-		_add_cylinder_cap(tool, segments, maxf(0.0, bottom_radius - (width if chamfer_bottom else 0.0)), -half_height, false)
-	tool.generate_tangents()
-	var mesh := tool.commit()
+		_add_cylinder_cap(
+			vertices, normals, uvs,
+			segments, maxf(0.0, bottom_radius - (width if chamfer_bottom else 0.0)), -half_height, false
+		)
+	var mesh := _commit_with_tangents(vertices, normals, uvs)
 	mesh.resource_name = CHAMFERED_CYLINDER_RESOURCE_NAME
 	return mesh
 
@@ -820,7 +863,9 @@ static func _radius_at(top_radius: float, bottom_radius: float, half_height: flo
 ## smeared gradient, and it is also how `CylinderMesh` separates its cap from its
 ## wall.
 static func _add_cylinder_band(
-		tool: SurfaceTool,
+		vertices: PackedVector3Array,
+		normals: PackedVector3Array,
+		uvs: PackedVector2Array,
 		segments: int,
 		lower_radius: float,
 		lower_y: float,
@@ -849,25 +894,41 @@ static func _add_cylinder_band(
 		var b := TAU * float(step + 1) / float(segments)
 		var ua := float(step) / float(segments)
 		var ub := float(step + 1) / float(segments)
-		var directions := [Vector2(cos(a), sin(a)), Vector2(cos(b), sin(b))]
-		var normals: Array[Vector3] = []
-		for direction: Vector2 in directions:
-			normals.append(Vector3(direction.x * normal_radial, normal_y, direction.y * normal_radial).normalized())
-		var lower_a := Vector3(directions[0].x * lower_radius, lower_y, directions[0].y * lower_radius)
-		var lower_b := Vector3(directions[1].x * lower_radius, lower_y, directions[1].y * lower_radius)
-		var upper_a := Vector3(directions[0].x * upper_radius, upper_y, directions[0].y * upper_radius)
-		var upper_b := Vector3(directions[1].x * upper_radius, upper_y, directions[1].y * upper_radius)
-		_emit_cylinder_vertex(tool, normals[0], Vector2(ua, lower_v), lower_a)
-		_emit_cylinder_vertex(tool, normals[1], Vector2(ub, lower_v), lower_b)
-		_emit_cylinder_vertex(tool, normals[1], Vector2(ub, upper_v), upper_b)
-		_emit_cylinder_vertex(tool, normals[0], Vector2(ua, lower_v), lower_a)
-		_emit_cylinder_vertex(tool, normals[1], Vector2(ub, upper_v), upper_b)
-		_emit_cylinder_vertex(tool, normals[0], Vector2(ua, upper_v), upper_a)
+		var direction_a := Vector2(cos(a), sin(a))
+		var direction_b := Vector2(cos(b), sin(b))
+		var normal_a := Vector3(direction_a.x * normal_radial, normal_y, direction_a.y * normal_radial).normalized()
+		var normal_b := Vector3(direction_b.x * normal_radial, normal_y, direction_b.y * normal_radial).normalized()
+		var lower_a := Vector3(direction_a.x * lower_radius, lower_y, direction_a.y * lower_radius)
+		var lower_b := Vector3(direction_b.x * lower_radius, lower_y, direction_b.y * lower_radius)
+		var upper_a := Vector3(direction_a.x * upper_radius, upper_y, direction_a.y * upper_radius)
+		var upper_b := Vector3(direction_b.x * upper_radius, upper_y, direction_b.y * upper_radius)
+		var uv_lower_a := Vector2(ua, lower_v)
+		var uv_upper_b := Vector2(ub, upper_v)
+		vertices.push_back(lower_a)
+		vertices.push_back(lower_b)
+		vertices.push_back(upper_b)
+		vertices.push_back(lower_a)
+		vertices.push_back(upper_b)
+		vertices.push_back(upper_a)
+		normals.push_back(normal_a)
+		normals.push_back(normal_b)
+		normals.push_back(normal_b)
+		normals.push_back(normal_a)
+		normals.push_back(normal_b)
+		normals.push_back(normal_a)
+		uvs.push_back(uv_lower_a)
+		uvs.push_back(Vector2(ub, lower_v))
+		uvs.push_back(uv_upper_b)
+		uvs.push_back(uv_lower_a)
+		uvs.push_back(uv_upper_b)
+		uvs.push_back(Vector2(ua, upper_v))
 
 
 ## Flat end disc, wound so its face points away from the body.
 static func _add_cylinder_cap(
-		tool: SurfaceTool,
+		vertices: PackedVector3Array,
+		normals: PackedVector3Array,
+		uvs: PackedVector2Array,
 		segments: int,
 		radius: float,
 		y: float,
@@ -883,20 +944,21 @@ static func _add_cylinder_cap(
 		var edge_b := Vector3(cos(b) * radius, y, sin(b) * radius)
 		var uv_a := Vector2(cos(a) * 0.5 + 0.5, sin(a) * 0.5 + 0.5)
 		var uv_b := Vector2(cos(b) * 0.5 + 0.5, sin(b) * 0.5 + 0.5)
+		vertices.push_back(Vector3(0.0, y, 0.0))
+		uvs.push_back(Vector2(0.5, 0.5))
 		if upward:
-			_emit_cylinder_vertex(tool, normal, Vector2(0.5, 0.5), Vector3(0.0, y, 0.0))
-			_emit_cylinder_vertex(tool, normal, uv_a, edge_a)
-			_emit_cylinder_vertex(tool, normal, uv_b, edge_b)
+			vertices.push_back(edge_a)
+			vertices.push_back(edge_b)
+			uvs.push_back(uv_a)
+			uvs.push_back(uv_b)
 		else:
-			_emit_cylinder_vertex(tool, normal, Vector2(0.5, 0.5), Vector3(0.0, y, 0.0))
-			_emit_cylinder_vertex(tool, normal, uv_b, edge_b)
-			_emit_cylinder_vertex(tool, normal, uv_a, edge_a)
-
-
-static func _emit_cylinder_vertex(tool: SurfaceTool, normal: Vector3, uv: Vector2, point: Vector3) -> void:
-	tool.set_normal(normal)
-	tool.set_uv(uv)
-	tool.add_vertex(point)
+			vertices.push_back(edge_b)
+			vertices.push_back(edge_a)
+			uvs.push_back(uv_b)
+			uvs.push_back(uv_a)
+		normals.push_back(normal)
+		normals.push_back(normal)
+		normals.push_back(normal)
 
 
 ## Binds the station microfinish: world-space triplanar albedo, normal and
@@ -1001,12 +1063,26 @@ static func _apply_panel_finish(material: StandardMaterial3D, finish: PanelFinis
 	material.clearcoat_roughness = clearcoat_roughness
 
 
-static func _emit_rounded_vertex(
-		tool: SurfaceTool,
-		point: Vector3,
-		normal: Vector3,
-		uv: Vector2
-	) -> void:
-	tool.set_normal(normal)
-	tool.set_uv(uv)
-	tool.add_vertex(point)
+## Commits one unindexed triangle list with MikkTSpace tangents derived from
+## its normals and UVs, exactly as `SurfaceTool.add_vertex()` followed by
+## `generate_tangents()` and `commit()` would.
+static func _commit_with_tangents(
+		vertices: PackedVector3Array,
+		normals: PackedVector3Array,
+		uvs: PackedVector2Array
+	) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	if vertices.is_empty():
+		# Nothing was emitted (a fully degenerate profile): keep the historical
+		# empty-tool result rather than handing `SurfaceTool` empty streams.
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tool.generate_tangents()
+		return tool.commit()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	tool.create_from_arrays(arrays, Mesh.PRIMITIVE_TRIANGLES)
+	tool.generate_tangents()
+	return tool.commit()
