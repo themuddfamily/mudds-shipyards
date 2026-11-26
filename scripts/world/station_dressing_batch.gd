@@ -1380,9 +1380,9 @@ static func _merge(sources: Array[MeshInstance3D], offsets: Array[Transform3D]) 
 	return {"mesh": merged, "materials": materials}
 
 
-## Transformed normals and tangents of the kit's shared box templates, by
-## template then placement basis, for one consolidation pass. The templates are
-## immutable, and the cache is dropped when the pass ends.
+## Transformed normals and tangents of the kit's shared box and straight-cylinder
+## templates, by template then placement basis, for one consolidation pass. The
+## templates are immutable, and the cache is dropped when the pass ends.
 static var _shared_direction_cache := {}
 
 
@@ -1428,9 +1428,9 @@ static func _merge_surface(
 		var normal_basis := placement.basis.inverse().transposed()
 		var offset := vertices.size()
 		vertices.append_array(placement * source_vertices)
-		# Every chamfered box the kit builds carries the same normals and
-		# tangents whatever its size, so their transformed copies are shared by
-		# placement basis across the whole pass, not just this surface.
+		# Every templated box or straight cylinder the kit builds carries the
+		# same normals and tangents whatever its size, so their transformed
+		# copies are shared by placement basis across the whole pass.
 		var shared_directions := StationSurfaceKit.generated_surface_direction_key(mesh) \
 			if member.y == 0 else 0
 		var direction_owner: Variant = surface_key
