@@ -10408,8 +10408,16 @@ func _apply_high_contrast_outline(label: Label, entry: Dictionary) -> void:
 	if _high_contrast:
 		if not bool(entry.get("hc_outline", false)) and label.has_theme_constant_override("outline_size"):
 			return
-		label.add_theme_constant_override("outline_size", HIGH_CONTRAST_TEXT_OUTLINE_SIZE)
-		label.add_theme_color_override("font_outline_color", HIGH_CONTRAST_TEXT_OUTLINE_COLOR)
+		if (
+			not label.has_theme_constant_override("outline_size")
+			or label.get_theme_constant("outline_size") != HIGH_CONTRAST_TEXT_OUTLINE_SIZE
+		):
+			label.add_theme_constant_override("outline_size", HIGH_CONTRAST_TEXT_OUTLINE_SIZE)
+		if (
+			not label.has_theme_color_override("font_outline_color")
+			or label.get_theme_color("font_outline_color") != HIGH_CONTRAST_TEXT_OUTLINE_COLOR
+		):
+			label.add_theme_color_override("font_outline_color", HIGH_CONTRAST_TEXT_OUTLINE_COLOR)
 		entry["hc_outline"] = true
 	elif bool(entry.get("hc_outline", false)):
 		label.remove_theme_constant_override("outline_size")
@@ -10419,6 +10427,12 @@ func _apply_high_contrast_outline(label: Label, entry: Dictionary) -> void:
 
 ## Repaints one registered element. Returns false when the target no longer
 ## exists, which is how retired help-panel labels leave the registry.
+##
+## Each value is written only when it differs from what the target already
+## holds. A theme override and a style-box colour both notify on every write,
+## even an identical one, and each notification re-themes, re-measures and
+## redraws the control, so re-applying an unchanged palette to the whole
+## registry (as every settings application does) is left with nothing to do.
 func _apply_palette_target(entry: Dictionary) -> bool:
 	var role := StringName(entry.get("role", PRIMARY))
 	var color := _c(role)
@@ -10430,7 +10444,13 @@ func _apply_palette_target(entry: Dictionary) -> bool:
 			var raw_node: Variant = entry.get("node")
 			if not is_instance_valid(raw_node):
 				return false
-			(raw_node as Control).add_theme_color_override(String(entry["property"]), color)
+			var themed := raw_node as Control
+			var property := String(entry["property"])
+			if (
+				not themed.has_theme_color_override(property)
+				or themed.get_theme_color(property) != color
+			):
+				themed.add_theme_color_override(property, color)
 			if raw_node is Label and StringName(entry["property"]) == &"font_color":
 				_apply_high_contrast_outline(raw_node as Label, entry)
 			return true
@@ -10444,21 +10464,27 @@ func _apply_palette_target(entry: Dictionary) -> bool:
 			var fill_box := _palette_target_box(entry)
 			if fill_box == null:
 				return false
-			fill_box.bg_color = color
+			if fill_box.bg_color != color:
+				fill_box.bg_color = color
 			return true
 		&"box_border":
 			var border_box := _palette_target_box(entry)
 			if border_box == null:
 				return false
-			border_box.border_color = color
+			if border_box.border_color != color:
+				border_box.border_color = color
 			if entry.has("fill"):
-				border_box.bg_color = _panel_fill(entry)
+				var border_fill := _panel_fill(entry)
+				if border_box.bg_color != border_fill:
+					border_box.bg_color = border_fill
 			return true
 		&"box_panel":
 			var panel_box := _palette_target_box(entry)
 			if panel_box == null:
 				return false
-			panel_box.bg_color = _panel_fill(entry)
+			var panel_fill := _panel_fill(entry)
+			if panel_box.bg_color != panel_fill:
+				panel_box.bg_color = panel_fill
 			return true
 	return false
 
