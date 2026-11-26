@@ -162,6 +162,13 @@ textures/default_filters/use_nearest_mipmap_filter=false
 reflections/reflection_atlas/reflection_count=8
 environment/defaults/default_clear_color=Color(0.004, 0.012, 0.027, 1)
 
+[shader_globals]
+
+deep_space_dust_structure={
+"type": "sampler2D",
+"value": "res://assets/sky/deep_space_dust_structure.png"
+}
+
 [audio]
 
 driver/enable_input=false

@@ -59,6 +59,18 @@ uniform float nebula_strength : hint_range(0.0, 1.0) = 0.08;
 
 uniform float dust_scale : hint_range(0.5, 24.0) = 3.4;
 
+// The dust structure below is two four-octave value-noise sums: 64 hashes per
+// sky pixel, every frame, for a term that depends on nothing but the view
+// direction and `dust_scale`. `deep_space_dust_structure` is that exact term
+// evaluated once for the authored scale and stored over the same
+// equirectangular mapping the nebula cover uses, so the background pass reads
+// one texel instead. It is a project-wide shader global (see `[shader_globals]`
+// in project.godot) so every material built on this shader shares the one
+// texture without having to bind it. Any other `dust_scale` keeps the analytic
+// evaluation.
+global uniform sampler2D deep_space_dust_structure : filter_linear, repeat_enable;
+const float BAKED_DUST_SCALE = 3.4;
+
 
 float hash31(vec3 p) {
 	p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
@@ -105,13 +117,25 @@ void sky() {
 	float grade = smoothstep(-1.0, 1.0, direction.y);
 	vec3 color = mix(nadir_color, zenith_color, grade);
 
+	vec2 cover_uv = vec2(
+		atan(direction.z, direction.x) / (2.0 * PI) + 0.5,
+		acos(clamp(direction.y, -1.0, 1.0)) / PI
+	);
+
 	float band_offset = dot(direction, normalize(band_axis));
 	float band = exp(-(band_offset * band_offset) / (band_width * band_width));
-	float coarse = dust_fbm(direction * dust_scale);
-	float fine = dust_fbm(direction * dust_scale * 3.3 + vec3(19.7, 4.1, 31.3));
-	// Two octave sets multiplied rather than added: dust lanes read as gaps
-	// carved out of the band, not as a second brighter band laid over it.
-	float structure = mix(0.18, 1.0, coarse) * mix(0.45, 1.0, fine);
+	float structure;
+	if (abs(dust_scale - BAKED_DUST_SCALE) < 0.0001) {
+		// Explicit LOD: the two UV discontinuities (the +-PI meridian and the
+		// poles) must not pick a coarse mip from their screen-space derivative.
+		structure = textureLod(deep_space_dust_structure, cover_uv, 0.0).r;
+	} else {
+		float coarse = dust_fbm(direction * dust_scale);
+		float fine = dust_fbm(direction * dust_scale * 3.3 + vec3(19.7, 4.1, 31.3));
+		// Two octave sets multiplied rather than added: dust lanes read as gaps
+		// carved out of the band, not as a second brighter band laid over it.
+		structure = mix(0.18, 1.0, coarse) * mix(0.45, 1.0, fine);
+	}
 	float core = pow(max(dot(direction, normalize(core_axis)), 0.0), core_focus);
 	color += band * structure * (band_color + core_color * core);
 
@@ -124,10 +148,6 @@ void sky() {
 		+ sun_halo * pow(sun_offset, sun_halo_focus)
 	);
 
-	vec2 cover_uv = vec2(
-		atan(direction.z, direction.x) / (2.0 * PI) + 0.5,
-		acos(clamp(direction.y, -1.0, 1.0)) / PI
-	);
 	float pole_fade = smoothstep(0.0, 0.24, cover_uv.y) * smoothstep(0.0, 0.24, 1.0 - cover_uv.y);
 	// The legacy cover is panoramic but its two image edges do not match. It is
 	// intentionally only a faint layer over the analytic sky, so fade it out at

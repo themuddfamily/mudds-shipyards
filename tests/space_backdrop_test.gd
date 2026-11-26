@@ -235,6 +235,25 @@ func _test_near_black_sky(world: ShipyardWorld) -> void:
 		and is_equal_approx(float(sky_material.get_shader_parameter(&"dust_scale")), 3.4),
 		"deep-space sky composition is frozen to its authored band, core and dust scale"
 	)
+	# The dust structure is no longer 64 hashes per sky pixel per frame: the
+	# shader reads it from a panorama baked for exactly the authored dust scale,
+	# and falls back to the analytic sum for any other scale.
+	var dust_global := ProjectSettings.get_setting(
+		"shader_globals/deep_space_dust_structure", {}
+	) as Dictionary
+	var dust_texture := load(str(dust_global.get("value", ""))) as Texture2D \
+		if dust_global.has("value") else null
+	_check(
+		str(dust_global.get("type", "")) == "sampler2D"
+		and dust_texture != null
+		and dust_texture.get_size() == Vector2(2048.0, 1024.0)
+		and sky_material.shader.code.contains(
+			"global uniform sampler2D deep_space_dust_structure"
+		)
+		and sky_material.shader.code.contains("const float BAKED_DUST_SCALE = 3.4;")
+		and sky_material.shader.code.contains("dust_fbm(direction * dust_scale)"),
+		"deep-space dust structure is read from its baked panorama at the authored dust scale"
+	)
 	# The sun glow replaces the old "no synthetic sun disc" assertion, which was a
 	# statement about ProceduralSkyMaterial's disc feature. There is still no disc:
 	# what is here is a halo derived from the same rotation that aims the key
