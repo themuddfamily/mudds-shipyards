@@ -204,6 +204,10 @@ var _conflicts: Array = []
 var _skipped: Array = []
 var _triangle_count := 0
 var _solids: Array = []
+## The solids `_find_floor` and `_obstruction` walk: all of `_solids`, except
+## while one site is being placed, when it is the few within reach of that
+## site's candidate feet.
+var _nearby_solids: Array = []
 var _concave_shapes_checked := 0
 var _berth_poses := {}
 ## World pose `_berth_poses` were read under.
@@ -683,6 +687,9 @@ func _place_site(tool: SurfaceTool, site: Dictionary) -> void:
 	# Centred just above eye height, so every panel spans the reader's eye line.
 	var panel_top := PANEL_CENTRE + panel_height * 0.5
 	var last_conflict := {}
+	_nearby_solids = _solids_within_reach(
+		origin, right, forward, site.alongs as Array, site.laterals as Array
+	)
 	for along: float in (site.alongs as Array):
 		for lateral: float in (site.laterals as Array):
 			var foot := origin + right * lateral + forward * along
@@ -714,9 +721,53 @@ func _place_site(tool: SurfaceTool, site: Dictionary) -> void:
 				"front": _row_report(front),
 				"back": _row_report(back),
 			})
+			_nearby_solids = _solids
 			return
+	_nearby_solids = _solids
 	_conflicts.append(last_conflict)
 	_skipped.append({"site": site_id, "reason": "no clear placement"})
+
+
+## Furthest a candidate's panel or post volume, grown by the widest clearance,
+## reaches from its foot in the horizontal plane, whatever way the sign faces.
+const SITE_SOLID_REACH := (ARROW_WIDTH + LABEL_WIDTH) * 0.5 + PLATE_MARGIN \
+	+ ARROW_OFFSET + 0.01 + DOOR_SWING_CLEARANCE * 2.0 + 0.25
+
+
+## The solids any candidate foot of one site can stand on or collide with, in
+## roster order.
+##
+## Every candidate is tested against the floor and against obstructions, and
+## each test used to walk the whole station's collision roster. A site's feet
+## all lie within a few metres of its origin, so the roster is narrowed once per
+## site to the solids whose bounds come within `SITE_SOLID_REACH` of that
+## footprint. The window is in x and z only: floors are found at any height.
+func _solids_within_reach(
+		origin: Vector3,
+		right: Vector3,
+		forward: Vector3,
+		alongs: Array,
+		laterals: Array
+	) -> Array:
+	if alongs.is_empty() or laterals.is_empty():
+		return _solids
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for along: float in alongs:
+		for lateral: float in laterals:
+			var foot := origin + right * lateral + forward * along
+			low = Vector2(minf(low.x, foot.x), minf(low.y, foot.z))
+			high = Vector2(maxf(high.x, foot.x), maxf(high.y, foot.z))
+	low -= Vector2(SITE_SOLID_REACH, SITE_SOLID_REACH)
+	high += Vector2(SITE_SOLID_REACH, SITE_SOLID_REACH)
+	var near: Array = []
+	for solid: Dictionary in _solids:
+		var aabb := solid.aabb as AABB
+		if aabb.end.x < low.x or aabb.position.x > high.x \
+				or aabb.end.z < low.y or aabb.position.z > high.y:
+			continue
+		near.append(solid)
+	return near
 
 
 func _panel_triangles(front_rows: int, back_rows: int) -> int:
@@ -840,17 +891,23 @@ func _collect_solids(world: Node) -> void:
 		var body := shape_node.get_parent()
 		if not (body is CollisionObject3D) or body is Area3D:
 			continue
-		var bounds := _shape_local_bounds(shape_node.shape)
+		var concave := shape_node.shape is ConcavePolygonShape3D
+		# A trimesh's faces are copied out of the shape once and serve both its
+		# bounds and its world-space triangles.
+		var faces := PackedVector3Array()
+		if concave:
+			faces = (shape_node.shape as ConcavePolygonShape3D).get_faces()
+		var bounds := _points_bounds(faces) if concave \
+			else _shape_local_bounds(shape_node.shape)
 		if bounds.size.length_squared() <= 0.0:
 			continue
 		var xform := shape_node.global_transform * Transform3D(Basis.IDENTITY, bounds.get_center())
 		var half := bounds.size * 0.5
-		var concave := shape_node.shape is ConcavePolygonShape3D
 		var triangles := PackedVector3Array()
 		if concave:
 			_concave_shapes_checked += 1
 			# Keep triangles in world space for exact narrow-phase overlap and floors.
-			triangles = shape_node.global_transform * (shape_node.shape as ConcavePolygonShape3D).get_faces()
+			triangles = shape_node.global_transform * faces
 		_solids.append({
 			"xform": xform,
 			"half": half,
@@ -861,6 +918,7 @@ func _collect_solids(world: Node) -> void:
 			"swing": _is_moving_or_door(shape_node),
 			"path": str(shape_node.get_path()),
 		})
+	_nearby_solids = _solids
 
 
 func _shape_local_bounds(shape: Shape3D) -> AABB:
@@ -906,7 +964,7 @@ func _is_moving_or_door(shape_node: Node) -> bool:
 ## Highest solid top under `foot` within the floor search window, or null.
 func _find_floor(foot: Vector3, reference_y: float) -> Variant:
 	var best: Variant = null
-	for solid: Dictionary in _solids:
+	for solid: Dictionary in _nearby_solids:
 		# Static signs need static support, never a parked craft or moving door.
 		if bool(solid.swing):
 			continue
@@ -980,7 +1038,7 @@ func _obstruction(foot: Vector3, right: Vector3, normal: Vector3, panel_top: flo
 		[Transform3D(basis, panel_centre), panel_half],
 		[Transform3D(basis, post_centre), post_half],
 	]
-	for solid: Dictionary in _solids:
+	for solid: Dictionary in _nearby_solids:
 		var clearance := DOOR_SWING_CLEARANCE if bool(solid.swing) else WALK_CLEARANCE
 		for volume: Array in volumes:
 			var sign_half := (volume[1] as Vector3) + Vector3(clearance, 0.0, clearance)
