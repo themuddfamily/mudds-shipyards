@@ -1,0 +1,57 @@
+Mudd's Shipyards — Windows test checkpoint c35f94a — 2026-11-26
+Source: c35f94a4c (main, exported from an isolated clean checkout)
+Engine: Godot 4.7.1, Windows x86_64 release, embedded game payload.
+
+What changed (performance pass; no intended gameplay, visual or audio change)
+- Lower per-frame CPU in the station and in flight: the Main coordinator, HUD
+  minimap/destination board, cabin hatches and parked fleet craft no longer
+  rebuild unchanged snapshots, commands and damage profiles every tick.
+- Faster world build while the loading screen is up: station dressing, signs,
+  kit meshes, ship audio synthesis and ship fitout consolidation do less
+  repeated work. The Cinder sector stream-in hitch in flight is shorter.
+- Startup decodes hull/atlas textures on a second worker and no longer
+  re-verifies byte-identical save documents; in-game saves commit faster.
+- Reflection atlas sized for the five authored probes (8 slots instead of 64):
+  roughly 420 MiB less renderer texture memory in a software-rendered run.
+
+What to check
+- Begin a shift, walk the station, board and fly any craft, return and exit.
+  Everything should look, sound and behave as in checkpoint 229997f.
+- Station reflections (central berth, aft operations, habitat exterior,
+  freight berth, fleet dock comb) should look unchanged.
+- Fly out toward the Cinder sector: the stream-in pause should be shorter.
+
+Run
+Extract the ZIP to a folder and launch MuddsShipyards-c35f94a.exe.
+The EXE is self-contained; no separate PCK is needed. Unsigned local
+development checkpoint.
+
+Qualification
+Measured on a shared, heavily loaded Linux machine with a software renderer.
+CPU script-time and build-time reductions were measured headless per
+workstream. End-to-end time-to-menu did NOT resolve from machine noise
+(packaged payload, 5 interleaved runs: this build 12.7-30.7 s, 229997f
+15.4-27.9 s). No GPU frame-rate result exists. Windows embedded-payload startup
+through Linux Godot is not native Windows execution. Native Windows, native
+GPU/performance, physical input, real audio, human review, complete project
+matrix and full release qualification NOT_RUN. Prior roadmap failures and
+acceptance gates remain open. No hosted CI runs, Downloads copy or publication.
+
+Exact source: c35f94a4c345cf9d5954fd87e492b7d551a5fed8
+EXE SHA-256: 18de6e1559c8b1f945f5d8d8a2d8ac985a1632f9a22b910cb94dad8cf0ec0ea8
+
+Actual validation
+- Clean-commit safe Windows release export: PASS.
+- 34 focused headless suites on the integrated tree in a freshly imported
+  clean worktree: 32 PASS (25 of them ran before the two startup commits
+  were integrated). smoke_test (8 stale ten-craft/audio-profile
+  expectations) and startup_loading_screen_test (3 stale ten-craft/berth/
+  re-add expectations) FAIL identically on the previous source 229997ffc.
+  hero_ship_reset_for_reuse_test failed once under load average ~60 and passed
+  on three reruns; treated as load-dependent, not confirmed against 229997ffc.
+- EXE payload startup through Linux Godot, headless/Dummy, private profile:
+  5 of 5 runs exit 0 with exactly one STARTUP_MENU_READY_OK and zero
+  ERROR lines.
+- Full matrix, geometry census and rendered captures NOT_RUN.
+
+Logs: artifacts/windows-checkpoint-c35f94a/
