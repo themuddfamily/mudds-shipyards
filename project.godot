@@ -159,6 +159,7 @@ renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=2
 textures/default_filters/use_nearest_mipmap_filter=false
+reflections/reflection_atlas/reflection_count=8
 environment/defaults/default_clear_color=Color(0.004, 0.012, 0.027, 1)
 
 [audio]
