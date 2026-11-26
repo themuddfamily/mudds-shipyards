@@ -9335,9 +9335,10 @@ func _restore_on_foot_objective() -> void:
 func _update_pilot_flow() -> void:
 	if not is_instance_valid(active_ship):
 		return
-	var telemetry: Dictionary = active_ship.get_telemetry()
-	var engine_state := str(telemetry.get("engine_state", "OFFLINE")).to_upper()
-	var landed := bool(telemetry.get("landed", false))
+	# The two telemetry fields this flow reads, through the craft's exact
+	# accessors: the full snapshot is assembled once per tick for the HUD only.
+	var engine_state := str(active_ship.get_engine_state()).to_upper()
+	var landed := active_ship.is_landed()
 	var berth_transform := _get_active_berth_transform()
 	var distance_from_pad: float = active_ship.global_position.distance_to(berth_transform.origin)
 	if not landed:
@@ -9640,7 +9641,7 @@ func _boarding_budget_default_home(candidate: HeroShip) -> bool:
 			or not _network_session_mode.is_empty() or (is_instance_valid(network_session) and network_session.is_session_active()) \
 			or not is_equal_approx(Engine.time_scale, 1.0) or not is_equal_approx(canopy_motion_time, 0.65) \
 			or not is_equal_approx(boarding_motion_time, 1.1) or _launch_registered or _sortie_departed_berth \
-			or not _boarding_budget_healthy(candidate) or str(candidate.get_telemetry().engine_state) != "OFFLINE" \
+			or not _boarding_budget_healthy(candidate) or str(candidate.get_engine_state()) != "OFFLINE" \
 			or not candidate.velocity.is_zero_approx() or not is_instance_valid(world):
 		return false
 	var home: ShipBerth = world.get_berth_node(candidate.get_home_berth_id())
@@ -9715,7 +9716,7 @@ func _boarding_budget_home_is_current(candidate: HeroShip) -> bool:
 		and candidate.global_transform.is_equal_approx(home.get_dock_transform()) and candidate.velocity.is_zero_approx() \
 		and candidate.get_parent().get_instance_id() == int(_boarding_budget_pending_scope.craft_parent_id) \
 		and player.get_parent().get_instance_id() == int(_boarding_budget_pending_scope.player_parent_id) \
-		and str(candidate.get_telemetry().engine_state) == "OFFLINE" \
+		and str(candidate.get_engine_state()) == "OFFLINE" \
 		and _network_session_mode.is_empty() and (not is_instance_valid(network_session) or not network_session.is_session_active()) \
 		and is_equal_approx(Engine.time_scale, 1.0) and is_equal_approx(canopy_motion_time, 0.65) and is_equal_approx(boarding_motion_time, 1.1)
 
@@ -9730,7 +9731,7 @@ func _boarding_budget_pending_is_current() -> bool:
 		and active_ship.get_component_damage() != null \
 		and int(_boarding_budget_pending.lifecycle_generation) == active_ship.get_component_damage().get_ledger_generation() \
 		and _boarding_budget_home_is_current(active_ship) and _boarding_budget_healthy(active_ship) and _network_session_mode.is_empty() \
-		and str(active_ship.get_telemetry().engine_state) == "OFFLINE" \
+		and str(active_ship.get_engine_state()) == "OFFLINE" \
 		and is_equal_approx(Engine.time_scale, 1.0) and is_equal_approx(canopy_motion_time, 0.65) and is_equal_approx(boarding_motion_time, 1.1)
 
 
@@ -11087,7 +11088,7 @@ func _update_solo_engineer_input(command: ShipCommand) -> void:
 	var has_target := selected in damaged or (not selected.is_empty() and bool(repair.active))
 	var target := String(selected).replace("_", " ").capitalize() if has_target else "No damaged components"
 	var integrity := model.get_component_integrity(selected) if has_target else 1.0
-	var condition := "BERTH REQUIRED" if not bool(craft.get_telemetry().get("landed", false)) else String(repair.get("status", &"idle")).to_upper()
+	var condition := "BERTH REQUIRED" if not craft.is_landed() else String(repair.get("status", &"idle")).to_upper()
 	hud.set_objective("Engineer // %s %d%% // KITS %d/6 // %s // cooldown %.1fs\nSelect component: wheel or [%s / %s] // Repair [%s] // stand to walk the cabin or take the pilot seat" % [
 		target, roundi(integrity * 100.0), int(repair.resource_units), condition, float(repair.cooldown_remaining),
 		hud.call(&"_action_bindings_text", _solo_gunner_source.camera_distance_in_action),
@@ -11348,7 +11349,7 @@ func _sit_in_station_seat(seat: StationSeat) -> void:
 		or (phase not in [Phase.APPROACH_SHIP, Phase.COMPLETE] and not cabin_rest)
 		or (seat is ShipBunk and (
 			not is_instance_valid(rest_ship) or rest_ship.is_destroyed()
-			or (not cabin_rest and not bool(rest_ship.get_telemetry().get("landed", false)))
+			or (not cabin_rest and not rest_ship.is_landed())
 		))
 		or (not confirmed_network_rest and player.get_interaction_origin().distance_to(seat.get_entry_transform().origin) \
 			> STATION_SEAT_MAX_REACH)
@@ -11864,7 +11865,7 @@ func _is_same_craft_remote_berth_reboarding(candidate: HeroShip) -> bool:
 	var berth_id := StringName(landing.get("berth_id", &""))
 	if berth_id.is_empty() or berth_id == candidate.get_home_berth_id() \
 			or bool(landing.get("active", false)) \
-			or not bool(candidate.get_telemetry().get("landed", false)) \
+			or not candidate.is_landed() \
 			or not bool(landing.get("contract_accepted", false)) \
 			or not bool(landing.get("strict_dock_acceptance", false)) \
 			or not bool(landing.get("reservation_token_bound", false)):
@@ -12006,7 +12007,7 @@ func _try_exit_ship() -> void:
 		return
 	if active_ship.get_ship_id() in [&"predator_provisional", &"dynamic_provisional", &"utopia_provisional", &"katana_provisional"] \
 			or (active_ship.get_ship_id() == &"paradox_provisional" \
-				and bool(active_ship.get_telemetry().get("landed", false))):
+				and active_ship.is_landed()):
 		_exit_physical_pilot_into_landed_cabin()
 		return
 	if not bool(telemetry.get("landed", false)):
@@ -12200,8 +12201,8 @@ func _network_surface_visit_passenger_host_is_current(craft: HeroShip, world_id:
 		and berth.get_occupant() == craft and not StringName(owner.get("_surface_token")).is_empty() \
 		and berth.get_reservation_token(craft) == owner.get("_surface_token") \
 		and craft.get_landing_contract_report().get("phase") == HeroShip.LANDING_PHASE_DOCKED \
-		and bool(craft.get_telemetry().get("landed", false)) \
-		and StringName(craft.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_OFFLINE
+		and craft.is_landed() \
+		and craft.get_engine_state() == HeroShip.ENGINE_OFFLINE
 
 
 func _network_ember_passenger_host_is_current(craft: HeroShip) -> bool:
@@ -12216,7 +12217,7 @@ func _network_ember_passenger_host_is_current(craft: HeroShip) -> bool:
 		and _planetary_journey.shared_ember_surface_is_current() \
 		and not bool(_planetary_journey.get("_ember_surface_abandon_pending")) \
 		and ember_surface_loop_host.get_phase() in [EmberSurfaceLoopHost.Phase.SURFACE_OUTBOUND, EmberSurfaceLoopHost.Phase.ON_FOOT] \
-		and StringName(craft.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_OFFLINE \
+		and craft.get_engine_state() == HeroShip.ENGINE_OFFLINE \
 		and ember_surface_loop_host._landed_public_state_is_exact()
 
 
@@ -13220,7 +13221,7 @@ func _advance_network_remote_pilots(tick: int) -> void:
 		if source.take_landing_request():
 			record["landing_result"] = _try_request_network_remote_landing(int(record.peer_id), craft as HeroShip)
 		var handoff := _network_landing_handoffs.get(ship_id, {}) as Dictionary
-		var landed := bool((craft as HeroShip).get_telemetry().get("landed", true))
+		var landed := (craft as HeroShip).is_landed()
 		# Physical takeoff retires this craft's dock, never the host's sortie.
 		if not landed and not (craft as HeroShip).is_landing_active() \
 				and (handoff.is_empty() or handoff.get("state") in [&"landed", &"release_pending_publication"]):
@@ -13240,7 +13241,7 @@ func _advance_network_remote_landing_handoffs() -> void:
 		var craft := _find_flyable_ship_by_id(StringName(ship_id))
 		if not is_instance_valid(craft) or craft.is_landing_active():
 			continue
-		var landed := bool(craft.get_telemetry().get("landed", true))
+		var landed := craft.is_landed()
 		if int(handoff.get("remote_pilot_peer_id", 0)) <= 1:
 			# A local pilot's physical completion is still pending when landed
 			# publication fails. Retry only its same current handoff; accepted
@@ -19711,7 +19712,7 @@ func _try_request_network_remote_landing(peer_id: int, craft: HeroShip) -> Dicti
 	if not confirmed:
 		return {"accepted": false, "status": &"pilot_seat_required"}
 	if craft.is_destroyed() or craft.is_landing_active() \
-			or bool(craft.get_telemetry().get("landed", true)):
+			or craft.is_landed():
 		return {"accepted": false, "status": &"landing_unavailable"}
 	var report := _get_landing_assist_report_for_ship(craft)
 	var berth_id := StringName(report.get("selected_berth_id", &""))
@@ -24919,7 +24920,7 @@ func _station_defense_departure_pilot_is_current(craft: HeroShip, actor: PlayerC
 	return is_inside_tree() and not is_queued_for_deletion() and _network_session_mode != &"client" \
 		and is_instance_valid(craft) and craft == active_ship and craft.is_inside_tree() \
 		and not craft.is_queued_for_deletion() and not craft.is_destroyed() and craft.is_piloted() and not craft.is_remote_piloted() \
-		and not craft.is_landing_active() and not bool(craft.get_telemetry().get("landed", true)) \
+		and not craft.is_landing_active() and not craft.is_landed() \
 		and _piloting and not _driving and not _transition_busy \
 		and is_instance_valid(actor) and actor == player and actor.is_inside_tree() \
 		and not actor.is_queued_for_deletion() and actor.is_seated_at(craft.get_pilot_seat_anchor())
