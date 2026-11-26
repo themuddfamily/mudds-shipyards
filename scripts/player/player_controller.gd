@@ -334,6 +334,25 @@ var _legacy_motion_node_contract: Dictionary = {}
 var _legacy_motion_player_contract: Dictionary = {}
 var _imported_presentation_rejected := false
 var _ensuring_motion_authority := false
+# Motion-authority fence fast path. `_authority_fence_clean` means the complete
+# authority contract was verified and no watched resource, hierarchy or
+# visibility signal has fired since; every state that changes without a signal
+# is still compared on each call by `_authority_fence_holds()`.
+var _authority_fence_clean := false
+var _authority_watch_stale := true
+var _authority_watch_library_id := 0
+var _authority_watch_connections: Array = []
+var _fence_imported_player: AnimationPlayer
+var _fence_imported_root: Node3D
+var _fence_imported_parts: Array[MeshInstance3D] = []
+var _fence_legacy_root_node := NodePath()
+var _fence_legacy_root_motion_track := NodePath()
+var _fence_legacy_root_motion_local := false
+var _fence_legacy_deterministic := false
+var _fence_legacy_callback_method := -1
+var _fence_legacy_callback_discrete := -1
+var _fence_legacy_process_mode := -1
+var _fence_legacy_script_id := -1
 var _motion_authority_contaminated := false
 var _pilot_integrity_probe_elapsed := 0.0
 ## Horizontal reach of the step-up probe: far enough to place the capsule axis
@@ -540,7 +559,7 @@ func _finish_motion_observation(tick_start: Vector3) -> void:
 func _sample_move_vector() -> Vector2:
 	if _remote_drive_enabled:
 		return _remote_move_axis
-	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	return Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
 
 
 func _sample_sprint_held(delta: float = 0.0) -> bool:
@@ -604,7 +623,7 @@ func _sample_jump_edge() -> bool:
 		var pending := _remote_jump_pending
 		_remote_jump_pending = false
 		return pending
-	return Input.is_action_just_pressed("jump")
+	return Input.is_action_just_pressed(&"jump")
 
 
 ## Turns this controller into a server-owned remote body, or back. Enabling it
@@ -2772,7 +2791,11 @@ func _select_imported_motion_authority(run_full_audit: bool = false) -> bool:
 	if expected_player == null:
 		return false
 	if run_full_audit:
-		var audit := _pilot_presentation.get_asset_audit_report()
+		# The presentation captured its contract from a fresh load earlier in this
+		# same ready pass, and that capture already hashed the source GLB and signed
+		# every resource. Audit the whole contract against it through the guarded
+		# live path instead of hashing all of it a second time during startup.
+		var audit := _pilot_presentation.get_asset_audit_report(false)
 		if not bool(audit.get("valid", false)):
 			_imported_presentation_rejected = true
 			return false
@@ -2854,20 +2877,27 @@ func _imported_motion_authority_needs_no_repair() -> bool:
 func _ensure_motion_authority(run_integrity_probe: bool = false) -> bool:
 	if _ensuring_motion_authority:
 		return _motion_animation_player != null and is_instance_valid(_motion_animation_player)
+	# The verified contract is still standing: nothing watched has signalled a
+	# change and every unsignalled state compares exact. The bounded integrity
+	# probe always takes the complete path below.
+	if not run_integrity_probe and _authority_fence_holds():
+		return true
 	_ensuring_motion_authority = true
 	# A healthy imported driver needs no writes. Recheck its complete authority
-	# contract on every call, but avoid stop()/mount setters and a second legacy
-	# audit when all state those setters would restore is already exact.
+	# contract, but avoid stop()/mount setters and a second legacy audit when all
+	# state those setters would restore is already exact.
 	if _imported_motion_authority_needs_no_repair():
 		var imported_healthy := true
 		if run_integrity_probe:
-			var asset_audit := _pilot_presentation.get_asset_audit_report(false)
-			imported_healthy = bool(asset_audit.get("valid", false))
+			imported_healthy = _pilot_presentation.probe_live_integrity()
 			if not imported_healthy:
 				_imported_presentation_rejected = true
 				imported_healthy = _select_fallback_motion_authority()
+		if imported_healthy and _using_imported_pilot_presentation:
+			_arm_authority_fence()
 		_ensuring_motion_authority = false
 		return imported_healthy
+	_authority_fence_clean = false
 	_repair_pilot_mount_contract()
 	_quarantine_unexpected_animation_players()
 	var healthy := false
@@ -2940,6 +2970,188 @@ func _ensure_motion_authority(run_integrity_probe: bool = false) -> bool:
 			healthy = true
 	_ensuring_motion_authority = false
 	return healthy
+
+
+## True while the last complete authority verification still stands. Resource
+## content, hierarchy and fallback visibility are covered by the change signals
+## bound in `_rebind_authority_watches()`; driver, mount and sampling state have
+## no signal and are compared exactly here on every call. Anything else returns
+## false and sends the caller through the complete verify-and-repair path.
+func _authority_fence_holds() -> bool:
+	if (
+		not _authority_fence_clean
+		or not _using_imported_pilot_presentation
+		or _imported_presentation_rejected
+	):
+		return false
+	var presentation := _pilot_presentation
+	var imported := _fence_imported_player
+	var imported_root := _fence_imported_root
+	var legacy := _legacy_motion_animation_player
+	if (
+		not is_instance_valid(presentation)
+		or not is_instance_valid(imported)
+		or not is_instance_valid(imported_root)
+		or not is_instance_valid(legacy)
+		or not is_instance_valid(_visual_root)
+		or not is_instance_valid(_body_pivot)
+		or _fence_imported_parts.size() != 2
+		or not is_instance_valid(_fence_imported_parts[0])
+		or not is_instance_valid(_fence_imported_parts[1])
+		or not is_finite(_target_body_yaw)
+	):
+		return false
+	var legacy_script: Variant = legacy.get_script()
+	return (
+		# Player-owned mount and facing, exact.
+		_visual_root.get_parent() == self
+		and not _visual_root.top_level
+		and _visual_root.transform == Transform3D.IDENTITY
+		and _body_pivot.get_parent() == _visual_root
+		and not _body_pivot.top_level
+		and _body_pivot.position == Vector3.ZERO
+		and _body_pivot.scale == Vector3.ONE
+		and _body_pivot.rotation == Vector3(0.0, _get_body_pivot_target_yaw(), 0.0)
+		and presentation.get_parent() == _body_pivot
+		and not presentation.top_level
+		and presentation.transform == Transform3D.IDENTITY
+		and presentation.visible
+		# The single imported driver and its visible suit.
+		and presentation.get_animation_player() == imported
+		and presentation.get_visual_root() == imported_root
+		and _motion_animation_player == imported
+		and imported.active
+		and imported.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		and imported_root.visible
+		and not imported_root.top_level
+		and imported_root.transform.is_equal_approx(Transform3D.IDENTITY)
+		and _fence_imported_parts[0].visible
+		and _fence_imported_parts[1].visible
+		# The inert legacy recovery driver and its sampling contract.
+		and legacy.get_parent() == self
+		and not legacy.active
+		and not legacy.is_playing()
+		and legacy.root_node == _fence_legacy_root_node
+		and legacy.root_motion_track == _fence_legacy_root_motion_track
+		and legacy.root_motion_local == _fence_legacy_root_motion_local
+		and legacy.deterministic == _fence_legacy_deterministic
+		and legacy.callback_mode_method == _fence_legacy_callback_method
+		and legacy.callback_mode_discrete == _fence_legacy_callback_discrete
+		and legacy.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		and legacy.process_mode == _fence_legacy_process_mode
+		and (
+			(legacy_script as Object).get_instance_id() if legacy_script != null else 0
+		) == _fence_legacy_script_id
+		and _legacy_motion_library_id == _authority_watch_library_id
+	)
+
+
+## Called only directly after `_imported_motion_authority_needs_no_repair()` has
+## verified the complete contract.
+func _arm_authority_fence() -> void:
+	if _authority_watch_stale or _legacy_motion_library_id != _authority_watch_library_id:
+		_rebind_authority_watches()
+	_authority_fence_clean = not _authority_watch_stale
+
+
+func _invalidate_authority_fence() -> void:
+	_authority_fence_clean = false
+
+
+func _invalidate_authority_watches() -> void:
+	_authority_fence_clean = false
+	_authority_watch_stale = true
+
+
+func _watch_authority_signal(source: Object, signal_name: StringName, handler: Callable) -> void:
+	if source == null or not source.has_signal(signal_name):
+		return
+	if not source.is_connected(signal_name, handler):
+		source.connect(signal_name, handler)
+	_authority_watch_connections.append([source.get_instance_id(), signal_name, handler])
+
+
+func _release_authority_watches() -> void:
+	for watch: Array in _authority_watch_connections:
+		var source := instance_from_id(int(watch[0]))
+		if source != null and source.is_connected(watch[1], watch[2]):
+			source.disconnect(watch[1], watch[2])
+	_authority_watch_connections.clear()
+	_authority_watch_stale = true
+	_authority_fence_clean = false
+
+
+## Binds every change signal the fence fast path relies on, for exactly the
+## hierarchy and resources that were just verified. Any later hierarchy or
+## library-roster signal marks the watch set stale, so it is rebuilt against the
+## next verified state before the fast path is trusted again.
+func _rebind_authority_watches() -> void:
+	_release_authority_watches()
+	var legacy := _legacy_motion_animation_player
+	var library := _legacy_motion_library_backup
+	var imported := _live_imported_animation_player()
+	var imported_root: Variant = (
+		_pilot_presentation.get_visual_root()
+		if _pilot_presentation != null and is_instance_valid(_pilot_presentation) else null
+	)
+	if (
+		legacy == null
+		or not is_instance_valid(legacy)
+		or library == null
+		or not is_instance_valid(library)
+		or imported == null
+		or not (imported_root is Node3D)
+		or not is_instance_valid(imported_root)
+		or not is_instance_valid(_body_pivot)
+	):
+		return
+	var changed := _invalidate_authority_fence
+	var restructured := _invalidate_authority_watches
+	# Hierarchy: a node entering or leaving anywhere under this Player.
+	var restructured_child := restructured.unbind(1)
+	_watch_authority_signal(self, &"child_entered_tree", restructured_child)
+	_watch_authority_signal(self, &"child_exiting_tree", restructured_child)
+	for node in find_children("*", "", true, false):
+		_watch_authority_signal(node, &"child_entered_tree", restructured_child)
+		_watch_authority_signal(node, &"child_exiting_tree", restructured_child)
+	# Fallback render hierarchy: every mesh the imported suit must keep hidden.
+	for candidate in _body_pivot.find_children("*", "MeshInstance3D", true, false):
+		if not _pilot_presentation.is_ancestor_of(candidate):
+			_watch_authority_signal(candidate, &"visibility_changed", changed)
+	var refined_core := _body_pivot.get_node_or_null("RefinedPilotCore")
+	if refined_core != null:
+		_watch_authority_signal(refined_core, &"visibility_changed", changed)
+	# Legacy recovery library, its clip roster and each clip's content.
+	_watch_authority_signal(legacy, &"animation_list_changed", restructured)
+	_watch_authority_signal(legacy, &"animation_libraries_updated", restructured)
+	_watch_authority_signal(legacy, &"script_changed", changed)
+	_watch_authority_signal(library, &"animation_added", restructured_child)
+	_watch_authority_signal(library, &"animation_removed", restructured_child)
+	_watch_authority_signal(library, &"animation_renamed", restructured.unbind(2))
+	_watch_authority_signal(library, &"changed", changed)
+	for clip_name in PILOT_MOTION_CLIPS:
+		_watch_authority_signal(library.get_animation(clip_name), &"changed", changed)
+	_fence_imported_player = imported
+	_fence_imported_root = imported_root as Node3D
+	_fence_imported_parts = get_pilot_visual_parts()
+	_fence_legacy_root_node = _legacy_motion_player_contract.get(
+		"root_node", NodePath("__missing__")
+	)
+	_fence_legacy_root_motion_track = _legacy_motion_player_contract.get(
+		"root_motion_track", NodePath("__missing__")
+	)
+	_fence_legacy_root_motion_local = bool(
+		_legacy_motion_player_contract.get("root_motion_local", false)
+	)
+	_fence_legacy_deterministic = bool(_legacy_motion_player_contract.get("deterministic", false))
+	_fence_legacy_callback_method = int(_legacy_motion_player_contract.get("callback_method", -1))
+	_fence_legacy_callback_discrete = int(
+		_legacy_motion_player_contract.get("callback_discrete", -1)
+	)
+	_fence_legacy_process_mode = int(_legacy_motion_player_contract.get("process_mode", -1))
+	_fence_legacy_script_id = int(_legacy_motion_player_contract.get("script_id", -1))
+	_authority_watch_library_id = _legacy_motion_library_id
+	_authority_watch_stale = false
 
 
 func _advance_pilot_integrity_probe(delta: float) -> bool:
@@ -3078,6 +3290,11 @@ func _fallback_motion_authority_is_healthy() -> bool:
 ## bounded 0.2-second automatic integrity probe.
 func validate_pilot_motion_authority() -> bool:
 	_pilot_integrity_probe_elapsed = 0.0
+	# The public fence never trusts a standing verification: re-verify the whole
+	# Player contract and have the presentation re-run its complete live audit.
+	_authority_fence_clean = false
+	if _pilot_presentation != null and is_instance_valid(_pilot_presentation):
+		_pilot_presentation.request_complete_live_probe()
 	if not _ensure_motion_authority(true):
 		return false
 	if not _repair_cached_motion_state(true):
@@ -3349,12 +3566,12 @@ func _update_grounded_foot_placement() -> void:
 		or not is_on_floor()
 		or _motion_state not in [MOTION_IDLE, MOTION_WALK, MOTION_RUN, MOTION_LANDING_RECOVERY]
 	):
-		_pilot_presentation.clear_foot_placement(generation, &"grounded_state_inactive")
+		_pilot_presentation.release_foot_placement(generation, &"grounded_state_inactive")
 		return
 	if _pilot_presentation.is_foot_support_sampling_gated():
 		# Gated foot IK (far from the camera, remote body on a headless peer,
 		# shaking deck) only blends out, so cast no ankle rays for it.
-		_pilot_presentation.apply_foot_placement({
+		_pilot_presentation.step_foot_placement({
 			"physics_frame": Engine.get_physics_frames(),
 			"motion_state": _motion_state,
 			"movement_up": _get_movement_up_direction(),
@@ -3363,7 +3580,7 @@ func _update_grounded_foot_placement() -> void:
 		return
 	var anchors := _pilot_presentation.get_animated_foot_anchors()
 	if anchors.size() != 2 or get_world_3d() == null:
-		_pilot_presentation.clear_foot_placement(generation, &"foot_anchors_unavailable")
+		_pilot_presentation.release_foot_placement(generation, &"foot_anchors_unavailable")
 		return
 	var movement_up := _get_movement_up_direction()
 	var collision_transform := _get_interior_collision_transform()
@@ -3401,7 +3618,7 @@ func _update_grounded_foot_placement() -> void:
 				"position": carried_transform * (support_position as Vector3),
 				"normal": (carried_transform.basis * (support_normal as Vector3)).normalized(),
 			}
-	_pilot_presentation.apply_foot_placement({
+	_pilot_presentation.step_foot_placement({
 		"physics_frame": Engine.get_physics_frames(),
 		"motion_state": _motion_state,
 		"movement_up": movement_up,
@@ -3548,7 +3765,7 @@ func _set_and_advance_motion_state(
 		and is_instance_valid(_motion_animation_player)
 		and _motion_animation_player.assigned_animation == state
 		and _motion_animation_player.is_playing()
-		and _imported_motion_authority_needs_no_repair()
+		and (_authority_fence_holds() or _imported_motion_authority_needs_no_repair())
 	):
 		_motion_playback_rate = playback_rate
 		_motion_animation_player.speed_scale = playback_rate
@@ -3573,7 +3790,7 @@ func _set_motion_state(
 		and _pilot_presentation != null
 		and is_instance_valid(_pilot_presentation)
 	):
-		_pilot_presentation.clear_foot_placement(
+		_pilot_presentation.release_foot_placement(
 			_pilot_presentation.get_foot_placement_attachment_generation(),
 			&"motion_state_inactive"
 		)
@@ -3624,7 +3841,7 @@ func _set_motion_state(
 		# The immediate clip sample can re-key the pelvis after the clear above.
 		# Reapply its residual correction before this state change can render;
 		# duplicate clears in one physics frame do not advance the release twice.
-		_pilot_presentation.clear_foot_placement(
+		_pilot_presentation.release_foot_placement(
 			_pilot_presentation.get_foot_placement_attachment_generation(),
 			&"motion_state_sampled"
 		)

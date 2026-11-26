@@ -224,6 +224,13 @@ const FORBIDDEN_AUTHORITY_TYPES := [
 	"NavigationAgent3D",
 ]
 
+# Source-file digests, re-read only when a file's size or modified time changes.
+static var _file_sha256_cache: Dictionary = {}
+# Portable source signature of a mesh, keyed by the signature of the exact raw
+# content it was derived from. Every instance still signs its own freshly loaded
+# raw content; only the per-vertex canonicalisation is shared.
+static var _portable_mesh_signature_cache: Dictionary = {}
+
 var _import_root: Node3D
 var _visual_root: Node3D
 var _rig_root: Node3D
@@ -236,10 +243,14 @@ var _skinned_meshes: Array[MeshInstance3D] = []
 # authority checks still observe the live graph on each runtime probe.
 var _mesh_signature_cache: Dictionary = {}
 var _animation_signature_cache: Dictionary = {}
+# Per-key content of each clip, kept only while `_build_once()` signs every clip
+# twice (before and after its track paths are retargeted).
+var _animation_key_content_cache: Dictionary = {}
 # Cache material metadata only; signatures still read every live storage value.
 var _material_property_names_cache: Dictionary = {}
 var _force_resource_scan := true
 var _built := false
+var _built_contract_captured := false
 var _local_observer_culled := false
 var _integrity_contract: Dictionary = {}
 var _canonical_resource_contract: Dictionary = {}
@@ -257,9 +268,22 @@ var _last_pelvis_release_physics_frame := -1
 var _last_pelvis_animation_name := StringName()
 var _last_pelvis_animation_time := -INF
 var _foot_ik: PilotFootIKScript = PilotFootIKScript.new()
+# Live integrity monitor. Armed by a passing audit; a watched change signal marks
+# it dirty, which sends the next live probe back through the complete audit.
+var _live_monitor_armed := false
+var _live_monitor_dirty := true
+var _live_watch_stale := true
+var _live_watch_connections: Array = []
+var _live_sweep_cursor := 0
+var _live_node_records: Array = []
+var _live_material_records: Array = []
+var _live_animation_records: Array = []
+var _live_mesh_records: Array = []
+var _manifest_cache: Dictionary = {}
 
 
 func _enter_tree() -> void:
+	_release_live_watches()
 	_clear_material_property_names_cache()
 	_mesh_signature_cache.clear()
 	_animation_signature_cache.clear()
@@ -280,6 +304,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	_release_live_watches()
 	_clear_material_property_names_cache()
 	_restore_visual_pelvis_source()
 	_foot_ik.release(
@@ -345,11 +370,21 @@ func _build_once() -> void:
 	_animation_player = _import_root.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if _skeleton != null:
 		_skeleton.tree_exiting.connect(_on_skeleton_tree_exiting)
+	# Both captures run in this one synchronous build over the same freshly
+	# loaded resources, starting from empty caches. Everything is therefore
+	# signed here at least once, and the integrity capture may reuse what the
+	# source capture just signed wherever its guard is unchanged. The animation
+	# clips retargeted in between invalidate their own entries and are signed
+	# again, reusing only their guard-verified key content.
+	_force_resource_scan = false
 	_capture_source_resource_contract()
 	_normalize_runtime_names()
 	_attach_rigid_harness_release()
 	_collect_skinned_meshes()
 	_capture_integrity_contract()
+	_built_contract_captured = true
+	_animation_key_content_cache.clear()
+	_force_resource_scan = true
 
 
 func _capture_source_resource_contract() -> void:
@@ -410,10 +445,7 @@ func _capture_source_resource_contract() -> void:
 	}
 	_canonical_resource_contract = {
 		"source_asset_path": ASSET_PATH,
-		"asset_sha256": (
-			FileAccess.get_sha256(ASSET_PATH)
-			if FileAccess.file_exists(ASSET_PATH) else ""
-		),
+		"asset_sha256": _file_sha256(ASSET_PATH),
 		"mesh_source_path": suit.mesh.resource_path,
 		"skin_source_path": suit.skin.resource_path,
 		"rigid_harness_mesh_source_path": harness_release.mesh.resource_path,
@@ -702,14 +734,7 @@ func _capture_integrity_contract() -> void:
 		"animation_callback_discrete": _animation_player.callback_mode_discrete,
 		"animation_active": _animation_player.active,
 		"animation_contract": animation_contract,
-		"asset_sha256": (
-			FileAccess.get_sha256(ASSET_PATH)
-			if FileAccess.file_exists(ASSET_PATH) else ""
-		),
-		"source_sha256": (
-			FileAccess.get_sha256(SOURCE_PATH)
-			if FileAccess.file_exists(SOURCE_PATH) else ""
-		),
+		"asset_sha256": _file_sha256(ASSET_PATH),
 	}
 
 
@@ -722,14 +747,18 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 	# editor/development assertion; exported builds retain the manifest and the
 	# exact live resource/content contract below.
 	if _force_resource_scan and FileAccess.file_exists(ASSET_PATH) and FileAccess.file_exists(SOURCE_PATH):
-		if FileAccess.get_sha256(ASSET_PATH) != str(_integrity_contract.get("asset_sha256", "")):
+		if _file_sha256(ASSET_PATH) != str(_integrity_contract.get("asset_sha256", "")):
 			errors.append("checked-in pilot GLB changed after contract capture")
 		if (
-			FileAccess.get_sha256(ASSET_PATH) != EXPECTED_ASSET_SHA256
-			or FileAccess.get_sha256(SOURCE_PATH) != EXPECTED_SOURCE_SHA256
+			_file_sha256(ASSET_PATH) != EXPECTED_ASSET_SHA256
+			or _file_sha256(SOURCE_PATH) != EXPECTED_SOURCE_SHA256
 		):
 			errors.append("pilot Blender source or runtime GLB hash drift")
-	var manifest := _read_manifest()
+	# Only an explicit audit re-reads the manifest; the live probe reuses the
+	# copy that audit parsed, so play never touches the disk on a timer.
+	if _force_resource_scan or _manifest_cache.is_empty():
+		_manifest_cache = _read_manifest()
+	var manifest := _manifest_cache
 	if (
 		str(manifest.get("glb_sha256", "")) != EXPECTED_ASSET_SHA256
 		or str(manifest.get("blend_sha256", "")) != EXPECTED_SOURCE_SHA256
@@ -841,7 +870,77 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 		or _mesh_signature(suit.mesh) != str(_integrity_contract.get("mesh_signature", ""))
 	):
 		errors.append("PilotSuit mesh resource or content drift")
+	if not _suit_render_state_matches(suit):
+		errors.append("PilotSuit deformation target or render-state drift")
+	if suit.skin == null or (
+		suit.skin.get_instance_id() != int(_integrity_contract.get("skin_instance_id", 0))
+		or suit.skin.resource_path != str(_integrity_contract.get("skin_path", ""))
+		or _skin_contract(suit.skin) != _integrity_contract.get("bind_contract", [])
+	):
+		errors.append("PilotSuit Skin resource or bind contract drift")
+	if is_instance_valid(_skeleton) and _skeleton_rest_contract(_skeleton) != _integrity_contract.get("rest_contract", []):
+		errors.append("PilotSkeleton rest or topology contract drift")
+	if is_instance_valid(_skeleton) and _has_effective_bone_pose_override(_skeleton):
+		errors.append("PilotSkeleton contains a persistent global-pose override")
+	if is_instance_valid(_skeleton) and not _skeleton_processing_matches():
+		errors.append("PilotSkeleton deformation processing drift")
+	if suit.mesh != null:
+		var expected_materials := _integrity_contract.get("material_contract", []) as Array
+		if suit.mesh.get_surface_count() != expected_materials.size():
+			errors.append("PilotSuit material surface roster drift")
+		else:
+			for surface_index in suit.mesh.get_surface_count():
+				var material := suit.get_active_material(surface_index)
+				var expected_material := expected_materials[surface_index] as Dictionary
+				if (
+					material == null
+					or material.get_instance_id() != int(expected_material.get("instance_id", 0))
+					or material.resource_path != str(expected_material.get("path", ""))
+					or material.resource_name != str(expected_material.get("name", ""))
+					or _resource_signature(material) != str(expected_material.get("signature", ""))
+				):
+					errors.append("PilotSuit active material drift at surface %d" % surface_index)
+
+	var harness_material := (
+		_harness_release.get_active_material(0)
+		if is_instance_valid(_harness_release) else null
+	)
 	if (
+		not _harness_attachment_state_matches()
+		or _mesh_signature(_harness_release.mesh)
+			!= str(_integrity_contract.get("harness_mesh_signature", ""))
+		or _resource_signature(harness_material)
+			!= str(_integrity_contract.get("harness_material_signature", ""))
+	):
+		errors.append("rigid harness-release attachment contract drift")
+
+	var animation_players := find_children("*", "AnimationPlayer", true, false)
+	if animation_players.size() != 1 or animation_players[0] != _animation_player:
+		errors.append("pilot must own exactly one imported AnimationPlayer")
+	if not is_instance_valid(_animation_player):
+		return
+	if not _animation_player_sampling_matches():
+		errors.append("imported AnimationPlayer sampling contract drift")
+	var library := _animation_player.get_animation_library(&"")
+	if library == null or library.get_instance_id() != int(_integrity_contract.get("animation_library_id", 0)):
+		errors.append("imported AnimationLibrary identity drift")
+	var expected_animations := _integrity_contract.get("animation_contract", {}) as Dictionary
+	if _animation_player.get_animation_list().size() != expected_animations.size():
+		errors.append("imported animation roster drift")
+	for clip_name in expected_animations:
+		var animation := _animation_player.get_animation(clip_name)
+		var expected_animation := expected_animations[clip_name] as Dictionary
+		if (
+			animation == null
+			or animation.get_instance_id() != int(expected_animation.get("instance_id", 0))
+			or animation.resource_path != str(expected_animation.get("path", ""))
+			or _animation_signature(animation) != str(expected_animation.get("signature", ""))
+		):
+			errors.append("imported animation resource or track drift: %s" % clip_name)
+
+
+func _suit_render_state_matches(suit: MeshInstance3D) -> bool:
+	return not (
 		suit.skeleton != _integrity_contract.get("suit_skeleton_path", NodePath())
 		or suit.get_node_or_null(suit.skeleton) != _skeleton
 		or (suit.material_override.get_instance_id() if suit.material_override != null else 0)
@@ -893,19 +992,11 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 		)
 		or suit.visibility_range_fade_mode
 			!= int(_integrity_contract.get("suit_visibility_range_fade_mode", -1))
-	):
-		errors.append("PilotSuit deformation target or render-state drift")
-	if suit.skin == null or (
-		suit.skin.get_instance_id() != int(_integrity_contract.get("skin_instance_id", 0))
-		or suit.skin.resource_path != str(_integrity_contract.get("skin_path", ""))
-		or _skin_contract(suit.skin) != _integrity_contract.get("bind_contract", [])
-	):
-		errors.append("PilotSuit Skin resource or bind contract drift")
-	if is_instance_valid(_skeleton) and _skeleton_rest_contract(_skeleton) != _integrity_contract.get("rest_contract", []):
-		errors.append("PilotSkeleton rest or topology contract drift")
-	if is_instance_valid(_skeleton) and _has_effective_bone_pose_override(_skeleton):
-		errors.append("PilotSkeleton contains a persistent global-pose override")
-	if is_instance_valid(_skeleton) and (
+	)
+
+
+func _skeleton_processing_matches() -> bool:
+	return not (
 		_skeleton.show_rest_only
 			!= bool(_integrity_contract.get("skeleton_show_rest_only", true))
 		or not is_equal_approx(
@@ -916,37 +1007,20 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 			!= bool(_integrity_contract.get("skeleton_animate_physical_bones", false))
 		or _skeleton.modifier_callback_mode_process
 			!= int(_integrity_contract.get("skeleton_modifier_callback", -1))
-	):
-		errors.append("PilotSkeleton deformation processing drift")
-	if suit.mesh != null:
-		var expected_materials := _integrity_contract.get("material_contract", []) as Array
-		if suit.mesh.get_surface_count() != expected_materials.size():
-			errors.append("PilotSuit material surface roster drift")
-		else:
-			for surface_index in suit.mesh.get_surface_count():
-				var material := suit.get_active_material(surface_index)
-				var expected_material := expected_materials[surface_index] as Dictionary
-				if (
-					material == null
-					or material.get_instance_id() != int(expected_material.get("instance_id", 0))
-					or material.resource_path != str(expected_material.get("path", ""))
-					or material.resource_name != str(expected_material.get("name", ""))
-					or _resource_signature(material) != str(expected_material.get("signature", ""))
-				):
-					errors.append("PilotSuit active material drift at surface %d" % surface_index)
-
-	var harness_material := (
-		_harness_release.get_active_material(0)
-		if is_instance_valid(_harness_release) else null
 	)
-	if (
-		not is_instance_valid(_harness_release_attachment)
-		or _harness_release_attachment.get_parent() != _skeleton
+
+
+## Everything in the rigid harness-release contract except resource content.
+func _harness_attachment_state_matches() -> bool:
+	if not is_instance_valid(_harness_release_attachment) or not is_instance_valid(_harness_release):
+		return false
+	var harness_material := _harness_release.get_active_material(0)
+	return not (
+		_harness_release_attachment.get_parent() != _skeleton
 		or _harness_release_attachment.bone_name
 			!= StringName(_integrity_contract.get("harness_bone_name", &""))
 		or _harness_release_attachment.use_external_skeleton
 			!= bool(_integrity_contract.get("harness_external_skeleton", true))
-		or not is_instance_valid(_harness_release)
 		or _harness_release.get_parent() != _harness_release_attachment
 		or _harness_release.skin != null
 		or not _harness_release.skeleton.is_empty()
@@ -955,27 +1029,19 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 			!= int(_integrity_contract.get("harness_mesh_instance_id", 0))
 		or _harness_release.mesh.resource_path
 			!= str(_integrity_contract.get("harness_mesh_path", ""))
-		or _mesh_signature(_harness_release.mesh)
-			!= str(_integrity_contract.get("harness_mesh_signature", ""))
 		or harness_material == null
 		or harness_material.get_instance_id()
 			!= int(_integrity_contract.get("harness_material_instance_id", 0))
 		or harness_material.resource_path
 			!= str(_integrity_contract.get("harness_material_path", ""))
-		or _resource_signature(harness_material)
-			!= str(_integrity_contract.get("harness_material_signature", ""))
 		or _harness_release.layers != get_expected_suit_render_layers()
 		or _harness_release.cast_shadow
 			!= int(_integrity_contract.get("harness_cast_shadow", 0))
-	):
-		errors.append("rigid harness-release attachment contract drift")
+	)
 
-	var animation_players := find_children("*", "AnimationPlayer", true, false)
-	if animation_players.size() != 1 or animation_players[0] != _animation_player:
-		errors.append("pilot must own exactly one imported AnimationPlayer")
-	if not is_instance_valid(_animation_player):
-		return
-	if (
+
+func _animation_player_sampling_matches() -> bool:
+	return not (
 		_animation_player.root_node
 			!= _integrity_contract.get("animation_root_node", NodePath())
 		or _animation_player.root_motion_track
@@ -992,24 +1058,290 @@ func _append_integrity_errors(errors: PackedStringArray) -> void:
 			!= int(_integrity_contract.get("animation_callback_discrete", -1))
 		or _animation_player.active
 			!= bool(_integrity_contract.get("animation_active", false))
+	)
+
+
+## Cheap periodic integrity probe for the owning Player.
+##
+## `get_asset_audit_report()` remains the only authority that can declare this
+## presentation invalid. Once an audit has passed, the monitor is armed and this
+## probe only has to establish that nothing can have changed that verdict:
+##
+## - every engine change signal on the audited hierarchy and resources marks the
+##   monitor dirty, and a dirty (or never armed) monitor re-runs the complete
+##   live audit;
+## - node, render, driver and identity state that changes without a signal is
+##   compared against the captured contract on every probe;
+## - resource content the engine can change silently (material parameters,
+##   animation keys, rest and bind poses) is re-signed one resource per probe,
+##   so the whole set is revisited every few seconds without a frame spike.
+##
+## Any doubt falls back to the complete live audit, so the probe can never
+## reject on its own. It reads no file and downloads no mesh buffer.
+func probe_live_integrity() -> bool:
+	if (
+		_live_monitor_armed
+		and not _live_monitor_dirty
+		and is_inside_tree()
+		and _live_invariants_hold()
+		and _advance_live_sweep()
 	):
-		errors.append("imported AnimationPlayer sampling contract drift")
+		return true
+	return bool(get_asset_audit_report(false).get("valid", false))
+
+
+## Makes the next live probe re-run the complete live audit.
+func request_complete_live_probe() -> void:
+	_live_monitor_dirty = true
+
+
+func _mark_live_monitor_dirty() -> void:
+	_live_monitor_dirty = true
+
+
+func _mark_live_watches_stale() -> void:
+	_live_monitor_dirty = true
+	_live_watch_stale = true
+
+
+func _watch_live_signal(source: Object, signal_name: StringName, handler: Callable) -> void:
+	if source == null or not source.has_signal(signal_name):
+		return
+	if not source.is_connected(signal_name, handler):
+		source.connect(signal_name, handler)
+	_live_watch_connections.append([source.get_instance_id(), signal_name, handler])
+
+
+func _release_live_watches() -> void:
+	for watch: Array in _live_watch_connections:
+		var source := instance_from_id(int(watch[0]))
+		if source != null and source.is_connected(watch[1], watch[2]):
+			source.disconnect(watch[1], watch[2])
+	_live_watch_connections.clear()
+	_live_node_records.clear()
+	_live_material_records.clear()
+	_live_animation_records.clear()
+	_live_mesh_records.clear()
+	_live_watch_stale = true
+	_live_monitor_dirty = true
+	_live_monitor_armed = false
+
+
+## Called only when an audit has just passed.
+func _arm_live_monitor() -> void:
+	if not is_inside_tree() or _integrity_contract.is_empty():
+		_live_monitor_armed = false
+		return
+	if _live_watch_stale:
+		_rebind_live_watches()
+	_live_monitor_armed = not _live_watch_stale
+	_live_monitor_dirty = _live_watch_stale
+
+
+func _rebind_live_watches() -> void:
+	_release_live_watches()
+	var suit := get_node_or_null(
+		"PilotMotionImport/PilotArt/PilotRig/PilotSkeleton/PilotSuit"
+	) as MeshInstance3D
+	if (
+		suit == null or suit.mesh == null or suit.skin == null
+		or not is_instance_valid(_skeleton)
+		or not is_instance_valid(_animation_player)
+		or not is_instance_valid(_harness_release)
+		or _harness_release.mesh == null
+	):
+		return
 	var library := _animation_player.get_animation_library(&"")
-	if library == null or library.get_instance_id() != int(_integrity_contract.get("animation_library_id", 0)):
-		errors.append("imported AnimationLibrary identity drift")
+	if library == null:
+		return
+	var changed := _mark_live_monitor_dirty
+	var restructured := _mark_live_watches_stale
+	var restructured_child := restructured.unbind(1)
+	var expected_nodes := _integrity_contract.get("node_contract", {}) as Dictionary
+	_watch_live_signal(self, &"child_entered_tree", restructured_child)
+	_watch_live_signal(self, &"child_exiting_tree", restructured_child)
+	_watch_live_signal(self, &"renamed", changed)
+	_watch_live_signal(self, &"visibility_changed", changed)
+	for relative_path in EXPECTED_NODE_PATHS:
+		var node := get_node_or_null(NodePath(relative_path))
+		if node == null or not expected_nodes.has(relative_path):
+			_release_live_watches()
+			return
+		_watch_live_signal(node, &"child_entered_tree", restructured_child)
+		_watch_live_signal(node, &"child_exiting_tree", restructured_child)
+		_watch_live_signal(node, &"renamed", restructured)
+		_watch_live_signal(node, &"script_changed", changed)
+		_watch_live_signal(node, &"visibility_changed", changed)
+		_live_node_records.append([node, expected_nodes[relative_path]])
+	# The engine's internal compatibility simulator is outside the path roster.
+	for child in _skeleton.get_children(true):
+		_watch_live_signal(child, &"child_entered_tree", restructured_child)
+		_watch_live_signal(child, &"script_changed", changed)
+	_watch_live_signal(_skeleton, &"bone_enabled_changed", changed.unbind(1))
+	_watch_live_signal(_skeleton, &"show_rest_only_changed", changed)
+	_watch_live_signal(suit.skin, &"changed", changed)
+	for mesh: Mesh in [suit.mesh, _harness_release.mesh]:
+		_watch_live_signal(mesh, &"changed", changed)
+		_live_mesh_records.append([mesh, _mesh_shape_guard(mesh)])
+	var expected_materials := _integrity_contract.get("material_contract", []) as Array
+	for surface_index in suit.mesh.get_surface_count():
+		if surface_index >= expected_materials.size():
+			_release_live_watches()
+			return
+		var material := suit.get_active_material(surface_index)
+		var expected_material := expected_materials[surface_index] as Dictionary
+		_watch_live_signal(material, &"changed", changed)
+		_watch_live_signal(material, &"property_list_changed", changed)
+		_live_material_records.append([
+			suit, surface_index, int(expected_material.get("instance_id", 0)),
+			str(expected_material.get("signature", "")),
+		])
+	var harness_material := _harness_release.get_active_material(0)
+	_watch_live_signal(harness_material, &"changed", changed)
+	_watch_live_signal(harness_material, &"property_list_changed", changed)
+	_live_material_records.append([
+		_harness_release, 0, int(_integrity_contract.get("harness_material_instance_id", 0)),
+		str(_integrity_contract.get("harness_material_signature", "")),
+	])
+	_watch_live_signal(_animation_player, &"animation_list_changed", restructured)
+	_watch_live_signal(_animation_player, &"animation_libraries_updated", restructured)
+	_watch_live_signal(library, &"animation_added", restructured_child)
+	_watch_live_signal(library, &"animation_removed", restructured_child)
+	_watch_live_signal(library, &"animation_renamed", restructured.unbind(2))
+	_watch_live_signal(library, &"changed", changed)
 	var expected_animations := _integrity_contract.get("animation_contract", {}) as Dictionary
-	if _animation_player.get_animation_list().size() != expected_animations.size():
-		errors.append("imported animation roster drift")
 	for clip_name in expected_animations:
 		var animation := _animation_player.get_animation(clip_name)
 		var expected_animation := expected_animations[clip_name] as Dictionary
+		_watch_live_signal(animation, &"changed", changed)
+		_live_animation_records.append([
+			clip_name, int(expected_animation.get("instance_id", 0)),
+			str(expected_animation.get("signature", "")),
+		])
+	_live_watch_stale = false
+
+
+## Signal-free state, compared against the captured contract on every probe.
+func _live_invariants_hold() -> bool:
+	if (
+		name != &"PilotSkinnedPresentation"
+		or not visible
+		or not is_visible_in_tree()
+		or top_level
+		or not transform.is_equal_approx(Transform3D.IDENTITY)
+		or _integrity_contract.is_empty()
+		or not is_instance_valid(_import_root)
+		or not is_instance_valid(_visual_root)
+		or not is_instance_valid(_rig_root)
+		or not is_instance_valid(_skeleton)
+		or not is_instance_valid(_animation_player)
+		or _skinned_meshes.size() != 1
+		or not is_instance_valid(_skinned_meshes[0])
+	):
+		return false
+	for record: Array in _live_node_records:
+		var node := record[0] as Node
+		var expected := record[1] as Dictionary
+		if not is_instance_valid(node):
+			return false
+		var parent := node.get_parent()
 		if (
-			animation == null
-			or animation.get_instance_id() != int(expected_animation.get("instance_id", 0))
-			or animation.resource_path != str(expected_animation.get("path", ""))
-			or _animation_signature(animation) != str(expected_animation.get("signature", ""))
+			parent == null
+			or parent.get_instance_id() != int(expected.get("parent_id", 0))
+			or node.process_mode != int(expected.get("process_mode", -1))
+			or (node.get_script().get_instance_id() if node.get_script() != null else 0)
+				!= int(expected.get("script_id", 0))
 		):
-			errors.append("imported animation resource or track drift: %s" % clip_name)
+			return false
+		if node is Node3D:
+			var node_3d := node as Node3D
+			if (
+				node_3d.top_level != bool(expected.get("top_level", false))
+				or node_3d.visible != bool(expected.get("visible", false))
+				or node_3d.visibility_parent
+					!= expected.get("visibility_parent", NodePath("__missing__"))
+				or (
+					not (node_3d is BoneAttachment3D)
+					and not node_3d.transform.is_equal_approx(
+						expected.get("transform", Transform3D.IDENTITY)
+					)
+				)
+			):
+				return false
+	for source_node: Node3D in [_visual_root, _rig_root, _skeleton]:
+		if not source_node.transform.is_equal_approx(Transform3D.IDENTITY):
+			return false
+	var suit := _skinned_meshes[0]
+	if (
+		suit.mesh == null
+		or suit.mesh.get_instance_id() != int(_integrity_contract.get("mesh_instance_id", 0))
+		or suit.skin == null
+		or suit.skin.get_instance_id() != int(_integrity_contract.get("skin_instance_id", 0))
+		or not _suit_render_state_matches(suit)
+		or not _skeleton_processing_matches()
+		or not _harness_attachment_state_matches()
+		or not _animation_player_sampling_matches()
+		or _animation_player.callback_mode_process
+			!= AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	):
+		return false
+	for record: Array in _live_material_records:
+		var owner_mesh := record[0] as MeshInstance3D
+		if not is_instance_valid(owner_mesh):
+			return false
+		var material := owner_mesh.get_active_material(int(record[1]))
+		if material == null or material.get_instance_id() != int(record[2]):
+			return false
+	var library := _animation_player.get_animation_library(&"")
+	if (
+		library == null
+		or library.get_instance_id() != int(_integrity_contract.get("animation_library_id", 0))
+	):
+		return false
+	for record: Array in _live_animation_records:
+		var animation := _animation_player.get_animation(record[0])
+		if animation == null or animation.get_instance_id() != int(record[1]):
+			return false
+	for record: Array in _live_mesh_records:
+		var mesh := record[0] as Mesh
+		if mesh == null or _mesh_shape_guard(mesh) != record[1]:
+			return false
+	return true
+
+
+## Mesh state that can be read without downloading any vertex buffer.
+func _mesh_shape_guard(mesh: Mesh) -> Array:
+	var guard := [
+		mesh.get_surface_count(), mesh.get_blend_shape_mode(), mesh.get_blend_shape_count(),
+		mesh.get_aabb(), mesh.custom_aabb,
+	]
+	if mesh is ArrayMesh:
+		var shadow := (mesh as ArrayMesh).shadow_mesh
+		guard.append(shadow.get_instance_id() if shadow != null else 0)
+	return guard
+
+
+## Re-signs one silently mutable resource per probe, round-robin.
+func _advance_live_sweep() -> bool:
+	var material_count := _live_material_records.size()
+	var animation_count := _live_animation_records.size()
+	var cursor := _live_sweep_cursor % (material_count + animation_count + 1)
+	_live_sweep_cursor = cursor + 1
+	_force_resource_scan = false
+	if cursor < material_count:
+		var record := _live_material_records[cursor] as Array
+		var material := (record[0] as MeshInstance3D).get_active_material(int(record[1]))
+		return _resource_signature(material) == str(record[3])
+	if cursor < material_count + animation_count:
+		var record := _live_animation_records[cursor - material_count] as Array
+		var animation := _animation_player.get_animation(record[0])
+		return animation != null and _animation_signature(animation) == str(record[2])
+	var suit := _skinned_meshes[0]
+	return (
+		_skin_contract(suit.skin) == _integrity_contract.get("bind_contract", [])
+		and _skeleton_rest_contract(_skeleton) == _integrity_contract.get("rest_contract", [])
+		and not _has_effective_bone_pose_override(_skeleton)
+	)
 
 
 func _is_engine_compat_simulator(node: Node) -> bool:
@@ -1025,6 +1357,18 @@ func _is_engine_compat_simulator(node: Node) -> bool:
 		and _skeleton.get_children(true).has(node)
 		and not _skeleton.get_children(false).has(node)
 	)
+
+
+static func _file_sha256(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var stamp := [FileAccess.get_modified_time(path), FileAccess.get_size(path)]
+	var cached: Variant = _file_sha256_cache.get(path)
+	if cached is Array and (cached as Array)[0] == stamp:
+		return str((cached as Array)[1])
+	var digest := FileAccess.get_sha256(path)
+	_file_sha256_cache[path] = [stamp, digest]
+	return digest
 
 
 func _read_manifest() -> Dictionary:
@@ -1212,6 +1556,12 @@ func _mesh_signature(mesh: Mesh, portable_source: bool = false) -> String:
 	var cached: Dictionary = _mesh_signature_cache.get(instance_id, {})
 	if not portable_source and not _force_resource_scan and cached.get("guard") == guard:
 		return str(cached.signature)
+	var raw_signature := ""
+	if portable_source:
+		raw_signature = _mesh_signature(mesh)
+		var portable: Variant = _portable_mesh_signature_cache.get(raw_signature)
+		if portable is String and not raw_signature.is_empty():
+			return portable
 	var invalidate := _invalidate_mesh_signature.bind(instance_id)
 	if not mesh.changed.is_connected(invalidate):
 		mesh.changed.connect(invalidate)
@@ -1256,6 +1606,8 @@ func _mesh_signature(mesh: Mesh, portable_source: bool = false) -> String:
 	var signature := _variant_sha256(signature_domain, content)
 	if not portable_source:
 		_mesh_signature_cache[instance_id] = {"guard": guard, "signature": signature}
+	elif not raw_signature.is_empty() and not signature.is_empty():
+		_portable_mesh_signature_cache[raw_signature] = signature
 	return signature
 
 
@@ -1268,19 +1620,22 @@ func _invalidate_animation_signature(instance_id: int) -> void:
 
 
 func _canonical_source_surface_arrays(surface_arrays: Array) -> Array:
-	var canonical := surface_arrays.duplicate(true)
-	var normals := canonical[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	# Only the two direction arrays are rewritten, so only they are copied. Adding
+	# +0.0 is `_canonical_source_direction()`'s signed-zero fold: it turns -0.0
+	# into 0.0 and leaves every other value bit-identical.
+	var canonical := surface_arrays.duplicate()
+	var normals := (canonical[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
 	for normal_index in normals.size():
 		var normal := normals[normal_index]
 		normals[normal_index] = Vector3(
-			_canonical_source_direction(normal.x),
-			_canonical_source_direction(normal.y),
-			_canonical_source_direction(normal.z)
+			snappedf(normal.x, SOURCE_DIRECTION_PRECISION) + 0.0,
+			snappedf(normal.y, SOURCE_DIRECTION_PRECISION) + 0.0,
+			snappedf(normal.z, SOURCE_DIRECTION_PRECISION) + 0.0
 		)
 	canonical[Mesh.ARRAY_NORMAL] = normals
-	var tangents := canonical[Mesh.ARRAY_TANGENT] as PackedFloat32Array
+	var tangents := (canonical[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
 	for tangent_index in tangents.size():
-		tangents[tangent_index] = _canonical_source_direction(tangents[tangent_index])
+		tangents[tangent_index] = snappedf(tangents[tangent_index], SOURCE_DIRECTION_PRECISION) + 0.0
 	canonical[Mesh.ARRAY_TANGENT] = tangents
 	return canonical
 
@@ -1318,6 +1673,17 @@ func _animation_signature(animation: Animation) -> String:
 		"step": animation.step,
 		"tracks": [],
 	}
+	# The guard above carries every key time, transition and value, so equal
+	# guards mean the per-key content built for the previous signing is current.
+	var key_cache: Dictionary = _animation_key_content_cache.get(instance_id, {})
+	var reusable_keys: Array = []
+	if (
+		not _force_resource_scan
+		and key_cache.get("guard") == guard
+		and (key_cache.tracks as Array).size() == animation.get_track_count()
+	):
+		reusable_keys = key_cache.tracks as Array
+	var built_keys := []
 	for track_index in animation.get_track_count():
 		var track := {
 			"type": animation.track_get_type(track_index),
@@ -1328,13 +1694,19 @@ func _animation_signature(animation: Animation) -> String:
 			"loop_wrap": animation.track_get_interpolation_loop_wrap(track_index),
 			"keys": [],
 		}
-		for key_index in animation.track_get_key_count(track_index):
-			track.keys.append({
-				"time": animation.track_get_key_time(track_index, key_index),
-				"transition": animation.track_get_key_transition(track_index, key_index),
-				"value": animation.track_get_key_value(track_index, key_index),
-			})
+		if track_index < reusable_keys.size():
+			track.keys = reusable_keys[track_index]
+		else:
+			for key_index in animation.track_get_key_count(track_index):
+				track.keys.append({
+					"time": animation.track_get_key_time(track_index, key_index),
+					"transition": animation.track_get_key_transition(track_index, key_index),
+					"value": animation.track_get_key_value(track_index, key_index),
+				})
+		built_keys.append(track.keys)
 		content.tracks.append(track)
+	if _animation_key_content_cache.has(instance_id) or not _built_contract_captured:
+		_animation_key_content_cache[instance_id] = {"guard": guard, "tracks": built_keys}
 	var signature := _variant_sha256(&"pilot_animation_v2", content)
 	_animation_signature_cache[instance_id] = {"guard": guard, "signature": signature}
 	return signature
@@ -1493,6 +1865,10 @@ func get_asset_audit_report(full_resource_scan: bool = true) -> Dictionary:
 	var source_animation_paths := (
 		_canonical_resource_contract.get("animation_source_paths", {}) as Dictionary
 	).duplicate(true)
+	if errors.is_empty():
+		_arm_live_monitor()
+	else:
+		_live_monitor_armed = false
 
 	return {
 		"schema_version": SCHEMA_VERSION,
@@ -1677,7 +2053,12 @@ func get_foot_placement_attachment_generation() -> int:
 
 
 func get_foot_placement_snapshot() -> Dictionary:
-	return _foot_placement_snapshot.duplicate(true)
+	var snapshot := _foot_placement_snapshot.duplicate(true)
+	# Counted when read rather than on every physics tick.
+	snapshot["modifier_node_count"] = find_children(
+		"*", "SkeletonModifier3D", true, false
+	).size()
+	return snapshot
 
 
 ## True when this physics tick's foot IK is gated (beyond the camera distance,
@@ -1696,6 +2077,15 @@ func is_foot_support_sampling_gated() -> bool:
 ## it creates no modifier nodes, edits no animation resource, and has no body,
 ## collision, input, camera, traversal, or timing authority.
 func apply_foot_placement(sample: Variant, expected_attachment_generation: int) -> Dictionary:
+	var reason := step_foot_placement(sample, expected_attachment_generation)
+	return _foot_placement_result(
+		reason == &"foot_placement_inactive" or reason == &"foot_placement_applied", reason
+	)
+
+
+## Per-tick form of [method apply_foot_placement] for the owning Player: the same
+## solve, returning only the outcome reason instead of a detached result tree.
+func step_foot_placement(sample: Variant, expected_attachment_generation: int) -> StringName:
 	if (
 		not _foot_placement_attached
 		or not is_inside_tree()
@@ -1703,7 +2093,7 @@ func apply_foot_placement(sample: Variant, expected_attachment_generation: int) 
 		or not sample is Dictionary
 		or not is_instance_valid(_skeleton)
 	):
-		return _foot_placement_result(false, &"stale_foot_placement_attachment")
+		return &"stale_foot_placement_attachment"
 	var observation := sample as Dictionary
 	var physics_frame := int(observation.get("physics_frame", -1))
 	var motion_state := StringName(observation.get("motion_state", &""))
@@ -1717,7 +2107,7 @@ func apply_foot_placement(sample: Variant, expected_attachment_generation: int) 
 		or (movement_up as Vector3).is_zero_approx()
 		or not feet is Dictionary
 	):
-		return _foot_placement_result(false, &"invalid_foot_placement_sample")
+		return &"invalid_foot_placement_sample"
 	_last_foot_placement_physics_frame = physics_frame
 	# The blend can keep an old moving sole below the floor after the controller
 	# has already entered idle. Retain the sole guard only for that blend; the
@@ -1748,7 +2138,7 @@ func apply_foot_placement(sample: Variant, expected_attachment_generation: int) 
 			&"motion_state_inactive" if gate.is_empty() else gate,
 			physics_frame, motion_state
 		)
-		return _foot_placement_result(true, &"foot_placement_inactive")
+		return &"foot_placement_inactive"
 	# Every solve starts from the clip pose, never from last tick's IK.
 	_foot_ik.restore_leg_sources(_skeleton, leg_bones)
 	if motion_state == &"idle":
@@ -1873,20 +2263,26 @@ func apply_foot_placement(sample: Variant, expected_attachment_generation: int) 
 		"visual_pelvis_drop_m": _visual_pelvis_drop_m,
 		"ik_weight": _foot_ik.weight,
 		"toe_probe_count": _foot_ik.toe_probe_count,
-		"stance_weights": stance.duplicate(),
+		"stance_weights": stance,
 		"body_step_absorbed_m": body_step,
-		"feet": corrected_feet.duplicate(true),
-		"modifier_node_count": find_children("*", "SkeletonModifier3D", true, false).size(),
-	}.duplicate(true)
-	return _foot_placement_result(true, &"foot_placement_applied")
+		"feet": corrected_feet,
+	}
+	return &"foot_placement_applied"
 
 
 func clear_foot_placement(expected_attachment_generation: int, reason: StringName) -> Dictionary:
+	if release_foot_placement(expected_attachment_generation, reason):
+		return _foot_placement_result(true, &"foot_placement_cleared")
+	return _foot_placement_result(false, &"stale_foot_placement_attachment")
+
+
+## Per-tick form of [method clear_foot_placement] for the owning Player.
+func release_foot_placement(expected_attachment_generation: int, reason: StringName) -> bool:
 	if (
 		not _foot_placement_attached
 		or expected_attachment_generation != _foot_placement_attachment_generation
 	):
-		return _foot_placement_result(false, &"stale_foot_placement_attachment")
+		return false
 	_restore_visual_pelvis_source()
 	_idle_blend_sole_guard_until_frame = -1
 	_advance_visual_pelvis_release()
@@ -1897,7 +2293,7 @@ func clear_foot_placement(expected_attachment_generation: int, reason: StringNam
 			_skeleton, _leg_ik_bone_indices(), Engine.get_physics_frames()
 		)
 	_foot_placement_snapshot = _empty_foot_placement_snapshot(reason)
-	return _foot_placement_result(true, &"foot_placement_cleared")
+	return true
 
 
 func _advance_visual_pelvis_release() -> void:
@@ -2328,7 +2724,7 @@ func _apply_foot_chain(
 				"support_normal": (support_normal as Vector3).normalized(),
 				"ankle_position": _skeleton.global_transform * ankle,
 				"sole_position": _skeleton.global_transform * sole,
-			}.duplicate(true)
+			}
 	else:
 		# A settled standing boot is planted on its own support anywhere within one
 		# stair step: up onto a higher tread (the knee folds, lifted further by any
@@ -2350,7 +2746,7 @@ func _apply_foot_chain(
 				"reason": &"foot_not_in_contact_phase",
 				"requested_correction_m": requested_correction,
 				"source_sole_min_gap_m": source_sole_min_gap,
-			}.duplicate(true)
+			}
 		correction = clampf(
 			requested_correction,
 			-maxf(FOOT_PLACEMENT_MAX_CORRECTION_M, down_limit if standing else 0.0),
@@ -2374,7 +2770,7 @@ func _apply_foot_chain(
 				"support_normal": (support_normal as Vector3).normalized(),
 				"ankle_position": _skeleton.global_transform * ankle,
 				"sole_position": _skeleton.global_transform * sole,
-			}.duplicate(true)
+			}
 		# The true skinned minimum bounds downward placement, including the first
 		# frames of a moving-to-idle blend. Correct the ankle through the leg chain;
 		# the foot and toe keep their authored relative orientation.
@@ -2484,7 +2880,7 @@ func _apply_foot_chain(
 		"support_normal": (support_normal as Vector3).normalized(),
 		"ankle_position": _skeleton.global_transform * corrected_ankle,
 		"sole_position": _skeleton.global_transform * corrected_sole,
-	}.duplicate(true)
+	}
 
 
 ## Walk/run correction for one boot, along movement up relative to its clip
@@ -2577,7 +2973,7 @@ func _set_foot_chain_global_rotation(bone_index: int, global_basis: Basis) -> vo
 
 
 func _inactive_foot_record(reason: StringName) -> Dictionary:
-	return {"active": false, "reason": reason}.duplicate(true)
+	return {"active": false, "reason": reason}
 
 
 func _empty_foot_placement_snapshot(
@@ -2596,8 +2992,7 @@ func _empty_foot_placement_snapshot(
 		"ik_weight": _foot_ik.weight if _foot_ik != null else 0.0,
 		"toe_probe_count": 0,
 		"feet": {},
-		"modifier_node_count": find_children("*", "SkeletonModifier3D", true, false).size(),
-	}.duplicate(true)
+	}
 
 
 func _foot_placement_result(accepted: bool, reason: StringName) -> Dictionary:
@@ -2605,7 +3000,7 @@ func _foot_placement_result(accepted: bool, reason: StringName) -> Dictionary:
 		"accepted": accepted,
 		"reason": reason,
 		"foot_placement": get_foot_placement_snapshot(),
-	}.duplicate(true)
+	}
 
 
 func get_visual_root() -> Node3D:
