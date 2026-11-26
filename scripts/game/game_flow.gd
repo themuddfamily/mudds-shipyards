@@ -25157,16 +25157,17 @@ func _on_hulk_breaker_engaged(_actor: Node) -> void:
 func _advance_hulk_power_restoration(delta: float) -> void:
 	if _hulk_power_activity == null or _hulk_power_activity.is_claimed():
 		return
-	var snapshot := _hulk_power_activity.get_snapshot()
-	if StringName(snapshot.get("state_id", &"")) == &"active":
+	# Only the state is read here, every physics tick, through its accessor.
+	var state_id := _hulk_power_activity.get_state_id()
+	if state_id == &"active":
 		if not is_instance_valid(_get_station_hulk()):
 			_hulk_power_activity.reset()
 			return
 		_last_hulk_power_result = _hulk_power_activity.advance_physics(delta).duplicate(true)
-		snapshot = _hulk_power_activity.get_snapshot()
-		if snapshot.state_id == &"complete":
+		state_id = _hulk_power_activity.get_state_id()
+		if state_id == &"complete":
 			_hulk_power_reward_retry_elapsed = HULK_POWER_REWARD_RETRY_SECONDS
-	if StringName(snapshot.get("state_id", &"")) != &"complete":
+	if state_id != &"complete":
 		return
 	if is_finite(delta) and delta > 0.0:
 		_hulk_power_reward_retry_elapsed = minf(HULK_POWER_REWARD_RETRY_SECONDS, _hulk_power_reward_retry_elapsed + delta)

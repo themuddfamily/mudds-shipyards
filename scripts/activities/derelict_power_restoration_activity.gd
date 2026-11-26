@@ -234,6 +234,12 @@ func is_claimed() -> bool:
 	return _state == State.CLAIMED
 
 
+## Exactly `get_snapshot().state_id`, for the coordinator that polls the state
+## every physics tick and needs no detached copy of the whole record.
+func get_state_id() -> StringName:
+	return _state_id(_state)
+
+
 static func _state_id(state: int) -> StringName:
 	return [
 		&"idle", &"active", &"complete", &"claimed", &"reset"
