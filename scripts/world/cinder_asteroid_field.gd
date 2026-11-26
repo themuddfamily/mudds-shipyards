@@ -68,6 +68,8 @@ const OUTER_RADIUS := 140.0
 
 const FIELD_SEED := 4471903
 const ASTEROID_COUNT := 30
+## Rejection-sampling attempts between two staged-build pauses.
+const PLACEMENT_ATTEMPTS_PER_STAGE := 48
 const MINIMUM_EXTENT := 22.0
 const MAXIMUM_EXTENT := 50.0
 ## The collider is a sphere at this proportion of the sampled extent. Higher than
@@ -194,16 +196,26 @@ var _reduced_flash := false
 var _presentation_snapshot: Dictionary = {}
 var _bodies_root: Node3D
 var _visuals_root: Node3D
+var _build_stage_point := Callable()
 
 
 ## Builds the belt. `materials` is the cluster's own material dictionary so the
 ## bore and gate chevrons start from copies of the sector's glow roles; `rock_mesh_cache`
 ## is the cluster's rock mesh cache, so a stock recipe already cut for a Cinder
-## Reach boulder is reused rather than duplicated.
-func build(materials: Dictionary, rock_mesh_cache: Dictionary) -> void:
+## Reach boulder is reused rather than duplicated. `stage_point` is the owning
+## cluster's optional staged-build pause: when it is valid the belt awaits it
+## between steps so a streamed generation can spread this build across frames;
+## without one (or when the cluster is not staging) the build is synchronous.
+## Placement, tints and batches are identical either way.
+func build(
+		materials: Dictionary,
+		rock_mesh_cache: Dictionary,
+		stage_point: Callable = Callable()
+	) -> void:
 	if _built:
 		return
 	_built = true
+	_build_stage_point = stage_point
 
 	_bodies_root = Node3D.new()
 	_bodies_root.name = "Asteroids"
@@ -221,13 +233,22 @@ func build(materials: Dictionary, rock_mesh_cache: Dictionary) -> void:
 	_gate_marker_material = _marker_material(GATE_MARKER_COLOR, materials.get("orange_glow"))
 	_apply_marker_emission()
 
-	_place_asteroids()
+	await _stage()
+	await _place_asteroids()
 	_author_surface_variation()
-	_build_stock_batches(rock_mesh_cache)
+	await _stage()
+	await _build_stock_batches(rock_mesh_cache)
 	_build_lane_markers(materials)
+	await _stage()
 	_build_gate_markers(materials)
 	_presentation_snapshot = {}
 	_apply_gate_marker_state({})
+	_build_stage_point = Callable()
+
+
+func _stage() -> void:
+	if _build_stage_point.is_valid():
+		await _build_stage_point.call()
 
 
 # --- Published geometry -------------------------------------------------------
@@ -396,6 +417,8 @@ func _place_asteroids() -> void:
 	var up := get_lane_up_axis()
 	while _asteroids.size() < ASTEROID_COUNT and attempts < ASTEROID_COUNT * 800:
 		attempts += 1
+		if attempts % PLACEMENT_ATTEMPTS_PER_STAGE == 0:
+			await _stage()
 		var extent := random.randf_range(MINIMUM_EXTENT, MAXIMUM_EXTENT)
 		var candidate := _sample_belt_position(random, starboard, up)
 		var visual_reach := extent * VISUAL_REACH_PROPORTION
@@ -586,6 +609,8 @@ func _build_stock_batches(rock_mesh_cache: Dictionary) -> void:
 	for _stock_index in STOCK_SIZES.size():
 		grouped.append([])
 	for record in _asteroids:
+		if int(record["index"]) % 8 == 7:
+			await _stage()
 		var body := StaticBody3D.new()
 		body.name = String(record["name"])
 		body.position = record["position"] as Vector3
@@ -619,6 +644,7 @@ func _build_stock_batches(rock_mesh_cache: Dictionary) -> void:
 			})
 
 	for stock_index in STOCK_SIZES.size():
+		await _stage()
 		var entries := grouped[stock_index] as Array
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D

@@ -105,6 +105,7 @@ func _run() -> void:
 	await _cleanup(game)
 	await _test_deferred_quality_sync_currentness()
 	await _test_queued_binding_boundaries()
+	await _test_closing_ship_prebuilds_cluster_before_the_load_boundary()
 	_finish()
 
 
@@ -1371,6 +1372,173 @@ func _test_deferred_quality_sync_currentness() -> void:
 		"a queued deferred quality completion preserves pending and quality state before disposal"
 	)
 	await _cleanup(queued_game)
+
+
+## The stream-in hitch fix. A piloted craft closing on Cinder has the cluster
+## built hidden, a few milliseconds per physics tick, between 690 m and the
+## unchanged 500 m load boundary; the load then adopts that finished root.
+func _test_closing_ship_prebuilds_cluster_before_the_load_boundary() -> void:
+	var game := MAIN_SCENE.instantiate() as GameFlow
+	var store := Store.new(
+		"memory://cinder-staged-approach-settings.json", MemoryFilesystem.new()
+	) as UserDataStore
+	_check(
+		game.configure_runtime_settings_persistence(
+			store, "memory://cinder-staged-approach-legacy.cfg"
+		),
+		"staged approach fixture injects isolated settings before Main startup"
+	)
+	root.add_child(game)
+	await process_frame
+	await physics_frame
+	await process_frame
+	var binding := game.get_node_or_null(
+		^"CinderStreamingProductionBinding"
+	) as CinderStreamingProductionBinding
+	var bootstrap := game.get_node_or_null(
+		^"CinderStreamingBootstrap"
+	) as CinderStreamingBootstrap
+	var ship := game.get_guided_ship()
+	if binding == null or bootstrap == null or ship == null:
+		_check(false, "staged approach fixture resolves the production binding, bootstrap and ship")
+		await _cleanup(game)
+		return
+	# Drive the binding with explicit caller samples so the approach is the same
+	# sequence of ticks whatever the machine load.
+	game.set_physics_process(false)
+	var anchor := bootstrap.global_transform * LOCATION.get_anchor_position()
+	var toward_station := (bootstrap.global_position - anchor).normalized()
+	var tick := 1.0 / 60.0
+	var player_sample := {
+		"available": true,
+		"position": anchor + toward_station * 680.0,
+		"actor_kind": &"player",
+		"actor_instance_id": 1,
+	}
+	binding.physics_tick_from_caller_sample(tick, player_sample)
+	player_sample["position"] = anchor + toward_station * 670.0
+	binding.physics_tick_from_caller_sample(tick, player_sample)
+	ship.global_position = anchor + toward_station * 720.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	ship.global_position = anchor + toward_station * 700.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	# A tracking gap forgets the previous range, so the first sample after it
+	# cannot count as closing however far inside the band it lands.
+	binding.physics_tick_from_caller_sample(tick, {"available": false, "reason": &"test_gap"})
+	ship.global_position = anchor + toward_station * 689.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	ship.global_position = anchor + toward_station * 689.5
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	_check(
+		bootstrap.get_prepare_state() == &"none"
+			and int(binding.get_snapshot().get("prepare_request_count", -1)) == 0
+			and game.find_children("*", "NearbySectorCluster", true, false).is_empty(),
+		"a walking actor, a craft outside 690 m and a craft that holds or opens range never start a pre-build"
+	)
+	ship.global_position = anchor + toward_station * 688.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	var prepared := bootstrap.get_prepared_instance() as NearbySectorCluster
+	_check(
+		bootstrap.get_prepare_state() == &"preparing"
+			and prepared != null
+			and not prepared.visible
+			and int(binding.get_snapshot().get("prepare_request_count", -1)) == 1
+			and bootstrap.get_loaded_instance() == null
+			and bootstrap.get_loaded_instance_id() == 0
+			and game.get_node(^"ShipyardWorld").call(&"get_nearby_sector_cluster") == null,
+		"a piloted craft closing inside 690 m starts one hidden pre-build that no consumer can see as loaded"
+	)
+	var distance := 688.0
+	var ticks := 0
+	var loaded_early := false
+	var visible_early := false
+	while ticks < 20000 and bootstrap.get_prepare_state() == &"preparing":
+		ticks += 1
+		distance -= 0.005
+		ship.global_position = anchor + toward_station * distance
+		binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+		loaded_early = loaded_early or bootstrap.get_loaded_instance() != null
+		visible_early = visible_early or (is_instance_valid(prepared) and prepared.visible)
+	# One further tick forwards the retained presentation profile to the built root.
+	distance -= 0.005
+	ship.global_position = anchor + toward_station * distance
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	var built := binding.get_snapshot()
+	var staged := prepared.get_staged_stream_build_snapshot()
+	print(
+		"CINDER_STAGED_APPROACH: ticks=", ticks,
+		" slices=", staged.get("slice_count", -1),
+		" longest_slice_usec=", staged.get("longest_slice_usec", -1),
+		" total_build_usec=", staged.get("total_build_usec", -1),
+		" budget_usec=", built.get("prepare_tick_budget_usec", -1)
+	)
+	_check(
+		bootstrap.get_prepare_state() == &"prepared"
+			and distance > 500.0
+			and ticks >= 20
+			and int(staged.get("slice_count", -1)) == ticks
+			and int(built.get("prepare_advance_count", -1)) == ticks
+			and int(built.get("prepare_quality_instance_id", 0)) == prepared.get_instance_id()
+			and int(built.get("quality_sync_count", -1)) == 0
+			and not loaded_early
+			and not visible_early
+			and bool(binding.audit().get("valid", false)),
+		"the pre-build spreads over at least twenty budgeted ticks and stays hidden and unloaded until the boundary"
+	)
+	ship.global_position = anchor + toward_station * 499.9
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	await _wait_for_cluster(bootstrap)
+	var cluster := bootstrap.get_loaded_instance() as NearbySectorCluster
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	var loaded := binding.get_snapshot()
+	var coordinator_report := (
+		(loaded.get("bootstrap", {}) as Dictionary).get("coordinator", {}) as Dictionary
+	)
+	var world := game.get_node(^"ShipyardWorld") as ShipyardWorld
+	_check(
+		cluster == prepared
+			and bootstrap.get_prepare_state() == &"none"
+			and int(coordinator_report.get("prepared_commit_count", -1)) == 1
+			and int(coordinator_report.get("load_request_count", -1)) == 1
+			and int(coordinator_report.get("owned_instance_count", -1)) == 1
+			and int(loaded.get("quality_sync_count", -1)) == 1
+			and int(loaded.get("quality_synced_instance_id", 0)) == cluster.get_instance_id()
+			and cluster.get_detail_quality() == world.visual_quality_level
+			and world.get_nearby_sector_cluster() == cluster
+			and bool(world.get_nearby_sector_cluster_audit_report().get("valid", false))
+			and bool(cluster.get_streaming_transition_audit().get("valid", false))
+			and game.find_children("*", "NearbySectorCluster", true, false).size() == 1
+			and bool(binding.audit().get("valid", false)),
+		"the 500 m load adopts the pre-built cluster as its one generation and it receives the retained quality once"
+	)
+
+	# A craft that turns away before the boundary abandons its pre-build.
+	var retire_ticks := 0
+	while retire_ticks < 600 and bootstrap.get_loaded_instance() != null:
+		retire_ticks += 1
+		ship.global_position = anchor + toward_station * 700.0
+		binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	ship.global_position = anchor + toward_station * 689.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	ship.global_position = anchor + toward_station * 688.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	var abandoned_ref: WeakRef = weakref(bootstrap.get_prepared_instance())
+	var restarted := bootstrap.get_prepare_state()
+	ship.global_position = anchor + toward_station * 761.0
+	binding.physics_tick_from_caller_sample(tick, _ship_sample(ship))
+	await process_frame
+	await process_frame
+	_check(
+		bootstrap.get_loaded_instance() == null
+			and restarted == &"preparing"
+			and bootstrap.get_prepare_state() == &"none"
+			and abandoned_ref.get_ref() == null
+			and int(binding.get_snapshot().get("prepare_cancel_count", -1)) == 1
+			and game.find_children("*", "NearbySectorCluster", true, false).is_empty(),
+		"a craft that opens range past 760 m frees its unloaded pre-build"
+	)
+	await _cleanup(game)
 
 
 func _quality_sync_snapshot(binding: CinderStreamingProductionBinding) -> Dictionary:

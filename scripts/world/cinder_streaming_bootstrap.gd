@@ -19,6 +19,13 @@ const SCHEMA_VERSION := 1
 const LOCATION_ID: StringName = &"cinder_reach"
 const LOAD_RADIUS_METERS := 500.0
 const UNLOAD_RADIUS_METERS := 650.0
+## Staged pre-build band. Inside this radius a host may ask for the cluster to
+## be constructed, hidden, a few milliseconds at a time, so the 500 m load
+## commits an already-built root instead of building it in one frame. The
+## station origin sits 706 m from the anchor, so a berthed craft is outside it.
+const PREPARE_RADIUS_METERS := 690.0
+## A prepared root nobody loaded is freed once its host is this far away.
+const PREPARE_DISCARD_RADIUS_METERS := 760.0
 const REQUESTS_PER_UPDATE := 1
 const EXPECTED_NAVIGATION_ANCHOR := Vector3(60.0, -70.0, -700.0)
 const EXPECTED_SCENE_ORIGIN := Vector3.ZERO
@@ -118,6 +125,53 @@ func update_now() -> Dictionary:
 	return result
 
 
+## Starts a hidden staged build of the Cinder cluster. See
+## [method WorldStreamingCoordinator.request_prepare]: this is not a load, emits
+## no load signal and leaves every loaded/loading read unchanged.
+func request_prepare() -> Dictionary:
+	if not _is_current() or _update_active or not _configured \
+			or not is_instance_valid(_coordinator):
+		return {"accepted": false, "reason": &"bootstrap_unavailable", "complete": false}
+	return _coordinator.request_prepare(LOCATION_ID)
+
+
+## Spends up to `budget_usec` of wall time building the prepared cluster.
+func advance_prepare(budget_usec: int) -> Dictionary:
+	if not _is_current() or _update_active or not _configured \
+			or not is_instance_valid(_coordinator):
+		return {"accepted": false, "reason": &"bootstrap_unavailable", "complete": false}
+	return _coordinator.advance_prepare(LOCATION_ID, budget_usec)
+
+
+func cancel_prepare() -> Dictionary:
+	if not _is_current() or _update_active or not _configured \
+			or not is_instance_valid(_coordinator):
+		return {"accepted": false, "reason": &"bootstrap_unavailable", "complete": false}
+	return _coordinator.cancel_prepare(LOCATION_ID)
+
+
+## `&"none"`, `&"preparing"` or `&"prepared"`.
+func get_prepare_state() -> StringName:
+	if not _configured or not is_instance_valid(_coordinator):
+		return &"none"
+	return _coordinator.get_prepare_state(LOCATION_ID)
+
+
+## The hidden prepared cluster, for the production binding that budgets it and
+## forwards the retained presentation profile. Never a loaded instance.
+func get_prepared_instance() -> Node3D:
+	if not _configured or not is_instance_valid(_coordinator):
+		return null
+	return _coordinator.get_prepared_instance(LOCATION_ID)
+
+
+## Whether a load request is in flight for Cinder.
+func is_load_pending() -> bool:
+	if not _configured or not is_instance_valid(_coordinator):
+		return false
+	return _coordinator.is_loading(LOCATION_ID)
+
+
 func get_loaded_instance() -> Node3D:
 	if not _configured or not is_instance_valid(_coordinator):
 		return null
@@ -180,6 +234,9 @@ func get_snapshot() -> Dictionary:
 			if registered_definition != null else Vector3.INF,
 		"load_radius_meters": LOAD_RADIUS_METERS,
 		"unload_radius_meters": UNLOAD_RADIUS_METERS,
+		"prepare_radius_meters": PREPARE_RADIUS_METERS,
+		"prepare_discard_radius_meters": PREPARE_DISCARD_RADIUS_METERS,
+		"prepare_state": get_prepare_state(),
 		"requests_per_update": REQUESTS_PER_UPDATE,
 		"loaded_instance_id": loaded_instance.get_instance_id() \
 			if is_instance_valid(loaded_instance) else 0,

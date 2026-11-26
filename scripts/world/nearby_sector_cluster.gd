@@ -36,6 +36,9 @@ extends Node3D
 ## Reach, the platform, the moonlet or the route; the research ledger constrains
 ## the station and the fleet and says nothing about this sector.
 
+## Emitted only by `advance_staged_stream_build()` to resume a paused build.
+signal _staged_build_resumed
+
 enum DetailQuality {
 	LOW,
 	MEDIUM,
@@ -474,6 +477,21 @@ var _beacon_traversal_presentation_snapshot: Dictionary = {}
 var _race_gate_presentation_snapshot: Dictionary = {}
 var _patrol_marker_presentation_snapshot: Dictionary = {}
 var _reduced_flash_enabled := false
+## Staged streaming build. A coordinator that pre-builds this generation calls
+## `begin_staged_stream_build()` before the root enters the tree; construction
+## then runs in caller-budgeted slices instead of inside `_ready()`. Every other
+## owner (direct fixtures, an unprepared coordinator load) still gets the whole
+## cluster built synchronously in `_ready()`, exactly as before.
+var _staged_build_pending := false
+var _staged_build_started := false
+var _staged_build_complete := false
+var _staged_build_committed := false
+var _staged_build_advancing := false
+var _staged_reentry_pending := false
+var _staged_deadline_usec := 0
+var _staged_slice_count := 0
+var _staged_longest_slice_usec := 0
+var _staged_total_build_usec := 0
 
 
 func _enter_tree() -> void:
@@ -481,6 +499,11 @@ func _enter_tree() -> void:
 	# geometry survives the round trip untouched; only processing has to come
 	# back, and it comes back through the same setter the inspector uses so there
 	# is one path rather than two.
+	if _built and _is_staged_build_uncommitted():
+		# A hidden, uncommitted generation owns no live presentation yet. Its
+		# commit performs the one rebind this re-entry would otherwise have queued.
+		_staged_reentry_pending = true
+		return
 	if _built:
 		call_deferred("_restore_cluster_enabled_after_reentry")
 
@@ -488,6 +511,12 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	if not _built or not is_instance_valid(_activity_binding):
 		return
+	if _is_staged_build_uncommitted():
+		return
+	_unbind_activity_presentations()
+
+
+func _unbind_activity_presentations() -> void:
 	_activity_binding.call(
 		"unbind_race_presentation",
 		Callable(self, "_apply_race_gate_presentation")
@@ -521,6 +550,8 @@ func _exit_tree() -> void:
 ## the tree again before idle.
 func _restore_cluster_enabled_after_reentry() -> void:
 	if not _built or is_queued_for_deletion() or not is_inside_tree():
+		return
+	if _is_staged_build_uncommitted():
 		return
 	if is_instance_valid(_cargo_access) and is_instance_valid(_cargo_destination_terminal):
 		_activity_binding.call(
@@ -560,13 +591,33 @@ func _restore_cluster_enabled_after_reentry() -> void:
 
 func _ready() -> void:
 	if _built:
-		set_cluster_enabled(_cluster_enabled)
+		if not _is_staged_build_uncommitted():
+			set_cluster_enabled(_cluster_enabled)
+		return
+	if _staged_build_pending:
+		# The coordinator advances this generation through
+		# `advance_staged_stream_build()`; it stays hidden and idle until commit.
+		visible = false
+		set_process(false)
+		set_physics_process(false)
 		return
 	_built = true
+	# No stage point suspends outside a staged build, so this call returns only
+	# after the whole cluster exists.
+	_build_content()
+	set_cluster_enabled(starts_enabled)
+	_arm_streaming_transition()
+
+
+## The complete authored build, in its one fixed order. `_stage_point()` is the
+## only place it can pause, and only while a staged build is being advanced:
+## the sequence of nodes, meshes and random draws is identical either way.
+func _build_content() -> void:
 	_quality_level = clampi(initial_quality, DetailQuality.LOW, DetailQuality.HIGH)
 	set_reduced_flash_enabled(_reduced_flash_enabled)
 	_create_materials()
-	_build_route_beacons()
+	await _stage_point()
+	await _build_route_beacons()
 	_activity_binding.call(
 		"bind_beacon_traversal_presentation",
 		Callable(self, "_apply_beacon_traversal_activity_presentation")
@@ -579,15 +630,120 @@ func _ready() -> void:
 		"bind_patrol_presentation",
 		Callable(self, "_apply_patrol_marker_presentation")
 	)
+	await _stage_point()
 	_build_landmarks()
-	_build_debris_field()
-	_build_asteroid_field()
-	_build_extraction_platform()
+	await _stage_point()
+	await _build_debris_field()
+	await _stage_point()
+	await _build_asteroid_field()
+	await _stage_point()
+	await _build_extraction_platform()
+	await _stage_point()
 	_build_station_hulk()
+	await _stage_point()
 	_apply_far_visibility_ranges()
-	_audit_report = _compose_audit_report()
+	await _stage_point()
+	_audit_report = await _compose_audit_report()
+
+
+## Staged-build pause. Resumes inside the next `advance_staged_stream_build()`.
+## Awaiting this node's own signal means a freed cluster simply drops the
+## suspended build with its connections; nothing resumes on a dead instance.
+func _stage_point() -> void:
+	if not _staged_build_advancing:
+		return
+	if Time.get_ticks_usec() < _staged_deadline_usec:
+		return
+	await _staged_build_resumed
+
+
+## Coordinator protocol: selects the staged build. Accepted once, before this
+## root has entered the tree or built.
+func begin_staged_stream_build() -> bool:
+	if _built or _staged_build_pending or is_inside_tree():
+		return false
+	_staged_build_pending = true
+	visible = false
+	return true
+
+
+## Coordinator protocol: runs construction until it finishes or `budget_usec`
+## of wall time has elapsed, whichever comes first, and returns whether the
+## build is complete. A negative budget runs to completion. The indivisible step
+## in progress always finishes, so a slice can overrun its budget by that step.
+func advance_staged_stream_build(budget_usec: int) -> bool:
+	if _staged_build_complete:
+		return true
+	if not _staged_build_pending or _staged_build_advancing or not _is_current():
+		return false
+	var started_usec := Time.get_ticks_usec()
+	_staged_deadline_usec = (
+		started_usec + budget_usec if budget_usec >= 0 else 9223372036854775807
+	)
+	_staged_build_advancing = true
+	if not _staged_build_started:
+		_staged_build_started = true
+		_built = true
+		_run_staged_build()
+	else:
+		_staged_build_resumed.emit()
+	_staged_build_advancing = false
+	var slice_usec := Time.get_ticks_usec() - started_usec
+	_staged_slice_count += 1
+	_staged_total_build_usec += slice_usec
+	_staged_longest_slice_usec = maxi(_staged_longest_slice_usec, slice_usec)
+	return _staged_build_complete
+
+
+## Coordinator protocol: completes whatever remains inside this call.
+func finish_staged_stream_build() -> bool:
+	return advance_staged_stream_build(-1)
+
+
+func is_staged_stream_build_complete() -> bool:
+	return _staged_build_complete
+
+
+## Coordinator protocol: called once, after the coordinator has stamped this
+## root with its committed location generation. Performs the two steps
+## `_ready()` runs after a synchronous build: enable, then arm the streamed
+## transition against that generation.
+func commit_staged_stream_build() -> bool:
+	if not _staged_build_complete or _staged_build_committed or not _is_current():
+		return false
+	_staged_build_committed = true
+	if _staged_reentry_pending:
+		# The tree round trip this generation took while hidden invalidated the
+		# same attachments an ordinary loaded re-entry rebinds.
+		_staged_reentry_pending = false
+		_unbind_activity_presentations()
+		_cluster_enabled = starts_enabled
+		_restore_cluster_enabled_after_reentry()
 	set_cluster_enabled(starts_enabled)
 	_arm_streaming_transition()
+	return true
+
+
+## Detached slice telemetry for the owner that budgets this build.
+func get_staged_stream_build_snapshot() -> Dictionary:
+	return {
+		"staged": _staged_build_pending,
+		"started": _staged_build_started,
+		"complete": _staged_build_complete,
+		"committed": _staged_build_committed,
+		"slice_count": _staged_slice_count,
+		"longest_slice_usec": _staged_longest_slice_usec,
+		"total_build_usec": _staged_total_build_usec,
+	}
+
+
+func _run_staged_build() -> void:
+	await _build_content()
+	_staged_build_complete = true
+
+
+func _is_staged_build_uncommitted() -> bool:
+	return _staged_build_pending and not _staged_build_committed
 
 
 func _process(delta: float) -> void:
@@ -2226,6 +2382,7 @@ func _compose_audit_report() -> Dictionary:
 	for spec in ROUTE_BEACON_SPECS:
 		beacon_distances.append((spec["position"] as Vector3).length())
 	var counts := _count_live_nodes()
+	await _stage_point()
 	var errors: Array[String] = []
 	var platform_distance := get_platform_distance()
 	if platform_distance > MAXIMUM_ANCHOR_DISTANCE or platform_distance < MINIMUM_ANCHOR_DISTANCE:
@@ -2254,31 +2411,41 @@ func _compose_audit_report() -> Dictionary:
 			errors.append(
 				"%s count %d exceeds budget %d" % [key, int(counts[key]), int(PERFORMANCE_BUDGET[key])]
 			)
+	var hulk_report := {}
 	if is_instance_valid(_hulk):
-		var hulk_audit := _hulk.get_audit_report()
-		if not bool(hulk_audit.get("valid", false)):
-			for hulk_error in (hulk_audit.get("errors", PackedStringArray()) as PackedStringArray):
+		hulk_report = _hulk.get_audit_report()
+		if not bool(hulk_report.get("valid", false)):
+			for hulk_error in (hulk_report.get("errors", PackedStringArray()) as PackedStringArray):
 				errors.append("station hulk: %s" % hulk_error)
+	await _stage_point()
 	var mining_presentation := get_mining_platform_presentation_audit()
 	if not bool(mining_presentation.valid):
 		for presentation_error in (mining_presentation.get("errors", PackedStringArray()) as PackedStringArray):
 			errors.append("mining presentation: %s" % presentation_error)
+	await _stage_point()
 	var structure_scan_presentation := get_structure_scan_presentation_audit()
 	if not bool(structure_scan_presentation.valid):
 		for presentation_error in (
 			structure_scan_presentation.get("errors", PackedStringArray()) as PackedStringArray
 		):
 			errors.append("structure scan presentation: %s" % presentation_error)
+	await _stage_point()
 	var asteroid_field := get_asteroid_field_audit()
 	if not asteroid_field.is_empty() and not bool(asteroid_field.get("valid", false)):
 		for field_error in (asteroid_field.get("errors", PackedStringArray()) as PackedStringArray):
 			errors.append("asteroid field: %s" % field_error)
+	await _stage_point()
 	var beacon_traversal_presentation := get_beacon_traversal_presentation_audit()
 	if not bool(beacon_traversal_presentation.valid):
 		for presentation_error in (
 			beacon_traversal_presentation.get("errors", PackedStringArray()) as PackedStringArray
 		):
 			errors.append("beacon traversal presentation: %s" % presentation_error)
+	await _stage_point()
+	var activity_audit: Dictionary = (
+		_activity_binding.call("audit") if is_instance_valid(_activity_binding) else {}
+	)
+	await _stage_point()
 	return {
 		"schema_version": SCHEMA_VERSION,
 		"component_id": COMPONENT_ID,
@@ -2287,9 +2454,7 @@ func _compose_audit_report() -> Dictionary:
 		"gameplay_authority": false,
 		"activity_authority": is_instance_valid(_activity_binding),
 		"activity_id": &"cinder_reach_emberline_convoy" if is_instance_valid(_activity_binding) else &"",
-		"activity_audit": (
-			_activity_binding.call("audit") if is_instance_valid(_activity_binding) else {}
-		),
+		"activity_audit": activity_audit,
 		"grants_rewards": false,
 		"range_targets_added": 0,
 		"platform_anchor": PLATFORM_ANCHOR,
@@ -2308,9 +2473,7 @@ func _compose_audit_report() -> Dictionary:
 		"debris_chip_seed": DEBRIS_CHIP_SEED,
 		"gantry_clear_width": GANTRY_CLEAR_WIDTH,
 		"gantry_clear_height": GANTRY_CLEAR_HEIGHT,
-		"station_hulk": (
-			_hulk.get_audit_report() if is_instance_valid(_hulk) else {}
-		),
+		"station_hulk": hulk_report,
 		"mining_platform_presentation": mining_presentation,
 		"structure_scan_presentation": structure_scan_presentation,
 		"beacon_traversal_presentation": beacon_traversal_presentation,
@@ -2392,6 +2555,7 @@ func _build_route_beacons() -> void:
 		beacon.set_meta(&"outbound_chevron_angle_degrees", outbound_chevron_angle)
 
 		# Homebound face (+Z, toward the station) cyan; outbound face amber.
+		await _stage_point()
 		_lamp(beacon, "HomeLamp", Vector3(0.0, 12.0, 3.4), KETH_CYAN, 3.4, 26.0, true)
 		_lamp(beacon, "OutboundLamp", Vector3(0.0, 12.0, -3.4), KETH_ORANGE, 3.0, 24.0, true)
 		_lamp(beacon, "MastFootLamp", Vector3(0.0, -15.2, 0.0), KETH_CYAN, 1.6, 14.0, false)
@@ -2407,6 +2571,7 @@ func _build_route_beacons() -> void:
 		# face read straight through beside the near one. Two shorter lines at 2.2
 		# span about 14 m inside a 20 m board.
 		_box(beacon, "SignBoard", Vector3(0.0, 5.4, 0.0), Vector3(20.0, 3.4, 0.4), _materials["beacon_service_body"], false)
+		await _stage_point()
 		_sign(
 			beacon,
 			"CINDER REACH  %d m" % int(round((PLATFORM_ANCHOR - beacon_position).length())),
@@ -2415,6 +2580,7 @@ func _build_route_beacons() -> void:
 			2.2,
 			_materials["orange_glow"]
 		)
+		await _stage_point()
 		_sign(
 			beacon,
 			"SHIPYARDS  MARKER %d" % index,
@@ -2423,6 +2589,7 @@ func _build_route_beacons() -> void:
 			2.2,
 			_materials["cyan_glow"]
 		)
+		await _stage_point()
 
 
 ## Orthonormal basis whose local +Z points along `forward`.
@@ -2552,12 +2719,14 @@ func _build_debris_field() -> void:
 			true,
 			true
 		)
+		await _stage_point()
 	if _boulder_offsets.size() < BOULDER_COUNT:
 		push_error(
 			"NearbySectorCluster placed only %d of %d boulders before exhausting attempts"
 			% [_boulder_offsets.size(), BOULDER_COUNT]
 		)
 
+	await _stage_point()
 	_build_debris_chips()
 
 
@@ -2836,7 +3005,7 @@ func _rock_mesh(size: Vector3) -> ArrayMesh:
 func _build_asteroid_field() -> void:
 	if not is_instance_valid(_asteroid_field):
 		return
-	_asteroid_field.build(_materials, _rock_mesh_cache)
+	await _asteroid_field.build(_materials, _rock_mesh_cache, Callable(self, "_stage_point"))
 	_asteroid_field.set_reduced_flash_enabled(_reduced_flash_enabled)
 	_activity_binding.call("bind_asteroid_field", _asteroid_field)
 	_activity_binding.call(
@@ -2891,6 +3060,7 @@ func _build_extraction_platform() -> void:
 		true,
 		false
 	)
+	await _stage_point()
 
 	# Core drum and its collars.
 	_cylinder(platform, "CoreDrum", Vector3.ZERO, 11.0, 11.0, 26.0, _materials["hull"], true)
@@ -2902,6 +3072,7 @@ func _build_extraction_platform() -> void:
 	# the pilot's approach instead of presenting a blank flank.
 	_box(platform, "ProcessingSpine", Vector3(0.0, 0.0, SPINE_CENTER_Z), SPINE_SIZE, _materials["hull"], true)
 	_build_processing_spine_ribs(platform)
+	await _stage_point()
 	# Burned-through bays: the abandonment read, done with material rather than a
 	# hole, so the collision envelope stays one simple solid spine. Their slight
 	# overlap is intentional: it removes a daylight seam against the spine at
@@ -2917,14 +3088,22 @@ func _build_extraction_platform() -> void:
 				false
 			)
 
-	_build_gantry(platform)
+	await _stage_point()
+	await _build_gantry(platform)
+	await _stage_point()
 	_build_extraction_arms(platform)
-	_build_derelict_hardware(platform)
-	_build_structure_scan_presentation(platform)
+	await _stage_point()
+	await _build_derelict_hardware(platform)
+	await _stage_point()
+	await _build_structure_scan_presentation(platform)
+	await _stage_point()
 	_build_platform_mast(platform)
+	await _stage_point()
 	_build_race_return_crown(platform)
-	_build_mining_activity_presentation(platform)
-	_build_cargo_access(platform)
+	await _stage_point()
+	await _build_mining_activity_presentation(platform)
+	await _stage_point()
+	await _build_cargo_access(platform)
 
 
 ## A steady, presentation-only endpoint silhouette for the authored race return.
@@ -3041,6 +3220,7 @@ func _build_cargo_access(platform: Node3D) -> void:
 	_cargo_access.name = "CinderCargoAccess"
 	_cargo_access.transform = CinderCargoAccess.EXTRACTION_PLATFORM_LOCAL_TRANSFORM
 	platform.add_child(_cargo_access)
+	await _stage_point()
 	_cargo_destination_terminal = (
 		CARGO_DESTINATION_TERMINAL_SCENE.instantiate() as CargoTransferTerminal
 	)
@@ -3114,6 +3294,7 @@ func _build_mining_activity_presentation(platform: Node3D) -> void:
 	ore_lift.set_meta(&"activity_id", MINING_ACTIVITY_ID)
 	ore_lift.set_meta(&"physically_supported", true)
 	ore_lift.set_meta(&"approach_landmark", true)
+	await _stage_point()
 
 	_cylinder(presentation, "OreSeparatorHopper", Vector3(0.0, 19.0, -4.0), 5.5, 2.0, 9.0, _materials["mining_machinery"], false)
 	_cylinder(presentation, "HopperServiceBand", Vector3(0.0, 15.0, -4.0), 5.8, 5.8, 0.7, _materials["mining_trim"], false)
@@ -3146,6 +3327,7 @@ func _build_mining_activity_presentation(platform: Node3D) -> void:
 			(failed_transform * collector_bands.multimesh.mesh.get_aabb()).abs()
 		)
 
+	await _stage_point()
 	# Keep the existing crown practicals and legend on one forward locator plane.
 	# The paired cyan/orange points now frame the extraction zone during the dock
 	# approach instead of reading as unrelated lights deeper in the machinery.
@@ -3161,6 +3343,7 @@ func _build_mining_activity_presentation(platform: Node3D) -> void:
 		Vector3(12.0, 33.0, MINING_EXTRACTION_LOCATOR_Z),
 		KETH_ORANGE, 2.0, 24.0, false
 	)
+	await _stage_point()
 	_sign(
 		presentation, "ORE EXTRACTION",
 		Vector3(0.0, 27.0, MINING_EXTRACTION_LOCATOR_Z),
@@ -3431,7 +3614,9 @@ func _build_structure_scan_presentation(platform: Node3D) -> void:
 	presentation.add_child(approach)
 
 	_build_structure_scan_ruin_batch(presentation)
+	await _stage_point()
 	_build_structure_scan_survey_fork(presentation)
+	await _stage_point()
 	_box(presentation, "SurveyPylonStarboard", Vector3(22.0, 12.0, -5.0), Vector3(3.0, 29.0, 3.0), _materials["scan_service_shadow"], false, Vector3(0.0, 0.0, 13.0))
 	_box(presentation, "FracturedHeaderPort", Vector3(-11.5, 28.0, -5.0), Vector3(20.0, 2.5, 3.0), _materials["scan_painted_steel"], false, Vector3(0.0, 0.0, 6.0))
 	_box(presentation, "FractureBracePort", Vector3(-12.0, 16.0, -5.0), Vector3(25.0, 1.2, 2.0), _materials["scan_service_shadow"], false, Vector3(0.0, 0.0, 44.0))
@@ -3441,6 +3626,7 @@ func _build_structure_scan_presentation(platform: Node3D) -> void:
 	_box(presentation, "HullRuptureShard02", Vector3(29.0, 13.0, -10.0), Vector3(5.0, 1.2, 4.0), _materials["scan_service_shadow"], false, Vector3(-12.0, -16.0, 31.0))
 	_box(presentation, "HullRuptureShard03", Vector3(24.0, 3.0, -17.0), Vector3(6.0, 1.0, 2.5), _materials["scan_painted_steel"], false, Vector3(34.0, 10.0, -22.0))
 
+	await _stage_point()
 	_lamp(presentation, "DerelictDatumLampPort", Vector3(-22.0, 28.0, 0.0), KETH_ORANGE, 1.1, 20.0, false)
 	_lamp(presentation, "DerelictDatumLampStarboard", Vector3(22.0, 27.0, 0.0), MOONLET_TEAL, 0.8, 18.0, false)
 	_sign(presentation, "DERELICT SCAN", Vector3(0.0, 23.0, 4.0), Vector3.ZERO, 2.0, _materials["orange_glow"])
@@ -3806,7 +3992,9 @@ func _build_gantry(platform: Node3D) -> void:
 				)
 
 	# Rails linking the two frames into a short tunnel rather than two loose rings.
+	await _stage_point()
 	_build_gantry_rails(platform, half_width, half_height)
+	await _stage_point()
 	_sign(
 		platform,
 		"CINDER REACH DOCK GATE",
@@ -3817,7 +4005,9 @@ func _build_gantry(platform: Node3D) -> void:
 	)
 	# Platform signage sits above the spine's front face, so it is read once the
 	# pilot is through the gate and still has 60 m to slow down.
+	await _stage_point()
 	_sign(platform, "CINDER REACH", Vector3(0.0, 26.0, 20.0), Vector3.ZERO, 5.0, _materials["orange_glow"])
+	await _stage_point()
 	_sign(
 		platform,
 		"EXTRACTION PLATFORM - DERELICT",
@@ -3932,6 +4122,7 @@ func _build_derelict_hardware(platform: Node3D) -> void:
 	_torus(can, "CanTornRim", Vector3(0.0, 9.0, 0.0), 5.6, 6.3, _materials["char"], Vector3(90.0, 0.0, 0.0))
 	_box(can, "CanSpine", Vector3(0.0, -10.4, 0.0), Vector3(2.0, 3.0, 2.0), _materials["steel"], false)
 
+	await _stage_point()
 	# Two solar wings, one still oriented and one collapsed off its hinge. The
 	# broken one is the fastest read that this place stopped working.
 	var wing_intact := Node3D.new()

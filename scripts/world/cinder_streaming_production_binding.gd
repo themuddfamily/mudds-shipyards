@@ -16,6 +16,14 @@ const SCHEMA_VERSION := 1
 const DEFAULT_BOOTSTRAP_PATH := NodePath("../CinderStreamingBootstrap")
 const DEFAULT_PLAYER_PATH := NodePath("../Player")
 const UNLOAD_HOLD_DISTANCE_METERS := 649.5
+## Wall-time budget one physics tick may spend pre-building the hidden cluster
+## while a piloted craft closes on the sector, and the larger budget used once
+## that craft is nearly at the load boundary.
+const PREPARE_TICK_BUDGET_USEC := 2500
+const PREPARE_URGENT_TICK_BUDGET_USEC := 7000
+const PREPARE_URGENT_MARGIN_METERS := 70.0
+## A craft must be closing by at least this much per tick to start a pre-build.
+const PREPARE_CLOSING_EPSILON_METERS := 0.01
 
 @export var bootstrap_path: NodePath = DEFAULT_BOOTSTRAP_PATH
 @export var player_path: NodePath = DEFAULT_PLAYER_PATH
@@ -51,6 +59,12 @@ var _last_actor_instance_id := 0
 var _last_position := Vector3.ZERO
 var _last_sample_reason: StringName = &"not_sampled"
 var _last_tick_result: Dictionary = {}
+var _prepare_last_distance := -1.0
+var _prepare_request_count := 0
+var _prepare_advance_count := 0
+var _prepare_cancel_count := 0
+var _prepare_quality_instance_id := 0
+var _prepare_longest_tick_usec := 0
 
 
 func _enter_tree() -> void:
@@ -171,6 +185,12 @@ func get_snapshot() -> Dictionary:
 		"last_position": _last_position,
 		"last_sample_reason": _last_sample_reason,
 		"last_tick_result": _last_tick_result.duplicate(true),
+		"prepare_request_count": _prepare_request_count,
+		"prepare_advance_count": _prepare_advance_count,
+		"prepare_cancel_count": _prepare_cancel_count,
+		"prepare_quality_instance_id": _prepare_quality_instance_id,
+		"prepare_longest_tick_usec": _prepare_longest_tick_usec,
+		"prepare_tick_budget_usec": PREPARE_TICK_BUDGET_USEC,
 		"bootstrap": bootstrap_snapshot,
 	}.duplicate(true)
 
@@ -392,12 +412,74 @@ func _drive_physics_tick(
 			"reason", &"invalid_provider_sample"
 		) as StringName
 		_bootstrap.clear_tracked_position()
+		_prepare_last_distance = -1.0
 	_last_tick_result = _bootstrap.physics_tick(delta)
+	if available:
+		_drive_stream_prepare(_last_position, _last_actor_kind)
 	_synchronize_loaded_cluster_quality()
 	_schedule_deferred_presentation_sync_after_load_request()
 	_physics_tick_count += 1
 	_tick_active = false
 	return _last_tick_result.duplicate(true)
+
+
+## Pre-builds the hidden cluster while a piloted craft closes on the sector, so
+## the 500 m load adopts a finished root instead of constructing ~600 nodes in
+## one frame. This is presentation scheduling only: it never loads, unloads or
+## changes a threshold, and a load that arrives before the pre-build is done
+## (a teleport, a spawn inside the sector) completes it synchronously exactly as
+## an unprepared load always has.
+func _drive_stream_prepare(position: Vector3, actor_kind: StringName) -> void:
+	var distance := position.distance_to(_current_navigation_anchor())
+	var previous_distance := _prepare_last_distance
+	_prepare_last_distance = distance
+	var state := _bootstrap.get_prepare_state()
+	if state == &"none":
+		if (
+			actor_kind != &"ship"
+			or distance > CinderStreamingBootstrap.PREPARE_RADIUS_METERS
+			or distance <= CinderStreamingBootstrap.LOAD_RADIUS_METERS
+			or previous_distance < 0.0
+			or distance > previous_distance - PREPARE_CLOSING_EPSILON_METERS
+		):
+			return
+		if _bootstrap.is_load_pending() or is_instance_valid(_bootstrap.get_loaded_instance()):
+			return
+		if bool(_bootstrap.request_prepare().get("accepted", false)):
+			_prepare_request_count += 1
+			_prepare_quality_instance_id = 0
+		return
+	if _bootstrap.is_load_pending():
+		# The committing load adopts and finishes this root on idle.
+		return
+	if distance > CinderStreamingBootstrap.PREPARE_DISCARD_RADIUS_METERS:
+		if bool(_bootstrap.cancel_prepare().get("accepted", false)):
+			_prepare_cancel_count += 1
+			_prepare_quality_instance_id = 0
+		return
+	if state == &"preparing":
+		var budget := (
+			PREPARE_URGENT_TICK_BUDGET_USEC
+			if distance <= CinderStreamingBootstrap.LOAD_RADIUS_METERS
+				+ PREPARE_URGENT_MARGIN_METERS
+			else PREPARE_TICK_BUDGET_USEC
+		)
+		var started_usec := Time.get_ticks_usec()
+		_bootstrap.advance_prepare(budget)
+		_prepare_advance_count += 1
+		_prepare_longest_tick_usec = maxi(
+			_prepare_longest_tick_usec, Time.get_ticks_usec() - started_usec
+		)
+		return
+	# Built. Forward the retained presentation profile on its own tick so the
+	# commit frame does not also pay for the torus budget walk.
+	var prepared := _bootstrap.get_prepared_instance() as NearbySectorCluster
+	if (
+		is_instance_valid(prepared)
+		and _prepare_quality_instance_id != prepared.get_instance_id()
+		and _apply_retained_presentation_profile(prepared)
+	):
+		_prepare_quality_instance_id = prepared.get_instance_id()
 
 
 func _schedule_deferred_presentation_sync_after_load_request() -> void:
@@ -448,9 +530,23 @@ func _synchronize_loaded_cluster_quality() -> void:
 	var instance_id := cluster.get_instance_id()
 	if _quality_synced_instance_id == instance_id:
 		return
+	# A generation pre-built by this binding already carries Main's immutable
+	# torus budget; the two settings are re-read here because either may have
+	# changed while it waited, hidden, to be loaded.
+	if not _apply_retained_presentation_profile(
+		cluster, _prepare_quality_instance_id != instance_id
+	):
+		return
+	_quality_synced_instance_id = instance_id
+	_quality_sync_count += 1
+
+
+func _apply_retained_presentation_profile(
+	cluster: NearbySectorCluster, normalise_tori: bool = true
+) -> bool:
 	var world := get_node_or_null(^"../ShipyardWorld") as ShipyardWorld
 	if not is_instance_valid(world):
-		return
+		return false
 	# ShipyardWorld remains the settings consumer. This binding only forwards
 	# its already-retained presentation profile and Main's established immutable
 	# torus budget to the new streamed generation.
@@ -458,9 +554,9 @@ func _synchronize_loaded_cluster_quality() -> void:
 	cluster.set_reduced_flash_enabled(
 		bool(world.get_station_solar_readability_report().get("reduced_flash", false))
 	)
-	TorusGeometryBudget.normalise_tree(cluster)
-	_quality_synced_instance_id = instance_id
-	_quality_sync_count += 1
+	if normalise_tori:
+		TorusGeometryBudget.normalise_tree(cluster)
+	return true
 
 
 func _position_at_unload_boundary(actual_position: Vector3) -> Vector3:

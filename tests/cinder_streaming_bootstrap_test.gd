@@ -58,6 +58,7 @@ func _run() -> void:
 	await _test_exact_thresholds()
 	await _test_failure_retry_uses_new_generation()
 	await _test_detached_and_queued_public_currentness()
+	await _test_staged_prepare_builds_the_same_cluster_across_slices()
 	_finish()
 
 
@@ -377,6 +378,182 @@ func _test_detached_and_queued_public_currentness() -> void:
 		"a queued bootstrap rejects every public streaming mutation atomically"
 	)
 	await process_frame
+
+
+## The staged pre-build must be the synchronous build cut into slices: same
+## nodes, same transforms, same meshes, same audit, and never observable as a
+## loaded cluster before the 500 m load commits it.
+func _test_staged_prepare_builds_the_same_cluster_across_slices() -> void:
+	var anchor := LOCATION.get_anchor_position()
+	var toward_station := (Vector3.ZERO - anchor).normalized()
+	var load_position := anchor + toward_station * 499.9
+	var reference_bootstrap := _bootstrap()
+	reference_bootstrap.update_position(load_position)
+	await process_frame
+	var reference := reference_bootstrap.get_loaded_instance() as NearbySectorCluster
+	var reference_signature := _cluster_signature(reference)
+	var reference_audit := reference.get_cluster_audit_report()
+	var reference_transition := reference.get_streaming_transition_snapshot()
+	var reference_visible := reference.visible
+	await _free_bootstrap(reference_bootstrap)
+	await process_frame
+
+	var bootstrap := _bootstrap()
+	bootstrap.update_position(anchor + toward_station * 680.0)
+	var started := bootstrap.request_prepare()
+	var prepared := bootstrap.get_prepared_instance() as NearbySectorCluster
+	_check(
+		bool(started.get("accepted", false))
+			and prepared != null
+			and not prepared.visible
+			and not prepared.is_processing()
+			and prepared.get_node(^"RouteBeacons").get_child_count() == 0
+			and prepared.get_node(^"ExtractionPlatform").get_child_count() == 0
+			and prepared.get_node(^"AsteroidField").get_child_count() == 0
+			and bootstrap.get_prepare_state() == &"preparing"
+			and bootstrap.get_loaded_instance() == null
+			and bootstrap.get_loaded_instance_id() == 0
+			and not bootstrap.is_load_pending()
+			and bool(bootstrap.audit().get("valid", false)),
+		"a prepared Cinder cluster starts hidden and unbuilt and is not a loaded or loading instance"
+	)
+	var slices := 0
+	var hidden_throughout := true
+	var never_loaded := true
+	while slices < 5000:
+		slices += 1
+		var slice := bootstrap.advance_prepare(0)
+		hidden_throughout = hidden_throughout and not prepared.visible
+		never_loaded = never_loaded and bootstrap.get_loaded_instance() == null
+		if bool(slice.get("complete", false)):
+			break
+	var staged_snapshot := prepared.get_staged_stream_build_snapshot()
+	print("CINDER_STAGED_PREPARE_SLICES: ", slices)
+	_check(
+		slices >= 60
+			and bootstrap.get_prepare_state() == &"prepared"
+			and bool(staged_snapshot.get("complete", false))
+			and not bool(staged_snapshot.get("committed", true))
+			and int(staged_snapshot.get("slice_count", -1)) == slices
+			and hidden_throughout
+			and never_loaded,
+		"a zero budget advances the build one indivisible step per slice, at least sixty of them, hidden throughout"
+	)
+	var outbound := bootstrap.update_position(load_position)
+	await process_frame
+	var cluster := bootstrap.get_loaded_instance() as NearbySectorCluster
+	var coordinator_report := bootstrap.get_snapshot().get("coordinator", {}) as Dictionary
+	_check(
+		_first_transition(outbound).get("reason") == &"load_requested"
+			and cluster == prepared
+			and int(cluster.get_meta(&"world_location_generation", -1)) == 1
+			and bootstrap.get_prepare_state() == &"none"
+			and int(coordinator_report.get("prepared_commit_count", -1)) == 1
+			and int(coordinator_report.get("owned_instance_count", -1)) == 1
+			and bootstrap.find_children("*", "NearbySectorCluster", true, false).size() == 1
+			and bool(cluster.get_staged_stream_build_snapshot().get("committed", false)),
+		"the 500 metre load adopts the prepared cluster as its one committed generation"
+	)
+	var signature := _cluster_signature(cluster)
+	var difference := ""
+	if signature.size() != reference_signature.size():
+		difference = "node count %d != %d" % [signature.size(), reference_signature.size()]
+	else:
+		for index in signature.size():
+			if signature[index] != reference_signature[index]:
+				difference = "%s != %s" % [signature[index], reference_signature[index]]
+				break
+	_check(
+		difference.is_empty() and signature.size() > 500,
+		"the staged cluster has the synchronous build's exact node paths, types, transforms, visibility and mesh bounds%s"
+			% ("" if difference.is_empty() else " (" + difference + ")")
+	)
+	var report_difference := _first_difference(
+		cluster.get_cluster_audit_report(), reference_audit, "audit"
+	)
+	if report_difference.is_empty():
+		report_difference = _first_difference(
+			cluster.get_streaming_transition_snapshot(), reference_transition, "transition"
+		)
+	_check(
+		report_difference.is_empty()
+			and bool(reference_audit.get("valid", false))
+			and cluster.visible == reference_visible
+			and cluster.is_processing()
+			and bool(cluster.get_streaming_transition_audit().get("valid", false)),
+		"the staged cluster publishes the synchronous build's audit and arms the same streamed transition%s"
+			% ("" if report_difference.is_empty() else " (" + report_difference + ")")
+	)
+	await _free_bootstrap(bootstrap)
+
+
+func _cluster_signature(cluster: Node3D) -> PackedStringArray:
+	var signature := PackedStringArray()
+	# Duplicate sibling names take an engine-wide `@Type@<counter>` suffix; the
+	# counter is allocation order across the process, not authored content.
+	var generated_suffix := RegEx.create_from_string("@(\\w+)@\\d+")
+	for candidate in cluster.find_children("*", "", true, false):
+		var node := candidate as Node
+		var path := generated_suffix.sub(str(cluster.get_path_to(node)), "@$1@", true)
+		var entry := "%s|%s" % [path, node.get_class()]
+		# Tumbling lobes, the moonlet and the hazard head turn with accumulated
+		# frame time, so their basis is an animation sample rather than content.
+		var animated := (
+			node.has_meta(&"spin_axis")
+			or node.name == &"ReachMoonlet"
+			or node.name == &"HazardBeaconHead"
+		)
+		if node is Node3D:
+			entry += "|%s|%s" % [
+				(node as Node3D).position if animated else (node as Node3D).transform,
+				(node as Node3D).visible,
+			]
+		if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+			entry += "|%s" % (node as MeshInstance3D).mesh.get_aabb()
+		if node is MultiMeshInstance3D and (node as MultiMeshInstance3D).multimesh != null:
+			entry += "|%d" % (node as MultiMeshInstance3D).multimesh.instance_count
+		if node is OmniLight3D:
+			# Energy is the streamed fade and the lamp pulse; range and colour are
+			# the authored fixture.
+			entry += "|%s|%s" % [(node as OmniLight3D).omni_range, (node as Light3D).light_color]
+		signature.append(entry)
+	return signature
+
+
+func _first_difference(left: Variant, right: Variant, path: String) -> String:
+	if left is Dictionary and right is Dictionary:
+		var left_dictionary := left as Dictionary
+		var right_dictionary := right as Dictionary
+		for key: Variant in left_dictionary:
+			# Object identities name this particular generation, not its content.
+			if str(key).ends_with("instance_id"):
+				continue
+			if not right_dictionary.has(key):
+				return "%s.%s missing from the reference" % [path, key]
+			var nested := _first_difference(
+				left_dictionary[key], right_dictionary[key], "%s.%s" % [path, key]
+			)
+			if not nested.is_empty():
+				return nested
+		for key: Variant in right_dictionary:
+			if not left_dictionary.has(key):
+				return "%s.%s missing from the staged build" % [path, key]
+		return ""
+	if left is Array and right is Array:
+		var left_array := left as Array
+		var right_array := right as Array
+		if left_array.size() != right_array.size():
+			return "%s size %d != %d" % [path, left_array.size(), right_array.size()]
+		for index in left_array.size():
+			var nested := _first_difference(
+				left_array[index], right_array[index], "%s[%d]" % [path, index]
+			)
+			if not nested.is_empty():
+				return nested
+		return ""
+	if typeof(left) != typeof(right) or left != right:
+		return "%s: %s != %s" % [path, left, right]
+	return ""
 
 
 func _bootstrap() -> CinderStreamingBootstrap:

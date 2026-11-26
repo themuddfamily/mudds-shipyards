@@ -66,6 +66,40 @@ class ReentrantUnloadRoot extends Node3D:
 		coordinator.call("request_unload", get_meta(&"world_location_id"))
 
 
+class StagedRoot extends Node3D:
+	const STEP_COUNT := 3
+	var staged := false
+	var built_steps := 0
+	var budgets: Array[int] = []
+	var finish_calls := 0
+	var commit_calls := 0
+	var generation_at_commit := -1
+
+	func begin_staged_stream_build() -> bool:
+		if staged or is_inside_tree():
+			return false
+		staged = true
+		visible = false
+		return true
+
+	func advance_staged_stream_build(budget_usec: int) -> bool:
+		if built_steps >= STEP_COUNT:
+			return true
+		budgets.append(budget_usec)
+		built_steps = STEP_COUNT if budget_usec < 0 else built_steps + 1
+		return built_steps >= STEP_COUNT
+
+	func finish_staged_stream_build() -> bool:
+		finish_calls += 1
+		return advance_staged_stream_build(-1)
+
+	func commit_staged_stream_build() -> bool:
+		commit_calls += 1
+		generation_at_commit = int(get_meta(&"world_location_generation", -1))
+		visible = true
+		return true
+
+
 class ReentrantUnregisterRoot extends Node3D:
 	func _ready() -> void:
 		var coordinator := get_parent()
@@ -86,6 +120,7 @@ func _run() -> void:
 	await _test_unregister_and_generation_tombstones()
 	await _test_real_scene_placement_reentry_and_teardown()
 	await _test_audit_is_deep_copy_and_authority_free()
+	await _test_prepared_root_is_adopted_by_the_next_load()
 	_finish()
 
 
@@ -928,6 +963,169 @@ func _test_audit_is_deep_copy_and_authority_free() -> void:
 	await process_frame
 
 
+func _test_prepared_root_is_adopted_by_the_next_load() -> void:
+	var coordinator := CoordinatorScript.new() as WorldStreamingCoordinator
+	root.add_child(coordinator)
+	var signals: Array[StringName] = []
+	coordinator.location_load_started.connect(
+		func(_id: StringName, _generation: int) -> void: signals.append(&"started")
+	)
+	coordinator.location_loaded.connect(
+		func(_id: StringName, _generation: int, _instance: Node3D) -> void:
+			signals.append(&"loaded")
+	)
+	coordinator.location_unloaded.connect(
+		func(_id: StringName, _generation: int) -> void: signals.append(&"unloaded")
+	)
+	var plain := _definition(&"plain_location", Vector3.ZERO)
+	var staged := _definition(&"staged_location", Vector3(4.0, 5.0, 6.0))
+	coordinator.register_location(plain, _packed_node_3d())
+	coordinator.register_location(staged, _packed_staged_root())
+	var unsupported := coordinator.request_prepare(plain.location_id)
+	_check(
+		not bool(unsupported.get("accepted", true))
+			and unsupported.get("reason") == &"staged_build_unsupported"
+			and coordinator.get_child_count() == 0
+			and coordinator.get_prepare_state(plain.location_id) == &"none",
+		"a scene root without the staged-build protocol cannot be prepared and leaves nothing behind"
+	)
+
+	var started := coordinator.request_prepare(staged.location_id)
+	var prepared := coordinator.get_prepared_instance(staged.location_id) as StagedRoot
+	var preparing_audit := coordinator.audit()
+	_check(
+		bool(started.get("accepted", false))
+			and started.get("reason") == &"prepare_started"
+			and int(started.get("generation", -1)) == 0
+			and prepared != null
+			and prepared.get_parent() == coordinator
+			and not prepared.visible
+			and prepared.transform == Transform3D(Basis.IDENTITY, staged.get_scene_origin_position())
+			and prepared.get_meta(&"world_location_id", &"") == staged.location_id
+			and not prepared.has_meta(&"world_location_generation")
+			and prepared.built_steps == 0
+			and coordinator.get_prepare_state(staged.location_id) == &"preparing"
+			and coordinator.get_loaded_instance(staged.location_id) == null
+			and coordinator.get_loaded_ids().is_empty()
+			and coordinator.get_loading_ids().is_empty()
+			and preparing_audit.get("prepared_ids") == PackedStringArray(["staged_location"])
+			and int(preparing_audit.get("owned_instance_count", -1)) == 0
+			and int(preparing_audit.get("load_request_count", -1)) == 0
+			and signals.is_empty(),
+		"a prepared root is a hidden unbuilt child that is neither loading nor loaded and emits no load signal"
+	)
+	_check(
+		coordinator.request_prepare(staged.location_id).get("reason") == &"already_prepared"
+			and coordinator.request_unload(staged.location_id).get("reason")
+				== &"already_unloaded"
+			and coordinator.get_prepared_instance(staged.location_id) == prepared,
+		"a second prepare is rejected and an unload of a merely prepared location changes nothing"
+	)
+	var first_slice := coordinator.advance_prepare(staged.location_id, 1000)
+	var second_slice := coordinator.advance_prepare(staged.location_id, 1000)
+	var third_slice := coordinator.advance_prepare(staged.location_id, 1000)
+	_check(
+		first_slice.get("reason") == &"preparing"
+			and not bool(first_slice.get("complete", true))
+			and second_slice.get("reason") == &"preparing"
+			and third_slice.get("reason") == &"prepared"
+			and bool(third_slice.get("complete", false))
+			and prepared.built_steps == StagedRoot.STEP_COUNT
+			and prepared.budgets == [1000, 1000, 1000]
+			and coordinator.get_prepare_state(staged.location_id) == &"prepared"
+			and coordinator.get_loaded_instance(staged.location_id) == null
+			and not prepared.visible
+			and coordinator.advance_prepare(staged.location_id, -1).get("reason") == &"prepared",
+		"caller-budgeted slices build the prepared root without ever reporting it loaded"
+	)
+	var requested := coordinator.request_load(staged.location_id)
+	_check(
+		requested.get("reason") == &"load_requested"
+			and coordinator.get_loaded_instance(staged.location_id) == null
+			and coordinator.get_loading_ids() == PackedStringArray(["staged_location"]),
+		"the load request for a prepared location still uses the deferred built-in loader"
+	)
+	await process_frame
+	var loaded := coordinator.get_loaded_instance(staged.location_id)
+	var loaded_audit := coordinator.audit()
+	_check(
+		loaded == prepared
+			and coordinator.get_child_count() == 1
+			and prepared.visible
+			and prepared.finish_calls == 1
+			and prepared.commit_calls == 1
+			and prepared.generation_at_commit == 1
+			and int(prepared.get_meta(&"world_location_generation", -1)) == 1
+			and coordinator.get_prepare_state(staged.location_id) == &"none"
+			and (loaded_audit.get("prepared_ids") as PackedStringArray).is_empty()
+			and int(loaded_audit.get("prepared_commit_count", -1)) == 1
+			and int(loaded_audit.get("owned_instance_count", -1)) == 1
+			and signals == [&"started", &"loaded"],
+		"the committing load adopts the finished prepared root, stamps its generation, then commits it"
+	)
+	_check(
+		coordinator.request_prepare(staged.location_id).get("reason") == &"already_loaded",
+		"a loaded location cannot be prepared again"
+	)
+
+	coordinator.request_unload(staged.location_id)
+	await process_frame
+	signals.clear()
+	coordinator.request_prepare(staged.location_id)
+	var partial := coordinator.get_prepared_instance(staged.location_id) as StagedRoot
+	coordinator.advance_prepare(staged.location_id, 1000)
+	coordinator.request_load(staged.location_id)
+	await process_frame
+	_check(
+		partial != prepared
+			and coordinator.get_loaded_instance(staged.location_id) == partial
+			and partial.built_steps == StagedRoot.STEP_COUNT
+			and partial.budgets == [1000, -1]
+			and partial.commit_calls == 1
+			and partial.generation_at_commit == 3
+			and signals == [&"started", &"loaded"],
+		"a load that arrives before the prepared root is built finishes it synchronously in the commit"
+	)
+
+	coordinator.request_unload(staged.location_id)
+	await process_frame
+	coordinator.request_prepare(staged.location_id)
+	var cancelled_ref: WeakRef = weakref(coordinator.get_prepared_instance(staged.location_id))
+	var cancelled := coordinator.cancel_prepare(staged.location_id)
+	await process_frame
+	await process_frame
+	_check(
+		bool(cancelled.get("accepted", false))
+			and cancelled.get("reason") == &"prepare_cancelled"
+			and coordinator.get_prepare_state(staged.location_id) == &"none"
+			and cancelled_ref.get_ref() == null
+			and coordinator.get_child_count() == 0
+			and coordinator.advance_prepare(staged.location_id, 1000).get("reason")
+				== &"not_prepared"
+			and int(coordinator.audit().get("prepare_cancel_count", -1)) == 1,
+		"cancelling frees the prepared root and leaves the location idle"
+	)
+	coordinator.request_prepare(staged.location_id)
+	var unregistered_ref: WeakRef = weakref(coordinator.get_prepared_instance(staged.location_id))
+	coordinator.unregister_location(staged.location_id)
+	await process_frame
+	await process_frame
+	_check(
+		unregistered_ref.get_ref() == null and coordinator.get_child_count() == 0,
+		"unregistering a location frees its prepared root"
+	)
+	var fake := FakeLoader.new()
+	coordinator.set_loader(Callable(fake, "request_scene"))
+	coordinator.register_location(staged, _packed_staged_root())
+	_check(
+		coordinator.request_prepare(staged.location_id).get("reason")
+			== &"prepare_requires_scene_binding",
+		"preparation is offered only for the built-in scene binding, never an injected loader"
+	)
+	coordinator.queue_free()
+	await process_frame
+
+
 func _definition(location_id: StringName, anchor: Vector3) -> WorldLocationDefinition:
 	var definition := WorldLocationDefinition.new()
 	definition.location_id = location_id
@@ -942,6 +1140,15 @@ func _definition(location_id: StringName, anchor: Vector3) -> WorldLocationDefin
 func _packed_node_3d(root_name := "FakeLocationRoot") -> PackedScene:
 	var template := Node3D.new()
 	template.name = root_name
+	var packed := PackedScene.new()
+	packed.pack(template)
+	template.free()
+	return packed
+
+
+func _packed_staged_root() -> PackedScene:
+	var template := StagedRoot.new()
+	template.name = "StagedRoot"
 	var packed := PackedScene.new()
 	packed.pack(template)
 	template.free()
