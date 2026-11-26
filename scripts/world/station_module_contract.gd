@@ -13,6 +13,11 @@ const SCHEMA_VERSION := 1
 ## hub-facing connection endpoint. The value is the shared slot ID.
 const CONNECTION_SLOT_META := &"station_connection_slot"
 
+## Optional. `{"audit_report": Dictionary, "validation_errors":
+## PackedStringArray}`, exactly what `get_audit_report()` and
+## `get_validation_errors()` return, from a single validation pass.
+const AUDIT_WITH_VALIDATION_METHOD := &"get_audit_report_with_validation_errors"
+
 const REQUIRED_METHODS := [
 	"get_module_id",
 	"get_module_anchor",
@@ -137,13 +142,28 @@ func validate_contract(module: Node) -> Dictionary:
 
 	# The audit report was previously captured but never checked, so a module
 	# reporting its own failure still validated clean.
-	audit = _contract_dictionary(module, &"get_audit_report", errors)
+	#
+	# A module whose audit report is built from its validation errors can answer
+	# both from one validation pass (`AUDIT_WITH_VALIDATION_METHOD`); asked
+	# separately, it walks its whole subtree twice for the same list.
+	var answered_together := false
+	if module.has_method(AUDIT_WITH_VALIDATION_METHOD):
+		var together: Variant = module.call(AUDIT_WITH_VALIDATION_METHOD)
+		if together is Dictionary \
+				and (together as Dictionary).get("audit_report") is Dictionary \
+				and (together as Dictionary).get("validation_errors") is PackedStringArray:
+			audit = (together as Dictionary)["audit_report"]
+			validation = (together as Dictionary)["validation_errors"]
+			answered_together = true
+	if not answered_together:
+		audit = _contract_dictionary(module, &"get_audit_report", errors)
 	if audit.is_empty():
 		errors.append("audit report is empty")
 	elif audit.has("valid") and not bool(audit.get("valid", false)):
 		errors.append("module audit report is not valid")
 
-	validation = _validation_error_list(module, errors)
+	if not answered_together:
+		validation = _validation_error_list(module, errors)
 	if not validation.is_empty():
 		errors.append("module has active validation errors")
 

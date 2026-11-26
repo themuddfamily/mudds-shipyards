@@ -926,6 +926,18 @@ func get_audit_report() -> Dictionary:
 	return audit().duplicate(true)
 
 
+## `StationModuleContract.AUDIT_WITH_VALIDATION_METHOD`: the audit report and the
+## validation errors it was built from, out of one validation pass. The route
+## registry reads both while the station builds, and each used to walk every
+## room, bunk, pane and service node of the module for the same list.
+func get_audit_report_with_validation_errors() -> Dictionary:
+	var report := audit()
+	return {
+		"audit_report": report.duplicate(true),
+		"validation_errors": (report["errors"] as PackedStringArray).duplicate(),
+	}
+
+
 func get_component_roster() -> Dictionary:
 	var roster := StationModuleContract.build_component_roster(self)
 	roster["schema_version"] = SCHEMA_VERSION
