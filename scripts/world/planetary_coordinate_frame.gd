@@ -65,6 +65,14 @@ var _last_rebase_result: Dictionary = {}
 var _rebase_request_count := 0
 var _rebase_commit_count := 0
 var _rebase_cancel_count := 0
+## `is_runtime_contract_valid()` re-runs the contract checks only when one of
+## the values they read has changed. `_contract_inputs_seen` is a detached copy
+## of every such value from the last evaluation, so a change made by any route
+## (a public call, a rebase, or a direct write to a field) is still caught on
+## the very next call; an unchanged frame answers from the retained verdict.
+var _contract_inputs_seen: Array = []
+var _contract_valid_seen := false
+var _contract_input_revision := 0
 
 
 ## Configures one immutable body/tangent/orbital frame and initial streaming
@@ -530,9 +538,54 @@ func get_snapshot() -> Dictionary:
 	}.duplicate(true)
 
 
-## Same live checks as audit(), without copying diagnostic history.
+## Same checks as audit(), without copying diagnostic history, evaluated when
+## any value they read differs from the last evaluation.
 func is_runtime_contract_valid() -> bool:
-	return _collect_contract_errors().is_empty()
+	_refresh_contract_verdict()
+	return _contract_valid_seen
+
+
+## Advances every time the values the contract checks read are seen to change.
+## A consumer that derives something from this frame can key its own retained
+## result on this number instead of recomputing it per call.
+func get_contract_input_revision() -> int:
+	_refresh_contract_verdict()
+	return _contract_input_revision
+
+
+func _refresh_contract_verdict() -> void:
+	var inputs := _contract_inputs()
+	if _contract_input_revision > 0 and inputs == _contract_inputs_seen:
+		return
+	# Detach: the two coordinate records and the pending request are live
+	# dictionaries, and an in-place edit must not also edit the remembered copy.
+	_contract_inputs_seen = inputs.duplicate(true)
+	_contract_input_revision += 1
+	_contract_valid_seen = _collect_contract_errors().is_empty()
+
+
+## Every member `_collect_contract_errors()` reads, and every member a frame
+## conversion reads. Keep the two in step.
+func _contract_inputs() -> Array:
+	return [
+		_configured,
+		_body_id,
+		_orbital_frame_id,
+		_body_radius_meters,
+		_orbital_cell_size_meters,
+		_origin_shift_threshold_meters,
+		_body_center_orbital_coordinate,
+		_world_streaming_origin_orbital_coordinate,
+		_surface_reference_direction,
+		_surface_reference_body_local,
+		_surface_north_direction,
+		_surface_tangent_basis,
+		_generation,
+		_pending_rebase,
+		_rebase_request_count,
+		_rebase_commit_count,
+		_rebase_cancel_count,
+	]
 
 
 func _collect_contract_errors() -> PackedStringArray:

@@ -555,11 +555,10 @@ func _validate_available_sample(sample: Variant) -> Dictionary:
 	if not sample is Dictionary:
 		return _result(false, &"invalid_actor_sample")
 	var value := sample as Dictionary
-	var keys := value.keys()
-	keys.sort()
-	var unavailable_keys := UNAVAILABLE_SAMPLE_KEYS.duplicate()
-	unavailable_keys.sort()
-	if keys == unavailable_keys:
+	# Both key rosters are declared in sorted order, so an exact-key match is one
+	# size comparison and one membership test per declared key.
+	if value.size() == UNAVAILABLE_SAMPLE_KEYS.size() \
+			and value.has_all(UNAVAILABLE_SAMPLE_KEYS):
 		if value.get("available") is not bool \
 				or bool(value.get("available", true)) \
 				or value.get("reason") is not StringName \
@@ -568,9 +567,7 @@ func _validate_available_sample(sample: Variant) -> Dictionary:
 		return _result(false, &"actor_unavailable", {
 			"actor_reason": value.get("reason", &"") as StringName,
 		})
-	var expected_keys := SAMPLE_KEYS.duplicate()
-	expected_keys.sort()
-	if keys != expected_keys:
+	if value.size() != SAMPLE_KEYS.size() or not value.has_all(SAMPLE_KEYS):
 		return _result(false, &"actor_sample_schema_mismatch")
 	if value.get("available") is not bool or not bool(value.get("available", false)):
 		return _result(false, &"actor_unavailable")

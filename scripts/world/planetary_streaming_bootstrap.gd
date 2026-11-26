@@ -98,6 +98,13 @@ var _unload_attempt_count := 0
 var _last_update_result: Dictionary = {}
 var _last_body_local_focus := Vector3.ZERO
 var _last_focus_frame_generation := 0
+## Root alignment is a pure function of the frame's state, the checked
+## generation and this root's position. The verdict is kept against exactly
+## those inputs and recomputed the moment any of them differs.
+var _alignment_frame_revision := -1
+var _alignment_generation := 0
+var _alignment_position := Vector3.INF
+var _alignment_verdict := false
 
 
 func _init() -> void:
@@ -293,8 +300,7 @@ func update_absolute_focus(
 	_update_active = true
 	if not _configured or not is_instance_valid(_coordinator):
 		return _finish_update(false, &"bootstrap_not_configured")
-	var frame_snapshot := _coordinate_frame.get_snapshot()
-	if not (frame_snapshot.get("pending_rebase", {}) as Dictionary).is_empty():
+	if _coordinate_frame.has_pending_rebase():
 		return _finish_update(false, &"rebase_pending")
 	var body_world_result := _body_center_world_position(
 		expected_coordinate_frame_generation
@@ -325,7 +331,7 @@ func update_absolute_focus(
 
 	var location_id := get_location_id()
 	var loaded := get_loaded_instance() != null
-	var loading := _coordinator.get_loading_ids().has(str(location_id))
+	var loading := _coordinator.is_loading(location_id)
 	if loaded or loading:
 		if radial_distance > float(_profile.get("unload_radius_meters", 0.0)) \
 				or body_center_distance > float(_profile.get(
@@ -396,8 +402,7 @@ func create_travel_observation(
 		"max_observation_speed_meters_per_second", 0.0
 	)):
 		return _observation_result(false, &"observation_speed_out_of_bounds")
-	var frame_snapshot := _coordinate_frame.get_snapshot()
-	if not (frame_snapshot.get("pending_rebase", {}) as Dictionary).is_empty():
+	if _coordinate_frame.has_pending_rebase():
 		return _observation_result(false, &"rebase_pending")
 	var body_world_result := _body_center_world_position(
 		expected_coordinate_frame_generation
@@ -489,11 +494,43 @@ func get_snapshot() -> Dictionary:
 
 
 ## Caller cadence needs current validity, not a detached diagnostic history.
-## Keep mutable frame, registration, topology, transform and presentation checks
-## live on every call. Only the stateless registry's configured datum is reused;
-## audit() still independently checks it and produces the full report.
+## Registration, topology, transform and presentation are read on every call.
+## The frame contract and root alignment are re-derived whenever a value they
+## depend on has changed since the last call (see
+## `PlanetaryCoordinateFrame.is_runtime_contract_valid()` and
+## `_root_is_aligned()`), so an unchanged composition is answered without
+## repeating either computation and a changed one is caught on the next call.
+## Only the stateless registry's configured datum is reused; audit() still
+## independently checks it and produces the full report.
 func is_runtime_contract_valid() -> bool:
-	return _collect_contract_errors(false).is_empty()
+	var frame_valid := _coordinate_frame.is_runtime_contract_valid()
+	# Reconcile resident lifetimes before inspecting registration and
+	# presentation, whatever the verdict turns out to be.
+	if is_instance_valid(_coordinator):
+		_coordinator.reconcile_loaded_locations()
+	if not _configured or not frame_valid:
+		return false
+	if not is_instance_valid(_coordinator) or _coordinator.get_parent() != self \
+			or get_child_count() != 1:
+		return false
+	if not _coordinator.is_sole_registered_definition(
+		get_location_id(),
+		_profile.get("expected_sector_id", &"") as StringName,
+		_profile.get("expected_anchor_source_id", &"") as StringName,
+		_profile.get("expected_anchor_position", Vector3.INF) as Vector3,
+		_profile.get("expected_scene_origin_position", Vector3.INF) as Vector3
+	):
+		return false
+	var generation := _coordinate_frame.get_generation()
+	if generation > 0 and not _root_is_aligned(generation):
+		return false
+	var loaded_instance := get_loaded_instance()
+	if is_instance_valid(loaded_instance) \
+			and loaded_instance.transform != Transform3D.IDENTITY:
+		return false
+	var presentation_errors := PackedStringArray()
+	_collect_presentation_contract_errors(presentation_errors, loaded_instance)
+	return presentation_errors.is_empty()
 
 
 func _collect_contract_errors(
@@ -707,9 +744,18 @@ func notify_common_world_translation(
 func _root_is_aligned(expected_generation: int) -> bool:
 	if transform.basis != Basis.IDENTITY:
 		return false
+	var frame_revision := _coordinate_frame.get_contract_input_revision()
+	if frame_revision == _alignment_frame_revision \
+			and expected_generation == _alignment_generation \
+			and position == _alignment_position:
+		return _alignment_verdict
 	var expected := _body_center_world_position(expected_generation)
-	return bool(expected.get("accepted", false)) \
+	_alignment_frame_revision = frame_revision
+	_alignment_generation = expected_generation
+	_alignment_position = position
+	_alignment_verdict = bool(expected.get("accepted", false)) \
 		and position.is_equal_approx(expected.get("position", Vector3.INF) as Vector3)
+	return _alignment_verdict
 
 
 func _current_location_generation() -> int:
