@@ -941,8 +941,7 @@ func _rebuild_input_transform_sampler() -> void:
 func _reset_transform_bank_for_boundary() -> void:
 	if _input_transform_bank == null or not _input_transform_bank.is_configuration_valid():
 		return
-	var snapshot := _input_transform_bank.get_snapshot()
-	if not bool(snapshot.attached):
+	if not _input_transform_bank.is_attached():
 		return
 	_input_transform_bank.reset(_input_transform_bank.get_generation())
 
@@ -1010,5 +1009,6 @@ func _input_configuration_result(accepted: bool, reason: StringName) -> Dictiona
 		"generation": get_input_profile_generation(),
 		"stream_id": get_stream_id(),
 		"delivery_generation": get_delivery_generation(),
+		# Already a detached deep copy; every other field is a plain value.
 		"snapshot": get_input_transform_snapshot(),
-	}.duplicate(true)
+	}
