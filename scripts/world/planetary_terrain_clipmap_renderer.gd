@@ -48,6 +48,14 @@ const COLLISION_BODY_NAME := &"TerrainCollision"
 const FIXED_COLLISION_NAME := &"TerrainCollisionSurface"
 const FOCUS_COLLISION_NAME := &"TerrainFocusCollisionCorridor"
 const TERRAIN_LAYER := 1
+const BUILD_JOB_RING := 0
+const BUILD_JOB_FIXED_COLLISION := 1
+const BUILD_JOB_FOCUS_CORRIDOR := 2
+const BUILD_JOB_COLLISION_BANDS := 3
+## The fixed landing collision surface is the largest single build (sixty-four
+## bands of 256 quads). Its bands are independent, so they are cut into this
+## many contiguous runs for the worker pool and concatenated in band order.
+const FIXED_COLLISION_BUILD_RUNS := 8
 
 const SHORE_COLOR := Color("5c796d")
 const LOWLAND_COLOR := Color("426f4c")
@@ -79,6 +87,13 @@ var _last_snapshot: Dictionary = {}
 var _shared_material: StandardMaterial3D
 var _fixed_collision_shape: ConcavePolygonShape3D
 var _fixed_collision_report: Dictionary = {}
+
+## Fixed landing collision surfaces built so far in this process, by the
+## configuration that fully determines them (see `_fixed_collision_key()`). A
+## later visit to the same body adopts the immutable shape an earlier visit
+## built instead of sampling 16,640 heights and rebuilding a 32,768-triangle
+## physics BVH. One entry per distinct landing site.
+static var _process_fixed_collision: Dictionary = {}
 
 
 func _ready() -> void:
@@ -267,6 +282,75 @@ func rebuild(
 	collision_body.set_meta(&"generated_planetary_terrain", true)
 	staged_root.add_child(collision_body)
 
+	# Every ring, the fixed collision surface and the focus corridor are pure
+	# functions of this renderer's configuration and the focus. They are
+	# evaluated side by side on the worker pool and then assembled below in the
+	# same order, with the same results, as when they were built one by one.
+	var instance_reuses_fixed_collision := (
+		fixed_landing_collision
+		and _fixed_collision_shape != null
+		and not _fixed_collision_report.is_empty()
+	)
+	var adopted_fixed_collision: Dictionary = {}
+	if fixed_landing_collision and not instance_reuses_fixed_collision:
+		adopted_fixed_collision = _process_fixed_collision.get(
+			_fixed_collision_key(), {}
+		) as Dictionary
+	var reuses_fixed_collision := (
+		instance_reuses_fixed_collision or not adopted_fixed_collision.is_empty()
+	)
+	var build_jobs: Array[Dictionary] = []
+	for ring_index in _ring_distances_m.size():
+		build_jobs.append({
+			"kind": BUILD_JOB_RING,
+			"ring_index": ring_index,
+			"extent_m": float(_ring_distances_m[ring_index]),
+			"focus_up": focus_up,
+			"tangent_right": tangent_right,
+			"tangent_back": tangent_back,
+		})
+	var fixed_collision_job := -1
+	var fixed_collision_run_jobs := PackedInt32Array()
+	if not reuses_fixed_collision and fixed_landing_collision:
+		var band_total := _collision_segment_counts().x
+		var run_count := clampi(FIXED_COLLISION_BUILD_RUNS, 1, maxi(band_total, 1))
+		for run_index in run_count:
+			var first_band := band_total * run_index / run_count
+			var end_band := band_total * (run_index + 1) / run_count
+			if end_band <= first_band:
+				continue
+			fixed_collision_run_jobs.append(build_jobs.size())
+			build_jobs.append({
+				"kind": BUILD_JOB_COLLISION_BANDS,
+				"focus_up": collision_focus_up,
+				"tangent_right": collision_tangent_right,
+				"tangent_back": collision_tangent_back,
+				"face_origin": collision_body.position,
+				"first_band": first_band,
+				"band_count": end_band - first_band,
+			})
+	elif not reuses_fixed_collision:
+		fixed_collision_job = build_jobs.size()
+		build_jobs.append({
+			"kind": BUILD_JOB_FIXED_COLLISION,
+			"focus_up": collision_focus_up,
+			"tangent_right": collision_tangent_right,
+			"tangent_back": collision_tangent_back,
+			"face_origin": collision_body.position,
+		})
+	var focus_corridor_job := -1
+	if fixed_landing_collision:
+		focus_corridor_job = build_jobs.size()
+		build_jobs.append({
+			"kind": BUILD_JOB_FOCUS_CORRIDOR,
+			"focus_up": focus_up,
+			"landing_up": collision_focus_up,
+			"tangent_right": collision_tangent_right,
+			"tangent_back": collision_tangent_back,
+			"face_origin": collision_body.position,
+		})
+	_run_build_jobs(build_jobs)
+
 	var ring_reports: Array[Dictionary] = []
 	var total_vertices := 0
 	var total_triangles := 0
@@ -274,14 +358,8 @@ func rebuild(
 	var maximum_generated_height := -INF
 	for ring_index in _ring_distances_m.size():
 		var extent_m := float(_ring_distances_m[ring_index])
-		var built := _build_ring(
-			ring_index,
-			extent_m,
-			focus_up,
-			tangent_right,
-			tangent_back,
-		)
-		var mesh := built.get("mesh") as ArrayMesh
+		var built := build_jobs[ring_index].get("result", {}) as Dictionary
+		var mesh := _ring_mesh(ring_index, built)
 		if mesh == null or mesh.get_surface_count() != 1:
 			staged_root.free()
 			_mutation_active = false
@@ -326,16 +404,22 @@ func rebuild(
 	var collision_report: Dictionary = {}
 	var collision_shape: ConcavePolygonShape3D
 	var commit_fixed_collision_cache := false
-	if fixed_landing_collision \
-			and _fixed_collision_shape != null \
-			and not _fixed_collision_report.is_empty():
+	if instance_reuses_fixed_collision:
 		collision_shape = _fixed_collision_shape
 		collision_report = _fixed_collision_report.duplicate(true)
+	elif not adopted_fixed_collision.is_empty():
+		# This renderer's first build: it still commits the surface as its own,
+		# exactly as if it had just built it.
+		collision_shape = adopted_fixed_collision.get("shape") as ConcavePolygonShape3D
+		collision_report = (
+			adopted_fixed_collision.get("report", {}) as Dictionary
+		).duplicate(true)
+		commit_fixed_collision_cache = true
 	else:
-		var collision_surface := _build_collision_surface(
-			collision_focus_up,
-			collision_tangent_right,
-			collision_tangent_back,
+		var collision_surface := (
+			build_jobs[fixed_collision_job].get("result", {}) as Dictionary
+			if fixed_collision_job >= 0
+			else _joined_collision_band_runs(build_jobs, fixed_collision_run_jobs)
 		)
 		var collision_faces := collision_surface.get(
 			"faces", PackedVector3Array()
@@ -349,9 +433,7 @@ func rebuild(
 			_mutation_active = false
 			return _result(false, &"collision_build_failed")
 		collision_shape = ConcavePolygonShape3D.new()
-		collision_shape.set_faces(_collision_faces_relative_to(
-			collision_faces, collision_body.position
-		))
+		collision_shape.set_faces(collision_faces)
 		collision_shape.backface_collision = false
 		collision_report = {
 			"vertex_count": int(collision_surface.get("vertex_count", 0)),
@@ -396,11 +478,8 @@ func rebuild(
 		),
 	}.duplicate(true)
 	if fixed_landing_collision:
-		focus_collision_report = _build_focus_collision_corridor(
-			focus_up,
-			collision_focus_up,
-			collision_tangent_right,
-			collision_tangent_back,
+		focus_collision_report = (
+			build_jobs[focus_corridor_job].get("result", {}) as Dictionary
 		)
 	if bool(focus_collision_report.get("active", false)):
 		var focus_collision_faces := focus_collision_report.get(
@@ -416,9 +495,7 @@ func rebuild(
 			_mutation_active = false
 			return _result(false, &"focus_collision_build_failed")
 		var focus_collision_shape := ConcavePolygonShape3D.new()
-		focus_collision_shape.set_faces(_collision_faces_relative_to(
-			focus_collision_faces, collision_body.position
-		))
+		focus_collision_shape.set_faces(focus_collision_faces)
 		focus_collision_shape.backface_collision = false
 		var focus_collision := CollisionShape3D.new()
 		focus_collision.name = FOCUS_COLLISION_NAME
@@ -462,6 +539,10 @@ func rebuild(
 	if commit_fixed_collision_cache:
 		_fixed_collision_shape = collision_shape
 		_fixed_collision_report = collision_report.duplicate(true)
+		_process_fixed_collision[_fixed_collision_key()] = {
+			"shape": collision_shape,
+			"report": collision_report.duplicate(true),
+		}
 	_revision += 1
 	_last_focus_body_local_m = focus_body_local_m
 	_last_snapshot = {
@@ -703,66 +784,170 @@ func audit() -> Dictionary:
 	}.duplicate(true)
 
 
-func _build_ring(
+## Runs every job in `jobs` and leaves each one's output under its `"result"`
+## key. More than one job goes to the worker pool as a group and this call
+## returns when all of them have finished. A job reads only this renderer's
+## configuration, which nothing can change while `_mutation_active` is set, and
+## writes only its own dictionary.
+func _run_build_jobs(jobs: Array[Dictionary]) -> void:
+	if jobs.size() <= 1:
+		for job_index in jobs.size():
+			_run_build_job(job_index, jobs)
+		return
+	var group := WorkerThreadPool.add_group_task(
+		_run_build_job.bind(jobs),
+		jobs.size(),
+		-1,
+		true,
+		"PlanetaryTerrainClipmapRenderer build",
+	)
+	WorkerThreadPool.wait_for_group_task_completion(group)
+
+
+func _run_build_job(job_index: int, jobs: Array[Dictionary]) -> void:
+	var job := jobs[job_index]
+	match int(job.get("kind", -1)):
+		BUILD_JOB_RING:
+			job["result"] = _build_ring_arrays(
+				int(job["ring_index"]),
+				float(job["extent_m"]),
+				job["focus_up"] as Vector3,
+				job["tangent_right"] as Vector3,
+				job["tangent_back"] as Vector3,
+			)
+		BUILD_JOB_FIXED_COLLISION:
+			job["result"] = _build_collision_surface(
+				job["focus_up"] as Vector3,
+				job["tangent_right"] as Vector3,
+				job["tangent_back"] as Vector3,
+				job["face_origin"] as Vector3,
+			)
+		BUILD_JOB_COLLISION_BANDS:
+			job["result"] = _build_collision_bands(
+				job["focus_up"] as Vector3,
+				job["tangent_right"] as Vector3,
+				job["tangent_back"] as Vector3,
+				job["face_origin"] as Vector3,
+				int(job["first_band"]),
+				int(job["band_count"]),
+			)
+		BUILD_JOB_FOCUS_CORRIDOR:
+			job["result"] = _build_focus_collision_corridor(
+				job["focus_up"] as Vector3,
+				job["landing_up"] as Vector3,
+				job["tangent_right"] as Vector3,
+				job["tangent_back"] as Vector3,
+				job["face_origin"] as Vector3,
+			)
+
+
+## Main thread: wraps one ring's arrays in its render mesh.
+func _ring_mesh(ring_index: int, built: Dictionary) -> ArrayMesh:
+	var arrays := built.get("arrays", []) as Array
+	if arrays.size() != Mesh.ARRAY_MAX:
+		return null
+	var mesh := ArrayMesh.new()
+	mesh.resource_name = "%s_ring_%02d" % [_profile_id, ring_index]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## One ring's vertex, normal, colour, UV and index arrays. No engine object is
+## created here, so a worker thread can run it.
+func _build_ring_arrays(
 	ring_index: int,
 	extent_m: float,
 	focus_up: Vector3,
 	tangent_right: Vector3,
 	tangent_back: Vector3,
 ) -> Dictionary:
+	var resolution := _resolution
+	var segment_count := resolution - 1
+	var vertex_count := resolution * resolution
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
+	vertices.resize(vertex_count)
+	normals.resize(vertex_count)
+	colors.resize(vertex_count)
+	uvs.resize(vertex_count)
 	var minimum_height := INF
 	var maximum_height := -INF
-	var segment_count := _resolution - 1
 	var step_m := extent_m * 2.0 / float(segment_count)
 	var radial_bias_m := float(ring_index) * COARSE_RING_RADIAL_BIAS_M
-	for z_index in _resolution:
+	var body_radius_m := _body_radius_m
+	var up_point := focus_up * body_radius_m
+	var phase := _relief_phase()
+	var negative_amplitude := _relief_negative_amplitude()
+	var positive_amplitude := _relief_positive_amplitude()
+	var vertex_index := 0
+	for z_index in resolution:
 		var z_m := -extent_m + float(z_index) * step_m
-		for x_index in _resolution:
+		var row_point := tangent_back * z_m
+		var v := float(z_index) / float(segment_count)
+		for x_index in resolution:
 			var x_m := -extent_m + float(x_index) * step_m
-			var tangent_point := (
-				focus_up * _body_radius_m
-				+ tangent_right * x_m
-				+ tangent_back * z_m
-			)
+			var tangent_point := up_point + tangent_right * x_m + row_point
 			var direction := tangent_point.normalized()
-			var height_m := _sample_height_direction(direction)
+			var height_m := _sample_height_with(
+				direction, phase, negative_amplitude, positive_amplitude
+			)
 			minimum_height = minf(minimum_height, height_m)
 			maximum_height = maxf(maximum_height, height_m)
-			vertices.append(direction * (
-				_body_radius_m + height_m - radial_bias_m
-			))
-			normals.append(direction)
-			colors.append(_terrain_color(height_m, direction))
-			uvs.append(Vector2(
-				float(x_index) / float(segment_count),
-				float(z_index) / float(segment_count),
-			))
+			vertices[vertex_index] = direction * (
+				body_radius_m + height_m - radial_bias_m
+			)
+			normals[vertex_index] = direction
+			colors[vertex_index] = _terrain_color(height_m, direction)
+			uvs[vertex_index] = Vector2(float(x_index) / float(segment_count), v)
+			vertex_index += 1
+	# Every cell of a tangent grid has the same handedness: its vertices are
+	# positive radial scalings of one planar pattern, and moving a vertex along
+	# its own ray cannot change which side of a triangle faces outward. Resolve
+	# each of the two triangle orders once, on the first cell, instead of once
+	# per triangle.
+	var first_flipped := _triangle_needs_flip(vertices, 0, 1, resolution + 1)
+	var second_flipped := _triangle_needs_flip(vertices, 0, resolution + 1, resolution)
+	var clears_landing := ring_index == 0 and _visual_clearance_radius_m > 0.0
+	var indices := PackedInt32Array()
+	indices.resize(segment_count * segment_count * 6)
+	var index_count := 0
 	for z_index in segment_count:
+		var center_z := -extent_m + (float(z_index) + 0.5) * step_m
+		var row_start := z_index * resolution
 		for x_index in segment_count:
-			var i00 := z_index * _resolution + x_index
-			var i10 := i00 + 1
-			var i01 := i00 + _resolution
-			var i11 := i01 + 1
-			var center_x := -extent_m + (float(x_index) + 0.5) * step_m
-			var center_z := -extent_m + (float(z_index) + 0.5) * step_m
-			var inside_visual_clearance := false
-			if ring_index == 0 and _visual_clearance_radius_m > 0.0:
+			if clears_landing:
+				var center_x := -extent_m + (float(x_index) + 0.5) * step_m
 				var center_direction := (
-					focus_up * _body_radius_m
+					focus_up * body_radius_m
 					+ tangent_right * center_x
 					+ tangent_back * center_z
 				).normalized()
-				inside_visual_clearance = _surface_distance_m(
+				if _surface_distance_m(
 					center_direction, _flatten_direction
-				) < _visual_clearance_radius_m
-			if not inside_visual_clearance:
-				_append_clockwise_triangle(indices, vertices, i00, i10, i11)
-				_append_clockwise_triangle(indices, vertices, i00, i11, i01)
+				) < _visual_clearance_radius_m:
+					continue
+			var i00 := row_start + x_index
+			var i10 := i00 + 1
+			var i01 := i00 + resolution
+			var i11 := i01 + 1
+			indices[index_count] = i00
+			if first_flipped:
+				indices[index_count + 1] = i11
+				indices[index_count + 2] = i10
+			else:
+				indices[index_count + 1] = i10
+				indices[index_count + 2] = i11
+			indices[index_count + 3] = i00
+			if second_flipped:
+				indices[index_count + 4] = i01
+				indices[index_count + 5] = i11
+			else:
+				indices[index_count + 4] = i11
+				indices[index_count + 5] = i01
+			index_count += 6
+	indices.resize(index_count)
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -770,11 +955,8 @@ func _build_ring(
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.resource_name = "%s_ring_%02d" % [_profile_id, ring_index]
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return {
-		"mesh": mesh,
+		"arrays": arrays,
 		"vertex_count": vertices.size(),
 		"triangle_count": indices.size() / 3,
 		"minimum_height_m": minimum_height,
@@ -782,22 +964,22 @@ func _build_ring(
 	}
 
 
+## `faces` in the result are relative to `face_origin`, the collision body's
+## own position, ready for `ConcavePolygonShape3D.set_faces()`.
 func _build_collision_surface(
 	focus_up: Vector3,
 	tangent_right: Vector3,
 	tangent_back: Vector3,
+	face_origin: Vector3,
 ) -> Dictionary:
 	var vertices := PackedVector3Array()
 	var faces := PackedVector3Array()
-	var radial_segments := mini(
-		_resolution - 1,
-		MAX_COLLISION_RADIAL_SEGMENTS,
-	)
-	var angular_segments := (
-		radial_segments * COLLISION_ANGULAR_SEGMENTS_PER_RADIAL
-	)
+	var segment_counts := _collision_segment_counts()
+	var radial_segments := segment_counts.x
+	var angular_segments := segment_counts.y
 	if radial_segments <= 0 or angular_segments < 3:
 		return {}
+	var vertex_count := (radial_segments + 1) * angular_segments
 
 	if is_zero_approx(_collision_clearance_radius_m):
 		vertices.append(_collision_surface_vertex(
@@ -805,6 +987,9 @@ func _build_collision_surface(
 			tangent_right,
 			tangent_back,
 			Vector2.ZERO,
+			_relief_phase(),
+			_relief_negative_amplitude(),
+			_relief_positive_amplitude(),
 		))
 		for radial_index in range(1, radial_segments + 1):
 			var radius_m := (
@@ -821,6 +1006,7 @@ func _build_collision_surface(
 				radius_m,
 				angular_segments,
 			)
+		var fan_face_vertices := _vertices_relative_to(vertices, face_origin)
 		for angular_index in angular_segments:
 			var next_angular := (angular_index + 1) % angular_segments
 			_append_collision_triangle(
@@ -829,6 +1015,7 @@ func _build_collision_surface(
 				0,
 				1 + angular_index,
 				1 + next_angular,
+				fan_face_vertices,
 			)
 		for radial_index in range(1, radial_segments):
 			var inner_start := 1 + (radial_index - 1) * angular_segments
@@ -836,46 +1023,131 @@ func _build_collision_surface(
 			_append_collision_band(
 				faces,
 				vertices,
+				fan_face_vertices,
 				inner_start,
 				outer_start,
 				angular_segments,
 			)
+		vertex_count = vertices.size()
 	else:
-		for radial_index in range(radial_segments + 1):
-			var blend := float(radial_index) / float(radial_segments)
-			_append_collision_vertex_ring(
-				vertices,
-				focus_up,
-				tangent_right,
-				tangent_back,
-				_collision_clearance_radius_m,
-				_collision_maximum_distance_m,
-				angular_segments,
-				blend,
-			)
-		for radial_index in radial_segments:
-			_append_collision_band(
-				faces,
-				vertices,
-				radial_index * angular_segments,
-				(radial_index + 1) * angular_segments,
-				angular_segments,
-			)
+		faces = _build_collision_bands(
+			focus_up,
+			tangent_right,
+			tangent_back,
+			face_origin,
+			0,
+			radial_segments,
+		)
 
 	return {
 		"faces": faces,
-		"vertex_count": vertices.size(),
+		"vertex_count": vertex_count,
 		"triangle_count": faces.size() / 3,
 		"radial_segments": radial_segments,
 		"angular_segments": angular_segments,
 	}
 
 
+## Every configured value the fixed landing collision surface is a function of.
+## Its focus is the flatten direction and its faces are relative to that
+## direction scaled by the body radius, so neither needs a separate entry.
+func _fixed_collision_key() -> String:
+	return var_to_str([
+		_resolution,
+		_seed,
+		_body_radius_m,
+		_minimum_elevation_m,
+		_maximum_elevation_m,
+		_flatten_direction,
+		_flatten_radius_m,
+		_collision_clearance_radius_m,
+		_collision_maximum_distance_m,
+	])
+
+
+## `(radial segments, angular segments)` of the fixed collision surface.
+func _collision_segment_counts() -> Vector2i:
+	var radial_segments := mini(
+		_resolution - 1,
+		MAX_COLLISION_RADIAL_SEGMENTS,
+	)
+	return Vector2i(
+		radial_segments,
+		radial_segments * COLLISION_ANGULAR_SEGMENTS_PER_RADIAL,
+	)
+
+
+## Faces of `band_count` consecutive bands of the square-clearance collision
+## surface, starting at `first_band`, relative to `face_origin`. A band's two
+## vertex rings depend only on their own radial index, so any run of bands is
+## exactly the corresponding slice of the whole surface.
+func _build_collision_bands(
+	focus_up: Vector3,
+	tangent_right: Vector3,
+	tangent_back: Vector3,
+	face_origin: Vector3,
+	first_band: int,
+	band_count: int,
+) -> PackedVector3Array:
+	var segment_counts := _collision_segment_counts()
+	var radial_segments := segment_counts.x
+	var angular_segments := segment_counts.y
+	var vertices := PackedVector3Array()
+	for ring_offset in range(band_count + 1):
+		var blend := float(first_band + ring_offset) / float(radial_segments)
+		_append_collision_vertex_ring(
+			vertices,
+			focus_up,
+			tangent_right,
+			tangent_back,
+			_collision_clearance_radius_m,
+			_collision_maximum_distance_m,
+			angular_segments,
+			blend,
+		)
+	var face_vertices := _vertices_relative_to(vertices, face_origin)
+	var faces := PackedVector3Array()
+	for band_offset in band_count:
+		_append_collision_band(
+			faces,
+			vertices,
+			face_vertices,
+			band_offset * angular_segments,
+			(band_offset + 1) * angular_segments,
+			angular_segments,
+		)
+	return faces
+
+
+## Main thread: the band runs' faces in band order, as one surface record.
+func _joined_collision_band_runs(
+	jobs: Array[Dictionary], run_jobs: PackedInt32Array
+) -> Dictionary:
+	var segment_counts := _collision_segment_counts()
+	if segment_counts.x <= 0 or segment_counts.y < 3:
+		return {}
+	var faces := PackedVector3Array()
+	for job_index in run_jobs:
+		faces.append_array(
+			jobs[job_index].get("result", PackedVector3Array()) as PackedVector3Array
+		)
+	return {
+		"faces": faces,
+		"vertex_count": (segment_counts.x + 1) * segment_counts.y,
+		"triangle_count": faces.size() / 3,
+		"radial_segments": segment_counts.x,
+		"angular_segments": segment_counts.y,
+	}
+
+
+## `faces` in the result are relative to `face_origin`, as for
+## `_build_collision_surface()`.
 func _build_focus_collision_corridor(
 	focus_up: Vector3,
 	landing_up: Vector3,
 	tangent_right: Vector3,
 	tangent_back: Vector3,
+	face_origin: Vector3,
 ) -> Dictionary:
 	var activation_distance_m := _collision_corridor_activation_distance_m()
 	var maximum_focus_distance_m := float(
@@ -995,6 +1267,9 @@ func _build_focus_collision_corridor(
 
 	var vertices := PackedVector3Array()
 	var faces := PackedVector3Array()
+	var phase := _relief_phase()
+	var negative_amplitude := _relief_negative_amplitude()
+	var positive_amplitude := _relief_positive_amplitude()
 	for radial_index in range(radial_segments + 1):
 		var radial_blend := float(radial_index) / float(radial_segments)
 		var radius_m := lerpf(
@@ -1015,22 +1290,23 @@ func _build_focus_collision_corridor(
 				tangent_right,
 				tangent_back,
 				Vector2(cos(angle), sin(angle)) * radius_m,
+				phase,
+				negative_amplitude,
+				positive_amplitude,
 			))
 	var angular_vertex_count := angular_segments + 1
+	var face_vertices := _vertices_relative_to(vertices, face_origin)
 	for radial_index in radial_segments:
 		var inner_start := radial_index * angular_vertex_count
-		var outer_start := inner_start + angular_vertex_count
-		for angular_index in angular_segments:
-			var inner_current := inner_start + angular_index
-			var inner_next := inner_current + 1
-			var outer_current := outer_start + angular_index
-			var outer_next := outer_current + 1
-			_append_collision_triangle(
-				faces, vertices, inner_current, outer_current, outer_next
-			)
-			_append_collision_triangle(
-				faces, vertices, inner_current, outer_next, inner_next
-			)
+		_append_collision_band(
+			faces,
+			vertices,
+			face_vertices,
+			inner_start,
+			inner_start + angular_vertex_count,
+			angular_segments,
+			false,
+		)
 	report["faces"] = faces
 	report["vertex_count"] = vertices.size()
 	return report
@@ -1053,6 +1329,9 @@ func _append_collision_vertex_ring(
 	angular_segments: int,
 	radial_blend: float = 1.0,
 ) -> void:
+	var phase := _relief_phase()
+	var negative_amplitude := _relief_negative_amplitude()
+	var positive_amplitude := _relief_positive_amplitude()
 	for angular_index in angular_segments:
 		var angle := TAU * float(angular_index) / float(angular_segments)
 		var radial_direction := Vector2(cos(angle), sin(angle))
@@ -1070,6 +1349,9 @@ func _append_collision_vertex_ring(
 			tangent_right,
 			tangent_back,
 			radial_direction * radius_m,
+			phase,
+			negative_amplitude,
+			positive_amplitude,
 		))
 
 
@@ -1078,6 +1360,9 @@ func _collision_surface_vertex(
 	tangent_right: Vector3,
 	tangent_back: Vector3,
 	tangent_offset_m: Vector2,
+	phase: float,
+	negative_amplitude: float,
+	positive_amplitude: float,
 ) -> Vector3:
 	var tangent_point := (
 		focus_up * _body_radius_m
@@ -1085,32 +1370,99 @@ func _collision_surface_vertex(
 		+ tangent_back * tangent_offset_m.y
 	)
 	var direction := tangent_point.normalized()
-	return direction * (_body_radius_m + _sample_height_direction(direction))
+	return direction * (_body_radius_m + _sample_height_with(
+		direction, phase, negative_amplitude, positive_amplitude
+	))
 
 
+## Appends one band of the polar collision grid. `wraps` closes the last spoke
+## onto the first; an open band (the focus corridor) has one more vertex than
+## it has segments. The two triangle orders are resolved once per band, on its
+## first quad: every quad in a band is the same pattern turned about the focus
+## axis, so they all face the same way (see `_build_ring`). Orders are decided
+## on the body-local `vertices`; the triangles written are the same vertices
+## from `face_vertices`, which is that roster relative to the collision body.
 static func _append_collision_band(
 	faces: PackedVector3Array,
 	vertices: PackedVector3Array,
+	face_vertices: PackedVector3Array,
 	inner_start: int,
 	outer_start: int,
 	angular_segments: int,
+	wraps: bool = true,
 ) -> void:
+	if angular_segments <= 0:
+		return
+	var first_next := 1 % angular_segments if wraps else 1
+	var first_flipped := _triangle_needs_flip(
+		vertices, inner_start, outer_start, outer_start + first_next
+	)
+	var second_flipped := _triangle_needs_flip(
+		vertices, inner_start, outer_start + first_next, inner_start + first_next
+	)
+	var write := faces.size()
+	faces.resize(write + angular_segments * 6)
 	for angular_index in angular_segments:
-		var next_angular := (angular_index + 1) % angular_segments
-		var inner_current := inner_start + angular_index
-		var inner_next := inner_start + next_angular
-		var outer_current := outer_start + angular_index
-		var outer_next := outer_start + next_angular
-		_append_collision_triangle(
-			faces, vertices, inner_current, outer_current, outer_next
-		)
-		_append_collision_triangle(
-			faces, vertices, inner_current, outer_next, inner_next
-		)
+		var next_angular := angular_index + 1
+		if wraps and next_angular == angular_segments:
+			next_angular = 0
+		var inner_current := face_vertices[inner_start + angular_index]
+		var inner_next := face_vertices[inner_start + next_angular]
+		var outer_current := face_vertices[outer_start + angular_index]
+		var outer_next := face_vertices[outer_start + next_angular]
+		faces[write] = inner_current
+		if first_flipped:
+			faces[write + 1] = outer_next
+			faces[write + 2] = outer_current
+		else:
+			faces[write + 1] = outer_current
+			faces[write + 2] = outer_next
+		faces[write + 3] = inner_current
+		if second_flipped:
+			faces[write + 4] = inner_next
+			faces[write + 5] = outer_next
+		else:
+			faces[write + 4] = outer_next
+			faces[write + 5] = inner_next
+		write += 6
 
 
 func _sample_height_direction(direction: Vector3) -> float:
-	var phase := float(posmod(_seed, 4093)) * 0.0017
+	return _sample_height_with(
+		direction,
+		_relief_phase(),
+		_relief_negative_amplitude(),
+		_relief_positive_amplitude(),
+	)
+
+
+## The three inputs of `_sample_height_with()` that depend only on the
+## configured seed and elevation envelope. A build samples tens of thousands of
+## directions, so it resolves them once instead of once per sample.
+func _relief_phase() -> float:
+	return float(posmod(_seed, 4093)) * 0.0017
+
+
+func _relief_negative_amplitude() -> float:
+	return minf(
+		absf(minf(_minimum_elevation_m, 0.0)),
+		MAX_AUTHORED_RELIEF_M * 0.62,
+	)
+
+
+func _relief_positive_amplitude() -> float:
+	return minf(
+		maxf(_maximum_elevation_m, 0.0),
+		MAX_AUTHORED_RELIEF_M,
+	)
+
+
+func _sample_height_with(
+	direction: Vector3,
+	phase: float,
+	negative_amplitude: float,
+	positive_amplitude: float,
+) -> float:
 	var continental := sin(direction.x * 19.0 + direction.z * 7.0 + phase)
 	continental += sin(direction.z * 27.0 - direction.y * 11.0 - phase * 0.7) * 0.58
 	continental += sin(
@@ -1127,14 +1479,6 @@ func _sample_height_direction(direction: Vector3) -> float:
 		continental * 0.70 + detail * 0.20 + (ridge - 0.5) * 0.22,
 		-1.0,
 		1.0,
-	)
-	var negative_amplitude := minf(
-		absf(minf(_minimum_elevation_m, 0.0)),
-		MAX_AUTHORED_RELIEF_M * 0.62,
-	)
-	var positive_amplitude := minf(
-		maxf(_maximum_elevation_m, 0.0),
-		MAX_AUTHORED_RELIEF_M,
 	)
 	var height_m := (
 		normalized * positive_amplitude
@@ -1188,49 +1532,48 @@ func _create_shared_material() -> StandardMaterial3D:
 	return material
 
 
-static func _append_clockwise_triangle(
-	indices: PackedInt32Array,
+static func _vertices_relative_to(
+	vertices: PackedVector3Array, origin: Vector3
+) -> PackedVector3Array:
+	var relative := PackedVector3Array()
+	relative.resize(vertices.size())
+	for index in vertices.size():
+		relative[index] = vertices[index] - origin
+	return relative
+
+
+## Whether triangle `a, b, c` must be emitted as `a, c, b` to face the way the
+## renderer and the one-sided collision shape expect: its geometric normal
+## points along the body-outward direction of its own centroid.
+static func _triangle_needs_flip(
 	vertices: PackedVector3Array,
 	a: int,
 	b: int,
 	c: int,
-) -> void:
+) -> bool:
 	var va := vertices[a]
 	var vb := vertices[b]
 	var vc := vertices[c]
-	var mathematical_normal := (vb - va).cross(vc - va)
-	var outward := (va + vb + vc).normalized()
-	indices.append(a)
-	if mathematical_normal.dot(outward) > 0.0:
-		indices.append(c)
-		indices.append(b)
-	else:
-		indices.append(b)
-		indices.append(c)
+	return (vb - va).cross(vc - va).dot((va + vb + vc).normalized()) > 0.0
 
 
-static func _collision_faces_relative_to(
-	faces: PackedVector3Array, origin: Vector3
-) -> PackedVector3Array:
-	var local_faces := PackedVector3Array()
-	local_faces.resize(faces.size())
-	for index in faces.size():
-		local_faces[index] = faces[index] - origin
-	return local_faces
-
-
+## Orders one triangle on the body-local `vertices` and appends those same
+## three vertices from `face_vertices`.
 static func _append_collision_triangle(
 	faces: PackedVector3Array,
 	vertices: PackedVector3Array,
 	a: int,
 	b: int,
 	c: int,
+	face_vertices: PackedVector3Array,
 ) -> void:
-	var ordered := PackedInt32Array()
-	_append_clockwise_triangle(ordered, vertices, a, b, c)
-	faces.append(vertices[ordered[0]])
-	faces.append(vertices[ordered[1]])
-	faces.append(vertices[ordered[2]])
+	faces.append(face_vertices[a])
+	if _triangle_needs_flip(vertices, a, b, c):
+		faces.append(face_vertices[c])
+		faces.append(face_vertices[b])
+	else:
+		faces.append(face_vertices[b])
+		faces.append(face_vertices[c])
 
 
 static func _tangent_right(up: Vector3) -> Vector3:

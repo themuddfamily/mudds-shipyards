@@ -154,6 +154,29 @@ func _run() -> void:
 
 	await _test_live_character_support(renderer)
 
+	# The fixed surface is built as band runs on the worker pool. Joined, they
+	# must be exactly the surface one pass over every band produces.
+	var landing_up := LANDING_CENTER.normalized()
+	var landing_right := RendererScript._tangent_right(landing_up) as Vector3
+	var single_pass := renderer.call(
+		&"_build_collision_surface",
+		landing_up,
+		landing_right,
+		landing_right.cross(landing_up).normalized(),
+		(committed.get_node(^"TerrainCollision") as StaticBody3D).position,
+	) as Dictionary
+	var committed_faces := ((committed.get_node(
+		^"TerrainCollision/TerrainCollisionSurface"
+	) as CollisionShape3D).shape as ConcavePolygonShape3D).get_faces()
+	_check(
+		committed_faces.size() == EXPECTED_COLLISION_TRIANGLE_COUNT * 3
+		and committed_faces == (
+			single_pass.get("faces", PackedVector3Array()) as PackedVector3Array
+		)
+		and int(single_pass.get("vertex_count", 0)) == EXPECTED_COLLISION_VERTEX_COUNT,
+		"collision band runs built side by side join into exactly the single-pass surface",
+	)
+
 	var north_root_id := committed.get_instance_id()
 	var north_collision_shape_id := (
 		(committed.get_node(
