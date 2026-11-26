@@ -16,17 +16,21 @@ be observable, its pass condition fixed before work starts, and its dependencies
 actually satisfied. Missing details mean blocked work, not permission to explore
 indefinitely. A completed specification does not count as a completed feature.
 
-Latest playable checkpoint: **c35f94a** — [Windows ZIP](builds/windows/MuddsShipyards-c35f94a-checkpoint.zip)
-([notes](builds/windows/MuddsShipyards-c35f94a-notes.txt)). Performance pass with no
-intended gameplay/visual/audio change: lower per-tick script cost in the Main
-coordinator, HUD, cabin hatches and parked fleet; faster station/ship build work
-behind the loading screen; shorter Cinder stream-in hitch; second startup texture
-worker; reused save-document verification; reflection atlas sized to the five
-authored probes. Measured headless per workstream on a loaded software-rendered
-machine; end-to-end time-to-menu did not resolve from noise and no GPU result
-exists. Script compilation (~364k statically loaded lines) remains the largest
-startup cost. Package startup5/5 exit0/exactoneSTARTUP_MENU_READY_OK; no Linux
-archive was built for this checkpoint. Native Windows/GPU/human gates unchanged.
+Latest playable checkpoint: **38e5129** — [Windows ZIP](builds/windows/MuddsShipyards-38e5129-checkpoint.zip)
+([notes](builds/windows/MuddsShipyards-38e5129-notes.txt)). Second performance pass, no
+intended gameplay change: recipe-shared ship meshes and craft-scoped fitout scans;
+station kit/dressing/sign builds with far fewer renderer read-backs; paced loading
+presents; quit-during-load hang fixed; halved coordinator/minimap/player/input
+script work; Cinder cluster pre-built in slices before its load; worker-built planet
+terrain; baked sky dust; BC7 Torrent trim; distance-faded far station lights.
+Fastest packaged time-to-menu on the shared Linux box: 13.6s (229997f) → 10.9s
+(c35f94a) → 8.8s; six interleaved runs each, noisy. No GPU result exists. Static
+shadow-caster merging is held unmerged on `worktree-agent-a404054929385f8ab`
+(unexplained wall brightness difference). `game_flow_titan_integration_test` is an
+intermittent pre-existing failure (also 2/4 on 229997ffc). No Linux archive was built.
+Native Windows/GPU/human gates unchanged.
+
+Previous performance checkpoint: **c35f94a** — [notes](builds/windows/MuddsShipyards-c35f94a-notes.txt).
 
 Previous playable checkpoint: **c7eb060** — [Windows ZIP](builds/windows/MuddsShipyards-c7eb060-checkpoint.zip)
 ([notes](builds/windows/MuddsShipyards-c7eb060-notes.txt)) and

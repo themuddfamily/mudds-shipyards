@@ -1,0 +1,78 @@
+Mudd's Shipyards — Windows test checkpoint 38e5129 — 2026-11-26
+Source: 38e5129cf0dec8519899b4202484451435eec4e3 (main, exported from an isolated clean checkout)
+Engine: Godot 4.7.1, Windows x86_64 release, embedded game payload.
+
+What changed since c35f94a (second performance pass; no intended gameplay change)
+- Loading: ship construction builds each generated mesh recipe once and scans
+  only its own craft for fitout merging; station kit, dressing, signs and
+  wayfinding do far less repeated work and far fewer renderer read-backs; the
+  loading screen presents less often and the half-built yard no longer runs
+  physics catch-up; procedural audio is synthesized on worker threads.
+- Quit during the loading screen no longer hangs.
+- Per frame: Main coordinator, minimap, destination board, player controller,
+  pilot suit integrity check and piloted input mapping do roughly half the
+  script work or less. The 0.2 s pilot-audit spike is gone.
+- Flight: the Cinder sector is pre-built in small slices before it loads, so
+  the stream-in freeze is gone apart from a short HUD sync. Planet arrivals
+  build terrain on worker threads; revisits reuse collision.
+- Rendering: static sky dust comes from a baked panorama; four Torrent trim
+  maps are BC7; far station lights fade out beyond ~600 m.
+
+What to check
+- Everything should look, sound and behave as before. Please look at: the deep
+  space sky, Torrent trim panels up close, station lights from 600 m - 2.5 km,
+  station machinery hum starting right after Begin Shift, the Cinder approach
+  (no freeze around 500 m), and landing on Ember / Aurora / Rime.
+- Quit from the loading screen: the game should exit within a few seconds.
+
+Known accepted differences
+- Merged mesh normals/tangents differ by at most one 16-bit encoding step.
+- Sky differs from the analytic shader by at most 1/255 per channel.
+- Silent edits to imported pilot resources are now detected within ~3.5 s
+  instead of 0.08 s; structural changes are still caught within 1-5 ticks.
+- Craft without muzzle lenses re-search for weapon emitters every 15 ticks.
+- One test tolerance loosened (habitat_spine_test arch direction bounds
+  0.0002 -> 0.0004). No count or fingerprint literal was refrozen.
+
+Not included
+- Static shadow-caster merging (roughly halves shadow draw calls) is held on
+  branch worktree-agent-a404054929385f8ab: unexplained brightness difference on
+  the freight control-room wall, and higher shadow primitives while ship
+  interior lights redraw every frame.
+
+Run
+Extract the ZIP and launch MuddsShipyards-38e5129.exe. Self-contained, unsigned
+local development checkpoint.
+
+Measured
+Packaged payload startup through Linux Godot, headless/Dummy, private profile,
+6 interleaved runs each on a shared machine (load 6-27), seconds, sorted:
+  229997f (original): 13.6 15.2 15.2 38.3 38.9 39.0
+  c35f94a (pass 1):   10.9 11.4 11.6 13.3 32.1 32.5
+  38e5129 (this):     8.8 11.5 11.8 13.8 25.4 25.6
+All 18 runs exit 0 with exactly one STARTUP_MENU_READY_OK and zero ERROR lines.
+Per-workstream CPU and build measurements were taken headless by the agents
+under heavy machine load; ratios are indicative. No GPU frame-rate result
+exists: this machine has only a software renderer.
+
+Qualification
+Windows embedded-payload startup through Linux Godot is not native Windows
+execution. Native Windows, native GPU/performance, physical input, real audio,
+human review, complete project matrix and full release qualification NOT_RUN.
+Prior roadmap failures and acceptance gates remain open. No hosted CI runs,
+Downloads copy or publication.
+
+EXE SHA-256: c36c699c09bc5ab6a6679e56f56e9358e35bfdf6922d88a05ba1f4365a064908
+
+Actual validation (clean, freshly imported worktrees of the merged tree)
+- 41 focused suites at aa40777 (five of seven workstreams merged): 41 PASS.
+- 35 suites at 38e5129 weighted to the station: 34 PASS.
+  game_flow_titan_integration_test FAILS intermittently ("ninety neutral
+  physics ticks retain stable OFFLINE dock": engine still ONLINE at the dock);
+  it fails the same way 2 of 4 runs on the original source 229997ffc, so it
+  is a pre-existing race, more likely on a quiet machine.
+- Suites the agents report failing identically on unmodified main (stale
+  ten/thirteen-craft rosters and frozen censuses) were not re-triaged.
+- Full matrix, geometry census and rendered captures NOT_RUN.
+
+Logs: artifacts/windows-checkpoint-38e5129/
