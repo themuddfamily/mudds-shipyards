@@ -77,9 +77,13 @@ func is_attached() -> bool:
 func get_frame_capacity_rejection(delta: float) -> StringName:
 	if _sample_count == MAX_GENERATION:
 		return &"sample_count_exhausted"
-	for current: float in [_elapsed_seconds, _physical_hold_seconds, _hold_seconds]:
-		if not _is_finite(current) or not _is_finite(current + delta):
-			return &"non_finite_accumulation"
+	if (
+		not is_finite(_elapsed_seconds) or not is_finite(_elapsed_seconds + delta)
+		or not is_finite(_physical_hold_seconds)
+		or not is_finite(_physical_hold_seconds + delta)
+		or not is_finite(_hold_seconds) or not is_finite(_hold_seconds + delta)
+	):
+		return &"non_finite_accumulation"
 	return &""
 
 
@@ -145,15 +149,51 @@ func process_sample(
 	var rejection := _validate_mutation(expected_generation, true)
 	if not rejection.is_empty():
 		return rejection
-	if not _is_finite(raw_scalar):
+	if not is_finite(raw_scalar):
 		return _result(false, &"invalid_raw_scalar")
-	if not _is_finite(physics_delta) or physics_delta < 0.0:
+	if not is_finite(physics_delta) or physics_delta < 0.0:
 		return _result(false, &"invalid_physics_delta")
 
 	if echo:
 		_clear_edges()
 		return _result(true, &"echo_ignored")
 
+	if not _apply_sample(raw_scalar, raw_pressed, physics_delta, prime_physical_state):
+		return _result(false, &"non_finite_accumulation")
+	return _result(true, &"sampled")
+
+
+## The bank's complete-frame commit for one action. It applies exactly the
+## transition [method process_sample] applies to a non-echo sample at this
+## transform's own generation and returns that call's result without its
+## `accepted` and `reason` fields, which is the action snapshot the bank
+## publishes. An empty record means the sample was refused and nothing changed.
+func commit_frame_sample(
+		raw_scalar: float,
+		raw_pressed: bool,
+		physics_delta: float,
+		prime_physical_state: bool,
+	) -> Dictionary:
+	if (
+		not _configuration_errors.is_empty()
+		or not _attached
+		or not is_finite(raw_scalar)
+		or not is_finite(physics_delta)
+		or physics_delta < 0.0
+		or not _apply_sample(raw_scalar, raw_pressed, physics_delta, prime_physical_state)
+	):
+		return {}
+	return get_snapshot()
+
+
+## One validated, non-echo sample. Returns false, changing nothing, when an
+## accumulator would stop being finite.
+func _apply_sample(
+		raw_scalar: float,
+		raw_pressed: bool,
+		physics_delta: float,
+		prime_physical_state: bool,
+	) -> bool:
 	var normalized_raw := clampf(raw_scalar, RAW_SCALAR_MIN, RAW_SCALAR_MAX)
 	var transformed := _transform_scalar(normalized_raw)
 	var next_physical_pressed := raw_pressed and transformed != 0.0
@@ -179,8 +219,8 @@ func process_sample(
 		if next_pressed and _pressed
 		else physics_delta if next_pressed else 0.0
 	)
-	if not _is_finite(next_elapsed) or not _is_finite(next_physical_hold) or not _is_finite(next_hold):
-		return _result(false, &"non_finite_accumulation")
+	if not is_finite(next_elapsed) or not is_finite(next_physical_hold) or not is_finite(next_hold):
+		return false
 
 	_physical_just_pressed = physical_rising and not prime_physical_state
 	_physical_just_released = (
@@ -200,7 +240,7 @@ func process_sample(
 	_value = next_value
 	_elapsed_seconds = next_elapsed
 	_sample_count += 1
-	return _result(true, &"sampled")
+	return true
 
 
 ## Returns a detached tree suitable for a later consumer or deterministic test.

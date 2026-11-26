@@ -74,50 +74,78 @@ func sample_physics_frame(
 			{"failed_method": PRESSED_METHOD},
 		)
 
-	var raw_frame := {}
+	# The roster is sampled into two packed columns in the bank's own order. The
+	# bank commits them directly; no per-action record is built to be unpacked.
+	var action_order := _bank.get_action_order()
+	var action_count := action_order.size()
+	var raw_scalars := PackedFloat64Array()
+	raw_scalars.resize(action_count)
+	var raw_pressed := PackedByteArray()
+	raw_pressed.resize(action_count)
 	var first_failure := {}
-	for action_id: StringName in _bank.get_action_order():
-		if not is_instance_valid(provider):
-			return _frame_result(
-				false,
-				&"provider_failed",
-				delta,
-				{},
-				{"failed_action": action_id},
+	if _input_provider == null:
+		# Godot's own singleton: its two methods are called directly and always
+		# answer a float and a bool, so only finiteness can still fail.
+		for index in action_count:
+			var action_id := action_order[index]
+			var strength := Input.get_action_strength(action_id)
+			raw_pressed[index] = 1 if Input.is_action_pressed(action_id) else 0
+			if not is_finite(strength):
+				if first_failure.is_empty():
+					first_failure = {
+						"reason": &"non_finite_provider_sample",
+						"failed_action": action_id,
+						"failed_method": STRENGTH_METHOD,
+					}
+				strength = 0.0
+			raw_scalars[index] = strength
+	else:
+		for index in action_count:
+			var action_id := action_order[index]
+			if not is_instance_valid(provider):
+				return _frame_result(
+					false,
+					&"provider_failed",
+					delta,
+					{},
+					{"failed_action": action_id},
+				)
+			var scalar_candidate: Variant = provider.call(STRENGTH_METHOD, action_id)
+			if not is_instance_valid(provider):
+				return _frame_result(
+					false,
+					&"provider_failed",
+					delta,
+					{},
+					{"failed_action": action_id, "failed_method": STRENGTH_METHOD},
+				)
+			var pressed_candidate: Variant = provider.call(PRESSED_METHOD, action_id)
+			if first_failure.is_empty():
+				if not scalar_candidate is float and not scalar_candidate is int:
+					first_failure = {
+						"reason": &"malformed_provider_sample",
+						"failed_action": action_id,
+						"failed_method": STRENGTH_METHOD,
+					}
+				elif not _is_finite(float(scalar_candidate)):
+					first_failure = {
+						"reason": &"non_finite_provider_sample",
+						"failed_action": action_id,
+						"failed_method": STRENGTH_METHOD,
+					}
+				elif not pressed_candidate is bool:
+					first_failure = {
+						"reason": &"malformed_provider_sample",
+						"failed_action": action_id,
+						"failed_method": PRESSED_METHOD,
+					}
+			raw_scalars[index] = (
+				float(scalar_candidate)
+				if scalar_candidate is float or scalar_candidate is int else 0.0
 			)
-		var scalar_candidate: Variant = provider.call(STRENGTH_METHOD, action_id)
-		if not is_instance_valid(provider):
-			return _frame_result(
-				false,
-				&"provider_failed",
-				delta,
-				{},
-				{"failed_action": action_id, "failed_method": STRENGTH_METHOD},
+			raw_pressed[index] = (
+				1 if pressed_candidate is bool and bool(pressed_candidate) else 0
 			)
-		var pressed_candidate: Variant = provider.call(PRESSED_METHOD, action_id)
-		if first_failure.is_empty():
-			if not scalar_candidate is float and not scalar_candidate is int:
-				first_failure = {
-					"reason": &"malformed_provider_sample",
-					"failed_action": action_id,
-					"failed_method": STRENGTH_METHOD,
-				}
-			elif not _is_finite(float(scalar_candidate)):
-				first_failure = {
-					"reason": &"non_finite_provider_sample",
-					"failed_action": action_id,
-					"failed_method": STRENGTH_METHOD,
-				}
-			elif not pressed_candidate is bool:
-				first_failure = {
-					"reason": &"malformed_provider_sample",
-					"failed_action": action_id,
-					"failed_method": PRESSED_METHOD,
-				}
-		raw_frame[action_id] = {
-			"raw_scalar": float(scalar_candidate) if scalar_candidate is float or scalar_candidate is int else 0.0,
-			"raw_pressed": bool(pressed_candidate) if pressed_candidate is bool else false,
-		}
 	if not first_failure.is_empty():
 		return _frame_result(
 			false,
@@ -129,8 +157,10 @@ func sample_physics_frame(
 
 	# Re-checking occurs inside the bank after all provider calls. A provider that
 	# changes bank generation/lifecycle cannot commit the collected stale frame.
-	var transformed := _bank.process_complete_frame(
-		raw_frame,
+	var transformed := _bank.process_complete_ordered_frame(
+		action_order,
+		raw_scalars,
+		raw_pressed,
 		delta,
 		expected_generation,
 		prime_physical_state,

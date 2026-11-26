@@ -265,6 +265,79 @@ func process_complete_frame(
 	return _frame_result(true, &"sampled", delta, action_snapshots)
 
 
+## The same atomic frame for a caller that sampled this bank's own roster in
+## order: `sampled_order[i]` is the action that `raw_scalars[i]` and
+## `raw_pressed[i]` (0 or 1) were read for. It returns exactly what
+## [method process_complete_frame] returns for the equivalent
+## `{action: {"raw_scalar", "raw_pressed"}}` record and commits the same state,
+## without building that record, re-deriving its order or re-checking the
+## shape of samples that were never boxed.
+func process_complete_ordered_frame(
+		sampled_order: Array[StringName],
+		raw_scalars: PackedFloat64Array,
+		raw_pressed: PackedByteArray,
+		physics_delta: float,
+		expected_generation: int,
+		prime_physical_state: bool = false,
+	) -> Dictionary:
+	var rejection := _validate_request(expected_generation, true)
+	if not rejection.is_empty():
+		return _frame_result(false, StringName(rejection.reason), 0.0, {})
+	if not is_finite(physics_delta) or physics_delta < 0.0:
+		return _frame_result(false, &"invalid_physics_delta", 0.0, {})
+	var count := _action_order.size()
+	if (
+		sampled_order != _action_order
+		or raw_scalars.size() != count
+		or raw_pressed.size() != count
+	):
+		# Not this bank's roster in order: answer through the general path.
+		var boxed := {}
+		for index in mini(sampled_order.size(), mini(raw_scalars.size(), raw_pressed.size())):
+			boxed[sampled_order[index]] = {
+				"raw_scalar": raw_scalars[index],
+				"raw_pressed": raw_pressed[index] != 0,
+			}
+		return process_complete_frame(
+			boxed, physics_delta, expected_generation, prime_physical_state
+		)
+	if not _children_match_lifecycle(true):
+		return _frame_result(false, &"bank_corrupted", physics_delta, {})
+
+	var transforms: Array[InputActionTransform] = []
+	transforms.resize(count)
+	for index in count:
+		var action_id := _action_order[index]
+		if not is_finite(raw_scalars[index]):
+			return _frame_result(
+				false, &"non_finite_sample", physics_delta, {}, {"failed_action": action_id}
+			)
+		var transform := _transforms[action_id] as InputActionTransform
+		var capacity_rejection := transform.get_frame_capacity_rejection(physics_delta)
+		if not capacity_rejection.is_empty():
+			return _frame_result(
+				false, capacity_rejection, physics_delta, {}, {"failed_action": action_id}
+			)
+		transforms[index] = transform
+
+	var action_snapshots := {}
+	for index in count:
+		var action_snapshot := transforms[index].commit_frame_sample(
+			raw_scalars[index],
+			raw_pressed[index] != 0,
+			physics_delta,
+			prime_physical_state,
+		)
+		if action_snapshot.is_empty():
+			push_error(
+				"InputActionTransformBank complete-frame invariant failed for %s"
+				% _action_order[index]
+			)
+			return _frame_result(false, &"bank_corrupted", physics_delta, {})
+		action_snapshots[_action_order[index]] = action_snapshot
+	return _frame_result(true, &"sampled", physics_delta, action_snapshots)
+
+
 ## Exact-generation single-action inspection is available while attached or
 ## detached. Unknown/stale requests return an empty action snapshot.
 func get_action_snapshot(action_id: StringName, expected_generation: int) -> Dictionary:
