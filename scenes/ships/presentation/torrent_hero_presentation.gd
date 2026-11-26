@@ -897,7 +897,19 @@ func _mesh_triangle_count(mesh: Mesh) -> int:
 	if mesh == null:
 		return 0
 	var total := 0
+	var array_mesh := mesh as ArrayMesh
 	for surface_index in mesh.get_surface_count():
+		if array_mesh != null:
+			# The surface records both lengths. Reading them answers the same
+			# question as pulling every vertex stream back from the renderer
+			# just to take two sizes, which the build-time capture and each
+			# audit otherwise repeat for every imported mesh.
+			var index_length := array_mesh.surface_get_array_index_len(surface_index)
+			total += (
+				index_length if index_length > 0
+				else array_mesh.surface_get_array_len(surface_index)
+			) / 3
+			continue
 		var arrays: Array = mesh.surface_get_arrays(surface_index)
 		var indices: Variant = arrays[Mesh.ARRAY_INDEX]
 		var vertices: Variant = arrays[Mesh.ARRAY_VERTEX]

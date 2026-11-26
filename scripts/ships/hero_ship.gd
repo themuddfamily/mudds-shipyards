@@ -1555,6 +1555,18 @@ func is_landing_active() -> bool:
 	return _landing_active
 
 
+## Exactly `get_telemetry().landed`, for callers that only need that one fact.
+## `get_telemetry()` assembles the whole snapshot - operational modifiers,
+## weapon status and three component-roster walks - on every call.
+func is_landed() -> bool:
+	return _landed
+
+
+## Exactly `get_telemetry().engine_state`, under the same contract as above.
+func get_engine_state() -> StringName:
+	return _engine_state
+
+
 func is_barrel_roll_active() -> bool:
 	return _roll_animation > 0.0
 
