@@ -59,21 +59,36 @@ func apply_view(view: Dictionary, toggle_enabled: bool, engagement_requested: bo
 		return _reject_and_clear(&"detached")
 	if not is_instance_valid(_binding):
 		return _reject_and_clear(&"source_lost")
-	var binding_snapshot := _binding.call(&"get_snapshot") as Dictionary
-	if not bool(binding_snapshot.get("attached", false)):
+	# This runs every physics tick. The production binding answers the two
+	# fields read here directly; any other binding still supplies its snapshot.
+	var production_binding := _binding as FinalApproachStatusBinding
+	var binding_attached := false
+	var live_binding_generation := -1
+	if production_binding != null:
+		binding_attached = production_binding.is_attached_to_live_source()
+		live_binding_generation = production_binding.get_generation()
+	else:
+		var binding_snapshot := _binding.call(&"get_snapshot") as Dictionary
+		binding_attached = bool(binding_snapshot.get("attached", false))
+		live_binding_generation = int(binding_snapshot.get("generation", -1))
+	if not binding_attached:
 		return _reject_and_clear(&"source_lost")
 	if not bool(view.get("accepted", false)) or not bool(view.get("presentation_only", false)):
 		return _reject_and_clear(&"view_not_presentation_only")
 	var binding_generation: Variant = view.get("binding_generation", null)
 	if not binding_generation is int \
-			or int(binding_generation) != int(binding_snapshot.get("generation", -1)):
+			or int(binding_generation) != live_binding_generation:
 		return _reject_and_clear(&"stale_binding_generation")
 	var source_generation: Variant = view.get("generation", null)
 	if not source_generation is int or int(source_generation) < 0:
 		return _reject_and_clear(&"invalid_generation")
 	if _generation < 0 or (_last_view.has("generation") and int(source_generation) < int(_last_view.get("generation", -1))):
 		return _reject_and_clear(&"stale_generation")
-	var current_view := _binding.call(&"get_presenter_snapshot") as Dictionary
+	var current_view := (
+		production_binding.peek_presenter_view()
+		if production_binding != null
+		else _binding.call(&"get_presenter_snapshot") as Dictionary
+	)
 	if view != current_view:
 		return _reject_and_clear(&"stale_binding_generation")
 	var state := StringName(view.get("state", &"unavailable"))

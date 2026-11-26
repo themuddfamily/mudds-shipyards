@@ -79,6 +79,23 @@ func get_presenter_snapshot() -> Dictionary:
 	return _presenter_view.duplicate(true)
 
 
+## The `attached` field of [method get_snapshot], for the adapter that checks it
+## every physics tick and needs no detached copy of the whole source record.
+func is_attached_to_live_source() -> bool:
+	return _attached and is_instance_valid(_source)
+
+
+## The `generation` field of [method get_snapshot].
+func get_generation() -> int:
+	return _generation
+
+
+## The retained presenter view itself. Read-only: callers that keep or change
+## it take [method get_presenter_snapshot] instead.
+func peek_presenter_view() -> Dictionary:
+	return _presenter_view
+
+
 func _on_engagement_changed(snapshot: Dictionary) -> void:
 	_apply_snapshot(snapshot)
 

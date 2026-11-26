@@ -26005,6 +26005,7 @@ func _planetary_cruise_presentation() -> Dictionary:
 					status_text = "UNAVAILABLE — %s" % (
 						_planetary_cruise_public_gate_copy(gate_reason)
 					)
+	# Five scalar fields in a record built here: already detached.
 	return {
 		"status_id": status_id,
 		"status_text": status_text,
@@ -26040,11 +26041,22 @@ func _sync_planetary_cruise_hud() -> void:
 	)
 
 
+## Advances each time the retained destination record is replaced. A presenter
+## handed the same record under the same revision already shows it.
+var _planetary_destination_snapshot_memo_revision := 0
+var _planetary_destination_console_presented_revision := -1
+var _planetary_destination_console_presented_instance_id := 0
+
+
 func _sync_planetary_destination_hud(cruise_presentation: Dictionary) -> bool:
 	if _planetary_destination_catalog == null or not is_instance_valid(hud):
 		return false
 	var snapshot := _make_planetary_destination_catalog_snapshot(cruise_presentation)
 	_sync_planetary_destination_console(snapshot)
+	if hud is GameHUD and is_same(snapshot, _planetary_destination_snapshot_memo):
+		return (hud as GameHUD).set_planetary_destination_snapshot(
+			snapshot, _planetary_destination_snapshot_memo_revision
+		)
 	return bool(hud.call(&"set_planetary_destination_snapshot", snapshot))
 
 
@@ -26054,6 +26066,17 @@ func _sync_planetary_destination_console(snapshot: Dictionary) -> void:
 		or not planetary_destination_console.has_method(&"present_catalog_status")
 	):
 		return
+	# The console derives its three lines from this record alone. The same
+	# console that last accepted this exact record is already showing them.
+	var console_instance_id := planetary_destination_console.get_instance_id()
+	if (
+		is_same(snapshot, _planetary_destination_snapshot_memo)
+		and _planetary_destination_console_presented_revision
+			== _planetary_destination_snapshot_memo_revision
+		and _planetary_destination_console_presented_instance_id == console_instance_id
+	):
+		return
+	_planetary_destination_console_presented_revision = -1
 	var rows := snapshot.get("destinations", []) as Array
 	var available := snapshot.get(
 		"available_destination_ids", PackedStringArray()
@@ -26064,12 +26087,16 @@ func _sync_planetary_destination_console(snapshot: Dictionary) -> void:
 		if StringName(row.get("destination_id", &"")) == EMBER_DESTINATION_ID:
 			ember_status_id = StringName(row.get("status_id", &"unavailable"))
 			break
-	planetary_destination_console.call(
+	var console_accepted := bool(planetary_destination_console.call(
 		&"present_catalog_status",
 		rows.size(),
 		available.size(),
 		ember_status_id,
-	)
+	))
+	if console_accepted and is_same(snapshot, _planetary_destination_snapshot_memo):
+		_planetary_destination_console_presented_revision = \
+			_planetary_destination_snapshot_memo_revision
+		_planetary_destination_console_presented_instance_id = console_instance_id
 
 
 func get_planetary_destination_catalog_snapshot() -> Dictionary:
@@ -26128,6 +26155,7 @@ func _make_planetary_destination_catalog_snapshot(presentation: Dictionary) -> D
 		_decorate_rime_destination_row(row)
 	_planetary_destination_snapshot_memo_key = memo_key.duplicate(true)
 	_planetary_destination_snapshot_memo = snapshot
+	_planetary_destination_snapshot_memo_revision += 1
 	return snapshot
 
 

@@ -114,8 +114,10 @@ func _on_presentation_changed(view: Dictionary) -> void:
 func _apply_current_view() -> Dictionary:
 	if not _attached or _binding == null or _adapter == null:
 		return _reject(&"detached")
+	# The adapter only reads the view and copies whatever it retains, so the
+	# per-tick refresh hands it the binding's own record.
 	_last_result = _adapter.apply_view(
-		_binding.get_presenter_snapshot(),
+		_binding.peek_presenter_view(),
 		_toggle_enabled,
 		_engagement_requested,
 	)

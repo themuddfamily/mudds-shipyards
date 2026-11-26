@@ -526,6 +526,7 @@ var _planetary_destination_snapshot: Dictionary = {}
 # The caller's own record that most recently passed validation. Identity plus
 # equality with the retained copy lets an unchanged republish skip revalidation.
 var _planetary_destination_validated_source: Dictionary = {}
+var _planetary_destination_validated_revision := -1
 var _settings_page: Control
 var _settings_scroll: ScrollContainer
 var _settings_scroll_request_pending: bool = false
@@ -6340,20 +6341,35 @@ func _build_planetary_destination_page() -> void:
 
 ## Accepts only the catalog's detached bounded view. A row can request travel,
 ## but it never supplies the ship, route target, gate result, or journey owner.
-func set_planetary_destination_snapshot(snapshot: Dictionary) -> bool:
+##
+## `source_revision` is optional. A caller that passes a non-negative value
+## promises the record it republishes is not mutated while that value stands,
+## so the copy kept here is known to still equal it without a deep comparison.
+func set_planetary_destination_snapshot(
+	snapshot: Dictionary, source_revision: int = -1
+) -> bool:
 	# The coordinator republishes one retained record every physics tick. The
 	# same record that already passed validation and still equals the copy kept
 	# here needs neither a second validation nor a re-render.
 	if (
 		is_same(snapshot, _planetary_destination_validated_source)
 		and not _planetary_destination_snapshot.is_empty()
-		and snapshot == _planetary_destination_snapshot
+		and (
+			(
+				source_revision >= 0
+				and source_revision == _planetary_destination_validated_revision
+			)
+			or snapshot == _planetary_destination_snapshot
+		)
 	):
+		_planetary_destination_validated_revision = source_revision
 		return true
+	_planetary_destination_validated_revision = -1
 	if not _valid_planetary_destination_snapshot(snapshot):
 		return false
 	_planetary_destination_validated_source = snapshot
 	if snapshot == _planetary_destination_snapshot:
+		_planetary_destination_validated_revision = source_revision
 		return true
 	var focused_id := &""
 	var focused_back := false
@@ -6369,6 +6385,7 @@ func set_planetary_destination_snapshot(snapshot: Dictionary) -> bool:
 				focus_owner.get_meta(&"planetary_destination_id", &"")
 			)
 	_planetary_destination_snapshot = snapshot.duplicate(true)
+	_planetary_destination_validated_revision = source_revision
 	_render_planetary_destination_rows()
 	if _planetary_destination_page.visible:
 		# Retained/new buttons and their focus chain are already ready. Restore
