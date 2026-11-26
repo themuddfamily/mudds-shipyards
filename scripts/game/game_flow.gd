@@ -19412,7 +19412,22 @@ func _find_boarding_candidate() -> HeroShip:
 	for candidate in ships:
 		if not is_instance_valid(candidate) or candidate == _reboard_blocked_ship:
 			continue
-		var candidate_area := candidate.get_node_or_null("ShipBoardingArea") as ShipBoardingArea
+		var candidate_area := candidate.get_node_or_null(^"ShipBoardingArea") as ShipBoardingArea
+		# Every craft beyond reach is rejected whatever its seat reports, so the
+		# pure distance test runs first and the availability, approach and cabin
+		# queries are spent only on the craft the player is standing beside.
+		var distance_squared := INF
+		var distance_known := candidate.is_inside_tree()
+		if distance_known:
+			distance_squared = interaction_origin.distance_squared_to(
+				candidate.get_boarding_position()
+			)
+			if distance_squared > BOARDING_FALLBACK_REACH * BOARDING_FALLBACK_REACH:
+				# The availability query also released a claim whose owner had been
+				# freed. Keep that release for the craft that are skipped here.
+				if candidate_area != null:
+					candidate_area.is_reserved()
+				continue
 		if candidate_area != null:
 			if not candidate_area.is_available_for(player):
 				continue
@@ -19424,9 +19439,10 @@ func _find_boarding_candidate() -> HeroShip:
 			var frame := candidate.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
 			if not is_instance_valid(frame) or not frame.contains_world_position(player.global_position):
 				continue
-		var distance_squared := interaction_origin.distance_squared_to(
-			candidate.get_boarding_position()
-		)
+		if not distance_known:
+			distance_squared = interaction_origin.distance_squared_to(
+				candidate.get_boarding_position()
+			)
 		if distance_squared > BOARDING_FALLBACK_REACH * BOARDING_FALLBACK_REACH:
 			continue
 		if _boarding_candidate_is_nearer(
