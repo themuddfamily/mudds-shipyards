@@ -708,6 +708,11 @@ var _ember_surface_return_hud_adapter: RefCounted
 var common_world_origin_rebase_owner: CommonWorldOriginRebaseOwner
 var planetary_cruise_binding: PlanetaryCruiseProductionBinding
 var _planetary_destination_catalog: PlanetaryDestinationCatalogType
+# The destination board is refreshed every physics tick but its content only
+# changes when one of these observed inputs does. The retained record is shared
+# read-only with that refresh; the public accessor still returns a copy.
+var _planetary_destination_snapshot_memo_key: Array = []
+var _planetary_destination_snapshot_memo: Dictionary = {}
 var _final_approach_hud_composition: FinalApproachHudComposition
 var _cinder_loadmaster_hud_binding: CinderLoadmasterHudBinding
 var _cinder_loadmaster_hud_craft: CinderCargoHauler
@@ -1489,6 +1494,12 @@ var _last_planetary_return_physical_arrival_result: Dictionary:
 ## the presentation snapshot pinned to its pre-rebase global coordinates.
 var _minimap_topology_nodes_local: Array[Dictionary] = []
 var _minimap_topology_edges: Array[Dictionary] = []
+# World-space topology is a pure function of the retained local records and the
+# station's transform, which only changes on an origin rebase. The cached roster
+# is shared read-only; public snapshots still leave through a deep copy.
+var _minimap_topology_world_cache: Array[Dictionary] = []
+var _minimap_topology_world_cache_transform := Transform3D.IDENTITY
+var _minimap_topology_world_cache_valid := false
 var _minimap_pending_actor_sample: Dictionary = {}
 var _minimap_update_pending := false
 
@@ -1739,8 +1750,10 @@ func _planetary_visit_blocks_network_session() -> bool:
 				or _planetary_journey.is_return_departure_pending() \
 				or _planetary_journey.stranded_return_available():
 			return true
+	# Polled several times per physics tick: read the request latch directly
+	# instead of building the binding's whole diagnostic snapshot for one field.
 	return is_instance_valid(planetary_cruise_binding) \
-		and bool(planetary_cruise_binding.get_snapshot().get("engagement_requested", false))
+		and planetary_cruise_binding.is_engagement_requested()
 
 
 func _refuse_network_session_during_planetary_visit(role: StringName) -> Dictionary:
@@ -4973,13 +4986,25 @@ func _flush_minimap_update() -> void:
 	_minimap_update_pending = false
 	if not is_instance_valid(hud) or not hud.has_method(&"update_minimap"):
 		return
-	hud.call(&"update_minimap", get_minimap_snapshot(actor_sample))
+	# The production minimap copies every value it keeps and retains none of the
+	# caller's containers, so it can read the shared topology rosters directly.
+	# Any other presenter still receives the fully detached public snapshot.
+	if hud is GameHUD:
+		hud.call(&"update_minimap", _build_minimap_snapshot(actor_sample))
+	else:
+		hud.call(&"update_minimap", get_minimap_snapshot(actor_sample))
 
 
 ## Detached presentation snapshot over the one actor observation already taken
 ## for this physics tick. The map detects nothing and grants no targeting or
 ## navigation authority; it only formats world-owned topology and live nodes.
 func get_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
+	return _build_minimap_snapshot(actor_sample).duplicate(true)
+
+
+## The same record before its detaching copy. Its topology rosters are shared
+## with this coordinator's caches and must be treated as read-only.
+func _build_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
 	var actor := _get_debug_actor()
 	var center_position := Vector3.ZERO
 	var has_actor_position := false
@@ -5007,7 +5032,7 @@ func get_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
 		"center_position": center_position,
 		"heading_radians": heading_radians,
 		"topology_nodes": _get_minimap_topology_nodes_world(),
-		"topology_edges": _minimap_topology_edges.duplicate(true),
+		"topology_edges": _minimap_topology_edges,
 		"contacts": _get_minimap_contacts(),
 		"objective_markers": _get_minimap_objective_markers(
 			int(actor_sample.get("coordinate_frame_generation", 0))
@@ -5028,7 +5053,7 @@ func get_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
 			"id": active_ship.get_ship_id(),
 			"position": active_ship.global_position,
 		}
-	return snapshot.duplicate(true)
+	return snapshot
 
 
 func _minimap_actor_forward(actor: Node3D) -> Vector3:
@@ -5056,6 +5081,7 @@ func _minimap_actor_forward(actor: Node3D) -> Vector3:
 func _initialize_minimap_topology() -> void:
 	_minimap_topology_nodes_local.clear()
 	_minimap_topology_edges.clear()
+	_minimap_topology_world_cache_valid = false
 	if not is_instance_valid(world) or not world.is_inside_tree():
 		return
 	var world_inverse := world.global_transform.affine_inverse()
@@ -5237,6 +5263,7 @@ func _append_minimap_topology_node(
 	if node_id.is_empty() or node_ids.has(node_id) or not local_position.is_finite():
 		return
 	node_ids[node_id] = true
+	_minimap_topology_world_cache_valid = false
 	_minimap_topology_nodes_local.append({
 		"id": node_id,
 		"local_position": local_position,
@@ -5244,20 +5271,29 @@ func _append_minimap_topology_node(
 	})
 
 
+## Shared, read-only world-space roster. Callers that publish it copy it first.
 func _get_minimap_topology_nodes_world() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
 	# Retained topology is local to the station; it has no world-space positions
 	# while the station subtree is detached or retiring.
 	if not is_instance_valid(world) or not world.is_inside_tree() \
 			or world.is_queued_for_deletion():
-		return result
+		var unavailable: Array[Dictionary] = []
+		return unavailable
+	var world_transform := world.global_transform
+	if _minimap_topology_world_cache_valid \
+			and world_transform == _minimap_topology_world_cache_transform:
+		return _minimap_topology_world_cache
+	var result: Array[Dictionary] = []
 	for local_record in _minimap_topology_nodes_local:
 		var local_position := local_record.get("local_position", Vector3.ZERO) as Vector3
 		result.append({
 			"id": local_record.get("id", &"") as StringName,
-			"position": world.global_transform * local_position,
+			"position": world_transform * local_position,
 			"kind": local_record.get("kind", &"route") as StringName,
 		})
+	_minimap_topology_world_cache = result
+	_minimap_topology_world_cache_transform = world_transform
+	_minimap_topology_world_cache_valid = true
 	return result
 
 
@@ -22203,8 +22239,7 @@ func _get_cinder_stream_snapshot() -> Dictionary:
 func _convoy_is_running() -> bool:
 	if not is_instance_valid(cinder_convoy_host):
 		return false
-	var activity := cinder_convoy_host.get_snapshot().get("activity", {}) as Dictionary
-	return activity.get("state_id", &"") == &"active"
+	return cinder_convoy_host.is_escort_active()
 
 
 func _try_rebind_restored_cinder_convoy() -> bool:
@@ -22303,6 +22338,11 @@ func _get_heavy_breach_activity_snapshot() -> Dictionary:
 func _heavy_breach_activity_is_presentable(snapshot: Dictionary = {}) -> bool:
 	var current := snapshot
 	if current.is_empty():
+		# The per-frame poll only needs this one fact from the production board.
+		if is_instance_valid(heavy_breach_activity_board) \
+				and heavy_breach_activity_board is HeavyBreachActivityBoard:
+			return (heavy_breach_activity_board as HeavyBreachActivityBoard) \
+				.is_sortie_presentable()
 		current = _get_heavy_breach_activity_snapshot()
 	if current.is_empty():
 		return false
@@ -25781,15 +25821,16 @@ func _planetary_cruise_presentation() -> Dictionary:
 			"engagement_requested": true,
 			"public_gate": &"",
 		}
-	var binding_snapshot: Dictionary = {}
-	if is_instance_valid(planetary_cruise_binding):
-		binding_snapshot = planetary_cruise_binding.get_snapshot().duplicate(true)
+	# This runs every physics tick and reads one field of each owner. The
+	# binding exposes its request latch directly, and the ship's report is already
+	# a detached copy, so neither needs a second deep copy here.
+	var engagement_requested := (
+		is_instance_valid(planetary_cruise_binding)
+		and planetary_cruise_binding.is_engagement_requested()
+	)
 	var ship_report: Dictionary = {}
 	if is_instance_valid(active_ship):
-		ship_report = active_ship.get_planetary_cruise_attachment_report().duplicate(true)
-	var engagement_requested := bool(
-		binding_snapshot.get("engagement_requested", false)
-	)
+		ship_report = active_ship.get_planetary_cruise_attachment_report()
 	var ship_state := StringName(
 		ship_report.get("state", HeroShip.PLANETARY_CRUISE_STATE_INACTIVE)
 	)
@@ -25911,17 +25952,22 @@ func _sync_planetary_destination_console(snapshot: Dictionary) -> void:
 func get_planetary_destination_catalog_snapshot() -> Dictionary:
 	if _planetary_destination_catalog == null:
 		return {}
-	return _make_planetary_destination_catalog_snapshot(_planetary_cruise_presentation())
+	return _make_planetary_destination_catalog_snapshot(
+		_planetary_cruise_presentation()
+	).duplicate(true)
 
 
 ## A HUD refresh already sampled cruise state. Reuse it for the destination row
 ## so both controls describe one observation without repeating the live query.
+##
+## The returned record is retained and shared: treat it as read-only. It is
+## rebuilt only when an input the catalog or the row decoration reads changes.
 func _make_planetary_destination_catalog_snapshot(presentation: Dictionary) -> Dictionary:
 	var surface_visits := _surface_visit_runtime_states()
-	var ember_presentation := presentation.duplicate(true)
+	var ember_presentation := presentation
 	if _network_session_is_live():
 		ember_presentation = {"status_id": &"unavailable", "status_text": "SURFACE EXPEDITION — SOLO ONLY; SHARED LANDING IN FLIGHT MENU", "toggle_enabled": false, "engagement_requested": false}
-	var snapshot := _planetary_destination_catalog.get_presentation_snapshot({
+	var runtime_states := {
 		EMBER_DESTINATION_ID: {
 			"status_id": StringName(ember_presentation.get("status_id", &"unavailable")),
 			"status_text": str(ember_presentation.get("status_text", "UNAVAILABLE — SYSTEM OFFLINE")),
@@ -25930,11 +25976,35 @@ func _make_planetary_destination_catalog_snapshot(presentation: Dictionary) -> D
 		},
 		AuroraExpeditionType.DESTINATION_ID: surface_visits[AuroraExpeditionType.DESTINATION_ID],
 		RimeExpeditionType.DESTINATION_ID: surface_visits[RimeExpeditionType.DESTINATION_ID],
-	}, _get_nearby_sector_site_runtime_states())
+	}
+	var site_states := _get_nearby_sector_site_runtime_states()
+	# The two decorated action rows below are the only other live inputs.
+	var aurora_action_text: Variant = (
+		_aurora_expedition.board_action_text() if _aurora_expedition.is_active() else null
+	)
+	var rime_action_text: Variant = (
+		_rime_expedition.board_action_text() if _rime_expedition.is_active() else null
+	)
+	var memo_key := [
+		_planetary_destination_catalog.get_instance_id(),
+		_planetary_destination_catalog.get_destination_count(),
+		_planetary_destination_catalog.get_sector_site_count(),
+		runtime_states,
+		site_states,
+		aurora_action_text,
+		rime_action_text,
+	]
+	if memo_key == _planetary_destination_snapshot_memo_key:
+		return _planetary_destination_snapshot_memo
+	var snapshot := _planetary_destination_catalog.get_presentation_snapshot(
+		runtime_states, site_states
+	)
 	for row: Dictionary in snapshot.get("destinations", []):
 		if row.get("destination_id") == AuroraExpeditionType.DESTINATION_ID and _aurora_expedition.is_active():
 			row["action_text"] = _aurora_expedition.board_action_text()
 		_decorate_rime_destination_row(row)
+	_planetary_destination_snapshot_memo_key = memo_key.duplicate(true)
+	_planetary_destination_snapshot_memo = snapshot
 	return snapshot
 
 

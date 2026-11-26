@@ -523,6 +523,9 @@ var _planetary_destination_rows: VBoxContainer
 var _planetary_destination_back_button: Button
 var _planetary_destination_buttons: Dictionary = {}
 var _planetary_destination_snapshot: Dictionary = {}
+# The caller's own record that most recently passed validation. Identity plus
+# equality with the retained copy lets an unchanged republish skip revalidation.
+var _planetary_destination_validated_source: Dictionary = {}
 var _settings_page: Control
 var _settings_scroll: ScrollContainer
 var _settings_scroll_request_pending: bool = false
@@ -6317,8 +6320,18 @@ func _build_planetary_destination_page() -> void:
 ## Accepts only the catalog's detached bounded view. A row can request travel,
 ## but it never supplies the ship, route target, gate result, or journey owner.
 func set_planetary_destination_snapshot(snapshot: Dictionary) -> bool:
+	# The coordinator republishes one retained record every physics tick. The
+	# same record that already passed validation and still equals the copy kept
+	# here needs neither a second validation nor a re-render.
+	if (
+		is_same(snapshot, _planetary_destination_validated_source)
+		and not _planetary_destination_snapshot.is_empty()
+		and snapshot == _planetary_destination_snapshot
+	):
+		return true
 	if not _valid_planetary_destination_snapshot(snapshot):
 		return false
+	_planetary_destination_validated_source = snapshot
 	if snapshot == _planetary_destination_snapshot:
 		return true
 	var focused_id := &""

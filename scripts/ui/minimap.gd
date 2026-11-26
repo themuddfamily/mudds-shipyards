@@ -37,6 +37,19 @@ var _offscreen_marker: Dictionary = {}
 var _marker_generations: Dictionary = {}
 var _objective_prefix_advances: Dictionary = {}
 var _objective_prefix_font: Font
+# The legend is constant authored data. Building its eighteen rows for every
+# marker lookup and every redraw dominated the per-frame snapshot cost.
+var _objective_marker_legend_cache: Array[Dictionary] = []
+var _objective_marker_style_cache: Dictionary = {}
+# Station topology only moves on an origin rebase, so the bounded rosters that
+# were sanitized for the previous snapshot are reused while the caller's raw
+# topology still compares deeply equal to the private copy retained here.
+var _topology_cache_valid := false
+var _topology_cache_raw_nodes: Array = []
+var _topology_cache_raw_edges: Array = []
+var _topology_cache_nodes: Array = []
+var _topology_cache_edges: Array = []
+var _topology_cache_warnings := PackedStringArray()
 
 
 func _ready() -> void:
@@ -53,8 +66,11 @@ func apply_snapshot(raw_snapshot: Dictionary) -> bool:
 	var sanitized := _sanitize_snapshot(raw_snapshot)
 	if not bool(sanitized.get("accepted", false)):
 		return false
-	_snapshot = (sanitized.get("snapshot", {}) as Dictionary).duplicate(true)
-	_warnings = (sanitized.get("warnings", PackedStringArray()) as PackedStringArray).duplicate()
+	# The sanitized record is built here from scalar values only, so it is already
+	# detached from the caller. Its topology rosters are this control's own cached
+	# arrays; nothing mutates them after they are built.
+	_snapshot = sanitized.get("snapshot", {}) as Dictionary
+	_warnings = sanitized.get("warnings", PackedStringArray()) as PackedStringArray
 	_revision += 1
 	queue_redraw()
 	return true
@@ -129,10 +145,22 @@ func get_visible_objective_marker_legend() -> Array[Dictionary]:
 		if bool(marker.get("active", true)):
 			visible_ids[StringName(marker.get("id", &""))] = true
 	var visible_legend: Array[Dictionary] = []
-	for legend in get_objective_marker_legend():
+	for legend in _get_cached_objective_marker_legend():
 		if visible_ids.has(StringName(legend.get("id", &""))):
 			visible_legend.append(legend.duplicate(true))
 	return visible_legend
+
+
+func _get_cached_objective_marker_legend() -> Array[Dictionary]:
+	if _objective_marker_legend_cache.is_empty():
+		_objective_marker_legend_cache = get_objective_marker_legend()
+		_objective_marker_style_cache.clear()
+		for style in _objective_marker_legend_cache:
+			var style_id := StringName(style.get("id", &""))
+			# The first row for an id wins, exactly as the linear search did.
+			if not _objective_marker_style_cache.has(style_id):
+				_objective_marker_style_cache[style_id] = style
+	return _objective_marker_legend_cache
 
 
 func get_snapshot() -> Dictionary:
@@ -569,47 +597,34 @@ func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
 	elif active_ship != null:
 		warnings.append("ignored malformed active_ship")
 
-	var node_ids: Dictionary = {}
 	var raw_nodes: Variant = raw.get("topology_nodes", [])
-	if raw_nodes is Array:
-		for raw_node in (raw_nodes as Array).slice(0, MAX_TOPOLOGY_NODES):
-			if not (raw_node is Dictionary):
-				warnings.append("ignored malformed topology node")
-				continue
-			var node := raw_node as Dictionary
-			var node_id := StringName(node.get("id", &""))
-			var position: Variant = _read_position(node.get("position", null))
-			if node_id.is_empty() or position == null or node_ids.has(node_id):
-				warnings.append("ignored malformed or duplicate topology node")
-				continue
-			node_ids[node_id] = true
-			(sanitized.topology_nodes as Array).append({
-				"id": node_id,
-				"position": position,
-				"kind": StringName(node.get("kind", &"route")),
-			})
-		if (raw_nodes as Array).size() > MAX_TOPOLOGY_NODES:
-			warnings.append("topology node roster truncated to bounded limit")
-	else:
-		warnings.append("ignored malformed topology_nodes roster")
-
 	var raw_edges: Variant = raw.get("topology_edges", [])
-	if raw_edges is Array:
-		for raw_edge in (raw_edges as Array).slice(0, MAX_TOPOLOGY_EDGES):
-			if not (raw_edge is Dictionary):
-				warnings.append("ignored malformed topology edge")
-				continue
-			var edge := raw_edge as Dictionary
-			var from_id := StringName(edge.get("from", &""))
-			var to_id := StringName(edge.get("to", &""))
-			if from_id == to_id or not node_ids.has(from_id) or not node_ids.has(to_id):
-				warnings.append("ignored topology edge with unknown or identical endpoint")
-				continue
-			(sanitized.topology_edges as Array).append({"from": from_id, "to": to_id})
-		if (raw_edges as Array).size() > MAX_TOPOLOGY_EDGES:
-			warnings.append("topology edge roster truncated to bounded limit")
+	if (
+		_topology_cache_valid
+		and raw_nodes is Array
+		and raw_edges is Array
+		and (raw_nodes as Array) == _topology_cache_raw_nodes
+		and (raw_edges as Array) == _topology_cache_raw_edges
+	):
+		sanitized["topology_nodes"] = _topology_cache_nodes
+		sanitized["topology_edges"] = _topology_cache_edges
+		warnings.append_array(_topology_cache_warnings)
 	else:
-		warnings.append("ignored malformed topology_edges roster")
+		var topology_warnings := _sanitize_topology(raw_nodes, raw_edges, sanitized)
+		warnings.append_array(topology_warnings)
+		_topology_cache_valid = raw_nodes is Array and raw_edges is Array
+		if _topology_cache_valid:
+			_topology_cache_raw_nodes = (raw_nodes as Array).duplicate(true)
+			_topology_cache_raw_edges = (raw_edges as Array).duplicate(true)
+			_topology_cache_nodes = sanitized.topology_nodes as Array
+			_topology_cache_edges = sanitized.topology_edges as Array
+			_topology_cache_warnings = topology_warnings
+		else:
+			_topology_cache_raw_nodes = []
+			_topology_cache_raw_edges = []
+			_topology_cache_nodes = []
+			_topology_cache_edges = []
+			_topology_cache_warnings = PackedStringArray()
 
 	var raw_contacts: Variant = raw.get("contacts", [])
 	if raw_contacts is Array:
@@ -656,11 +671,58 @@ func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
 	return {"accepted": true, "snapshot": sanitized, "warnings": warnings}
 
 
+## Bounded station topology rosters for one snapshot, written into `sanitized`.
+## Returns this section's warnings in the order they were raised.
+func _sanitize_topology(
+	raw_nodes: Variant, raw_edges: Variant, sanitized: Dictionary
+) -> PackedStringArray:
+	var warnings: PackedStringArray = PackedStringArray()
+	var node_ids: Dictionary = {}
+	if raw_nodes is Array:
+		for raw_node in (raw_nodes as Array).slice(0, MAX_TOPOLOGY_NODES):
+			if not (raw_node is Dictionary):
+				warnings.append("ignored malformed topology node")
+				continue
+			var node := raw_node as Dictionary
+			var node_id := StringName(node.get("id", &""))
+			var position: Variant = _read_position(node.get("position", null))
+			if node_id.is_empty() or position == null or node_ids.has(node_id):
+				warnings.append("ignored malformed or duplicate topology node")
+				continue
+			node_ids[node_id] = true
+			(sanitized.topology_nodes as Array).append({
+				"id": node_id,
+				"position": position,
+				"kind": StringName(node.get("kind", &"route")),
+			})
+		if (raw_nodes as Array).size() > MAX_TOPOLOGY_NODES:
+			warnings.append("topology node roster truncated to bounded limit")
+	else:
+		warnings.append("ignored malformed topology_nodes roster")
+
+	if raw_edges is Array:
+		for raw_edge in (raw_edges as Array).slice(0, MAX_TOPOLOGY_EDGES):
+			if not (raw_edge is Dictionary):
+				warnings.append("ignored malformed topology edge")
+				continue
+			var edge := raw_edge as Dictionary
+			var from_id := StringName(edge.get("from", &""))
+			var to_id := StringName(edge.get("to", &""))
+			if from_id == to_id or not node_ids.has(from_id) or not node_ids.has(to_id):
+				warnings.append("ignored topology edge with unknown or identical endpoint")
+				continue
+			(sanitized.topology_edges as Array).append({"from": from_id, "to": to_id})
+		if (raw_edges as Array).size() > MAX_TOPOLOGY_EDGES:
+			warnings.append("topology edge roster truncated to bounded limit")
+	else:
+		warnings.append("ignored malformed topology_edges roster")
+	return warnings
+
+
+## Read-only style row for one marker id, or an empty record when unknown.
 func _get_objective_marker_style(marker_id: StringName) -> Dictionary:
-	for style in get_objective_marker_legend():
-		if StringName(style.get("id", &"")) == marker_id:
-			return style
-	return {}
+	_get_cached_objective_marker_legend()
+	return _objective_marker_style_cache.get(marker_id, {}) as Dictionary
 
 
 func _read_position(value: Variant) -> Variant:

@@ -461,6 +461,16 @@ func get_interaction_prompt() -> String:
 	return "[ E ]  ARM %s SORTIE" % _scenario_title(get_offered_scenario())
 
 
+## Whether this board currently has a sortie worth presenting: armed here, or a
+## board-admitted scenario running on the director. It reports exactly what
+## `get_snapshot()`'s `sortie_armed` and `director` fields do, for the
+## coordinator's per-frame poll, without building that whole detached record.
+func is_sortie_presentable() -> bool:
+	if _sortie_armed:
+		return true
+	return is_instance_valid(_director) and _director.is_board_sortie_running()
+
+
 ## The contract the next armed sortie launches.
 func get_offered_scenario() -> StringName:
 	return OFFERED_SCENARIOS[posmod(_offered_index, OFFERED_SCENARIOS.size())]

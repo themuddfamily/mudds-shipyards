@@ -411,6 +411,16 @@ func get_generation() -> int:
 	return _activity.get_generation() if is_instance_valid(_activity) else 0
 
 
+## Whether the escort activity is in its active state: exactly the fact
+## `get_snapshot().activity.state_id == &"active"` reports, without building the
+## whole detached snapshot. The coordinator asks this several times every tick.
+func is_escort_active() -> bool:
+	return (
+		is_instance_valid(_activity)
+		and _activity.get_state() == ConvoyEscortActivity.State.ACTIVE
+	)
+
+
 ## Only an accepted real start retains its exact prior owner capture. It is
 ## transient proof of an interrupted save, never a serialized generation floor.
 func get_persistence_start_state() -> Dictionary:

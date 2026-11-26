@@ -187,7 +187,7 @@ func _launch_rejection() -> String:
 		return "EMBER EXPEDITION ACTIVE"
 	if _peer_visit_holds_lane():
 		return profile.peer_active_copy
-	if bool(_flow.planetary_cruise_binding.get_snapshot().get("engagement_requested", false)):
+	if _flow.planetary_cruise_binding.is_engagement_requested():
 		return "CANCEL EMBER CRUISE FIRST"
 	if _flow._planetary_cruise_combat_active() or _flow._selected_activity_is_running():
 		return "FINISH THE ACTIVE FLIGHT OBJECTIVE"
