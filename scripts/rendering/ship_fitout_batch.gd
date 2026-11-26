@@ -798,12 +798,42 @@ static func _has_node_driven_connection(node: Node) -> bool:
 			continue
 		if source_signal.get_object() is Node:
 			return true
-	for signal_info in node.get_signal_list():
-		for connection in node.get_signal_connection_list(signal_info["name"]):
+	for signal_name: StringName in _emitted_signal_names(node):
+		# Asking whether a signal is connected at all is one cheap call; listing
+		# its connections builds an array, and almost every signal has none.
+		if not node.has_connections(signal_name):
+			continue
+		for connection in node.get_signal_connection_list(signal_name):
 			var callable_value := connection.get("callable") as Callable
 			if callable_value != null and callable_value.get_object() != null:
 				return true
 	return false
+
+
+## Signal names per engine class, read once: `{class name -> names}`.
+static var _class_signal_names: Dictionary = {}
+
+
+## The signals `node` can emit.
+##
+## A node with no script emits its engine class's signals, which are the same for
+## every instance of that class, so they are listed once per class instead of
+## once per candidate (a third of this pass's own time went on rebuilding that
+## identical description for every renderer). A scripted node declares its own
+## and is listed in full, exactly as before.
+static func _emitted_signal_names(node: Node) -> Array:
+	if node.get_script() != null:
+		var declared: Array = []
+		for signal_info in node.get_signal_list():
+			declared.append(signal_info["name"])
+		return declared
+	var class_id := node.get_class()
+	if not _class_signal_names.has(class_id):
+		var names: Array = []
+		for signal_info in ClassDB.class_get_signal_list(class_id):
+			names.append(StringName(signal_info["name"]))
+		_class_signal_names[class_id] = names
+	return _class_signal_names[class_id]
 
 
 ## One ordinary opaque triangle renderer with a resolvable material on every
@@ -1208,6 +1238,15 @@ static func _triangle_count(mesh: Mesh) -> int:
 		if array_mesh != null \
 				and array_mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
 			continue
+		if array_mesh != null:
+			# A stored surface states both lengths; reading its arrays back just
+			# to measure them copied and decoded every vertex of every source.
+			var index_length := array_mesh.surface_get_array_index_len(surface_index)
+			if index_length > 0:
+				total += index_length / 3
+			else:
+				total += array_mesh.surface_get_array_len(surface_index) / 3
+			continue
 		var arrays := mesh.surface_get_arrays(surface_index)
 		if arrays.is_empty():
 			continue
@@ -1477,26 +1516,47 @@ static func _merge_surface(
 		var normal_basis := placement.basis.inverse().transposed()
 		var offset := vertices.size()
 		var run_start := indices.size()
-		for index in source_vertices.size():
-			vertices.append(placement * source_vertices[index])
-			normals.append((normal_basis * source_normals[index]).normalized())
+		var vertex_count := source_vertices.size()
+		# The engine places a whole array in one call, with the arithmetic it
+		# uses for one vertex. Normals take the same route through a transform
+		# with no origin and are then renormalised one by one as before.
+		vertices.append_array(placement * source_vertices)
+		# Four pieces in five are placed by translation alone. Their normals and
+		# tangents are the unit vectors the source surface already stores, so
+		# they are carried across as they are: renormalising a unit vector can
+		# only move it by a rounding step far below the 16-bit encoding both
+		# surfaces are stored in.
+		var translated_only := placement.basis == Basis.IDENTITY
+		if translated_only:
+			normals.append_array(source_normals)
+		else:
+			var placed_normals := Transform3D(normal_basis, Vector3.ZERO) * source_normals
+			for index in vertex_count:
+				placed_normals[index] = placed_normals[index].normalized()
+			normals.append_array(placed_normals)
 		if has_tangents and arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array \
 				and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() \
-					== source_vertices.size() * 4:
+					== vertex_count * 4 and translated_only:
+			tangents.append_array(arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array)
+		elif has_tangents and arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array \
+				and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() \
+					== vertex_count * 4:
 			var source_tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
-			for index in source_vertices.size():
-				var tangent := (placement.basis * Vector3(
-					source_tangents[index * 4],
-					source_tangents[index * 4 + 1],
-					source_tangents[index * 4 + 2]
+			var tangent_basis := placement.basis
+			var cursor := tangents.size()
+			tangents.resize(cursor + vertex_count * 4)
+			var read := 0
+			for index in vertex_count:
+				var tangent := (tangent_basis * Vector3(
+					source_tangents[read], source_tangents[read + 1], source_tangents[read + 2]
 				)).normalized()
-				tangents.append(tangent.x)
-				tangents.append(tangent.y)
-				tangents.append(tangent.z)
-				tangents.append(
-					-source_tangents[index * 4 + 3] if mirrored
-					else source_tangents[index * 4 + 3]
-				)
+				tangents[cursor] = tangent.x
+				tangents[cursor + 1] = tangent.y
+				tangents[cursor + 2] = tangent.z
+				tangents[cursor + 3] = -source_tangents[read + 3] if mirrored \
+					else source_tangents[read + 3]
+				cursor += 4
+				read += 4
 		else:
 			has_tangents = false
 		if has_uvs and arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array \
@@ -1508,27 +1568,42 @@ static func _merge_surface(
 		var source_indices := PackedInt32Array()
 		if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
 			source_indices = arrays[Mesh.ARRAY_INDEX]
-		if source_indices.is_empty():
-			if source_vertices.size() % 3 != 0:
+		var index_count := source_indices.size()
+		if index_count == 0:
+			if vertex_count % 3 != 0:
 				return {}
-			source_indices = PackedInt32Array()
-			for index in source_vertices.size():
-				source_indices.append(index)
-		if source_indices.size() % 3 != 0:
-			return {}
-		for index in source_indices:
-			if index < 0 or index >= source_vertices.size():
-				return {}
-		var triangle := 0
-		while triangle + 2 < source_indices.size():
-			indices.append(offset + source_indices[triangle])
+			# A surface with no index buffer draws its vertices in order.
+			index_count = vertex_count
+			indices.resize(run_start + index_count)
 			if mirrored:
-				indices.append(offset + source_indices[triangle + 2])
-				indices.append(offset + source_indices[triangle + 1])
+				for triangle in range(0, index_count, 3):
+					indices[run_start + triangle] = offset + triangle
+					indices[run_start + triangle + 1] = offset + triangle + 2
+					indices[run_start + triangle + 2] = offset + triangle + 1
 			else:
-				indices.append(offset + source_indices[triangle + 1])
-				indices.append(offset + source_indices[triangle + 2])
-			triangle += 3
+				for index in index_count:
+					indices[run_start + index] = offset + index
+		else:
+			if index_count % 3 != 0:
+				return {}
+			# Every index must name a vertex of this source; the extremes of a
+			# sorted copy answer that for the whole buffer at once.
+			var ordered := source_indices.duplicate()
+			ordered.sort()
+			if ordered[0] < 0 or ordered[index_count - 1] >= vertex_count:
+				return {}
+			if offset == 0 and not mirrored:
+				indices.append_array(source_indices)
+			else:
+				indices.resize(run_start + index_count)
+				if mirrored:
+					for triangle in range(0, index_count, 3):
+						indices[run_start + triangle] = offset + source_indices[triangle]
+						indices[run_start + triangle + 1] = offset + source_indices[triangle + 2]
+						indices[run_start + triangle + 2] = offset + source_indices[triangle + 1]
+				else:
+					for index in index_count:
+						indices[run_start + index] = offset + source_indices[index]
 		runs.append({
 			"source": member.x,
 			"index_start": run_start,
