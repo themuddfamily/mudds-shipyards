@@ -1200,6 +1200,7 @@ var _shadowed_work_masts: Array[SpotLight3D] = []
 # The directional atlas is global; only the station which enlarged it may restore it.
 static var _station_shadow_atlas_owner: WeakRef
 var _station_shadow_atlas_size := 0
+var _station_render_budget: StationRenderBudget
 var _guide_lens_batches: Dictionary = {}
 var _landing_pad_deck_connector_mesh: TorusMesh
 var _tie_down_socket_mesh: TorusMesh
@@ -2072,6 +2073,15 @@ func _apply_sign_geometry_budget() -> void:
 ## what is trimmed and why none of it is visible.
 func _apply_station_render_budget() -> void:
 	StationRenderBudget.apply_light_distance_fades(self)
+	if is_instance_valid(_station_render_budget) or not is_inside_tree():
+		return
+	_station_render_budget = StationRenderBudget.new()
+	add_child(_station_render_budget)
+	_station_render_budget.begin()
+
+
+func get_station_render_budget() -> StationRenderBudget:
+	return _station_render_budget
 
 
 ## Phase 10 §2 scene-node trim. Folds anonymous sibling dressing in the modules
