@@ -4990,7 +4990,15 @@ func _flush_minimap_update() -> void:
 	# caller's containers, so it can read the shared topology rosters directly.
 	# Any other presenter still receives the fully detached public snapshot.
 	if hud is GameHUD:
-		hud.call(&"update_minimap", _build_minimap_snapshot(actor_sample))
+		# Both topology rosters are replaced, never edited, between revisions, so
+		# the map can recognise the unchanged station without comparing it deeply.
+		var minimap_snapshot := _build_minimap_snapshot(actor_sample)
+		hud.call(
+			&"update_minimap",
+			minimap_snapshot,
+			_minimap_topology_revision,
+			_minimap_contacts_revision,
+		)
 	else:
 		hud.call(&"update_minimap", get_minimap_snapshot(actor_sample))
 
@@ -5002,8 +5010,12 @@ func get_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
 	return _build_minimap_snapshot(actor_sample).duplicate(true)
 
 
-## The same record before its detaching copy. Its topology rosters are shared
-## with this coordinator's caches and must be treated as read-only.
+## Advances whenever either shared topology roster is rebuilt or edited.
+var _minimap_topology_revision := 0
+
+
+## The same record before its detaching copy. Its topology and contact rosters
+## are shared with this coordinator's caches and must be treated as read-only.
 func _build_minimap_snapshot(actor_sample: Dictionary = {}) -> Dictionary:
 	var actor := _get_debug_actor()
 	var center_position := Vector3.ZERO
@@ -5080,7 +5092,10 @@ func _minimap_actor_forward(actor: Node3D) -> Vector3:
 
 func _initialize_minimap_topology() -> void:
 	_minimap_topology_nodes_local.clear()
-	_minimap_topology_edges.clear()
+	# A fresh edge roster, not an in-place clear: a presenter that recognises the
+	# previous instance by identity must never see it change underneath it.
+	_minimap_topology_edges = []
+	_minimap_topology_revision += 1
 	_minimap_topology_world_cache_valid = false
 	if not is_instance_valid(world) or not world.is_inside_tree():
 		return
@@ -5294,43 +5309,100 @@ func _get_minimap_topology_nodes_world() -> Array[Dictionary]:
 	_minimap_topology_world_cache = result
 	_minimap_topology_world_cache_transform = world_transform
 	_minimap_topology_world_cache_valid = true
+	_minimap_topology_revision += 1
 	return result
 
 
+## Direct children that can report themselves as an active hostile contact, in
+## child order. Scanning every child for the method each frame dominated the
+## contact roster; the set only changes when a child is added, removed or moved.
+var _minimap_hostile_candidates: Array[Node3D] = []
+var _minimap_hostile_candidates_valid := false
+
+
+func _invalidate_minimap_hostile_candidates() -> void:
+	_minimap_hostile_candidates_valid = false
+
+
+func _get_minimap_hostile_candidates() -> Array[Node3D]:
+	if _minimap_hostile_candidates_valid:
+		return _minimap_hostile_candidates
+	if not child_order_changed.is_connected(_invalidate_minimap_hostile_candidates):
+		child_order_changed.connect(_invalidate_minimap_hostile_candidates)
+	_minimap_hostile_candidates = []
+	for candidate in get_children():
+		if candidate is Node3D and candidate.has_method(&"is_active"):
+			_minimap_hostile_candidates.append(candidate as Node3D)
+	_minimap_hostile_candidates_valid = true
+	return _minimap_hostile_candidates
+
+
+## The roster most recently built, and the observation it was built from. The
+## fleet mostly sits parked, so the same contacts recur frame after frame; while
+## they do, the same Array instance is returned and `_minimap_contacts_revision`
+## stands, which lets the map reuse the roster it already validated.
+var _minimap_contacts_cache: Array[Dictionary] = []
+var _minimap_contacts_cache_ids: Array[StringName] = []
+var _minimap_contacts_cache_positions := PackedVector3Array()
+var _minimap_contacts_cache_fleet_count := -1
+var _minimap_contacts_revision := 0
+
+
+## Shared and read-only between rebuilds; `get_minimap_snapshot()` detaches it.
 func _get_minimap_contacts() -> Array[Dictionary]:
-	var contacts: Array[Dictionary] = []
+	var hostile_candidates := _get_minimap_hostile_candidates()
+	var ids: Array[StringName] = []
+	var positions := PackedVector3Array()
+	positions.resize(ships.size() + hostile_candidates.size())
+	var count := 0
 	for fleet_ship in ships:
 		if (
 			not is_instance_valid(fleet_ship)
 			or not fleet_ship.is_inside_tree()
 			or fleet_ship == active_ship
 			or fleet_ship.is_destroyed()
-			or not fleet_ship.global_position.is_finite()
 		):
 			continue
-		contacts.append({
-			"id": fleet_ship.get_ship_id(),
-			"position": fleet_ship.global_position,
-			"kind": &"ship",
-			"hostile": false,
-		})
-	for candidate in get_children():
+		var fleet_position := fleet_ship.global_position
+		if not fleet_position.is_finite():
+			continue
+		ids.append(fleet_ship.get_ship_id())
+		positions[count] = fleet_position
+		count += 1
+	var fleet_count := count
+	for contact in hostile_candidates:
 		if (
-			candidate is not Node3D
-			or candidate == active_ship
-			or not candidate.has_method(&"is_active")
-			or not bool(candidate.call(&"is_active"))
+			not is_instance_valid(contact)
+			or contact == active_ship
+			or not bool(contact.call(&"is_active"))
 		):
 			continue
-		var contact := candidate as Node3D
-		if not contact.global_position.is_finite():
+		var contact_position := contact.global_position
+		if not contact_position.is_finite():
 			continue
+		ids.append(StringName(contact.name))
+		positions[count] = contact_position
+		count += 1
+	positions.resize(count)
+	if (
+		fleet_count == _minimap_contacts_cache_fleet_count
+		and positions == _minimap_contacts_cache_positions
+		and ids == _minimap_contacts_cache_ids
+	):
+		return _minimap_contacts_cache
+	var contacts: Array[Dictionary] = []
+	for index in count:
 		contacts.append({
-			"id": StringName(contact.name),
-			"position": contact.global_position,
+			"id": ids[index],
+			"position": positions[index],
 			"kind": &"ship",
-			"hostile": true,
+			"hostile": index >= fleet_count,
 		})
+	_minimap_contacts_cache = contacts
+	_minimap_contacts_cache_ids = ids
+	_minimap_contacts_cache_positions = positions
+	_minimap_contacts_cache_fleet_count = fleet_count
+	_minimap_contacts_revision += 1
 	return contacts
 
 

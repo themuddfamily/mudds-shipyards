@@ -50,6 +50,18 @@ var _topology_cache_raw_edges: Array = []
 var _topology_cache_nodes: Array = []
 var _topology_cache_edges: Array = []
 var _topology_cache_warnings := PackedStringArray()
+# A caller that stamps its topology rosters with a revision promises the same
+# two Array instances are unchanged while that revision stands. Those instances
+# are retained for identity comparison only and are never read through here.
+var _topology_cache_revision := -1
+var _topology_cache_source_nodes: Variant = null
+var _topology_cache_source_edges: Variant = null
+# The same promise for the contact roster: the sanitized roster built from one
+# stamped instance is reused while that instance and its revision recur.
+var _contacts_cache_revision := -1
+var _contacts_cache_source: Variant = null
+var _contacts_cache: Array = []
+var _contacts_cache_warnings := PackedStringArray()
 
 
 func _ready() -> void:
@@ -62,17 +74,30 @@ func _ready() -> void:
 ## Atomically applies one presentation snapshot. Invalid root metadata or
 ## non-finite core navigation values reject the update and retain the previous
 ## snapshot. Malformed bounded roster entries are safely omitted and reported.
-func apply_snapshot(raw_snapshot: Dictionary) -> bool:
-	var sanitized := _sanitize_snapshot(raw_snapshot)
+##
+## Both revisions are optional. A caller that passes a non-negative
+## `topology_revision` promises that its `topology_nodes` and `topology_edges`
+## Array instances are not mutated while it keeps passing that same value, which
+## lets the unchanged station topology skip its deep comparison every frame.
+## `contacts_revision` makes the same promise for the `contacts` Array instance.
+func apply_snapshot(
+	raw_snapshot: Dictionary, topology_revision: int = -1, contacts_revision: int = -1
+) -> bool:
+	var sanitized := _sanitize_snapshot(raw_snapshot, topology_revision, contacts_revision)
 	if not bool(sanitized.get("accepted", false)):
 		return false
 	# The sanitized record is built here from scalar values only, so it is already
 	# detached from the caller. Its topology rosters are this control's own cached
 	# arrays; nothing mutates them after they are built.
-	_snapshot = sanitized.get("snapshot", {}) as Dictionary
+	var accepted := sanitized.get("snapshot", {}) as Dictionary
+	# Every drawn value comes from the stored snapshot, so an identical one draws
+	# the identical map. A stationary actor then costs no canvas rebuild.
+	var changed := accepted != _snapshot
+	_snapshot = accepted
 	_warnings = sanitized.get("warnings", PackedStringArray()) as PackedStringArray
 	_revision += 1
-	queue_redraw()
+	if changed:
+		queue_redraw()
 	return true
 
 
@@ -554,7 +579,9 @@ func _is_in_range(position: Vector2) -> bool:
 	return position.distance_to(_snapshot.center_position as Vector2) <= float(_snapshot.range_meters)
 
 
-func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
+func _sanitize_snapshot(
+	raw: Dictionary, topology_revision: int = -1, contacts_revision: int = -1
+) -> Dictionary:
 	if typeof(raw.get("schema_version")) != TYPE_INT or int(raw.get("schema_version", -1)) != SNAPSHOT_SCHEMA_VERSION:
 		return {"accepted": false}
 	var range_value: Variant = raw.get("range_meters", null)
@@ -603,12 +630,23 @@ func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
 		_topology_cache_valid
 		and raw_nodes is Array
 		and raw_edges is Array
-		and (raw_nodes as Array) == _topology_cache_raw_nodes
-		and (raw_edges as Array) == _topology_cache_raw_edges
+		and (
+			(
+				topology_revision >= 0
+				and topology_revision == _topology_cache_revision
+				and is_same(raw_nodes, _topology_cache_source_nodes)
+				and is_same(raw_edges, _topology_cache_source_edges)
+			)
+			or (
+				(raw_nodes as Array) == _topology_cache_raw_nodes
+				and (raw_edges as Array) == _topology_cache_raw_edges
+			)
+		)
 	):
 		sanitized["topology_nodes"] = _topology_cache_nodes
 		sanitized["topology_edges"] = _topology_cache_edges
-		warnings.append_array(_topology_cache_warnings)
+		if not _topology_cache_warnings.is_empty():
+			warnings.append_array(_topology_cache_warnings)
 	else:
 		var topology_warnings := _sanitize_topology(raw_nodes, raw_edges, sanitized)
 		warnings.append_array(topology_warnings)
@@ -625,17 +663,38 @@ func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
 			_topology_cache_nodes = []
 			_topology_cache_edges = []
 			_topology_cache_warnings = PackedStringArray()
+	if _topology_cache_valid and topology_revision >= 0:
+		_topology_cache_revision = topology_revision
+		_topology_cache_source_nodes = raw_nodes
+		_topology_cache_source_edges = raw_edges
+	else:
+		_topology_cache_revision = -1
+		_topology_cache_source_nodes = null
+		_topology_cache_source_edges = null
 
 	var raw_contacts: Variant = raw.get("contacts", [])
-	if raw_contacts is Array:
-		for raw_contact in (raw_contacts as Array).slice(0, MAX_CONTACTS):
+	if (
+		contacts_revision >= 0
+		and contacts_revision == _contacts_cache_revision
+		and raw_contacts is Array
+		and is_same(raw_contacts, _contacts_cache_source)
+	):
+		sanitized["contacts"] = _contacts_cache
+		if not _contacts_cache_warnings.is_empty():
+			warnings.append_array(_contacts_cache_warnings)
+	elif raw_contacts is Array:
+		var contact_warnings := PackedStringArray()
+		var bounded_contacts := raw_contacts as Array
+		if bounded_contacts.size() > MAX_CONTACTS:
+			bounded_contacts = bounded_contacts.slice(0, MAX_CONTACTS)
+		for raw_contact in bounded_contacts:
 			if not (raw_contact is Dictionary):
-				warnings.append("ignored malformed contact")
+				contact_warnings.append("ignored malformed contact")
 				continue
 			var contact := raw_contact as Dictionary
 			var position: Variant = _read_position(contact.get("position", null))
 			if position == null:
-				warnings.append("ignored contact with non-finite position")
+				contact_warnings.append("ignored contact with non-finite position")
 				continue
 			(sanitized.contacts as Array).append({
 				"id": StringName(contact.get("id", &"contact")),
@@ -644,12 +703,26 @@ func _sanitize_snapshot(raw: Dictionary) -> Dictionary:
 				"hostile": bool(contact.get("hostile", false)),
 			})
 		if (raw_contacts as Array).size() > MAX_CONTACTS:
-			warnings.append("contact roster truncated to bounded limit")
+			contact_warnings.append("contact roster truncated to bounded limit")
+		warnings.append_array(contact_warnings)
+		if contacts_revision >= 0:
+			_contacts_cache_revision = contacts_revision
+			_contacts_cache_source = raw_contacts
+			_contacts_cache = sanitized.contacts as Array
+			_contacts_cache_warnings = contact_warnings
+		else:
+			_contacts_cache_revision = -1
+			_contacts_cache_source = null
 	else:
 		warnings.append("ignored malformed contacts roster")
+		_contacts_cache_revision = -1
+		_contacts_cache_source = null
 	var raw_markers: Variant = raw.get("objective_markers", [])
 	if raw_markers is Array:
-		for raw_marker in (raw_markers as Array).slice(0, MAX_OBJECTIVE_MARKERS):
+		var bounded_markers := raw_markers as Array
+		if bounded_markers.size() > MAX_OBJECTIVE_MARKERS:
+			bounded_markers = bounded_markers.slice(0, MAX_OBJECTIVE_MARKERS)
+		for raw_marker in bounded_markers:
 			if not raw_marker is Dictionary:
 				continue
 			var marker := raw_marker as Dictionary

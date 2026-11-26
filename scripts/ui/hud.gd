@@ -1058,10 +1058,15 @@ func get_debug_overlay_report() -> Dictionary:
 ## Presentation-only map input. GameFlow remains the sole owner of live actor,
 ## contact, and topology observations; the HUD retains only the detached,
 ## validated snapshot that the custom-drawn minimap accepted.
-func update_minimap(snapshot: Dictionary) -> bool:
+##
+## The two revisions are the optional immutability stamps documented on
+## [method Minimap.apply_snapshot]; callers that cannot make that promise omit them.
+func update_minimap(
+	snapshot: Dictionary, topology_revision: int = -1, contacts_revision: int = -1
+) -> bool:
 	if not is_instance_valid(_minimap):
 		return false
-	return _minimap.apply_snapshot(snapshot)
+	return _minimap.apply_snapshot(snapshot, topology_revision, contacts_revision)
 
 
 ## Caller-owned route and landing guidance is rendered inside the minimap's
