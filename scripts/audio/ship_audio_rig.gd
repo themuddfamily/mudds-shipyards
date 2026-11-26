@@ -227,6 +227,10 @@ const CONTENT_NOTE := (
 @export_range(0.5, 30.0, 0.25) var reference_distance := 5.0
 @export var rig_enabled := true
 
+## Synthesized PCM shared by every rig in the process; see
+## `_profile_pcm_templates`.
+static var _pcm_template_cache: Dictionary = {}
+
 var _players: Dictionary = {}
 var _player_instance_ids: Dictionary = {}
 var _cue_expiry_timers: Dictionary = {}
@@ -1293,27 +1297,66 @@ func _ensure_synthesized() -> void:
 	_resource_instance_ids.clear()
 	_fingerprints.clear()
 	_resident_sample_bytes = 0
+	var templates := _profile_pcm_templates(profile)
+	var template_bytes := templates["bytes"] as Dictionary
+	var template_fingerprints := templates["fingerprints"] as Dictionary
 	for loop_id in LOOP_IDS:
-		var loop_bytes := _synthesize_loop(loop_id, profile)
+		# `AudioStreamWAV.data` copies on assignment, so the wrapper never aliases
+		# the shared template.
+		var loop_bytes := template_bytes[loop_id] as PackedByteArray
 		var loop_stream := _wave_from_bytes(loop_bytes, true)
 		_loop_streams[loop_id] = loop_stream
 		_resource_instance_ids[loop_id] = loop_stream.get_instance_id()
-		_fingerprints[loop_id] = _sha256(loop_bytes)
+		_fingerprints[loop_id] = template_fingerprints[loop_id]
 		_resident_sample_bytes += loop_bytes.size()
 	var transient_streams_by_voice := {}
 	for voice_id in TRANSIENT_VOICE_IDS:
 		transient_streams_by_voice[voice_id] = _wave_from_bytes(PackedByteArray(), false)
 	for cue_id in CUE_IDS:
-		var cue_bytes := _synthesize_cue(cue_id, profile)
+		# Packed arrays are shared references; the rig keeps its own copy so its
+		# resident PCM stays component-owned.
+		var cue_bytes := (template_bytes[cue_id] as PackedByteArray).duplicate()
 		var voice_id := CUE_TO_VOICE[cue_id] as StringName
 		var cue_stream := transient_streams_by_voice[voice_id] as AudioStreamWAV
 		_cue_sample_bytes[cue_id] = cue_bytes
 		_cue_streams[cue_id] = cue_stream
 		_resource_instance_ids[cue_id] = cue_stream.get_instance_id()
-		_fingerprints[cue_id] = _sha256(cue_bytes)
+		_fingerprints[cue_id] = template_fingerprints[cue_id]
 		_resident_sample_bytes += cue_bytes.size()
 	_resources_ready = true
 	_synthesis_generation_count += 1
+
+
+## The deterministic PCM for one profile, synthesized once per process.
+##
+## Synthesis reads exactly four profile fields, so they are the whole key: two
+## rigs that agree on them produce byte-identical templates. Main carries one rig
+## per craft and every tree re-entry rebuilds a rig's templates, so without this
+## each of those ran the full per-sample GDScript synthesis again on the main
+## thread. The declared profile roster bounds the cache at a few entries of
+## `EXPECTED_RESIDENT_SAMPLE_BYTES` each.
+func _profile_pcm_templates(profile: Dictionary) -> Dictionary:
+	var cache_key := var_to_str([
+		int(profile.get("synthesis_seed", 1101)),
+		float(profile.get("base_frequency_hz", 72.0)),
+		float(profile.get("harmonic_blend", 0.24)),
+		float(profile.get("mechanical_texture", 0.032)),
+	])
+	if _pcm_template_cache.has(cache_key):
+		return _pcm_template_cache[cache_key] as Dictionary
+	var bytes := {}
+	var fingerprints := {}
+	for loop_id in LOOP_IDS:
+		var loop_bytes := _synthesize_loop(loop_id, profile)
+		bytes[loop_id] = loop_bytes
+		fingerprints[loop_id] = _sha256(loop_bytes)
+	for cue_id in CUE_IDS:
+		var cue_bytes := _synthesize_cue(cue_id, profile)
+		bytes[cue_id] = cue_bytes
+		fingerprints[cue_id] = _sha256(cue_bytes)
+	var templates := {"bytes": bytes, "fingerprints": fingerprints}
+	_pcm_template_cache[cache_key] = templates
+	return templates
 
 
 func _count_unique_stream_resources() -> int:
