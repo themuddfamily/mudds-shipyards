@@ -26,8 +26,12 @@ extends RefCounted
 ## consumes cap radius rather than a whole section, and the box rule's minimum
 ## bevel would eat the thin stock.
 ##
-## The kit is deliberately stateless. Callers own their mesh cache so the meshes
+## The kit deliberately owns no mesh. Callers own their mesh cache so the meshes
 ## are freed with the node that built them and never outlive the scene tree.
+## What the kit does keep is geometry that is not a mesh: the size-independent
+## templates its boxes and straight cylinders are assembled from, and - for the
+## length of a build - the arrays it committed (see "Generated-surface
+## registry" below), held against a `WeakRef` so they extend no mesh's life.
 
 const PANEL_ALBEDO_PATH := "res://assets/materials/manufactured-paint-albedo.png"
 const PANEL_NORMAL_PATH := "res://assets/materials/manufactured-paint-normal.png"
@@ -432,6 +436,7 @@ static func shadow_proxy_cylinder_mesh_cached(
 		radius, radius, height, segments, 0, true, true, 0.0
 	)
 	mesh.resource_name = SHADOW_PROXY_CYLINDER_RESOURCE_NAME
+	_generated_surface_left_unchanged(mesh)
 	cache[cache_key] = mesh
 	return mesh
 
@@ -581,6 +586,100 @@ static func rounded_box_mesh_with_bevel(
 		bevel: float,
 		uv_mode: BevelUV = BevelUV.UNIT_PER_QUAD
 	) -> ArrayMesh:
+	var arrays := _rounded_box_surface_arrays(size, bevel, uv_mode)
+	var mesh := _mesh_from_surface_arrays(arrays)
+	_register_generated_surface(
+		mesh, arrays, [&"box", size, bevel, uv_mode],
+		int(uv_mode) + 1 if _rounded_box_uses_template(size, bevel) else 0
+	)
+	return mesh
+
+
+## Thinnest inner section, in metres, a chamfered box may have and still take
+## its normals and tangents from the shared template (see
+## `_rounded_box_surface_arrays`). Below it the centre strips approach zero width
+## and the box is derived vertex by vertex, as every box used to be.
+const ROUNDED_BOX_TEMPLATE_MINIMUM_SECTION := 0.0005
+
+## The size and bevel the shared template is derived from: a cube whose every
+## coordinate is exactly representable, so the template carries no rounding of
+## its own.
+const ROUNDED_BOX_TEMPLATE_SIZE := Vector3(2.0, 2.0, 2.0)
+const ROUNDED_BOX_TEMPLATE_BEVEL := 0.5
+
+## Per `BevelUV`: `[octant signs, normals, tangents, uvs]` of the chamfered box.
+static var _rounded_box_templates := {}
+
+
+## The chamfered box's committed surface as CPU arrays: positions, normals,
+## MikkTSpace tangents and UVs of one unindexed triangle list.
+##
+## Every vertex of the box is `corner + normal * bevel`, where `corner` is one of
+## the eight corners of the inner box and `normal` one of 26 fixed directions.
+## Neither the normals nor the UVs depend on the box's size, and the tangents
+## MikkTSpace derives from them do not either: measured over all 890 box recipes
+## the station builds, the derived arrays match the template to 7e-5, and that
+## residue is float cancellation in the per-size derivation (`point - closest`
+## on a metres-wide part with a millimetre bevel), not a real difference. So a
+## box is the template's normals, tangents and UVs with positions rebuilt from
+## two bulk transforms. That removes the tangent solve, which was three quarters
+## of this builder's cost, from all but the handful of slivers too thin to carry
+## a full chamfer.
+static func _rounded_box_surface_arrays(
+		size: Vector3,
+		bevel: float,
+		uv_mode: BevelUV = BevelUV.UNIT_PER_QUAD
+	) -> Array:
+	if not _rounded_box_uses_template(size, bevel):
+		return _derived_rounded_box_surface_arrays(size, bevel, uv_mode)
+	var inner_half := Vector3(
+		size.x * 0.5 - bevel, size.y * 0.5 - bevel, size.z * 0.5 - bevel
+	)
+	if not _rounded_box_templates.has(uv_mode):
+		var reference := _derived_rounded_box_surface_arrays(
+			ROUNDED_BOX_TEMPLATE_SIZE, ROUNDED_BOX_TEMPLATE_BEVEL, uv_mode
+		)
+		var reference_vertices: PackedVector3Array = reference[Mesh.ARRAY_VERTEX]
+		var signs := PackedVector3Array()
+		signs.resize(reference_vertices.size())
+		for index in reference_vertices.size():
+			signs[index] = reference_vertices[index].sign()
+		_rounded_box_templates[uv_mode] = [
+			signs,
+			reference[Mesh.ARRAY_NORMAL],
+			reference[Mesh.ARRAY_TANGENT],
+			reference[Mesh.ARRAY_TEX_UV],
+		]
+	var template: Array = _rounded_box_templates[uv_mode]
+	var corners: PackedVector3Array = Transform3D(
+		Basis.from_scale(inner_half), Vector3.ZERO
+	) * (template[0] as PackedVector3Array)
+	var offsets: PackedVector3Array = Transform3D(
+		Basis.from_scale(Vector3(bevel, bevel, bevel)), Vector3.ZERO
+	) * (template[1] as PackedVector3Array)
+	for index in corners.size():
+		corners[index] += offsets[index]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = corners
+	arrays[Mesh.ARRAY_NORMAL] = template[1]
+	arrays[Mesh.ARRAY_TANGENT] = template[2]
+	arrays[Mesh.ARRAY_TEX_UV] = template[3]
+	return arrays
+
+
+static func _rounded_box_uses_template(size: Vector3, bevel: float) -> bool:
+	return bevel > 0.0 and minf(size.x, minf(size.y, size.z)) * 0.5 - bevel \
+		>= ROUNDED_BOX_TEMPLATE_MINIMUM_SECTION
+
+
+## The chamfered box derived vertex by vertex with a full MikkTSpace solve: the
+## template's own source, and the builder for boxes too thin to use it.
+static func _derived_rounded_box_surface_arrays(
+		size: Vector3,
+		bevel: float,
+		uv_mode: BevelUV
+	) -> Array:
 	var half := size * 0.5
 	var inner_half := Vector3(
 		maxf(0.0, half.x - bevel),
@@ -702,7 +801,7 @@ static func rounded_box_mesh_with_bevel(
 	# this call changes no pixel today. It is what keeps the mesh correct if
 	# triplanar is ever turned off (verified: with triplanar off the same tangent
 	# change moves 2.3% of pixels).
-	return _commit_with_tangents(vertices, normals, uvs)
+	return _surface_arrays_with_tangents(vertices, normals, uvs)
 
 
 ## Physical rim chamfer for a cylinder or frustum of these dimensions, in metres.
@@ -755,6 +854,7 @@ static func chamfered_cylinder_mesh_cached(
 	)
 	if material != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, material)
+		_generated_surface_left_unchanged(mesh)
 	cache[cache_key] = mesh
 	return mesh
 
@@ -785,11 +885,203 @@ static func chamfered_cylinder_mesh(
 		cap_bottom: bool = true,
 		chamfer: float = -1.0
 	) -> ArrayMesh:
-	var segments := maxi(3, radial_segments)
-	var half_height := height * 0.5
 	var width := chamfer
 	if width < 0.0:
 		width = rim_chamfer_for_cylinder(top_radius, bottom_radius, height)
+	var arrays := _chamfered_cylinder_surface_arrays(
+		top_radius, bottom_radius, height, radial_segments, rings, cap_top, cap_bottom, width
+	)
+	var mesh := _mesh_from_surface_arrays(arrays)
+	mesh.resource_name = CHAMFERED_CYLINDER_RESOURCE_NAME
+	var template := _straight_cylinder_template(
+		top_radius, bottom_radius, height, radial_segments, rings, cap_top, cap_bottom, width
+	)
+	_register_generated_surface(mesh, arrays, [
+		&"cylinder", top_radius, bottom_radius, height, radial_segments, rings,
+		cap_top, cap_bottom, width,
+	], int(template[_CYLINDER_DIRECTION_KEY]) if not template.is_empty() else 0)
+	return mesh
+
+
+## Reference dimensions the straight-cylinder templates are solved from. Every
+## value and every difference between two of them is exactly representable.
+const _CYLINDER_REFERENCE_RADIUS := 1.0
+const _CYLINDER_REFERENCE_HEIGHT := 4.0
+const _CYLINDER_REFERENCE_CHAMFER := 0.25
+
+const _CYLINDER_RADIUS_HEIGHT := 0
+const _CYLINDER_CHAMFER := 1
+const _CYLINDER_NORMALS := 2
+const _CYLINDER_TANGENTS := 3
+const _CYLINDER_UV_BASE := 4
+const _CYLINDER_UV_CHAMFER := 5
+const _CYLINDER_DIRECTION_KEY := 6
+
+## Per straight-cylinder topology (`[segments, wall bands, cap_top, cap_bottom,
+## chamfered]`): the arrays every cylinder of that topology is assembled from.
+static var _cylinder_templates := {}
+
+
+## The template a cylinder of these arguments is assembled from, or `[]` when it
+## has to be derived vertex by vertex.
+##
+## A straight cylinder's surface is linear in its three dimensions: every vertex
+## is `radius * a + height * b + chamfer * c` for per-vertex constants fixed by
+## the topology, the axial UV is linear in `chamfer / height`, and - because a
+## rim chamfer is always 45 degrees - the normals and the MikkTSpace tangents
+## do not depend on the dimensions at all (measured over the 318 straight
+## recipes the station builds: normals identical, tangents within 6e-7). The
+## constants are solved once per topology from four derived reference
+## cylinders, and every later cylinder of that topology skips both the
+## per-vertex trigonometry and the tangent solve.
+##
+## Tapered stock keeps its dimension-dependent wall normal and is always
+## derived, as is anything thin enough that the derivation would drop a
+## degenerate band or cap and so emit a different vertex count.
+static func _straight_cylinder_template(
+		top_radius: float,
+		bottom_radius: float,
+		height: float,
+		radial_segments: int,
+		rings: int,
+		cap_top: bool,
+		cap_bottom: bool,
+		width: float
+	) -> Array:
+	if top_radius != bottom_radius or top_radius <= 0.0 or height <= 0.0 or width < 0.0:
+		return []
+	var chamfered := width > 0.0 and (cap_top or cap_bottom)
+	if chamfered:
+		var consumed := width * ((1.0 if cap_top else 0.0) + (1.0 if cap_bottom else 0.0))
+		if top_radius - width < top_radius * 0.25 or height - consumed < height * 0.25 \
+				or width < maxf(top_radius, height) * 0.001:
+			return []
+	var segments := maxi(3, radial_segments)
+	var wall_bands := maxi(0, rings) + 1
+	var key := [segments, wall_bands, cap_top, cap_bottom, chamfered]
+	if _cylinder_templates.has(key):
+		return _cylinder_templates[key]
+	var reference_chamfer := _CYLINDER_REFERENCE_CHAMFER if chamfered else 0.0
+	var base := _derived_chamfered_cylinder_surface_arrays(
+		_CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_HEIGHT,
+		segments, rings, cap_top, cap_bottom, reference_chamfer
+	)
+	var wider := _derived_chamfered_cylinder_surface_arrays(
+		_CYLINDER_REFERENCE_RADIUS * 2.0, _CYLINDER_REFERENCE_RADIUS * 2.0,
+		_CYLINDER_REFERENCE_HEIGHT, segments, rings, cap_top, cap_bottom, reference_chamfer
+	)
+	var taller := _derived_chamfered_cylinder_surface_arrays(
+		_CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_HEIGHT * 2.0,
+		segments, rings, cap_top, cap_bottom, reference_chamfer
+	)
+	var base_vertices: PackedVector3Array = base[Mesh.ARRAY_VERTEX]
+	var wider_vertices: PackedVector3Array = wider[Mesh.ARRAY_VERTEX]
+	var taller_vertices: PackedVector3Array = taller[Mesh.ARRAY_VERTEX]
+	var count := base_vertices.size()
+	# Radius only ever scales x and z, height only y, so the two share one
+	# array that a single scale transform places.
+	var radius_height := PackedVector3Array()
+	var chamfer_offsets := PackedVector3Array()
+	radius_height.resize(count)
+	chamfer_offsets.resize(count)
+	var uv_base: PackedVector2Array = base[Mesh.ARRAY_TEX_UV]
+	var uv_chamfer := PackedVector2Array()
+	uv_chamfer.resize(count)
+	if wider_vertices.size() != count or taller_vertices.size() != count:
+		_cylinder_templates[key] = []
+		return []
+	for index in count:
+		var by_radius := wider_vertices[index] - base_vertices[index]
+		var by_height := (taller_vertices[index] - base_vertices[index]) \
+			/ _CYLINDER_REFERENCE_HEIGHT
+		radius_height[index] = Vector3(by_radius.x, by_height.y, by_radius.z)
+	if chamfered:
+		var deeper := _derived_chamfered_cylinder_surface_arrays(
+			_CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_RADIUS, _CYLINDER_REFERENCE_HEIGHT,
+			segments, rings, cap_top, cap_bottom, reference_chamfer * 2.0
+		)
+		var deeper_vertices: PackedVector3Array = deeper[Mesh.ARRAY_VERTEX]
+		var deeper_uvs: PackedVector2Array = deeper[Mesh.ARRAY_TEX_UV]
+		if deeper_vertices.size() != count:
+			_cylinder_templates[key] = []
+			return []
+		var ratio := reference_chamfer / _CYLINDER_REFERENCE_HEIGHT
+		uv_base = uv_base.duplicate()
+		for index in count:
+			chamfer_offsets[index] = (deeper_vertices[index] - base_vertices[index]) \
+				/ reference_chamfer
+			uv_chamfer[index] = (deeper_uvs[index] - uv_base[index]) / ratio
+			uv_base[index] -= uv_chamfer[index] * ratio
+	var template := [
+		radius_height, chamfer_offsets, base[Mesh.ARRAY_NORMAL], base[Mesh.ARRAY_TANGENT],
+		uv_base, uv_chamfer, _CYLINDER_DIRECTION_KEY_BASE + _cylinder_templates.size(),
+	]
+	_cylinder_templates[key] = template
+	return template
+
+
+## Direction keys below this belong to the box templates.
+const _CYLINDER_DIRECTION_KEY_BASE := 16
+
+
+## The chamfered cylinder's committed surface as CPU arrays, for a rim chamfer
+## `width` that is already resolved.
+static func _chamfered_cylinder_surface_arrays(
+		top_radius: float,
+		bottom_radius: float,
+		height: float,
+		radial_segments: int,
+		rings: int,
+		cap_top: bool,
+		cap_bottom: bool,
+		width: float
+	) -> Array:
+	var template := _straight_cylinder_template(
+		top_radius, bottom_radius, height, radial_segments, rings, cap_top, cap_bottom, width
+	)
+	if template.is_empty():
+		return _derived_chamfered_cylinder_surface_arrays(
+			top_radius, bottom_radius, height, radial_segments, rings, cap_top, cap_bottom, width
+		)
+	var vertices: PackedVector3Array = Transform3D(
+		Basis.from_scale(Vector3(top_radius, height, top_radius)), Vector3.ZERO
+	) * (template[_CYLINDER_RADIUS_HEIGHT] as PackedVector3Array)
+	var uvs: PackedVector2Array = template[_CYLINDER_UV_BASE]
+	if width > 0.0 and (cap_top or cap_bottom):
+		var offsets: PackedVector3Array = Transform3D(
+			Basis.from_scale(Vector3(width, width, width)), Vector3.ZERO
+		) * (template[_CYLINDER_CHAMFER] as PackedVector3Array)
+		var uv_slopes: PackedVector2Array = Transform2D(
+			Vector2(1.0, 0.0), Vector2(0.0, width / height), Vector2.ZERO
+		) * (template[_CYLINDER_UV_CHAMFER] as PackedVector2Array)
+		uvs = uvs.duplicate()
+		for index in vertices.size():
+			vertices[index] += offsets[index]
+			uvs[index] += uv_slopes[index]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = template[_CYLINDER_NORMALS]
+	arrays[Mesh.ARRAY_TANGENT] = template[_CYLINDER_TANGENTS]
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	return arrays
+
+
+## The chamfered cylinder derived vertex by vertex with a full MikkTSpace
+## solve: the templates' own source, and the builder for tapered or sliver
+## stock that cannot use one.
+static func _derived_chamfered_cylinder_surface_arrays(
+		top_radius: float,
+		bottom_radius: float,
+		height: float,
+		radial_segments: int,
+		rings: int,
+		cap_top: bool,
+		cap_bottom: bool,
+		width: float
+	) -> Array:
+	var segments := maxi(3, radial_segments)
+	var half_height := height * 0.5
 	var widest := maxf(top_radius, bottom_radius)
 	# The AABB rule above, stated as code: a rim is only chamfered when it is
 	# capped, when the chamfer is real, and when it is not the sole carrier of
@@ -843,9 +1135,7 @@ static func chamfered_cylinder_mesh(
 			vertices, normals, uvs,
 			segments, maxf(0.0, bottom_radius - (width if chamfer_bottom else 0.0)), -half_height, false
 		)
-	var mesh := _commit_with_tangents(vertices, normals, uvs)
-	mesh.resource_name = CHAMFERED_CYLINDER_RESOURCE_NAME
-	return mesh
+	return _surface_arrays_with_tangents(vertices, normals, uvs)
 
 
 ## Lateral radius of the untapered profile at height `y`.
@@ -1063,21 +1353,17 @@ static func _apply_panel_finish(material: StandardMaterial3D, finish: PanelFinis
 	material.clearcoat_roughness = clearcoat_roughness
 
 
-## Commits one unindexed triangle list with MikkTSpace tangents derived from
-## its normals and UVs, exactly as `SurfaceTool.add_vertex()` followed by
-## `generate_tangents()` and `commit()` would.
-static func _commit_with_tangents(
+## One unindexed triangle list as committed surface arrays, with MikkTSpace
+## tangents derived from its normals and UVs exactly as `SurfaceTool.add_vertex()`
+## followed by `generate_tangents()` would. Empty when nothing was emitted.
+static func _surface_arrays_with_tangents(
 		vertices: PackedVector3Array,
 		normals: PackedVector3Array,
 		uvs: PackedVector2Array
-	) -> ArrayMesh:
-	var tool := SurfaceTool.new()
+	) -> Array:
 	if vertices.is_empty():
-		# Nothing was emitted (a fully degenerate profile): keep the historical
-		# empty-tool result rather than handing `SurfaceTool` empty streams.
-		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-		tool.generate_tangents()
-		return tool.commit()
+		return []
+	var tool := SurfaceTool.new()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -1085,4 +1371,270 @@ static func _commit_with_tangents(
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	tool.create_from_arrays(arrays, Mesh.PRIMITIVE_TRIANGLES)
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
+
+
+## Commits surface arrays exactly as `SurfaceTool.commit()` commits the same
+## streams: one triangle surface with default compression flags.
+static func _mesh_from_surface_arrays(arrays: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	if arrays.is_empty():
+		# Nothing was emitted (a fully degenerate profile): the historical
+		# empty-tool result, a mesh with no surface.
+		return mesh
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## ## Generated-surface registry
+##
+## Reading a surface back from the renderer is the most expensive thing the
+## station build did to a mesh it had only just generated: under a real
+## rendering device every `surface_get_arrays()` and every read of an
+## `ArrayMesh`'s stored `_surfaces` is a round trip through the GPU buffers,
+## measured at 0.3-0.5 ms a mesh, and the build made over two thousand of them
+## (dressing merges, shadow batches, colour arcs, integrity fingerprints).
+##
+## The kit already holds the arrays it commits, so it keeps them, keyed by the
+## mesh's instance id, for as long as a build is using them:
+##
+## * `surface_arrays()` hands a consumer those arrays in place of the read-back.
+##   They are the surface *before* the renderer's attribute encoding, so a
+##   consumer that merges them emits normals and tangents within one step of the
+##   16-bit encoding of what the read-back would have given it.
+## * `generated_surface_content_hash()` gives an integrity snapshot the content
+##   identity of a generated surface without reading it.
+##
+## Nothing here extends a mesh's life: an entry holds a `WeakRef`, never the
+## mesh. A generated mesh that anything changes afterwards reports it through
+## `Resource.changed`; the entry is then marked and re-verified against the
+## renderer's own copy before it is trusted again, so in-place drift is still
+## seen and an exact restore still reads as restored. The arrays themselves are
+## dropped by `release_retained_surface_arrays()` at the end of the world build,
+## and by an idle watchdog wherever no world build does it.
+const _SURFACE_REF := 0
+const _SURFACE_RECIPE := 1
+const _SURFACE_ARRAYS := 2
+const _SURFACE_HASH := 3
+const _SURFACE_CHANGED := 4
+const _SURFACE_DIRECTIONS := 5
+
+## Dead entries are swept whenever the registry doubles past this.
+const GENERATED_SURFACE_SWEEP_MINIMUM := 1024
+
+## Consecutive idle frames - none registering or reading a retained surface -
+## after which retained arrays are released on their own. A staged build yields
+## at most a frame per budget overrun, so a pause this long is never part of one.
+const RETAINED_ARRAYS_IDLE_FRAMES := 600
+
+## Largest per-component difference between a committed normal or tangent and
+## its read-back, which has been through the renderer's 16-bit encoding.
+const READBACK_DIRECTION_TOLERANCE := 0.002
+
+static var _generated_surfaces := {}
+static var _generated_surface_sweep_at := GENERATED_SURFACE_SWEEP_MINIMUM
+static var _retained_arrays_live := 0
+static var _retained_arrays_activity_frame := 0
+static var _retained_arrays_watchdog_armed := false
+
+
+## The committed arrays of `mesh`'s surface `surface_index`: the retained copy
+## when this kit generated the surface and still holds it, the renderer's
+## read-back otherwise. The result is the caller's own to modify either way.
+static func surface_arrays(mesh: Mesh, surface_index: int = 0) -> Array:
+	var retained := retained_surface_arrays(mesh, surface_index)
+	if not retained.is_empty():
+		return retained
+	return mesh.surface_get_arrays(surface_index)
+
+
+## The retained committed arrays of a surface this kit generated, or `[]` when
+## the kit does not hold them (never generated here, released, or changed since).
+static func retained_surface_arrays(mesh: Mesh, surface_index: int = 0) -> Array:
+	if surface_index != 0:
+		return []
+	var entry := _generated_surface_entry(mesh)
+	if entry.is_empty() or entry[_SURFACE_ARRAYS] == null:
+		return []
+	if not _generated_surface_is_current(mesh as ArrayMesh, entry):
+		return []
+	_retained_arrays_activity_frame = Engine.get_process_frames()
+	return (entry[_SURFACE_ARRAYS] as Array).duplicate(true)
+
+
+## A content hash of the one surface of a mesh this kit generated, or 0 when the
+## mesh is not a kit surface or no longer carries what the kit committed.
+##
+## Equal hashes mean equal committed arrays. An integrity snapshot records this
+## in place of a hash of the stored surface bytes; the two answer the same
+## question, and this one does not read the surface back to answer it.
+static func generated_surface_content_hash(mesh: Mesh) -> int:
+	var entry := _generated_surface_entry(mesh)
+	if entry.is_empty():
+		return 0
+	if not _generated_surface_is_current(mesh as ArrayMesh, entry):
+		return 0
+	if int(entry[_SURFACE_HASH]) == 0:
+		var content := hash(_generated_surface_reference_arrays(entry))
+		entry[_SURFACE_HASH] = content if content != 0 else 1
+	return int(entry[_SURFACE_HASH])
+
+
+## Non-zero when the retained normals and tangents of `mesh` are one of the
+## shared box templates, and then the same value for every mesh on that
+## template. A consumer that transforms directions can key its work on this and
+## the placement basis instead of on the mesh. Zero for everything else,
+## including a template box whose arrays are no longer retained.
+static func generated_surface_direction_key(mesh: Mesh) -> int:
+	var entry := _generated_surface_entry(mesh)
+	if entry.is_empty() or entry[_SURFACE_ARRAYS] == null \
+			or int(entry[_SURFACE_DIRECTIONS]) == 0:
+		return 0
+	if not _generated_surface_is_current(mesh as ArrayMesh, entry):
+		return 0
+	return int(entry[_SURFACE_DIRECTIONS])
+
+
+## Drops every retained array. Entries stay, so content hashes and change
+## tracking outlive the build; only the arrays, which are the memory, go.
+static func release_retained_surface_arrays() -> void:
+	for id in _generated_surfaces.keys():
+		var entry: Array = _generated_surfaces[id]
+		if (entry[_SURFACE_REF] as WeakRef).get_ref() == null:
+			_generated_surfaces.erase(id)
+		else:
+			entry[_SURFACE_ARRAYS] = null
+	_retained_arrays_live = 0
+	_generated_surface_sweep_at = maxi(
+		GENERATED_SURFACE_SWEEP_MINIMUM, _generated_surfaces.size() * 2
+	)
+
+
+## How many live generated surfaces currently hold retained arrays, for tests
+## and probes that pin the release.
+static func get_retained_surface_array_count() -> int:
+	var count := 0
+	for entry: Array in _generated_surfaces.values():
+		if entry[_SURFACE_ARRAYS] != null \
+				and (entry[_SURFACE_REF] as WeakRef).get_ref() != null:
+			count += 1
+	return count
+
+
+static func _register_generated_surface(
+		mesh: ArrayMesh,
+		arrays: Array,
+		recipe: Array,
+		direction_key: int = 0
+	) -> void:
+	if arrays.is_empty() or mesh.get_surface_count() != 1:
+		return
+	var id := mesh.get_instance_id()
+	_generated_surfaces[id] = [weakref(mesh), recipe, arrays, 0, false, direction_key]
+	mesh.changed.connect(_on_generated_surface_changed.bind(id))
+	_retained_arrays_live += 1
+	_retained_arrays_activity_frame = Engine.get_process_frames()
+	if not _retained_arrays_watchdog_armed:
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null:
+			_retained_arrays_watchdog_armed = true
+			tree.process_frame.connect(_on_retained_arrays_frame)
+	if _generated_surfaces.size() >= _generated_surface_sweep_at:
+		for stale_id in _generated_surfaces.keys():
+			var stale: Array = _generated_surfaces[stale_id]
+			if (stale[_SURFACE_REF] as WeakRef).get_ref() == null:
+				_generated_surfaces.erase(stale_id)
+		_generated_surface_sweep_at = maxi(
+			GENERATED_SURFACE_SWEEP_MINIMUM, _generated_surfaces.size() * 2
+		)
+
+
+static func _on_retained_arrays_frame() -> void:
+	if _retained_arrays_live > 0 and Engine.get_process_frames() \
+			- _retained_arrays_activity_frame < RETAINED_ARRAYS_IDLE_FRAMES:
+		return
+	release_retained_surface_arrays()
+	_retained_arrays_watchdog_armed = false
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.process_frame.is_connected(_on_retained_arrays_frame):
+		tree.process_frame.disconnect(_on_retained_arrays_frame)
+
+
+static func _on_generated_surface_changed(id: int) -> void:
+	var entry: Array = _generated_surfaces.get(id, [])
+	if not entry.is_empty():
+		entry[_SURFACE_CHANGED] = true
+
+
+## The kit's own follow-up to a mesh it just generated - a resource name, a
+## surface material - emits `changed` without touching the surface.
+static func _generated_surface_left_unchanged(mesh: Mesh) -> void:
+	var entry := _generated_surface_entry(mesh)
+	if not entry.is_empty():
+		entry[_SURFACE_CHANGED] = false
+
+
+static func _generated_surface_entry(mesh: Mesh) -> Array:
+	if mesh == null:
+		return []
+	var id := mesh.get_instance_id()
+	var entry: Array = _generated_surfaces.get(id, [])
+	if entry.is_empty():
+		return entry
+	if (entry[_SURFACE_REF] as WeakRef).get_ref() != mesh:
+		_generated_surfaces.erase(id)
+		return []
+	return entry
+
+
+static func _generated_surface_reference_arrays(entry: Array) -> Array:
+	if entry[_SURFACE_ARRAYS] != null:
+		return entry[_SURFACE_ARRAYS]
+	var recipe: Array = entry[_SURFACE_RECIPE]
+	if recipe[0] == &"box":
+		return _rounded_box_surface_arrays(recipe[1], recipe[2], recipe[3])
+	return _chamfered_cylinder_surface_arrays(
+		recipe[1], recipe[2], recipe[3], recipe[4], recipe[5], recipe[6], recipe[7], recipe[8]
+	)
+
+
+## Whether `mesh` still carries the surface this kit committed.
+##
+## Free while nothing has changed the mesh. Once something has, the surface is
+## read back and compared with the committed arrays - positions, UVs and indices
+## exactly, normals and tangents to the renderer's encoding - and a match clears
+## the mark, so a mutation that is undone reads as undone.
+static func _generated_surface_is_current(mesh: ArrayMesh, entry: Array) -> bool:
+	if mesh == null or mesh.get_surface_count() != 1 \
+			or mesh.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES:
+		return false
+	if not bool(entry[_SURFACE_CHANGED]):
+		return true
+	var reference := _generated_surface_reference_arrays(entry)
+	var reference_vertices: PackedVector3Array = reference[Mesh.ARRAY_VERTEX]
+	if mesh.surface_get_array_len(0) != reference_vertices.size():
+		return false
+	var live := mesh.surface_get_arrays(0)
+	if live[Mesh.ARRAY_VERTEX] != reference_vertices \
+			or live[Mesh.ARRAY_TEX_UV] != reference[Mesh.ARRAY_TEX_UV] \
+			or live[Mesh.ARRAY_INDEX] != reference[Mesh.ARRAY_INDEX]:
+		return false
+	if not (live[Mesh.ARRAY_NORMAL] is PackedVector3Array) \
+			or not (live[Mesh.ARRAY_TANGENT] is PackedFloat32Array):
+		return false
+	var live_normals: PackedVector3Array = live[Mesh.ARRAY_NORMAL]
+	var reference_normals: PackedVector3Array = reference[Mesh.ARRAY_NORMAL]
+	var live_tangents: PackedFloat32Array = live[Mesh.ARRAY_TANGENT]
+	var reference_tangents: PackedFloat32Array = reference[Mesh.ARRAY_TANGENT]
+	if live_normals.size() != reference_normals.size() \
+			or live_tangents.size() != reference_tangents.size():
+		return false
+	for index in live_normals.size():
+		var difference := (live_normals[index] - reference_normals[index]).abs()
+		if maxf(difference.x, maxf(difference.y, difference.z)) > READBACK_DIRECTION_TOLERANCE:
+			return false
+	for index in live_tangents.size():
+		if absf(live_tangents[index] - reference_tangents[index]) > READBACK_DIRECTION_TOLERANCE:
+			return false
+	entry[_SURFACE_CHANGED] = false
+	return true
