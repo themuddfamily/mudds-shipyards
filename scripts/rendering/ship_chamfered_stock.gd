@@ -307,6 +307,38 @@ static func chamfered_box_mesh(
 		bevel: float,
 		uv_mode: StockUV = StockUV.UNIT_PER_QUAD
 	) -> ArrayMesh:
+	# The recipe is a pure function of these three arguments, and builders ask
+	# for the same stock repeatedly (Main: 1,396 requests for 527 distinct
+	# recipes). Only the vertex arrays are shared; every caller still receives
+	# its own `ArrayMesh`, committed exactly as `SurfaceTool.commit()` commits
+	# it, so resource identity, material binding and mesh censuses are unchanged.
+	var recipe := [size, bevel, int(uv_mode)]
+	var arrays: Array
+	if _chamfered_box_arrays.has(recipe):
+		arrays = _chamfered_box_arrays[recipe]
+	else:
+		arrays = _build_chamfered_box_arrays(size, bevel, uv_mode)
+		if _chamfered_box_arrays.size() >= CHAMFERED_BOX_ARRAY_CACHE_LIMIT:
+			_chamfered_box_arrays.clear()
+		_chamfered_box_arrays[recipe] = arrays
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Finished vertex arrays per `[size, bevel, uv_mode]` recipe. Each entry is 132
+## vertices (about 6 KiB); the limit bounds the cache near 6 MiB however many
+## distinct sizes a long session requests, and overflowing it only costs a
+## rebuild.
+const CHAMFERED_BOX_ARRAY_CACHE_LIMIT := 1024
+static var _chamfered_box_arrays: Dictionary = {}
+
+
+static func _build_chamfered_box_arrays(
+		size: Vector3,
+		bevel: float,
+		uv_mode: StockUV
+	) -> Array:
 	var half := size.abs() * 0.5
 	var inset := minf(
 		bevel * CHAMFER_INSET_FRACTION,
@@ -387,7 +419,7 @@ static func chamfered_box_mesh(
 				_emit_triangle(tool, facet, facet_normals, facet_uvs)
 
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
 
 
 static func _axis(index: int) -> Vector3:
