@@ -124,6 +124,32 @@ func get_loaded_instance() -> Node3D:
 	return _coordinator.get_loaded_instance(LOCATION_ID)
 
 
+## Exactly `get_snapshot()["loaded_instance_id"]`, for a caller that reads it on
+## a physics cadence. The full snapshot deep-copies a coordinator audit and the
+## distance policy's history on every call; this resolves the one loaded root
+## after the same reconciliation that audit performs, and copies nothing.
+func get_loaded_instance_id() -> int:
+	var loaded_instance := _reconciled_loaded_instance()
+	return loaded_instance.get_instance_id() if is_instance_valid(loaded_instance) else 0
+
+
+## Exactly `get_snapshot()["loaded_generation"]`; see `get_loaded_instance_id()`.
+func get_loaded_generation() -> int:
+	var loaded_instance := _reconciled_loaded_instance()
+	return int(loaded_instance.get_meta(&"world_location_generation", -1)) \
+		if is_instance_valid(loaded_instance) else -1
+
+
+func _reconciled_loaded_instance() -> Node3D:
+	if not is_instance_valid(_coordinator):
+		return null
+	# `WorldStreamingCoordinator.audit()` reconciles its loaded roots twice
+	# before the snapshot resolves the instance; keep that order of effects.
+	_coordinator.get_loaded_ids()
+	_coordinator.get_loaded_ids()
+	return _coordinator.get_loaded_instance(LOCATION_ID)
+
+
 func _is_current() -> bool:
 	return is_inside_tree() and not is_queued_for_deletion()
 
