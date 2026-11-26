@@ -26013,7 +26013,7 @@ func _planetary_cruise_presentation() -> Dictionary:
 		"toggle_enabled": toggle_enabled,
 		"engagement_requested": engagement_requested,
 		"public_gate": public_gate,
-	}.duplicate(true)
+	}
 
 
 func _sync_planetary_cruise_hud() -> void:
