@@ -81,6 +81,19 @@ const PHASE_RESOURCES := 0.45
 const PHASE_CONSTRUCTION := 0.52
 const PHASE_HANDOFF := 0.03
 
+## Longest the opaque loading screen goes without being presented while Main is
+## under construction: at least 12 repaints a second, so the bar still reads as
+## moving. A construction yield is a whole main-loop iteration, and with vsync
+## every presented iteration also waits for the display. The staged builders
+## yield about 160 times, most of them after a few milliseconds of work, so
+## presenting each one spent more of the construction phase waiting on the
+## display than building. See [method _pace_loading_presentation].
+const LOADING_PRESENT_INTERVAL_USEC := 80_000
+## Physics steps one construction iteration may run. The engine default lets the
+## iteration after a long chunk run eight catch-up steps of a half-built yard
+## nobody can see; measured, those steps were over a fifth of construction.
+const LOADING_MAX_PHYSICS_STEPS_PER_FRAME := 1
+
 signal startup_completed(main: Node)
 
 ## Set false to drive the loader by hand from a test.
@@ -119,6 +132,15 @@ var _texture_worker: Thread
 ## textures alive until construction transfers ownership to ship materials.
 var _startup_textures: Array[Texture2D] = []
 var _prewarmed_textures: Array[Texture2D] = []
+## Construction-phase pacing. Engine state changed here is process-global, so
+## every way out of startup - handoff, failure, cancellation - restores it.
+var _loading_pacing_active := false
+var _last_present_usec := 0
+var _paced_max_physics_steps := 0
+var _construction_iterations := 0
+var _construction_presented := 0
+var _construction_physics_origin := 0
+var _construction_physics_ticks := 0
 
 
 func _ready() -> void:
@@ -552,6 +574,7 @@ func _exit_tree() -> void:
 	var interrupted_startup := _running
 	_startup_generation += 1
 	_running = false
+	_end_loading_pacing()
 	_retire_resource_worker()
 	_startup_textures.clear()
 	_prewarmed_textures.clear()
@@ -615,6 +638,8 @@ func run_startup() -> Node:
 	# The saved profile must shape the first environment and renderer work, not
 	# arrive after the whole fleet has already warmed the authored High profile.
 	var staged := _prepare_staged_main(_main, _startup_graphics_profile)
+	if staged:
+		_begin_loading_pacing()
 	add_child(_main)
 	if staged:
 		var construction_completed: bool = await _main.call(&"run_staged_startup",
@@ -639,6 +664,8 @@ func run_startup() -> Node:
 			return null
 		_note_stage("construction", "Shipyard ready")
 
+	# Every frame from here to the end of the fade is presented.
+	_end_loading_pacing()
 	_startup_textures.clear()
 	_prewarmed_textures.clear()
 
@@ -647,7 +674,8 @@ func run_startup() -> Node:
 	# including every deferred reflection-probe bake - into the single frame that
 	# turns 3D back on, which is exactly the monolithic stall this scene exists to
 	# break up. Letting each staged chunk draw spreads that warm-up over frames
-	# the loading screen is already repainting between.
+	# the loading screen is already repainting between. Construction pacing keeps
+	# that property: it never skips an iteration that has a current Camera3D.
 	_screen.set_stage(
 		"Entering the yard", PHASE_RESOURCES + PHASE_CONSTRUCTION, "Preparing player control",
 		"MUDDS SHIPYARDS", "Handoff", 3, 3
@@ -831,6 +859,9 @@ func get_startup_report() -> Dictionary:
 		"time_to_resources_ms": _ms_since_boot(_resources_ready_usec),
 		"time_to_interactive_ms": _ms_since_boot(_interactive_usec),
 		"worst_frame_ms": _worst_frame_ms,
+		"construction_iterations": _construction_iterations,
+		"construction_presented": _construction_presented,
+		"construction_physics_ticks": _construction_physics_ticks,
 		"stages": _stage_log.duplicate(true),
 		"mouse_free_during_load": _mouse_was_free,
 	}
@@ -1007,6 +1038,7 @@ func _is_startup_current(startup_generation: int) -> bool:
 
 
 func _finish_startup(startup_generation: int) -> void:
+	_end_loading_pacing()
 	if startup_generation == _startup_generation:
 		_startup_textures.clear()
 		_prewarmed_textures.clear()
@@ -1031,6 +1063,63 @@ func _note_stage(phase: String, label: String) -> void:
 	print("STARTUP %.0f ms (+%.0f ms): %s" % [_ms_since_boot(now), elapsed, label])
 
 
+## Starts construction pacing. Nothing here changes what is built or in which
+## order; it only stops the main loop paying for frames nobody can tell apart.
+func _begin_loading_pacing() -> void:
+	if _loading_pacing_active:
+		return
+	_loading_pacing_active = true
+	_last_present_usec = Time.get_ticks_usec()
+	_construction_iterations = 0
+	_construction_presented = 0
+	_construction_physics_origin = Engine.get_physics_frames()
+	_paced_max_physics_steps = Engine.max_physics_steps_per_frame
+	Engine.max_physics_steps_per_frame = mini(
+		_paced_max_physics_steps, LOADING_MAX_PHYSICS_STEPS_PER_FRAME
+	)
+
+
+## Idempotent, and safe on every exit path: a loader that never paced restores
+## nothing, and one that did puts both engine settings back exactly once.
+func _end_loading_pacing() -> void:
+	if not _loading_pacing_active:
+		return
+	_loading_pacing_active = false
+	_construction_physics_ticks = Engine.get_physics_frames() - _construction_physics_origin
+	RenderingServer.render_loop_enabled = true
+	# Leave a value some other owner chose in the meantime alone.
+	if Engine.max_physics_steps_per_frame == mini(
+			_paced_max_physics_steps, LOADING_MAX_PHYSICS_STEPS_PER_FRAME):
+		Engine.max_physics_steps_per_frame = _paced_max_physics_steps
+
+
+## Decides, once per main-loop iteration, whether this iteration is presented.
+##
+## Called from `_process`, which runs after the staged builders' continuation
+## for this iteration and before the engine draws. With the render loop off the
+## engine skips the draw and the swap - and therefore the vsync wait - while it
+## goes on pumping window events, so the window stays responsive.
+##
+## An iteration with a current Camera3D is always presented. Those are the
+## frames that draw the yard behind the loading screen, and they are how the
+## renderer's one-time warm-up (pipelines, shadow atlases, the once-only
+## reflection probe faces) is spread out instead of landing on the frame the
+## player first sees the yard. Until a camera exists there is no 3D to warm, the
+## only thing on screen is the loading screen, and it is repainted on a clock.
+func _pace_loading_presentation(now_usec: int) -> void:
+	_construction_iterations += 1
+	var viewport := get_viewport()
+	var present := (
+		now_usec - _last_present_usec >= LOADING_PRESENT_INTERVAL_USEC
+		or (viewport != null and viewport.get_camera_3d() != null)
+	)
+	if present:
+		_last_present_usec = now_usec
+		_construction_presented += 1
+	if RenderingServer.render_loop_enabled != present:
+		RenderingServer.render_loop_enabled = present
+
+
 func _release_mouse() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -1049,6 +1138,8 @@ func _process(_delta: float) -> void:
 	if _last_frame_usec > 0:
 		_worst_frame_ms = maxf(_worst_frame_ms, (now - _last_frame_usec) / 1000.0)
 	_last_frame_usec = now
+	if _loading_pacing_active:
+		_pace_loading_presentation(now)
 	if DisplayServer.get_name() == "headless":
 		return
 	# A regression here is invisible in a screenshot and obvious to a player, so
