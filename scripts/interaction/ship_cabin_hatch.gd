@@ -37,7 +37,7 @@ func _physics_process(delta: float) -> void:
 
 func is_available() -> bool:
 	if not is_instance_valid(_ship) or _ship.is_destroyed() \
-			or not bool(_ship.get_telemetry().get("landed", false)) or _motion_remaining > 0.0:
+			or not _ship.is_landed() or _motion_remaining > 0.0:
 		return false
 	if not _ship.is_piloted():
 		return true
@@ -45,7 +45,7 @@ func is_available() -> bool:
 	# the host retains the helm. Propulsion must remain stopped for that access.
 	return _ship is HalyardCrewTransport \
 		and bool(_ship.get_in_flight_cabin_report().get("supported", false)) \
-		and StringName(_ship.get_telemetry().get("engine_state", &"")) == HeroShip.ENGINE_OFFLINE
+		and _ship.get_engine_state() == HeroShip.ENGINE_OFFLINE
 
 
 func get_interaction_prompt() -> String:
