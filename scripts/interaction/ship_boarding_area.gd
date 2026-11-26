@@ -110,8 +110,8 @@ func get_ship() -> Node3D:
 	var candidate := get_node_or_null(ship_path) as Node3D
 	if candidate == null:
 		return null
-	var script: Variant = candidate.get_script()
-	var script_id := (script as Object).get_instance_id() if script != null else 0
+	var ship_script: Variant = candidate.get_script()
+	var script_id := (ship_script as Object).get_instance_id() if ship_script != null else 0
 	if candidate.get_instance_id() == _contract_ship_id and script_id == _contract_script_id:
 		return candidate
 	if not candidate.has_method(&"get_boarding_entry_transform"):
