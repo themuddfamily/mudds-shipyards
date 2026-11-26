@@ -44,11 +44,13 @@ extends Node3D
 ## With no display there is nothing to budget: headless runs leave shadow
 ## casting exactly as authored unless a test calls `run_to_completion(true)`.
 
-## A light is released once its pool, `2 * reach` wide, is about 24 pixels at
-## 1080p with the authored 72 degree vertical field of view, and has faded
-## fully 30% further out.
-const LIGHT_FADE_BEGIN_PER_METRE := 62.0
-const LIGHT_FADE_LENGTH_PER_METRE := 18.6
+## A light starts to fade once its pool, `2 * reach` wide, is about 8 pixels at
+## 1080p with the authored 72 degree vertical field of view, and is released
+## 30% further out. At 24 pixels the fade was visible in a 600 m capture as a
+## few dozen changed pixels; at 8 it removes a pool smaller than the lamp's own
+## bloom, and the emissive lamp itself is never touched.
+const LIGHT_FADE_BEGIN_PER_METRE := 186.0
+const LIGHT_FADE_LENGTH_PER_METRE := 56.0
 
 ## Footprint classes. A caster joins the smallest cell it fits in, so one long
 ## pipe cannot stretch a cell of small dressing across every cascade.
