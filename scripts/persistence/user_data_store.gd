@@ -32,6 +32,16 @@ const _RECOVERY_SUFFIX := ".recovery"
 const HISTORY_DEPTH := 3
 const _ENVELOPE_KEYS := ["schema_version", "generation", "commit", "payload"]
 const _COMMIT_KEYS := ["id", "parent_generation", "parent_id", "payload_sha256"]
+## Verification is a pure function of a document's bytes, and one commit reads
+## the same unchanged primary, backup and rotated copies about ten times. Every
+## read still fetches the bytes from disk; only the decode and schema walk of
+## bytes this process has already verified are remembered. Documents above the
+## byte bound are verified every time rather than retained.
+const _VERIFIED_DOCUMENT_CACHE_ENTRIES := 8
+const _VERIFIED_DOCUMENT_CACHE_MAX_BYTES := 256 * 1024
+
+static var _verified_documents: Array[Dictionary] = []
+static var _verified_documents_mutex := Mutex.new()
 
 var _path: String
 var _filesystem: UserDataFilesystem
@@ -574,6 +584,12 @@ func _read_document(path: String, retain_bytes: bool = false) -> Dictionary:
 	var bytes := read.get("bytes", PackedByteArray()) as PackedByteArray
 	if bytes.is_empty() or bytes.size() > MAX_DOCUMENT_BYTES:
 		return {"exists": true, "valid": false, "reason": "invalid_size", "document": {}}
+	var remembered := _recall_verified_document(bytes)
+	if not remembered.is_empty():
+		var recalled := {"exists": true, "valid": true, "reason": "ok", "document": remembered}
+		if retain_bytes:
+			recalled["bytes"] = bytes
+		return recalled
 	var text := bytes.get_string_from_utf8()
 	if text.to_utf8_buffer() != bytes:
 		return {"exists": true, "valid": false, "reason": "invalid_utf8", "document": {}}
@@ -595,10 +611,42 @@ func _read_document(path: String, retain_bytes: bool = false) -> Dictionary:
 			"errors": errors,
 			"document": {},
 		}
+	_remember_verified_document(bytes, parsed as Dictionary)
 	var verified := {"exists": true, "valid": true, "reason": "ok", "document": parsed}
 	if retain_bytes:
 		verified["bytes"] = bytes
 	return verified
+
+
+## Returns a detached copy of the document already verified for exactly these
+## bytes, or an empty Dictionary. A verified envelope is never empty.
+static func _recall_verified_document(bytes: PackedByteArray) -> Dictionary:
+	if bytes.size() > _VERIFIED_DOCUMENT_CACHE_MAX_BYTES:
+		return {}
+	_verified_documents_mutex.lock()
+	var document := {}
+	for index in range(_verified_documents.size() - 1, -1, -1):
+		var entry := _verified_documents[index]
+		if (entry.bytes as PackedByteArray) == bytes:
+			# Most recently used last, so the oldest entry is the one evicted.
+			_verified_documents.remove_at(index)
+			_verified_documents.append(entry)
+			document = (entry.document as Dictionary).duplicate(true)
+			break
+	_verified_documents_mutex.unlock()
+	return document
+
+
+## Only fully verified documents are remembered. Both sides are detached copies,
+## so no caller can alter what a later read of the same bytes receives.
+static func _remember_verified_document(bytes: PackedByteArray, document: Dictionary) -> void:
+	if bytes.size() > _VERIFIED_DOCUMENT_CACHE_MAX_BYTES:
+		return
+	_verified_documents_mutex.lock()
+	_verified_documents.append({"bytes": bytes.duplicate(), "document": document.duplicate(true)})
+	while _verified_documents.size() > _VERIFIED_DOCUMENT_CACHE_ENTRIES:
+		_verified_documents.remove_at(0)
+	_verified_documents_mutex.unlock()
 
 
 func _install_document(document: Dictionary, source: StringName) -> void:
