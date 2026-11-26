@@ -1413,6 +1413,8 @@ const BUILD_STAGES: Array[Array] = [
 	# the dressing batcher folds it (see StationStructuralEdgeTreatment).
 	[&"_apply_structural_edge_treatment", "Finishing structural edges"],
 	[&"_consolidate_station_dressing", "Batching station dressing"],
+	# Renderer workload only; reads the finished tree and builds no geometry.
+	[&"_apply_station_render_budget", "Trimming the render budget"],
 ]
 
 
@@ -2064,6 +2066,12 @@ func _apply_sign_geometry_budget() -> void:
 	# Apply without tessellating old lettering for an unused triangle report.
 	SignGeometryBudget.apply_tree(self)
 	_finalize_guide_lens_batches()
+
+
+## Renderer workload for the finished station. See [StationRenderBudget] for
+## what is trimmed and why none of it is visible.
+func _apply_station_render_budget() -> void:
+	StationRenderBudget.apply_light_distance_fades(self)
 
 
 ## Phase 10 §2 scene-node trim. Folds anonymous sibling dressing in the modules
