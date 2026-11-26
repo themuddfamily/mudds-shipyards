@@ -7950,6 +7950,16 @@ func _cockpit_seat_fitting(
 ## Rounded hand contact volumes and a concentric folded rubber gimbal boot.
 ## Both retain their renderer and authored control envelope, using shared rubber.
 func _cockpit_control_mesh(sections: Array[Vector4], material: Material, boot: bool) -> ArrayMesh:
+	# Shared per exact stations by every craft that builds this common rig; see
+	# `ShipMeshRecipes`. Each caller still receives its own mesh.
+	var recipe := [&"HeroShip.cockpit_control", sections, boot]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _cockpit_control_arrays(sections, boot))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _cockpit_control_arrays(sections: Array[Vector4], boot: bool) -> Array:
 	const SIDES := 16
 	var rings: Array[PackedVector3Array] = []
 	if boot:
@@ -7996,7 +8006,6 @@ func _cockpit_control_mesh(sections: Array[Vector4], material: Material, boot: b
 			rings.append(ring)
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_material(material)
 	for station in range(rings.size() - 1):
 		for step in SIDES:
 			var next := (step + 1) % SIDES
@@ -8020,7 +8029,7 @@ func _cockpit_control_mesh(sections: Array[Vector4], material: Material, boot: b
 	tool.index()
 	tool.generate_normals()
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
 
 
 ## A padded section has a broad crowned contact face and a continuous rolled
@@ -8159,6 +8168,14 @@ func _fit_pilot_instrument_mount(cockpit: Node3D) -> void:
 
 
 func _shared_display_rail_mesh(length: float, vertical: bool, material: Material) -> ArrayMesh:
+	var recipe := [&"HeroShip.display_rail", length, vertical]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _shared_display_rail_arrays(length, vertical))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _shared_display_rail_arrays(length: float, vertical: bool) -> Array:
 	# Broad matte returns meet without clipped bar-end holes. Only the 8 mm
 	# inner land exposes satin metal; it seats the screen beneath a short lip.
 	var profile := [Vector2(-0.0275, -0.045), Vector2(0.0275, -0.045),
@@ -8166,7 +8183,6 @@ func _shared_display_rail_mesh(length: float, vertical: bool, material: Material
 		Vector2(-0.020, 0.035), Vector2(-0.0275, 0.022)]
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_material(material)
 	var faces: Array[PackedVector3Array] = []
 	for end in [-1.0, 1.0]:
 		var face := PackedVector3Array()
@@ -8191,10 +8207,20 @@ func _shared_display_rail_mesh(length: float, vertical: bool, material: Material
 				tool.set_uv(Vector2(point.y, point.z) if face_index < 2 else Vector2(point.x, point.y if absf(normal.z) > 0.5 else point.z))
 				tool.add_vertex(Vector3(-point.y, point.x, point.z) if vertical else point)
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
 
 
 func _shared_instrument_socket_mesh() -> ArrayMesh:
+	var finish := _material(Color(0.52, 0.57, 0.60), 0.24, 0.70)
+	finish.vertex_color_use_as_albedo = true
+	var recipe := [&"HeroShip.instrument_socket"]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _shared_instrument_socket_arrays())
+	return ShipMeshRecipes.mesh(arrays, finish)
+
+
+func _shared_instrument_socket_arrays() -> Array:
 	# One closed turned part: dark backing, bore, chamfer, satin rim and a
 	# flared mounting foot. The live 0.245 m dial clears the 0.280 m aperture.
 	var profile := [Vector2(0.0, 0.044), Vector2(0.138, 0.044),
@@ -8202,11 +8228,8 @@ func _shared_instrument_socket_mesh() -> ArrayMesh:
 		Vector2(0.153, 0.058), Vector2(0.158, 0.050),
 		Vector2(0.167, -0.015), Vector2(0.160, -0.035),
 		Vector2(0.0, -0.035)]
-	var finish := _material(Color(0.52, 0.57, 0.60), 0.24, 0.70)
-	finish.vertex_color_use_as_albedo = true
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_material(finish)
 	for station in profile.size() - 1:
 		var start: Vector2 = profile[station]
 		var end: Vector2 = profile[station + 1]
@@ -8235,7 +8258,7 @@ func _shared_instrument_socket_mesh() -> ArrayMesh:
 						tool.set_uv(Vector2(float(segment + (1 if index in [1, 2] else 0)) / 48.0, float(station + (1 if index in [2, 3] else 0)) / 8.0))
 					tool.add_vertex(Vector3(point.x, point.z, -point.y))
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
 
 
 ## Closed, clipped-corner pressings for the common cockpit. Each section gives
@@ -8243,7 +8266,31 @@ func _shared_instrument_socket_mesh() -> ArrayMesh:
 ## anti-glare material's normal map on the sloping crown and side returns.
 func _cockpit_formed_enclosure_mesh(
 		sections: Array[Vector4], material: Material, casing_material: Material = null
-	) -> ArrayMesh:
+		) -> ArrayMesh:
+	# The split into one or two finishes moves faces between surfaces, so it is
+	# part of the recipe; the finishes themselves are not.
+	var two_finishes := casing_material != null
+	var recipe := [&"HeroShip.formed_enclosure", sections, two_finishes]
+	var surfaces := ShipMeshRecipes.find(recipe)
+	if surfaces.is_empty():
+		surfaces = ShipMeshRecipes.keep(
+			recipe, _cockpit_formed_enclosure_surfaces(sections, two_finishes)
+		)
+	var mesh := ArrayMesh.new()
+	var finishes: Array[Material] = [material]
+	if two_finishes:
+		finishes.append(casing_material)
+	for surface_index in finishes.size():
+		var arrays: Array = surfaces[surface_index]
+		# A finish no face lands on commits nothing, as an empty tool does.
+		if arrays[Mesh.ARRAY_VERTEX] == null \
+				or (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+			continue
+		ShipMeshRecipes.add_surface(mesh, arrays, finishes[surface_index])
+	return mesh
+
+
+func _cockpit_formed_enclosure_surfaces(sections: Array[Vector4], two_finishes: bool) -> Array:
 	var rings: Array[PackedVector3Array] = []
 	var center := Vector3.ZERO
 	for section in sections:
@@ -8270,14 +8317,10 @@ func _cockpit_formed_enclosure_mesh(
 				rings[station][corner], rings[station][next],
 				rings[station + 1][next], rings[station + 1][corner],
 			]))
-	var mesh := ArrayMesh.new()
-	var finishes: Array[Material] = [material]
-	if casing_material != null:
-		finishes.append(casing_material)
-	for surface_index in finishes.size():
+	var surfaces: Array = []
+	for surface_index in (2 if two_finishes else 1):
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-		tool.set_material(finishes[surface_index])
 		for face in faces:
 			for triangle in range(1, face.size() - 1):
 				var vertices := PackedVector3Array([face[0], face[triangle], face[triangle + 1]])
@@ -8289,7 +8332,7 @@ func _cockpit_formed_enclosure_mesh(
 				# Keep the pilot-facing panel and crown matte; the side and rear
 				# returns expose the same structural finish as the fitted consoles.
 				var casing_face := normal.z < 0.5 and normal.y < 0.5
-				if casing_material != null and casing_face != (surface_index == 1):
+				if two_finishes and casing_face != (surface_index == 1):
 					continue
 				for vertex in vertices:
 					var uv := Vector2(vertex.x, vertex.y)
@@ -8301,8 +8344,8 @@ func _cockpit_formed_enclosure_mesh(
 					tool.set_uv(uv)
 					tool.add_vertex(vertex)
 		tool.generate_tangents()
-		tool.commit(mesh)
-	return mesh
+		surfaces.append(tool.commit_to_arrays())
+	return surfaces
 
 
 func _tag_modern_interpretation(node: Node) -> void:
@@ -9515,6 +9558,18 @@ func _trapezoid_prism_mesh(
 		depth: float,
 		material: Material
 	) -> ArrayMesh:
+	var recipe := [&"HeroShip.trapezoid_prism", top_width, bottom_width, height, depth]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(
+			recipe, _trapezoid_prism_arrays(top_width, bottom_width, height, depth)
+		)
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _trapezoid_prism_arrays(
+		top_width: float, bottom_width: float, height: float, depth: float
+	) -> Array:
 	var half_top := top_width * 0.5
 	var half_bottom := bottom_width * 0.5
 	var half_height := height * 0.5
@@ -9533,7 +9588,6 @@ func _trapezoid_prism_mesh(
 	])
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_material(material)
 	var triangles := PackedInt32Array([
 		0, 2, 1, 0, 3, 2,
 		4, 5, 6, 4, 6, 7,
@@ -9568,10 +9622,20 @@ func _trapezoid_prism_mesh(
 			tool.set_uv(uv + Vector2.ONE * 0.5)
 			tool.add_vertex(vertex)
 	tool.generate_tangents()
-	return tool.commit()
+	return tool.commit_to_arrays()
 
 
 func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
+	# Shared per exact size by every craft that builds through this base recipe;
+	# see `ShipMeshRecipes`. Craft that override this method keep their own.
+	var recipe := [&"HeroShip.rounded_box", size]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _rounded_box_arrays(size))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _rounded_box_arrays(size: Vector3) -> Array:
 	var half := size * 0.5
 	var bevel := minf(0.16, minf(size.x, minf(size.y, size.z)) * 0.24)
 	bevel = maxf(bevel, 0.004)
@@ -9582,7 +9646,6 @@ func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
 	)
 	var surface_tool := SurfaceTool.new()
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface_tool.set_material(material)
 	var faces: Array[Array] = [
 		[Vector3.RIGHT, Vector3.UP, Vector3.BACK],
 		[Vector3.LEFT, Vector3.BACK, Vector3.UP],
@@ -9647,7 +9710,7 @@ func _rounded_box_mesh(size: Vector3, material: Material) -> ArrayMesh:
 				_add_rounded_box_vertex(surface_tool, points[0], inner_half, bevel, Vector2(u0, v0))
 				_add_rounded_box_vertex(surface_tool, points[3], inner_half, bevel, Vector2(u0, v1))
 				_add_rounded_box_vertex(surface_tool, points[2], inner_half, bevel, Vector2(u1, v1))
-	return surface_tool.commit()
+	return surface_tool.commit_to_arrays()
 
 
 func _add_rounded_box_vertex(
@@ -9849,6 +9912,14 @@ func _canopy_pressure_rings() -> Array[PackedVector3Array]:
 
 ## Continuous extruded seals keep a smooth joint at bends in a single mesh.
 func _canopy_frame_mesh(path: PackedVector3Array, radius: float, end_tangent := Vector3.ZERO) -> ArrayMesh:
+	var recipe := [&"HeroShip.canopy_frame", path, radius, end_tangent]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _canopy_frame_arrays(path, radius, end_tangent))
+	return ShipMeshRecipes.mesh(arrays)
+
+
+func _canopy_frame_arrays(path: PackedVector3Array, radius: float, end_tangent: Vector3) -> Array:
 	const SIDES := 8
 	var rings: Array[PackedVector3Array] = []
 	var normals: Array[PackedVector3Array] = []
@@ -9894,14 +9965,21 @@ func _canopy_frame_mesh(path: PackedVector3Array, radius: float, end_tangent := 
 				var offset := vertex - path[end]
 				surface.set_uv(Vector2(offset.dot(cap_basis.x), offset.dot(cap_basis.z)))
 				surface.add_vertex(vertex)
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 func _canopy_pressure_shell_mesh(material: Material) -> ArrayMesh:
+	var recipe := [&"HeroShip.canopy_pressure_shell"]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _canopy_pressure_shell_arrays())
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _canopy_pressure_shell_arrays() -> Array:
 	var rings := _canopy_pressure_rings()
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for section in range(rings.size() - 1):
 		for side in range(CANOPY_ARC_STEPS + 1):
 			var following := (side + 1) % (CANOPY_ARC_STEPS + 1)
@@ -9927,7 +10005,7 @@ func _canopy_pressure_shell_mesh(material: Material) -> ArrayMesh:
 				surface.add_vertex(vertex)
 	surface.generate_normals()
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 func _wedge(parent: Node3D, node_name: String, position: Vector3, size: Vector3, material: Material, skew := 0.0) -> MeshInstance3D:

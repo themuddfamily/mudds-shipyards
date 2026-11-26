@@ -1681,6 +1681,19 @@ func _skirmisher_forward_shell(sections: Array, material: Material, open_front :
 	var key := "skirmisher_crown:" + str(sections) + ":" + str(material.get_instance_id()) + ":" + str(open_front) + ":" + str(segments)
 	if _pressure_shell_meshes.has(key):
 		return _pressure_shell_meshes[key] as ArrayMesh
+	# Shared per exact loft; see `ShipMeshRecipes`. The mesh stays this craft's own.
+	var recipe := [&"FlankingSkirmisher.forward_shell", sections, open_front, segments]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(
+			recipe, _skirmisher_forward_shell_arrays(sections, open_front, segments)
+		)
+	var mesh := ShipMeshRecipes.mesh(arrays, material)
+	_pressure_shell_meshes[key] = mesh
+	return mesh
+
+
+func _skirmisher_forward_shell_arrays(sections: Array, open_front: bool, segments: int) -> Array:
 	var rings: Array[PackedVector3Array] = []
 	var normals: Array[PackedVector3Array] = []
 	var profile := PackedVector2Array()
@@ -1722,7 +1735,6 @@ func _skirmisher_forward_shell(sections: Array, material: Material, open_front :
 		normals.append(ring_normals)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for r in rings.size() - 1:
 		for j in profile.size():
 			var k := (j + 1) % profile.size()
@@ -1741,9 +1753,7 @@ func _skirmisher_forward_shell(sections: Array, material: Material, open_front :
 			_emit_armour_triangle(surface, rings[0][0], rings[0][j], rings[0][j + 1])
 		_emit_armour_triangle(surface, rings[-1][0], rings[-1][j + 1], rings[-1][j])
 	surface.generate_tangents()
-	var mesh := surface.commit()
-	_pressure_shell_meshes[key] = mesh
-	return mesh
+	return surface.commit_to_arrays()
 
 
 func _build_collision() -> void:
@@ -1838,21 +1848,31 @@ func _build_skirmisher_fittings() -> void:
 		parts.append([Vector3(-0.36+rib*0.24,-0.02,2.78),Vector3(0.11,0.36,0.06),0])
 	_fit_armour(parts,[_materials.skirmisher_moss,_materials.skirmisher_chalk,_materials.skirmisher_deep])
 	var fittings := _visual_root.get_node("FittedArmourAndServices") as MeshInstance3D
+	# Everything joined below is the armour batch above plus ducts and fin
+	# fittings built from constants, so the three joined surfaces are a function
+	# of `parts` alone and a second skirmisher reuses them.
+	var joined_recipe := [&"FlankingSkirmisher.joined_fittings", parts]
+	var joined := ShipMeshRecipes.find(joined_recipe)
+	if joined.is_empty():
+		for finish in 3:
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			surface.append_from(fittings.mesh, finish, Transform3D.IDENTITY)
+			var duct := _skirmisher_intake_mesh(finish)
+			var fin_fittings := _skirmisher_fin_fittings(finish)
+			for side in [-1.0, 1.0]:
+				surface.append_from(duct, 0, Transform3D(Basis.IDENTITY, Vector3(side * 1.08, 0, 0)))
+				if fin_fittings != null:
+					var slot := 0 if side < 0 else 1
+					surface.append_from(fin_fittings, 0, Transform3D(
+						Basis.from_euler(WINGLET_FIN_ROTATIONS[slot]), WINGLET_FIN_POSITIONS[slot]))
+			joined.append(surface.commit_to_arrays())
+		joined = ShipMeshRecipes.keep(joined_recipe, joined)
 	var combined := ArrayMesh.new()
 	for finish in 3:
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surface.set_material(fittings.mesh.surface_get_material(finish))
-		surface.append_from(fittings.mesh, finish, Transform3D.IDENTITY)
-		var duct := _skirmisher_intake_mesh(finish)
-		var fin_fittings := _skirmisher_fin_fittings(finish)
-		for side in [-1.0, 1.0]:
-			surface.append_from(duct, 0, Transform3D(Basis.IDENTITY, Vector3(side * 1.08, 0, 0)))
-			if fin_fittings != null:
-				var slot := 0 if side < 0 else 1
-				surface.append_from(fin_fittings, 0, Transform3D(
-					Basis.from_euler(WINGLET_FIN_ROTATIONS[slot]), WINGLET_FIN_POSITIONS[slot]))
-		surface.commit(combined)
+		ShipMeshRecipes.add_surface(
+			combined, joined[finish], fittings.mesh.surface_get_material(finish)
+		)
 	fittings.mesh = combined
 
 
@@ -1871,6 +1891,14 @@ const FIN_SECTIONS := [
 ## Continuous rolled cross-sections, authored once for both positively rotated
 ## fin nodes. Analytic normals follow the thickness taper and longitudinal sweep.
 func _skirmisher_fin_shell(sections: Array, material: Material) -> ArrayMesh:
+	var recipe := [&"FlankingSkirmisher.fin_shell", sections]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _skirmisher_fin_shell_arrays(sections))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _skirmisher_fin_shell_arrays(sections: Array) -> Array:
 	const SEGMENTS := 24
 	var rings: Array[PackedVector3Array] = []
 	var normals: Array[PackedVector3Array] = []
@@ -1895,7 +1923,6 @@ func _skirmisher_fin_shell(sections: Array, material: Material) -> ArrayMesh:
 		normals.append(ring_normals)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for row in rings.size() - 1:
 		for j in SEGMENTS:
 			var k := (j + 1) % SEGMENTS
@@ -1909,7 +1936,7 @@ func _skirmisher_fin_shell(sections: Array, material: Material) -> ArrayMesh:
 		_emit_armour_triangle(surface, rings[0][0], rings[0][j], rings[0][j + 1])
 		_emit_armour_triangle(surface, rings[-1][0], rings[-1][j + 1], rings[-1][j])
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 ## Root boot and captive covers join the existing three-finish services batch.
@@ -2112,6 +2139,16 @@ func _skirmisher_grille_patch(surface: SurfaceTool, start: float, end: float, ha
 ## detached block petals. Both engines share one stock and one existing finish;
 ## vertex tint separates the dark liner, shell and narrow retaining lands.
 func _skirmisher_engine_pod_mesh() -> ArrayMesh:
+	var recipe := [&"FlankingSkirmisher.engine_pod"]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _skirmisher_engine_pod_arrays())
+	var mesh := ShipMeshRecipes.mesh(arrays, _materials.skirmisher_chalk)
+	mesh.resource_local_to_scene = false
+	return mesh
+
+
+func _skirmisher_engine_pod_arrays() -> Array:
 	var profile := PackedVector2Array([
 		Vector2(0.0, -0.65), Vector2(0.27, -0.65),
 		Vector2(0.34, -0.58), Vector2(0.36, -0.48),
@@ -2124,7 +2161,6 @@ func _skirmisher_engine_pod_mesh() -> ArrayMesh:
 	])
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(_materials.skirmisher_chalk)
 	var distance := 0.0
 	const SEGMENTS := 64
 	for section in profile.size() - 1:
@@ -2162,9 +2198,7 @@ func _skirmisher_engine_pod_mesh() -> ArrayMesh:
 					surface.add_vertex(point)
 		distance += slope.length()
 	surface.generate_tangents()
-	var mesh := surface.commit()
-	mesh.resource_local_to_scene = false
-	return mesh
+	return surface.commit_to_arrays()
 
 
 ## Formed load paths, sealed access lids and trailing elevons all join the

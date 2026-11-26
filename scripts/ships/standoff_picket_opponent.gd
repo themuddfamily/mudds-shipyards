@@ -2341,22 +2341,29 @@ func _radiator_vane_mesh() -> ArrayMesh:
 				Vector3(0, 0.032, bank_z - 0.315 + channel * 0.21),
 				Vector3(3.32, 0.012, 0.135),
 			])
+	# Both surfaces are a function of the two part lists above; see
+	# `ShipMeshRecipes`.
+	var recipe := [&"StandoffPicket.radiator_vane", frame_parts, bank_parts]
+	var joined := ShipMeshRecipes.find(recipe)
+	if joined.is_empty():
+		var local_meshes: Dictionary = {}
+		for material_index in 2:
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var parts: Array = frame_parts if material_index == 0 else bank_parts
+			for part: Array in parts:
+				var size: Vector3 = part[1]
+				var piece := local_meshes.get(size) as ArrayMesh
+				if piece == null:
+					piece = StationSurfaceKit.rounded_box_mesh_with_bevel(size, minf(0.012, size.y * 0.35))
+					local_meshes[size] = piece
+				surface.append_from(piece, 0, Transform3D(Basis.IDENTITY, part[0]))
+			joined.append(surface.commit_to_arrays())
+		joined = ShipMeshRecipes.keep(recipe, joined)
 	var assembly := ArrayMesh.new()
-	var local_meshes: Dictionary = {}
 	for material_index in 2:
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var material: Material = _materials.picket_bone if material_index == 0 else _materials.picket_radiator
-		var parts: Array = frame_parts if material_index == 0 else bank_parts
-		for part: Array in parts:
-			var size: Vector3 = part[1]
-			var piece := local_meshes.get(size) as ArrayMesh
-			if piece == null:
-				piece = StationSurfaceKit.rounded_box_mesh_with_bevel(size, minf(0.012, size.y * 0.35))
-				local_meshes[size] = piece
-			surface.append_from(piece, 0, Transform3D(Basis.IDENTITY, part[0]))
-		surface.set_material(material)
-		surface.commit(assembly)
+		ShipMeshRecipes.add_surface(assembly, joined[material_index], material)
 	return assembly
 
 
@@ -2392,22 +2399,26 @@ func _picket_box_mesh(size: Vector3, material: Material, upper_chord := Vector2(
 	cache_key += ":%0.4f:%0.4f" % [upper_chord.x, upper_chord.y]
 	var mesh := _picket_box_mesh_cache.get(cache_key) as Mesh
 	if mesh == null:
-		mesh = _armour_mesh(size, material)
-		if upper_chord != Vector2(1.0, 0.0):
-			var arrays := mesh.surface_get_arrays(0)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			for index in vertices.size():
-				var height_fraction := clampf(vertices[index].y / size.y + 0.5, 0.0, 1.0)
-				vertices[index].z = vertices[index].z * lerpf(1.0, upper_chord.x, height_fraction) + upper_chord.y * height_fraction
-			arrays[Mesh.ARRAY_VERTEX] = vertices
-			var formed := ArrayMesh.new()
-			formed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			var surface := SurfaceTool.new()
-			surface.create_from(formed, 0)
-			surface.generate_normals()
-			surface.generate_tangents()
-			surface.set_material(material)
-			mesh = surface.commit()
+		if upper_chord == Vector2(1.0, 0.0):
+			mesh = _armour_mesh(size, material)
+		else:
+			var recipe := [&"StandoffPicket.swept_box", size, upper_chord]
+			var swept := ShipMeshRecipes.find(recipe)
+			if swept.is_empty():
+				var arrays := _armour_mesh(size, material).surface_get_arrays(0)
+				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				for index in vertices.size():
+					var height_fraction := clampf(vertices[index].y / size.y + 0.5, 0.0, 1.0)
+					vertices[index].z = vertices[index].z * lerpf(1.0, upper_chord.x, height_fraction) + upper_chord.y * height_fraction
+				arrays[Mesh.ARRAY_VERTEX] = vertices
+				var formed := ArrayMesh.new()
+				formed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+				var surface := SurfaceTool.new()
+				surface.create_from(formed, 0)
+				surface.generate_normals()
+				surface.generate_tangents()
+				swept = ShipMeshRecipes.keep(recipe, surface.commit_to_arrays())
+			mesh = ShipMeshRecipes.mesh(swept, material)
 		mesh.set_meta(&"picket_box_recipe", size)
 		_picket_box_mesh_cache[cache_key] = mesh
 	return mesh
@@ -2481,6 +2492,17 @@ func _create_picket_materials() -> void:
 ## Monotone Hermite interpolation supplies both positions and exact derivatives:
 ## receiver, nose and body highlights continue through their uncapped joins.
 func _picket_primary_hull_mesh(first_span: int, end_span: int, origin: Vector3, material: Material) -> ArrayMesh:
+	# Shared per exact span and origin; see `ShipMeshRecipes`.
+	var recipe := [&"StandoffPicket.primary_hull", first_span, end_span, origin]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(
+			recipe, _picket_primary_hull_arrays(first_span, end_span, origin)
+		)
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _picket_primary_hull_arrays(first_span: int, end_span: int, origin: Vector3) -> Array:
 	var stations: Array[Vector4] = [
 		Vector4(-5.4, 0.315, 0.30, -0.06), Vector4(-5.12, 0.405, 0.36, -0.075),
 		Vector4(-4.15, 0.46, 0.39, -0.085), Vector4(-3.0, 0.48, 0.405, -0.04),
@@ -2549,7 +2571,6 @@ func _picket_primary_hull_mesh(first_span: int, end_span: int, origin: Vector3, 
 
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for ring in rings.size() - 1:
 		for edge in profile.size():
 			var next := (edge + 1) % profile.size()
@@ -2579,7 +2600,7 @@ func _picket_primary_hull_mesh(first_span: int, end_span: int, origin: Vector3, 
 			else:
 				_emit_armour_triangle(surface, centre, q3, p3)
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 ## Closed lathe profiles form the lance tube, muzzle and recessed engine housings.
@@ -2587,9 +2608,16 @@ func _picket_primary_hull_mesh(first_span: int, end_span: int, origin: Vector3, 
 ## machined creases while the 32-sided circumference uses analytic normals.
 ## UVs are measured in metres and tangents are generated for the hull finish.
 func _lance_turned_mesh(profiles: Array, material: Material, mesh_basis: Basis = Basis.IDENTITY) -> ArrayMesh:
+	var recipe := [&"StandoffPicket.lance_turned", profiles, mesh_basis]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _lance_turned_arrays(profiles, mesh_basis))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _lance_turned_arrays(profiles: Array, mesh_basis: Basis) -> Array:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for profile: PackedVector2Array in profiles:
 		var distance := 0.0
 		for edge in profile.size():
@@ -2616,7 +2644,7 @@ func _lance_turned_mesh(profiles: Array, material: Material, mesh_basis: Basis =
 					surface.add_vertex(mesh_basis * (radial * station.y + Vector3(0, 0, station.x)))
 			distance += edge_length
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 func _build_picket_fittings() -> void:

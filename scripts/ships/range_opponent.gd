@@ -3493,6 +3493,15 @@ func _build_defender_canopy() -> void:
 ## edge guard. Its local origin is lifted to its own mounting node; both sides
 ## retain positive-scale shared meshes and the original fin root transforms.
 func _defender_vane_mesh(tip: bool, material: Material) -> ArrayMesh:
+	var recipe := [&"RangeOpponent.defender_vane", tip]
+	var kept := ShipMeshRecipes.find(recipe)
+	if kept.is_empty():
+		kept = ShipMeshRecipes.keep(recipe, _defender_vane_arrays(tip, material))
+	return ShipMeshRecipes.mesh(kept, material)
+
+
+## `material` only names the intermediate pressure stock; it never reaches a vertex.
+func _defender_vane_arrays(tip: bool, material: Material) -> Array:
 	var sections: Array = [
 		Vector4(-0.75, 0.95, 0.07, 0), Vector4(-0.62, 1.25, 0.13, 0),
 		Vector4(-0.3, 1.12, 0.13, 0), Vector4(0.3, 0.78, 0.12, 0),
@@ -3519,9 +3528,8 @@ func _defender_vane_mesh(tip: bool, material: Material) -> ArrayMesh:
 	formed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var surface := SurfaceTool.new()
 	surface.create_from(formed, 0)
-	surface.set_material(material)
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 func _add_shared_forward_prong(
@@ -4021,6 +4029,18 @@ func _pressure_mesh(sections: Array, material: Material) -> ArrayMesh:
 	var key := str(sections) + ":" + str(material.get_instance_id())
 	if _pressure_shell_meshes.has(key):
 		return _pressure_shell_meshes[key] as ArrayMesh
+	# The arrays depend on the sections alone, so every craft that lofts the same
+	# stations shares them; the mesh and its per-craft cache entry stay its own.
+	var recipe := [&"RangeOpponent.pressure", sections]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _pressure_arrays(sections))
+	var mesh := ShipMeshRecipes.mesh(arrays, material)
+	_pressure_shell_meshes[key] = mesh
+	return mesh
+
+
+func _pressure_arrays(sections: Array) -> Array:
 	var rings: Array[PackedVector3Array] = []
 	var normals: Array[PackedVector3Array] = []
 	var profile := PackedVector2Array()
@@ -4068,7 +4088,6 @@ func _pressure_mesh(sections: Array, material: Material) -> ArrayMesh:
 		normals.append(ring_normals)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for r in rings.size() - 1:
 		for j in profile.size():
 			var k := (j + 1) % profile.size()
@@ -4086,15 +4105,21 @@ func _pressure_mesh(sections: Array, material: Material) -> ArrayMesh:
 		_emit_armour_triangle(surface, rings[0][0], rings[0][j], rings[0][j + 1])
 		_emit_armour_triangle(surface, rings[-1][0], rings[-1][j + 1], rings[-1][j])
 	surface.generate_tangents()
-	var mesh := surface.commit()
-	_pressure_shell_meshes[key] = mesh
-	return mesh
+	return surface.commit_to_arrays()
 
 
 ## Flat armour facets with a narrow edge break. Cross sections retain broad
 ## planar faces: no smooth loft normals or ballooned corners. Collision remains
 ## authored by the separate hull builders. UVs carry only fine coating grain.
 func _armour_mesh(size: Vector3, material: Material, nose_width := 0.88, skew := 0.0) -> ArrayMesh:
+	var recipe := [&"RangeOpponent.armour", size, nose_width, skew]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _armour_arrays(size, nose_width, skew))
+	return ShipMeshRecipes.mesh(arrays, material)
+
+
+func _armour_arrays(size: Vector3, nose_width: float, skew: float) -> Array:
 	var stations := [Vector3(-0.5, nose_width, 0.7), Vector3(-0.38, 0.96 if nose_width > 0.5 else 0.34, 1.0), Vector3(0.32, 1.0, 1.0), Vector3(0.5, 0.88, 0.76)]
 	var rings: Array[PackedVector3Array] = []
 	for station: Vector3 in stations:
@@ -4109,7 +4134,6 @@ func _armour_mesh(size: Vector3, material: Material, nose_width := 0.88, skew :=
 		rings.append(ring)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material)
 	for r in rings.size()-1:
 		for j in 8:
 			var k := (j+1)%8
@@ -4119,7 +4143,7 @@ func _armour_mesh(size: Vector3, material: Material, nose_width := 0.88, skew :=
 		_emit_armour_triangle(surface, rings[0][0], rings[0][j], rings[0][j+1])
 		_emit_armour_triangle(surface, rings[3][0], rings[3][j+1], rings[3][j])
 	surface.generate_tangents()
-	return surface.commit()
+	return surface.commit_to_arrays()
 
 
 func _emit_armour_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
@@ -4140,18 +4164,32 @@ func _emit_armour_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vect
 ## and optional pressure sections (which replace stock dimensions).
 ## Joining immutable fitted parts keeps this detail to one node/three surfaces.
 func _fit_armour(recipes: Array, materials: Array) -> void:
+	# The joined surfaces depend on the part recipes and on which material slot
+	# each part names, never on the materials themselves, so a second craft with
+	# the same fittings reuses the joined arrays instead of rebuilding, uploading
+	# and reading back every part.
+	var joined_recipe := [&"RangeOpponent.fitted_armour", recipes, materials.size()]
+	var joined := ShipMeshRecipes.find(joined_recipe)
+	if joined.is_empty():
+		for material_index in materials.size():
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for recipe: Array in recipes:
+				if recipe[2] != material_index:
+					continue
+				var local_basis := Basis.from_euler(recipe[3]) if recipe.size() > 3 else Basis.IDENTITY
+				var piece := _pressure_mesh(recipe[4], materials[material_index]) if recipe.size() > 4 else _armour_mesh(recipe[1], materials[material_index])
+				surface.append_from(piece, 0, Transform3D(local_basis, recipe[0]))
+			joined.append(surface.commit_to_arrays())
+		joined = ShipMeshRecipes.keep(joined_recipe, joined)
 	var combined := ArrayMesh.new()
 	for material_index in materials.size():
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surface.set_material(materials[material_index])
-		for recipe: Array in recipes:
-			if recipe[2] != material_index:
-				continue
-			var local_basis := Basis.from_euler(recipe[3]) if recipe.size() > 3 else Basis.IDENTITY
-			var piece := _pressure_mesh(recipe[4], materials[material_index]) if recipe.size() > 4 else _armour_mesh(recipe[1], materials[material_index])
-			surface.append_from(piece, 0, Transform3D(local_basis, recipe[0]))
-		surface.commit(combined)
+		var arrays: Array = joined[material_index]
+		# A slot no part names commits nothing, exactly as an empty tool does.
+		if arrays[Mesh.ARRAY_VERTEX] == null \
+				or (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+			continue
+		ShipMeshRecipes.add_surface(combined, arrays, materials[material_index])
 	var fittings := MeshInstance3D.new()
 	fittings.name = "FittedArmourAndServices"
 	fittings.mesh = combined
