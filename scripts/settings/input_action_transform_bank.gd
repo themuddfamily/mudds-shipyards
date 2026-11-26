@@ -65,8 +65,7 @@ func attach(expected_generation: int) -> Dictionary:
 		return _bank_result(false, &"bank_corrupted")
 	for action_id: StringName in _action_order:
 		var transform := _transforms[action_id] as InputActionTransform
-		var result := transform.attach(transform.get_generation())
-		if not bool(result.accepted):
+		if not transform.attach_at_own_generation():
 			return _bank_result(false, &"bank_corrupted")
 	_attached = true
 	return _bank_result(true, &"attached")
@@ -82,8 +81,7 @@ func detach(expected_generation: int) -> Dictionary:
 		return _bank_result(false, &"bank_corrupted")
 	for action_id: StringName in _action_order:
 		var transform := _transforms[action_id] as InputActionTransform
-		var result := transform.detach(transform.get_generation())
-		if not bool(result.accepted):
+		if not transform.detach_at_own_generation():
 			return _bank_result(false, &"bank_corrupted")
 	_attached = false
 	return _bank_result(true, &"detached")
@@ -133,10 +131,19 @@ func reset(expected_generation: int) -> Dictionary:
 		return rejection
 	if _generation == MAX_GENERATION:
 		return _bank_result(false, &"generation_exhausted")
-	var prepared := _prepare_profile(_profile, _action_order, true, _attached)
-	if not bool(prepared.accepted):
-		return _bank_result(false, &"bank_corrupted")
-	_commit_prepared(prepared)
+	# The retained profile is this bank's own canonical copy: it was validated
+	# when it was committed and nothing outside can reach it, so a reset needs
+	# only the fresh child set, not a second validation and canonical rebuild of
+	# the bindings it already holds. Every stream boundary resets the bank.
+	var fresh_transforms := {}
+	for action_id: StringName in _action_order:
+		var transform := InputActionTransformType.from_profile(_profile, action_id)
+		if not transform.is_configuration_valid():
+			return _bank_result(false, &"bank_corrupted")
+		if _attached and not transform.attach_at_own_generation():
+			return _bank_result(false, &"bank_corrupted")
+		fresh_transforms[action_id] = transform
+	_transforms = fresh_transforms
 	_generation += 1
 	return _bank_result(true, &"reset")
 
@@ -448,7 +455,7 @@ func _prepare_profile(
 		var transform := InputActionTransformType.from_profile(canonical, action_id)
 		if not transform.is_configuration_valid():
 			return {"accepted": false, "reason": &"invalid_action_options"}
-		if attach_children and not bool(transform.attach(transform.get_generation()).accepted):
+		if attach_children and not transform.attach_at_own_generation():
 			return {"accepted": false, "reason": &"transform_attach_failed"}
 		prepared_transforms[action_id] = transform
 	return {

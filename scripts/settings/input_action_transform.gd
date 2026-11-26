@@ -118,6 +118,24 @@ func detach(expected_generation: int) -> Dictionary:
 	return _result(true, &"detached")
 
 
+## Exactly `attach(get_generation()).accepted`, for the bank that attaches a
+## whole roster and reads nothing else from each child's result record.
+func attach_at_own_generation() -> bool:
+	if not _configuration_errors.is_empty() or _attached:
+		return false
+	_attached = true
+	return true
+
+
+## Exactly `detach(get_generation()).accepted`, under the same contract.
+func detach_at_own_generation() -> bool:
+	if not _configuration_errors.is_empty() or not _attached:
+		return false
+	_clear_edges()
+	_attached = false
+	return true
+
+
 ## Reset clears sampled state and advances generation atomically. It is valid
 ## while attached or detached, and deliberately preserves that lifecycle state.
 func reset(expected_generation: int) -> Dictionary:
