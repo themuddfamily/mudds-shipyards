@@ -110,18 +110,25 @@ class ResolvedInputProfileProvider:
 			deadzones[action] = float(profile.get_action_options(action).deadzone)
 
 	func get_action_strength(action: StringName) -> Variant:
-		if provider == null or not is_instance_valid(provider):
-			return null
-		var candidate: Variant = provider.call(&"get_action_strength", action)
-		if not candidate is float and not candidate is int:
-			return candidate
-		var resolved := clampf(float(candidate), 0.0, 1.0)
+		var resolved := 0.0
+		if provider == Input:
+			# Production path: a typed read of the engine singleton.
+			resolved = clampf(Input.get_action_strength(action), 0.0, 1.0)
+		else:
+			if provider == null or not is_instance_valid(provider):
+				return null
+			var candidate: Variant = provider.call(&"get_action_strength", action)
+			if not candidate is float and not candidate is int:
+				return candidate
+			resolved = clampf(float(candidate), 0.0, 1.0)
 		if is_zero_approx(resolved):
 			return 0.0
 		var deadzone := clampf(float(deadzones.get(action, 0.0)), 0.0, 1.0)
 		return deadzone + resolved * (1.0 - deadzone)
 
 	func is_action_pressed(action: StringName) -> Variant:
+		if provider == Input:
+			return Input.is_action_pressed(action)
 		if provider == null or not is_instance_valid(provider):
 			return null
 		return provider.call(&"is_action_pressed", action)
@@ -174,6 +181,9 @@ var _production_input_profile_active := false
 ## Bank generation whose frame schema the mapper has strictly validated for the
 ## current sampler; -1 forces strict validation of the next frame.
 var _strictly_mapped_generation := -1
+## Flight-action positions for the sampler's allocation-free frame; empty while
+## the retained sampler and bank do not provide one.
+var _lean_indices := PackedInt32Array()
 
 
 func _init() -> void:
@@ -623,6 +633,36 @@ func _sample_mapped_command(
 		return null
 	var generation := _input_transform_bank.get_generation()
 	var prime_physical_state := _edge_reprime_pending
+	# An empty motion backlog yields 0 / divisor * pitch_sign: a signed zero.
+	var neutral_pitch := (0.0 * (1.0 if invert_look_y else -1.0)) if neutral_look else 0.0
+	if generation == _strictly_mapped_generation and not _lean_indices.is_empty():
+		# The snapshot frame of this generation was strictly validated; every later
+		# frame samples and transforms the same roster without building it.
+		var sampled: Variant = _input_transform_sampler.call(
+			&"sample_lean_physics_frame",
+			_input_transform_physics_delta,
+			generation,
+			prime_physical_state,
+		)
+		if not sampled is StringName or sampled != &"sampled":
+			return null
+		if prime_physical_state:
+			_edge_reprime_pending = false
+		var lean_command := _ship_command_mapper.map_lean_frame(
+			_input_transform_bank.call(&"get_lean_values"),
+			_input_transform_bank.call(&"get_lean_pressed"),
+			_input_transform_bank.call(&"get_lean_physical_just_pressed"),
+			_lean_indices,
+			command_sequence,
+			command_timestamp_usec,
+			command_stream_id,
+			0.0,
+			neutral_pitch,
+		)
+		if lean_command == null or not lean_command.is_valid():
+			_strictly_mapped_generation = -1
+			return null
+		return lean_command
 	var frame := _input_transform_sampler.sample_physics_frame(
 		_input_transform_physics_delta,
 		generation,
@@ -632,8 +672,6 @@ func _sample_mapped_command(
 		return null
 	if prime_physical_state:
 		_edge_reprime_pending = false
-	# An empty motion backlog yields 0 / divisor * pitch_sign: a signed zero.
-	var neutral_pitch := (0.0 * (1.0 if invert_look_y else -1.0)) if neutral_look else 0.0
 	var command: ShipCommand = null
 	if generation == _strictly_mapped_generation:
 		command = _ship_command_mapper.map_trusted_frame(
@@ -888,6 +926,16 @@ func _rebuild_input_transform_sampler() -> void:
 		_input_transform_bank,
 		_sampler_input_provider,
 	)
+	_lean_indices = PackedInt32Array()
+	if (
+		_input_transform_sampler.has_method(&"sample_lean_physics_frame")
+		and _input_transform_bank.has_method(&"get_lean_values")
+		and _input_transform_bank.has_method(&"get_lean_pressed")
+		and _input_transform_bank.has_method(&"get_lean_physical_just_pressed")
+	):
+		_lean_indices = TransformedShipCommandMapperType.resolve_lean_indices(
+			_input_transform_bank.get_action_order()
+		)
 
 
 func _reset_transform_bank_for_boundary() -> void:

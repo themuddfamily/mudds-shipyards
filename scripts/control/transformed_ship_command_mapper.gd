@@ -31,6 +31,16 @@ const FLIGHT_ACTION_ORDER: Array[StringName] = [
 	&"toggle_ship_camera_view",
 ]
 
+## Actions `map_lean_frame()` consumes, in the fixed order of its index table:
+## eight axis values, four held flags, then the physical rising edges.
+const _LEAN_ACTIONS: Array[StringName] = [
+	&"move_forward", &"move_back", &"move_right", &"move_left",
+	&"pitch_up", &"pitch_down", &"roll_right", &"roll_left",
+	&"sprint_boost", &"brake", &"hover", &"fire",
+	&"barrel_roll", &"landing_assist", &"interact", &"toggle_ship_camera_view",
+	&"camera_distance_out", &"camera_distance_in",
+]
+
 const _FRAME_KEYS := {
 	"accepted": true,
 	"reason": true,
@@ -239,6 +249,78 @@ func map_trusted_frame(
 		camera_toggle > 0,
 		(1.0 if camera_out > 0 else 0.0) - (1.0 if camera_in > 0 else 0.0),
 		fire_pressed > 0
+	)
+
+
+## Positions of every flight action inside a bank's action roster, in the order
+## `map_lean_frame()` consumes them, followed by the roster size. Empty when the
+## roster lacks a flight action, which leaves the caller on the snapshot path.
+static func resolve_lean_indices(action_order: Array) -> PackedInt32Array:
+	var indices := PackedInt32Array()
+	for action_id: StringName in _LEAN_ACTIONS:
+		var index := action_order.find(action_id)
+		if index < 0:
+			return PackedInt32Array()
+		indices.append(index)
+	indices.append(action_order.size())
+	return indices
+
+
+## Maps one accepted allocation-free bank frame. `values`, `pressed` and
+## `physical_just_pressed` are the bank's typed output views in roster order and
+## `indices` comes from `resolve_lean_indices()` for that same roster. The typed
+## views carry exactly the three snapshot fields `map_frame()` consumes, so the
+## command is identical. Returns null when the views do not match the roster.
+func map_lean_frame(
+		values: PackedFloat64Array,
+		pressed: PackedByteArray,
+		physical_just_pressed: PackedByteArray,
+		indices: PackedInt32Array,
+		sequence: int,
+		timestamp_usec: int,
+		stream_id: int,
+		look_yaw_delta: float = 0.0,
+		look_pitch_delta: float = 0.0,
+	) -> ShipCommand:
+	if indices.size() != _LEAN_ACTIONS.size() + 1:
+		return null
+	var roster_size := indices[_LEAN_ACTIONS.size()]
+	if (
+		values.size() != roster_size
+		or pressed.size() != roster_size
+		or physical_just_pressed.size() != roster_size
+	):
+		return null
+	var throttle := values[indices[0]] - values[indices[1]]
+	var yaw := values[indices[2]] - values[indices[3]]
+	var pitch := values[indices[4]] - values[indices[5]]
+	var roll := values[indices[6]] - values[indices[7]]
+	if is_nan(throttle) or is_nan(yaw) or is_nan(pitch) or is_nan(roll):
+		return null
+	return ShipCommandType.new(
+		sequence,
+		timestamp_usec,
+		stream_id,
+		clampf(throttle, -1.0, 1.0),
+		clampf(yaw, -1.0, 1.0),
+		clampf(pitch, -1.0, 1.0),
+		clampf(roll, -1.0, 1.0),
+		look_yaw_delta,
+		look_pitch_delta,
+		pressed[indices[8]] != 0,
+		pressed[indices[9]] != 0,
+		pressed[indices[10]] != 0,
+		pressed[indices[11]] != 0,
+		physical_just_pressed[indices[12]] != 0,
+		# Automatic propulsion deliberately has no player start/stop actions.
+		false,
+		false,
+		physical_just_pressed[indices[13]] != 0,
+		physical_just_pressed[indices[14]] != 0,
+		physical_just_pressed[indices[15]] != 0,
+		(1.0 if physical_just_pressed[indices[16]] != 0 else 0.0)
+		- (1.0 if physical_just_pressed[indices[17]] != 0 else 0.0),
+		physical_just_pressed[indices[11]] != 0
 	)
 
 
