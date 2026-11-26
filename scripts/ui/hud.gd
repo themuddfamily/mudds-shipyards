@@ -4143,14 +4143,12 @@ func _build_semantic_transcript_panel() -> void:
 	clear.focus_mode = Control.FOCUS_ALL
 	clear.pressed.connect(clear_semantic_caption_transcript)
 	controls.add_child(clear)
-	_when_interface_in_tree(func() -> void:
-		up.focus_next = down.get_path()
-		down.focus_previous = up.get_path()
-		down.focus_next = clear.get_path()
-		clear.focus_previous = down.get_path()
-		clear.focus_next = up.get_path()
-		up.focus_previous = clear.get_path()
-	)
+	up.focus_next = down.get_path()
+	down.focus_previous = up.get_path()
+	down.focus_next = clear.get_path()
+	clear.focus_previous = down.get_path()
+	clear.focus_next = up.get_path()
+	up.focus_previous = clear.get_path()
 
 
 ## Presents detached output from SessionDiagnosticLifecycleBridge. The HUD
@@ -4795,33 +4793,14 @@ func _build_interface() -> void:
 	_root = Control.new()
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# The whole interface is assembled before it enters the tree. Every theme
-	# override, child insertion and size change on an in-tree control notifies
-	# and re-measures its ancestors at once; detached, the fifteen hundred
-	# controls resolve their theme and layout together in the one entry below.
+	add_child(_root)
 	_build_intro()
 	_build_hud()
 	_build_pause()
 	_build_debug_overlay()
-	add_child(_root)
-	for wiring: Callable in _interface_tree_entry_wiring:
-		wiring.call()
-	_interface_tree_entry_wiring.clear()
 	_set_mouse_passthrough(_hud)
 	_apply_ui_scale()
 	show_intro()
-
-
-## Wiring that names controls by their absolute scene path, which exists only
-## once the interface is in the tree. Builders queue it here.
-var _interface_tree_entry_wiring: Array[Callable] = []
-
-
-func _when_interface_in_tree(wiring: Callable) -> void:
-	if is_instance_valid(_root) and _root.is_inside_tree():
-		wiring.call()
-	else:
-		_interface_tree_entry_wiring.append(wiring)
 
 
 func _build_debug_overlay() -> void:
