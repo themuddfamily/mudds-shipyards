@@ -2107,6 +2107,9 @@ func _consolidate_station_dressing() -> void:
 			_dressing_consolidation_report[key] = int(
 				_dressing_consolidation_report[key]
 			) + int(result.get(key, 0))
+	# The merges above were the last readers of the arrays the surface kit kept
+	# from generation; nothing after the build needs them.
+	StationSurfaceKit.release_retained_surface_arrays()
 
 
 ## The last consolidation pass's exact node arithmetic, for tests and probes.

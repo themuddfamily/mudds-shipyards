@@ -222,12 +222,14 @@ static func consolidate(
 	if not is_instance_valid(module_root) or not module_root.is_inside_tree():
 		return _empty_report(&"module_root_unavailable")
 	var scan_root := reference_root if reference_root != null else module_root.get_tree().root
-	return consolidate_with_references(
+	var report := consolidate_with_references(
 		module_root,
 		protected,
 		_collect_script_referenced_objects(scan_root),
 		count_mesh_uses(scan_root)
 	)
+	_shared_direction_cache.clear()
+	return report
 
 
 ## Several module roots under one reference scan.
@@ -252,6 +254,7 @@ static func consolidate_modules(
 		reports.append(
 			consolidate_with_references(module, protected, referenced, mesh_uses)
 		)
+	_shared_direction_cache.clear()
 	return reports
 
 
@@ -345,6 +348,10 @@ static func _consolidate_parent(
 	# A parent that this pass already emptied is still in the collected roster
 	# until its deferred free lands, and a detached node has no global transform.
 	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	# A batch needs two sources in one parent, and most of a module's nodes are
+	# leaves or wrap a single child.
+	if parent.get_child_count() < 2:
 		return
 	# Sibling order is the authored order; grouping keeps it so a merged mesh
 	# emits its surfaces in the same sequence the separate nodes submitted them.
@@ -1373,6 +1380,12 @@ static func _merge(sources: Array[MeshInstance3D], offsets: Array[Transform3D]) 
 	return {"mesh": merged, "materials": materials}
 
 
+## Transformed normals and tangents of the kit's shared box templates, by
+## template then placement basis, for one consolidation pass. The templates are
+## immutable, and the cache is dropped when the pass ends.
+static var _shared_direction_cache := {}
+
+
 static func _merge_surface(
 		sources: Array[MeshInstance3D],
 		offsets: Array[Transform3D],
@@ -1396,7 +1409,9 @@ static func _merge_surface(
 		var mesh := sources[member.x].mesh as ArrayMesh
 		var surface_key := [mesh, member.y]
 		if not surface_cache.has(surface_key):
-			surface_cache[surface_key] = mesh.surface_get_arrays(member.y)
+			# The arrays the kit committed, when it still holds them: the same
+			# surface without a round trip through the renderer's buffers.
+			surface_cache[surface_key] = StationSurfaceKit.surface_arrays(mesh, member.y)
 		var arrays: Array = surface_cache[surface_key]
 		var source_vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var source_normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
@@ -1413,18 +1428,39 @@ static func _merge_surface(
 		var normal_basis := placement.basis.inverse().transposed()
 		var offset := vertices.size()
 		vertices.append_array(placement * source_vertices)
-		if not direction_cache.has(surface_key):
-			direction_cache[surface_key] = {}
-		var by_basis: Dictionary = direction_cache[surface_key]
+		# Every chamfered box the kit builds carries the same normals and
+		# tangents whatever its size, so their transformed copies are shared by
+		# placement basis across the whole pass, not just this surface.
+		var shared_directions := StationSurfaceKit.generated_surface_direction_key(mesh) \
+			if member.y == 0 else 0
+		var direction_owner: Variant = surface_key
+		var direction_store := direction_cache
+		if shared_directions != 0:
+			direction_owner = shared_directions
+			direction_store = _shared_direction_cache
+		if not direction_store.has(direction_owner):
+			direction_store[direction_owner] = {}
+		var by_basis: Dictionary = direction_store[direction_owner]
 		if not by_basis.has(placement.basis):
+			var has_source_tangents: bool = arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array \
+				and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() \
+					== source_vertices.size() * 4
 			var transformed_normals := PackedVector3Array()
-			transformed_normals.resize(source_normals.size())
-			for index in source_normals.size():
-				transformed_normals[index] = (normal_basis * source_normals[index]).normalized()
 			var transformed_tangents := PackedFloat32Array()
-			if arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array \
-					and (arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() \
-						== source_vertices.size() * 4:
+			if placement.basis == Basis.IDENTITY:
+				# The usual placement is a pure translation, which leaves every
+				# direction exactly as the source carries it.
+				transformed_normals = source_normals
+				if has_source_tangents:
+					transformed_tangents = arrays[Mesh.ARRAY_TANGENT]
+			else:
+				transformed_normals = Transform3D(normal_basis, Vector3.ZERO) * source_normals
+				# A rigid placement keeps unit normals unit; only a scaled one
+				# has to renormalise what the inverse transpose stretched.
+				if not placement.basis.is_equal_approx(placement.basis.orthonormalized()):
+					for index in transformed_normals.size():
+						transformed_normals[index] = transformed_normals[index].normalized()
+			if has_source_tangents and transformed_tangents.is_empty():
 				var source_tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
 				transformed_tangents.resize(source_tangents.size())
 				for index in source_vertices.size():
@@ -1514,6 +1550,53 @@ static func _collect_script_referenced_objects(root: Node) -> Dictionary:
 	return referenced
 
 
+## Declared script-variable rosters retained between scans, each with the stamp
+## it was read under: `script instance id -> [stamp, names]`.
+##
+## Only *declarations* are retained, never a value: every scan still reads every
+## variable of every instance. Keyed by instance id so this class never holds a
+## script alive. The same retention `ShipFitoutBatch` applies to its own scan.
+static var _stamped_declared_names: Dictionary = {}
+
+
+## The declared script-variable names of `script`, inherited ones included.
+##
+## A retained roster is reused only while `_declaration_stamp` still matches, so
+## a scan after a reload reads fresh declarations exactly as before.
+static func _declared_variable_names(script: Script) -> Array[StringName]:
+	var stamp := _declaration_stamp(script)
+	var script_id := script.get_instance_id()
+	if not stamp.is_empty():
+		var retained: Array = _stamped_declared_names.get(script_id, [])
+		if retained.size() == 2 and retained[0] == stamp:
+			return retained[1]
+	var declared: Array[StringName] = []
+	for property in script.get_script_property_list():
+		if int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			declared.append(property["name"])
+	if not stamp.is_empty():
+		_stamped_declared_names[script_id] = [stamp, declared]
+	return declared
+
+
+## What a script's declarations depend on: its own source text and that of every
+## script it inherits from, by identity. An empty stamp means "do not retain":
+## an inner class or a script built at run time has no resource path and no
+## source text of its own, so nothing here could notice it changing.
+static func _declaration_stamp(script: Script) -> PackedInt64Array:
+	var stamp := PackedInt64Array()
+	var current := script
+	while current != null:
+		if current.resource_path.is_empty():
+			return PackedInt64Array()
+		var source := current.source_code
+		stamp.append(current.get_instance_id())
+		stamp.append(source.length())
+		stamp.append(source.hash())
+		current = current.get_base_script()
+	return stamp
+
+
 static func _visit_node_tree(
 		node: Node, referenced: Dictionary, visited: Dictionary, property_names: Dictionary
 	) -> void:
@@ -1546,15 +1629,12 @@ static func _visit_script_variables(
 				names.append(property["name"])
 	else:
 		var script := value.get_script() as Script
-		# The declaration roster is shared by instances of this script. Keep it
-		# only for this scan: later scans, including after reloads, read fresh declarations,
-		# while instance hooks above always resolve their own property list.
+		# The declaration roster is shared by instances of this script. It is
+		# resolved once per scan, so later scans, including after reloads, read
+		# fresh declarations (see `_declared_variable_names`), while instance
+		# hooks above always resolve their own property list.
 		if not property_names.has(script):
-			var declared: Array[StringName] = []
-			for property in script.get_script_property_list():
-				if int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE:
-					declared.append(property["name"])
-			property_names[script] = declared
+			property_names[script] = _declared_variable_names(script)
 		names = property_names[script]
 	for property_name in names:
 		# Read even scalar getters: they may update later references. Only object
@@ -1582,16 +1662,40 @@ static func _visit_variant(
 			# A module's helper object can hold the node references instead.
 			_visit_script_variables(object, referenced, visited, property_names)
 		TYPE_ARRAY:
-			for entry in value as Array:
-				match typeof(entry):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
-						_visit_variant(entry, referenced, visited, property_names)
+			var array := value as Array
+			# An array typed to a leaf builtin cannot hold an identity.
+			if _is_leaf_builtin(array.get_typed_builtin()):
+				return
+			for entry in array:
+				var entry_type := typeof(entry)
+				if entry_type == TYPE_OBJECT or entry_type == TYPE_DICTIONARY \
+						or entry_type == TYPE_ARRAY:
+					_visit_variant(entry, referenced, visited, property_names)
 		TYPE_DICTIONARY:
-			for key in value as Dictionary:
-				match typeof(key):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
+			var dictionary := value as Dictionary
+			var leaf_keys := _is_leaf_builtin(dictionary.get_typed_key_builtin())
+			if leaf_keys and _is_leaf_builtin(dictionary.get_typed_value_builtin()):
+				return
+			# Key and value arrays are parallel, so each key is still visited
+			# immediately before its own value.
+			var keys := dictionary.keys()
+			var values := dictionary.values()
+			for index in keys.size():
+				if not leaf_keys:
+					var key: Variant = keys[index]
+					var key_type := typeof(key)
+					if key_type == TYPE_OBJECT or key_type == TYPE_DICTIONARY \
+							or key_type == TYPE_ARRAY:
 						_visit_variant(key, referenced, visited, property_names)
-				var entry: Variant = (value as Dictionary)[key]
-				match typeof(entry):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
-						_visit_variant(entry, referenced, visited, property_names)
+				var entry: Variant = values[index]
+				var entry_type := typeof(entry)
+				if entry_type == TYPE_OBJECT or entry_type == TYPE_DICTIONARY \
+						or entry_type == TYPE_ARRAY:
+					_visit_variant(entry, referenced, visited, property_names)
+
+
+## Whether a container's declared element type rules out every identity this
+## scan follows. `TYPE_NIL` is an untyped container, which can hold anything.
+static func _is_leaf_builtin(builtin: int) -> bool:
+	return builtin != TYPE_NIL and builtin != TYPE_OBJECT \
+		and builtin != TYPE_DICTIONARY and builtin != TYPE_ARRAY
