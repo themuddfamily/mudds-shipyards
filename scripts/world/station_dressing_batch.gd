@@ -548,12 +548,42 @@ static func _has_node_driven_connection(node: Node) -> bool:
 			continue
 		if source_signal.get_object() is Node:
 			return true
-	for signal_info in node.get_signal_list():
-		for connection in node.get_signal_connection_list(signal_info["name"]):
+	for signal_name in _signal_names_of(node):
+		# Almost no dressing piece emits to anything, and materialising an empty
+		# connection list per signal per piece was a quarter of this whole pass.
+		if not node.has_connections(signal_name):
+			continue
+		for connection in node.get_signal_connection_list(signal_name):
 			var callable_value := connection.get("callable") as Callable
 			if callable_value != null and callable_value.get_object() != null:
 				return true
 	return false
+
+
+## Signal rosters of script-free nodes, keyed by native class.
+##
+## `Object.get_signal_list()` builds a full argument description of every signal
+## the class hierarchy declares, on every call. A node without a script declares
+## exactly its native class's signals, so that roster is resolved once per class
+## for the lifetime of the process; a scripted node can declare its own and is
+## always read directly.
+static var _native_signal_names := {}
+
+
+static func _signal_names_of(node: Node) -> Array:
+	if node.get_script() != null:
+		return _signal_names_from(node.get_signal_list())
+	var native_class := node.get_class()
+	if not _native_signal_names.has(native_class):
+		_native_signal_names[native_class] = _signal_names_from(node.get_signal_list())
+	return _native_signal_names[native_class]
+
+
+static func _signal_names_from(signal_list: Array) -> Array:
+	var names: Array[StringName] = []
+	for signal_info in signal_list:
+		names.append(StringName(signal_info["name"]))
+	return names
 
 
 ## One ordinary opaque triangle renderer with a resolvable material on every
@@ -1360,6 +1390,7 @@ static func _merge_surface(
 	# translation affects only positions. No cache outlives mutable source data.
 	var surface_cache := {}
 	var direction_cache := {}
+	var validated_surfaces := {}
 	for member_variant in members:
 		var member := member_variant as Vector2i
 		var mesh := sources[member.x].mesh as ArrayMesh
@@ -1428,14 +1459,23 @@ static func _merge_surface(
 		if source_indices.is_empty():
 			if source_vertices.size() % 3 != 0:
 				return []
-			source_indices = PackedInt32Array()
-			for index in source_vertices.size():
-				source_indices.append(index)
-		if source_indices.size() % 3 != 0:
-			return []
-		for index in source_indices:
-			if index < 0 or index >= source_vertices.size():
+			if not mirrored:
+				# An unindexed triangle list at an unmirrored placement keeps its
+				# own vertex order, so its indices are just the next run of
+				# integers. This is every stock box and cylinder the station
+				# builds, and emitting them one at a time was most of the merge.
+				indices.append_array(PackedInt32Array(
+					range(offset, offset + source_vertices.size())
+				))
+				continue
+			source_indices = PackedInt32Array(range(source_vertices.size()))
+		elif not validated_surfaces.has(surface_key):
+			if source_indices.size() % 3 != 0:
 				return []
+			for index in source_indices:
+				if index < 0 or index >= source_vertices.size():
+					return []
+			validated_surfaces[surface_key] = true
 		var triangle := 0
 		while triangle + 2 < source_indices.size():
 			indices.append(offset + source_indices[triangle])
