@@ -25900,10 +25900,7 @@ func _sync_planetary_cruise_hud() -> void:
 			bool(presentation.get("toggle_enabled", false)),
 			bool(presentation.get("engagement_requested", false)),
 		)
-		var final_snapshot := _final_approach_hud_composition.get_snapshot()
-		var final_adapter := final_snapshot.get("adapter", {}) as Dictionary
-		var final_view := final_adapter.get("source_view", {}) as Dictionary
-		var final_state := StringName(final_view.get("state", &""))
+		var final_state := _final_approach_hud_composition.get_source_view_state()
 		if bool(final_controls.get("accepted", false)) and final_state in [
 			&"armed", &"approaching", &"aligned", &"handoff", &"rejected"
 		]:

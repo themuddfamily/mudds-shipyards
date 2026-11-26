@@ -125,6 +125,12 @@ func apply_view(view: Dictionary, toggle_enabled: bool, engagement_requested: bo
 	}
 
 
+## The `source_view.state` field of [method get_snapshot], for callers that poll
+## it every physics tick and need no detached copy of the whole view.
+func get_source_view_state() -> StringName:
+	return StringName(_last_view.get("state", &""))
+
+
 func get_snapshot() -> Dictionary:
 	return {
 		"attached": _attached and is_instance_valid(_binding) and is_instance_valid(_hud),

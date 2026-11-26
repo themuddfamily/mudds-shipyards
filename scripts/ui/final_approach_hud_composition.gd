@@ -85,6 +85,12 @@ func set_cruise_controls(toggle_enabled: bool, engagement_requested: bool) -> Di
 	return _apply_current_view()
 
 
+## Exactly `get_snapshot().adapter.source_view.state`, without building and
+## deep-copying the binding and adapter snapshots around it.
+func get_source_view_state() -> StringName:
+	return _adapter.get_source_view_state() if _adapter != null else &""
+
+
 func get_snapshot() -> Dictionary:
 	return {
 		"attached": _attached and is_instance_valid(_source) and is_instance_valid(_hud),
