@@ -468,6 +468,12 @@ var _built_node_instance_ids: Dictionary = {}
 var _built_static_node_transforms: Dictionary = {}
 var _built_node_visibility: Dictionary = {}
 var _built_mesh_contracts: Dictionary = {}
+## Storage fingerprints of meshes read during the current `_ready` build only.
+## The frame stamp expires the memo by itself, so a build that aborted part-way
+## can never leave a later audit reading a remembered fingerprint.
+var _build_mesh_fingerprints: Dictionary = {}
+var _build_mesh_fingerprints_active := false
+var _build_mesh_fingerprints_frame := -1
 ## Instanced structure gets its own contract rather than riding on the mesh one.
 ## A `MultiMeshInstance3D` is not a `MeshInstance3D`, so without this every batch
 ## would silently escape the drift check, the envelope check and the mesh-count
@@ -506,6 +512,13 @@ func _ready() -> void:
 	_built_starts_paused = starts_paused
 	_built_playback_speed = playback_speed
 	_built_variation_seed = variation_seed
+	# One synchronous build fingerprints the same immutable mesh three times:
+	# when its recipe resolves, when it is canonicalised, and when the built
+	# contract is captured. Nothing can mutate a mesh between those steps, so
+	# the build reads each mesh's storage once. The memo dies with the build.
+	_build_mesh_fingerprints = {}
+	_build_mesh_fingerprints_active = true
+	_build_mesh_fingerprints_frame = Engine.get_process_frames()
 	_presentation_builder = PresentationBuilder.new()
 	_presentation_builder.build(
 		_presentation_root,
@@ -528,6 +541,8 @@ func _ready() -> void:
 	_update_activity_transforms()
 	_refresh_lifecycle()
 	_capture_built_presentation_contract()
+	_build_mesh_fingerprints_active = false
+	_build_mesh_fingerprints = {}
 
 
 func _adopt_presentation_builder_state() -> void:
@@ -1985,6 +2000,11 @@ func _resource_storage_fingerprint(resource: Resource) -> PackedStringArray:
 	var result := PackedStringArray()
 	if resource == null:
 		return result
+	# Meshes only: materials are animated by the component itself.
+	var memoised := _build_mesh_fingerprints_active and resource is Mesh \
+		and _build_mesh_fingerprints_frame == Engine.get_process_frames()
+	if memoised and _build_mesh_fingerprints.has(resource):
+		return (_build_mesh_fingerprints[resource] as PackedStringArray).duplicate()
 	for property_value in resource.get_property_list():
 		var property := property_value as Dictionary
 		if int(property.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
@@ -1992,6 +2012,8 @@ func _resource_storage_fingerprint(resource: Resource) -> PackedStringArray:
 		var property_name := StringName(property.get("name", &""))
 		result.append("%s=%d" % [property_name, hash(resource.get(property_name))])
 	result.sort()
+	if memoised:
+		_build_mesh_fingerprints[resource] = result.duplicate()
 	return result
 
 
@@ -2343,15 +2365,29 @@ func _update_activity_transforms() -> void:
 		var pose := _station_life_mover_pose(index, seed_phase)
 		_station_life_movers[index].position = pose[0]
 		_station_life_movers[index].rotation = pose[1]
+	# A lens only changes material on the frame its pulse flips, so it is only
+	# bound then. Re-assigning the material a lens already carries every frame
+	# was a measurable share of this function across the ten activities.
 	for index in _station_life_lenses.size():
-		_station_life_lenses[index].material_override = _station_life_lens_material(index)
+		_bind_lens_material(_station_life_lenses[index], _station_life_lens_material(index))
 
 	var pattern := _get_beacon_pattern()
 	for index in _beacon_lenses.size():
-		_beacon_lenses[index].material_override = _materials["amber_lit"] if pattern[index] else _materials["amber_dim"]
+		_bind_lens_material(
+			_beacon_lenses[index],
+			_materials["amber_lit"] if pattern[index] else _materials["amber_dim"]
+		)
 	for index in _drone_beacon_lenses.size():
 		var drone_pulse := fmod(_elapsed + float(index) * 0.42 + seed_phase, 1.35) < 0.24
-		_drone_beacon_lenses[index].material_override = _materials["red_lit"] if drone_pulse else _materials["cyan_dim"]
+		_bind_lens_material(
+			_drone_beacon_lenses[index],
+			_materials["red_lit"] if drone_pulse else _materials["cyan_dim"]
+		)
+
+
+func _bind_lens_material(lens: GeometryInstance3D, material: Material) -> void:
+	if lens.material_override != material:
+		lens.material_override = material
 
 
 func _get_beacon_pattern() -> Array[bool]:

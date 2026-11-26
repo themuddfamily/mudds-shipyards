@@ -907,9 +907,12 @@ func _update_agent_transforms() -> void:
 	_carriage.position = pose.position as Vector3
 	_carriage.rotation = Vector3(0.0, float(pose.yaw), 0.0)
 	if is_instance_valid(_status_lens):
-		_status_lens.material_override = (
+		var lens_material := (
 			_materials["cyan_lit"] if _status_lens_should_be_lit(_elapsed) else _materials["cyan_dim"]
 		) as Material
+		# Bound only on the frame the pulse flips, not re-assigned every frame.
+		if _status_lens.material_override != lens_material:
+			_status_lens.material_override = lens_material
 
 
 func _agent_pose_matches_clock() -> bool:
