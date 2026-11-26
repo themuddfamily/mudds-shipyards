@@ -597,6 +597,7 @@ var _engine_throttle_profile: Dictionary = {}
 var _hull_bar: ProgressBar
 var _damage_status_label: Label
 var _hull_frame_profile: Dictionary = {}
+var _hull_frame_applied_frame_id := 0
 var _weapon_component_hud_stage: StringName = &"nominal"
 var _weapon_heat_presentation := 0.0
 var _weapon_status_presentation: StringName = &"unavailable"
@@ -2161,7 +2162,38 @@ func _apply_hull_frame_stage(stage: StringName, health_ratio: float) -> void:
 			corner_radius = 0
 		_:
 			stage = &"healthy"
-	# Telemetry arrives every physics tick and the stage rarely changes. A
+	# Telemetry arrives every physics tick. The profile recorded below is a pure
+	# function of these values and of the frame it was written to, so an
+	# identical observation leaves both exactly as they already are.
+	var bounded_health_ratio := clampf(health_ratio, 0.0, 1.0)
+	var panel_offsets := Vector4(
+		_telemetry_panel.offset_left,
+		_telemetry_panel.offset_top,
+		_telemetry_panel.offset_right,
+		_telemetry_panel.offset_bottom
+	)
+	if (
+		_hull_frame_applied_frame_id == frame.get_instance_id()
+		and _hull_frame_profile.get("stage") == stage
+		and _hull_frame_profile.get("health_ratio") == bounded_health_ratio
+		and _hull_frame_profile.get("panel_size") == _telemetry_panel.size
+		and _hull_frame_profile.get("panel_offsets") == panel_offsets
+		and frame.border_width_left == horizontal_width
+		and frame.border_width_right == horizontal_width
+		and frame.border_width_top == vertical_width
+		and frame.border_width_bottom == vertical_width
+		and frame.content_margin_left == 1.0
+		and frame.content_margin_right == 1.0
+		and frame.content_margin_top == 1.0
+		and frame.content_margin_bottom == 1.0
+		and frame.corner_radius_top_left == corner_radius
+		and frame.corner_radius_top_right == corner_radius
+		and frame.corner_radius_bottom_left == corner_radius
+		and frame.corner_radius_bottom_right == corner_radius
+	):
+		return
+	_hull_frame_applied_frame_id = frame.get_instance_id()
+	# The stage rarely changes. A
 	# StyleBoxFlat setter emits `changed` even for an identical value, and each
 	# emission makes the panel re-theme, re-measure and redraw, so only real
 	# differences are written.
@@ -2448,6 +2480,22 @@ func _present_weapon_component_report(report: Dictionary) -> void:
 func _render_damage_status_label() -> void:
 	if not is_instance_valid(_damage_status_label):
 		return
+	# Every field of the line below is a function of these eight values, and the
+	# label is written nowhere else. Telemetry repeats them every physics tick.
+	var inputs: Array = [
+		_damage_status_label.get_instance_id(),
+		_state_damage,
+		roundi(_last_engine_power_presentation * 100.0),
+		roundi(_last_weapon_power_presentation * 100.0),
+		roundi(_last_targeting_power_presentation * 100.0),
+		roundi(_last_hull_ratio_presentation * 100.0),
+		_weapon_component_hud_stage,
+		_weapon_heat_presentation,
+		_weapon_status_presentation,
+	]
+	if inputs == _damage_status_label_inputs:
+		return
+	_damage_status_label_inputs = inputs
 	_damage_status_label.text = "%s    ENGINE OUTPUT  %03d%%    WEAPONS  %03d%%    TARGETING  %03d%%    HULL INTEGRITY  %03d%%    WEAPON READY / HEAT  //  %s  %s  %03d%%" % [
 		_damage_status_accessible_text(_state_damage),
 		roundi(_last_engine_power_presentation * 100.0),
@@ -2458,6 +2506,9 @@ func _render_damage_status_label() -> void:
 		_weapon_readiness_text(_weapon_status_presentation),
 		roundi(_weapon_heat_presentation * 100.0),
 	]
+
+
+var _damage_status_label_inputs: Array = []
 
 
 func _weapon_component_heat_pips(stage: StringName, heat: float) -> String:
