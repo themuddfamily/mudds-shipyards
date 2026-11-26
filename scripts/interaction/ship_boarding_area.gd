@@ -45,6 +45,12 @@ var _detached_reservation_token: Variant = null
 var _reservation_detach_generation := 0
 var _pilot_restore_generation := 0
 var _pilot_restore_token: Variant = null
+# The owner whose boarding contract was last verified, identified by instance
+# and script so a replaced node or script is verified again. Availability is
+# asked of every boarding area on each on-foot tick.
+var _contract_ship_id := 0
+var _contract_script_id := 0
+var _contract_declares_boardable := false
 
 
 func _enter_tree() -> void:
@@ -104,10 +110,17 @@ func get_ship() -> Node3D:
 	var candidate := get_node_or_null(ship_path) as Node3D
 	if candidate == null:
 		return null
-	if not candidate.has_method("get_boarding_entry_transform"):
+	var script: Variant = candidate.get_script()
+	var script_id := (script as Object).get_instance_id() if script != null else 0
+	if candidate.get_instance_id() == _contract_ship_id and script_id == _contract_script_id:
+		return candidate
+	if not candidate.has_method(&"get_boarding_entry_transform"):
 		return null
-	if not candidate.has_method("get_pilot_seat_anchor"):
+	if not candidate.has_method(&"get_pilot_seat_anchor"):
 		return null
+	_contract_ship_id = candidate.get_instance_id()
+	_contract_script_id = script_id
+	_contract_declares_boardable = candidate.has_method(&"is_boardable")
 	return candidate
 
 
@@ -246,7 +259,7 @@ func _base_availability() -> bool:
 	var ship := get_ship()
 	if ship == null or not ship.is_inside_tree():
 		return false
-	if ship.has_method("is_boardable") and not bool(ship.call("is_boardable")):
+	if _contract_declares_boardable and not bool(ship.call(&"is_boardable")):
 		return false
 	return true
 
