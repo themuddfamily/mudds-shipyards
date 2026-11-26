@@ -230,6 +230,12 @@ const CONTENT_NOTE := (
 ## Synthesized PCM shared by every rig in the process; see
 ## `_profile_pcm_templates`.
 static var _pcm_template_cache: Dictionary = {}
+## Profiles whose templates a worker thread is building or has built but the
+## main thread has not collected yet. See `prewarm_declared_profiles()`.
+static var _pcm_template_tasks: Dictionary = {}
+static var _pcm_template_results: Dictionary = {}
+static var _pcm_template_mutex := Mutex.new()
+static var _pcm_prewarm_requested := false
 
 var _players: Dictionary = {}
 var _player_instance_ids: Dictionary = {}
@@ -277,6 +283,12 @@ var _last_priority_audit: Dictionary = {
 	"preempted_cue_id": &"",
 	"reason": &"none",
 }
+
+
+func _init() -> void:
+	# Construction precedes `_ready()` by at least the rest of the owning craft's
+	# build, which is the head start the worker pool gets on every profile.
+	prewarm_declared_profiles()
 
 
 func _enter_tree() -> void:
@@ -1336,14 +1348,67 @@ func _ensure_synthesized() -> void:
 ## thread. The declared profile roster bounds the cache at a few entries of
 ## `EXPECTED_RESIDENT_SAMPLE_BYTES` each.
 func _profile_pcm_templates(profile: Dictionary) -> Dictionary:
-	var cache_key := var_to_str([
+	var cache_key := _pcm_template_key(profile)
+	if _pcm_template_cache.has(cache_key):
+		return _pcm_template_cache[cache_key] as Dictionary
+	_pcm_template_mutex.lock()
+	var task_id := int(_pcm_template_tasks.get(cache_key, -1))
+	_pcm_template_mutex.unlock()
+	if task_id >= 0:
+		# A worker owns this profile. It has usually finished by the time the
+		# first rig that needs it is ready; if not, wait for exactly that build
+		# rather than starting a second one beside it.
+		WorkerThreadPool.wait_for_task_completion(task_id)
+		_pcm_template_mutex.lock()
+		_pcm_template_tasks.erase(cache_key)
+		var built: Variant = _pcm_template_results.get(cache_key)
+		_pcm_template_results.erase(cache_key)
+		_pcm_template_mutex.unlock()
+		if built is Dictionary:
+			_pcm_template_cache[cache_key] = built
+			return built as Dictionary
+	var templates := _synthesize_profile_templates(profile)
+	_pcm_template_cache[cache_key] = templates
+	return templates
+
+
+## Starts every declared profile's PCM synthesis on the worker pool, once per
+## process. Main carries one rig per craft across four profiles, and their
+## templates used to be synthesized one after another on the main thread while
+## the fleet was built; the first rig to be constructed now hands all four to
+## workers, so they are built side by side and collected when each rig is ready.
+## The output is the same deterministic bytes either way.
+static func prewarm_declared_profiles() -> void:
+	if _pcm_prewarm_requested:
+		return
+	_pcm_prewarm_requested = true
+	for declared_profile_id: StringName in DECLARED_PROFILE_IDS:
+		var profile := _compose_profile_spec(declared_profile_id)
+		if profile.is_empty():
+			continue
+		var cache_key := _pcm_template_key(profile)
+		if _pcm_template_cache.has(cache_key):
+			continue
+		_pcm_template_mutex.lock()
+		if not _pcm_template_tasks.has(cache_key):
+			_pcm_template_tasks[cache_key] = WorkerThreadPool.add_task(
+				_build_profile_templates_on_worker.bind(cache_key, profile),
+				false,
+				"ShipAudioRig PCM"
+			)
+		_pcm_template_mutex.unlock()
+
+
+static func _pcm_template_key(profile: Dictionary) -> String:
+	return var_to_str([
 		int(profile.get("synthesis_seed", 1101)),
 		float(profile.get("base_frequency_hz", 72.0)),
 		float(profile.get("harmonic_blend", 0.24)),
 		float(profile.get("mechanical_texture", 0.032)),
 	])
-	if _pcm_template_cache.has(cache_key):
-		return _pcm_template_cache[cache_key] as Dictionary
+
+
+static func _synthesize_profile_templates(profile: Dictionary) -> Dictionary:
 	var bytes := {}
 	var fingerprints := {}
 	for loop_id in LOOP_IDS:
@@ -1354,9 +1419,15 @@ func _profile_pcm_templates(profile: Dictionary) -> Dictionary:
 		var cue_bytes := _synthesize_cue(cue_id, profile)
 		bytes[cue_id] = cue_bytes
 		fingerprints[cue_id] = _sha256(cue_bytes)
-	var templates := {"bytes": bytes, "fingerprints": fingerprints}
-	_pcm_template_cache[cache_key] = templates
-	return templates
+	return {"bytes": bytes, "fingerprints": fingerprints}
+
+
+## Worker-thread entry point. It reads only its arguments and constants.
+static func _build_profile_templates_on_worker(cache_key: String, profile: Dictionary) -> void:
+	var templates := _synthesize_profile_templates(profile)
+	_pcm_template_mutex.lock()
+	_pcm_template_results[cache_key] = templates
+	_pcm_template_mutex.unlock()
 
 
 func _count_unique_stream_resources() -> int:
@@ -1368,7 +1439,7 @@ func _count_unique_stream_resources() -> int:
 	return instance_ids.size()
 
 
-func _synthesize_loop(loop_id: StringName, profile: Dictionary) -> PackedByteArray:
+static func _synthesize_loop(loop_id: StringName, profile: Dictionary) -> PackedByteArray:
 	var duration := float(LOOP_DURATIONS[loop_id])
 	var sample_count := roundi(duration * SAMPLE_RATE)
 	var bytes := PackedByteArray()
@@ -1421,7 +1492,7 @@ func _synthesize_loop(loop_id: StringName, profile: Dictionary) -> PackedByteArr
 	return bytes
 
 
-func _synthesize_cue(cue_id: StringName, profile: Dictionary) -> PackedByteArray:
+static func _synthesize_cue(cue_id: StringName, profile: Dictionary) -> PackedByteArray:
 	var duration := float(CUE_DURATIONS[cue_id])
 	var sample_count := roundi(duration * SAMPLE_RATE)
 	var bytes := PackedByteArray()
@@ -1481,7 +1552,7 @@ func _synthesize_cue(cue_id: StringName, profile: Dictionary) -> PackedByteArray
 	return bytes
 
 
-func _cue_envelope(cue_id: StringName, progress: float) -> float:
+static func _cue_envelope(cue_id: StringName, progress: float) -> float:
 	var attack := minf(progress / 0.035, 1.0)
 	match cue_id:
 		CUE_STARTUP:
@@ -1513,19 +1584,19 @@ func _wave_from_bytes(bytes: PackedByteArray, looped: bool) -> AudioStreamWAV:
 	return wave
 
 
-func _periodic_frequency(frequency: float, duration: float, require_even_cycles: bool = false) -> float:
+static func _periodic_frequency(frequency: float, duration: float, require_even_cycles: bool = false) -> float:
 	var cycle_count := maxi(1, roundi(frequency * duration))
 	if require_even_cycles and cycle_count % 2 != 0:
 		cycle_count += 1
 	return float(cycle_count) / duration
 
 
-func _seed_phase(seed: int, salt: int) -> float:
+static func _seed_phase(seed: int, salt: int) -> float:
 	var phase_steps := posmod(seed * 104729 + salt * 7919, 3600)
 	return TAU * float(phase_steps) / 3600.0
 
 
-func _deterministic_noise(index: int, seed: int, salt: int) -> float:
+static func _deterministic_noise(index: int, seed: int, salt: int) -> float:
 	var value := posmod((index + 1) * 1103515245 + seed * 12345 + salt * 2654435761, 2147483647)
 	return float(value) / 1073741823.5 - 1.0
 
@@ -1577,7 +1648,7 @@ func _measure_loop_seam(data: PackedByteArray) -> Dictionary:
 	}
 
 
-func _sha256(bytes: PackedByteArray) -> String:
+static func _sha256(bytes: PackedByteArray) -> String:
 	var context := HashingContext.new()
 	if context.start(HashingContext.HASH_SHA256) != OK:
 		return ""

@@ -69,6 +69,20 @@ var _built_cue_volume_db := 0.0
 var _expected_cue_volume_db := 0.0
 var _caller_distance := 0.0
 var _room_exposure := 0.0
+## Set while a worker thread owns this emitter's first PCM build. Every reader
+## and every playback request settles it first, so the only thing that ever
+## observes the gap is the audible loop starting a few frames after `_ready()`.
+var _background_template_key := ""
+
+## Deterministic PCM for one `(seed, base frequency)` pair, built once per
+## process. The three waveforms depend on nothing else, so emitters that agree
+## on both share one build, and a tree re-entry reuses it instead of running the
+## per-sample synthesis on the main thread again.
+static var _pcm_template_cache: Dictionary = {}
+static var _pcm_template_tasks: Dictionary = {}
+static var _pcm_template_results: Dictionary = {}
+static var _pcm_template_waiters: Dictionary = {}
+static var _pcm_template_mutex := Mutex.new()
 
 
 func _enter_tree() -> void:
@@ -98,7 +112,9 @@ func _ready() -> void:
 	# tree. Do not build three procedural WAV templates that would remain idle and
 	# detached; the first later enable follows the normal bounded synthesis path.
 	if ambience_enabled:
-		_ensure_synthesized()
+		# The first build of a waveform set runs on a worker thread. The loop
+		# starts when it lands; anything that needs the PCM sooner waits for it.
+		_request_background_templates()
 	_apply_enabled_state()
 	_initialized = true
 
@@ -216,6 +232,7 @@ func release_audio_resources() -> void:
 
 
 func _discard_audio_resources(preserve_build_configuration: bool = false) -> void:
+	_background_template_key = ""
 	_stop_and_detach(_loop_player)
 	_stop_and_detach(_cue_player)
 	_loop_stream = null
@@ -284,6 +301,7 @@ func get_spatial_contract() -> Dictionary:
 
 
 func get_synthesis_report() -> Dictionary:
+	_settle_background_templates()
 	var requested_seed := synthesis_seed
 	var requested_base_frequency := _safe_base_frequency()
 	var reported_seed := _built_synthesis_seed if _has_synthesis_build_snapshot else requested_seed
@@ -322,6 +340,7 @@ func get_synthesis_report() -> Dictionary:
 
 
 func get_performance_report() -> Dictionary:
+	_settle_background_templates()
 	var live_player_count := find_children("*", "AudioStreamPlayer3D", true, false).size()
 	return {
 		"schema_version": SCHEMA_VERSION,
@@ -339,6 +358,7 @@ func get_performance_report() -> Dictionary:
 
 
 func get_audit_report() -> Dictionary:
+	_settle_background_templates()
 	var errors := PackedStringArray()
 	if emitter_id.is_empty():
 		errors.append("emitter_id must not be empty")
@@ -416,6 +436,9 @@ func _apply_enabled_state() -> void:
 	if not ambience_enabled or _tearing_down:
 		_stop_and_detach(_loop_player)
 		_stop_and_detach(_cue_player)
+		return
+	if _is_background_build_running():
+		# `_on_background_templates_ready()` re-applies this state on arrival.
 		return
 	_ensure_synthesized()
 	if not _audio_available or not is_instance_valid(_loop_player) or _loop_stream == null:
@@ -526,19 +549,19 @@ func _ensure_synthesized() -> void:
 	var built_base_frequency := (
 		_built_base_frequency_hz if _has_synthesis_build_snapshot else _safe_base_frequency()
 	)
-	var loop_bytes := _synthesize_loop(built_seed, built_base_frequency)
-	var servo_bytes := _synthesize_servo(built_seed)
-	var latch_bytes := _synthesize_latch(built_seed)
+	_background_template_key = ""
+	var templates := _pcm_templates(built_seed, built_base_frequency)
+	var loop_bytes := templates["loop"] as PackedByteArray
+	var servo_bytes := templates["servo"] as PackedByteArray
+	var latch_bytes := templates["latch"] as PackedByteArray
+	# `AudioStreamWAV.data` copies on assignment, so no emitter's stream aliases
+	# the shared template.
 	_loop_stream = _wave_from_bytes(loop_bytes, true)
 	_cue_streams = {
 		CUE_SERVO: _wave_from_bytes(servo_bytes, false),
 		CUE_LATCH: _wave_from_bytes(latch_bytes, false),
 	}
-	_fingerprints = {
-		&"loop": _sha256(loop_bytes),
-		CUE_SERVO: _sha256(servo_bytes),
-		CUE_LATCH: _sha256(latch_bytes),
-	}
+	_fingerprints = (templates["fingerprints"] as Dictionary).duplicate()
 	_resident_sample_bytes = loop_bytes.size() + servo_bytes.size() + latch_bytes.size()
 	_built_synthesis_seed = built_seed
 	_built_base_frequency_hz = built_base_frequency
@@ -547,7 +570,138 @@ func _ensure_synthesized() -> void:
 	_resources_ready = true
 
 
-func _synthesize_loop(built_seed: int, built_base_frequency: float) -> PackedByteArray:
+## Hands this emitter's first PCM build to a worker thread unless the process
+## already holds it. Returns whether a worker now owns the build.
+func _request_background_templates() -> bool:
+	if _resources_ready:
+		return false
+	var built_seed := _built_synthesis_seed if _has_synthesis_build_snapshot else synthesis_seed
+	var built_base_frequency := (
+		_built_base_frequency_hz if _has_synthesis_build_snapshot else _safe_base_frequency()
+	)
+	var key := _pcm_template_key(built_seed, built_base_frequency)
+	if _pcm_template_cache.has(key):
+		return false
+	_pcm_template_mutex.lock()
+	if not _pcm_template_tasks.has(key):
+		_pcm_template_tasks[key] = WorkerThreadPool.add_task(
+			_build_templates_on_worker.bind(key, built_seed, built_base_frequency),
+			false,
+			"StationMachineryAmbience PCM"
+		)
+	if not _pcm_template_waiters.has(key):
+		_pcm_template_waiters[key] = []
+	(_pcm_template_waiters[key] as Array).append(weakref(self))
+	_pcm_template_mutex.unlock()
+	_background_template_key = key
+	return true
+
+
+func _is_background_build_running() -> bool:
+	if _background_template_key.is_empty():
+		return false
+	_pcm_template_mutex.lock()
+	var running := (
+		_pcm_template_tasks.has(_background_template_key)
+		and not _pcm_template_results.has(_background_template_key)
+	)
+	_pcm_template_mutex.unlock()
+	return running
+
+
+## Brings this emitter to exactly the state a synchronous `_ready()` build
+## leaves it in. A no-op unless a background build was requested and has not
+## been installed yet.
+func _settle_background_templates() -> void:
+	if _background_template_key.is_empty():
+		return
+	if _tearing_down:
+		_background_template_key = ""
+		return
+	_ensure_synthesized()
+
+
+func _on_background_templates_ready() -> void:
+	if _background_template_key.is_empty():
+		return
+	if _tearing_down or is_queued_for_deletion() or not is_inside_tree():
+		_background_template_key = ""
+		return
+	# Install first: `_ready()` built these templates whether or not the emitter
+	# was still enabled by the time anything asked.
+	_ensure_synthesized()
+	_apply_enabled_state()
+
+
+## The process-wide waveform set for one configuration: taken from the cache,
+## collected from the worker that is building it (waiting if it has not
+## finished), or built here.
+static func _pcm_templates(built_seed: int, built_base_frequency: float) -> Dictionary:
+	var key := _pcm_template_key(built_seed, built_base_frequency)
+	if _pcm_template_cache.has(key):
+		return _pcm_template_cache[key] as Dictionary
+	_pcm_template_mutex.lock()
+	var task_id := int(_pcm_template_tasks.get(key, -1))
+	_pcm_template_mutex.unlock()
+	if task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(task_id)
+		_pcm_template_mutex.lock()
+		_pcm_template_tasks.erase(key)
+		var built: Variant = _pcm_template_results.get(key)
+		_pcm_template_results.erase(key)
+		_pcm_template_mutex.unlock()
+		if built is Dictionary:
+			_pcm_template_cache[key] = built
+			return built as Dictionary
+	var templates := _synthesize_templates(built_seed, built_base_frequency)
+	_pcm_template_cache[key] = templates
+	return templates
+
+
+static func _pcm_template_key(built_seed: int, built_base_frequency: float) -> String:
+	return var_to_str([built_seed, built_base_frequency])
+
+
+static func _synthesize_templates(built_seed: int, built_base_frequency: float) -> Dictionary:
+	var loop_bytes := _synthesize_loop(built_seed, built_base_frequency)
+	var servo_bytes := _synthesize_servo(built_seed)
+	var latch_bytes := _synthesize_latch(built_seed)
+	return {
+		"loop": loop_bytes,
+		"servo": servo_bytes,
+		"latch": latch_bytes,
+		"fingerprints": {
+			&"loop": _sha256(loop_bytes),
+			CUE_SERVO: _sha256(servo_bytes),
+			CUE_LATCH: _sha256(latch_bytes),
+		},
+	}
+
+
+## Worker-thread entry point. It reads only its arguments and constants.
+static func _build_templates_on_worker(
+	key: String, built_seed: int, built_base_frequency: float
+) -> void:
+	var templates := _synthesize_templates(built_seed, built_base_frequency)
+	_pcm_template_mutex.lock()
+	_pcm_template_results[key] = templates
+	_pcm_template_mutex.unlock()
+	_announce_templates_ready.call_deferred(key)
+
+
+## Main thread, one idle step after a worker finished `key`.
+static func _announce_templates_ready(key: String) -> void:
+	_pcm_template_mutex.lock()
+	var waiters := (_pcm_template_waiters.get(key, []) as Array).duplicate()
+	_pcm_template_waiters.erase(key)
+	_pcm_template_mutex.unlock()
+	for waiter_value in waiters:
+		var waiter := (waiter_value as WeakRef).get_ref() as StationMachineryAmbience
+		if is_instance_valid(waiter):
+			waiter._on_background_templates_ready()
+
+
+static func _synthesize_loop(built_seed: int, built_base_frequency: float) -> PackedByteArray:
 	var sample_count := roundi(LOOP_DURATION_SECONDS * SAMPLE_RATE)
 	var bytes := PackedByteArray()
 	bytes.resize(sample_count * 2)
@@ -582,7 +736,7 @@ func _synthesize_loop(built_seed: int, built_base_frequency: float) -> PackedByt
 	return bytes
 
 
-func _synthesize_servo(built_seed: int) -> PackedByteArray:
+static func _synthesize_servo(built_seed: int) -> PackedByteArray:
 	var sample_count := roundi(SERVO_DURATION_SECONDS * SAMPLE_RATE)
 	var bytes := PackedByteArray()
 	bytes.resize(sample_count * 2)
@@ -598,7 +752,7 @@ func _synthesize_servo(built_seed: int) -> PackedByteArray:
 	return bytes
 
 
-func _synthesize_latch(built_seed: int) -> PackedByteArray:
+static func _synthesize_latch(built_seed: int) -> PackedByteArray:
 	var sample_count := roundi(LATCH_DURATION_SECONDS * SAMPLE_RATE)
 	var bytes := PackedByteArray()
 	bytes.resize(sample_count * 2)
@@ -641,7 +795,7 @@ func _safe_reference_distance() -> float:
 	return clampf(reference_distance, 0.1, 20.0) if is_finite(reference_distance) else 4.0
 
 
-func _seed_phase(built_seed: int, salt: int) -> float:
+static func _seed_phase(built_seed: int, salt: int) -> float:
 	var phase_degrees := posmod(built_seed * 104729 + salt * 7919, 3600)
 	return TAU * float(phase_degrees) / 3600.0
 
@@ -795,7 +949,7 @@ func _append_resource_errors(errors: PackedStringArray) -> void:
 		errors.append("resident sample byte report does not match the built templates")
 
 
-func _sha256(bytes: PackedByteArray) -> String:
+static func _sha256(bytes: PackedByteArray) -> String:
 	var context := HashingContext.new()
 	if context.start(HashingContext.HASH_SHA256) != OK:
 		return ""
