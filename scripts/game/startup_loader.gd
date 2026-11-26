@@ -17,9 +17,13 @@ extends Node3D
 ##
 ## 1. **Resources.** An explicitly owned worker calls `ResourceLoader.load()`
 ##    for `scenes/main.tscn`, so the import work happens off the main thread
-##    while this scene keeps drawing and pumping input. The worker is always
-##    joined before either handoff or cancellation; unlike the engine's global
-##    threaded-request queue, it cannot leave request state alive at shutdown.
+##    while this scene keeps drawing and pumping input. A second owned worker
+##    decodes the lazily loaded hull textures at the same time: script
+##    compilation is serial inside the engine, so that decode is otherwise paid
+##    after it, or on the main thread during construction. Both workers are
+##    always joined before either handoff or cancellation; unlike the engine's
+##    global threaded-request queue, they cannot leave request state alive at
+##    shutdown.
 ## 2. **Construction.** Scene-tree mutation must stay on the main thread, so it
 ##    is chunked instead: [GameFlow] hands back its authored children before it
 ##    enters the tree and re-adds them a frame at a time, and [ShipyardWorld]
@@ -35,13 +39,23 @@ const LoadingScreenType := preload("res://scripts/ui/loading_screen.gd")
 const SessionDiagnosticFileSinkType := preload("res://scripts/diagnostics/session_diagnostic_file_sink.gd")
 
 const MAIN_SCENE_PATH := "res://scenes/main.tscn"
-const MAIN_HANDOFF_SCRIPT_PATH := "res://scripts/game/startup_main_handoff.gd"
 ## These three lazy Torrent hull loads account for its cold material stall.
 ## Warm only the ordinary Boot path; variant-only scene loads remain unchanged.
 const STARTUP_TEXTURE_PATHS := [
 	"res://assets/materials/torrent-hull-albedo-v1.png",
 	"res://assets/materials/torrent-hull-normal-v1.png",
 	"res://assets/materials/torrent-hull-roughness-v1.png",
+]
+## The other lossless textures construction would otherwise decode on the main
+## thread through a lazy `load()`. They are data only - no script, no scene - so
+## the texture worker can decode them while the scene worker compiles. A path
+## that no longer exists is skipped, and its consumer simply loads lazily again.
+const STARTUP_PREWARM_TEXTURE_PATHS := [
+	"res://assets/materials/arrow-hull-albedo-v1.png",
+	"res://assets/materials/arrow-hull-normal-v1.png",
+	"res://assets/materials/arrow-hull-roughness-v1.png",
+	"res://assets/signage/station_wayfinding_atlas.svg",
+	"res://assets/materials/manufactured-paint-orm.png",
 ]
 
 const CLI_VERSION := &"--version"
@@ -98,9 +112,13 @@ var _dedicated_server_requested: bool = false
 ## ResourceLoader, so no thread or returned Resource can outlive the scene that
 ## requested it.
 var _resource_worker: Thread
+## Decodes the startup textures beside the scene worker. It has the same owner
+## and the same join-before-handoff-or-cancellation lifetime.
+var _texture_worker: Thread
 ## ResourceLoader's cache does not own these references. Keep the worker's
 ## textures alive until construction transfers ownership to ship materials.
 var _startup_textures: Array[Texture2D] = []
+var _prewarmed_textures: Array[Texture2D] = []
 
 
 func _ready() -> void:
@@ -536,6 +554,7 @@ func _exit_tree() -> void:
 	_running = false
 	_retire_resource_worker()
 	_startup_textures.clear()
+	_prewarmed_textures.clear()
 	if interrupted_startup and is_instance_valid(_main):
 		var incomplete_main := _main
 		_main = null
@@ -568,9 +587,12 @@ func run_startup() -> Node:
 			return null
 	_first_frame_usec = Time.get_ticks_usec()
 	_last_stage_usec = _first_frame_usec
+	# The owned workers never touch this node or the scene tree, so they start
+	# before the backdrop is decoded on this thread rather than waiting for it.
+	var scene_worker_started := _start_resource_workers()
 	_screen.attach_backdrop()
 
-	var packed := await _load_main_scene(startup_generation)
+	var packed := await _load_main_scene(startup_generation, scene_worker_started)
 	if not _is_startup_current(startup_generation):
 		return null
 	_resources_ready_usec = Time.get_ticks_usec()
@@ -585,19 +607,6 @@ func run_startup() -> Node:
 		_finish_checked_startup_failure("main scene unavailable")
 		return null
 
-	# Resolving GameFlow/ShipyardWorld while this script compiles pulls their
-	# preloaded ships in before Boot can draw. Resolve that typed handoff only
-	# now, after the owned worker has finished loading Main's dependencies.
-	var handoff_script := load(MAIN_HANDOFF_SCRIPT_PATH) as GDScript
-	if handoff_script == null or not handoff_script.can_instantiate():
-		_screen.set_stage(
-			"Startup failed", _screen.get_progress(), "The shipyard could not prepare its startup.",
-			"MUDDS SHIPYARDS", "Startup interrupted", 1, 1
-		)
-		_finish_startup(startup_generation)
-		_finish_checked_startup_failure("startup handoff unavailable")
-		return null
-	var handoff: RefCounted = handoff_script.new()
 	_main = packed.instantiate()
 	if not _is_startup_current(startup_generation):
 		_main.queue_free()
@@ -605,10 +614,10 @@ func run_startup() -> Node:
 		return null
 	# The saved profile must shape the first environment and renderer work, not
 	# arrive after the whole fleet has already warmed the authored High profile.
-	var staged: bool = handoff.call(&"prepare", _main, _startup_graphics_profile)
+	var staged := _prepare_staged_main(_main, _startup_graphics_profile)
 	add_child(_main)
 	if staged:
-		var construction_completed: bool = await handoff.call(&"run_staged",
+		var construction_completed: bool = await _main.call(&"run_staged_startup",
 			func(label: String, ratio: float) -> void:
 				_on_construction_stage(startup_generation, label, ratio)
 		)
@@ -631,6 +640,7 @@ func run_startup() -> Node:
 		_note_stage("construction", "Shipyard ready")
 
 	_startup_textures.clear()
+	_prewarmed_textures.clear()
 
 	# Suppressing 3D behind the opaque loading screen was measured and rejected:
 	# it does not remove the renderer's one-time warm-up, it collects all of it -
@@ -832,7 +842,38 @@ func _ms_since_boot(usec: int) -> float:
 	return (usec - _boot_usec) / 1000.0
 
 
-func _load_main_scene(startup_generation: int) -> PackedScene:
+## Hands Main to its staged construction path without naming its types. A typed
+## reference to GameFlow or ShipyardWorld here would compile them, and every
+## ship they preload, before Boot could draw; resolving one from a separate
+## script after the worker returns parses both again on the main thread instead.
+## The scene root's own methods need neither.
+static func _prepare_staged_main(main: Node, graphics_profile: int) -> bool:
+	# The saved profile shapes the world's first construction frames.
+	var world := main.get_node_or_null(^"ShipyardWorld")
+	if world != null and &"visual_quality_level" in world:
+		world.set(&"visual_quality_level", graphics_profile)
+	return (
+		main.has_method(&"prepare_staged_startup")
+		and main.has_method(&"run_staged_startup")
+		and bool(main.call(&"prepare_staged_startup"))
+	)
+
+
+## Starts the owned scene worker and, beside it, the texture worker. Returns
+## whether the scene worker is running; a refused texture worker only means its
+## textures are decoded lazily, exactly as they were before it existed.
+func _start_resource_workers() -> bool:
+	var worker := Thread.new()
+	if worker.start(_load_main_scene_resource) != OK:
+		return false
+	_resource_worker = worker
+	var texture_worker := Thread.new()
+	if texture_worker.start(_load_startup_textures) == OK:
+		_texture_worker = texture_worker
+	return true
+
+
+func _load_main_scene(startup_generation: int, scene_worker_started: bool) -> PackedScene:
 	if not _is_startup_current(startup_generation):
 		return null
 	var tree := get_tree()
@@ -840,11 +881,8 @@ func _load_main_scene(startup_generation: int) -> PackedScene:
 		"Loading station data", 0.0, "Reading station scene in the background",
 		"MUDDS SHIPYARDS", "Station data", 1, 3
 	)
-	var worker := Thread.new()
-	_resource_worker = worker
-	var start_error := worker.start(_load_main_scene_resource)
-	if start_error != OK:
-		_resource_worker = null
+	var worker := _resource_worker
+	if not scene_worker_started or worker == null:
 		# A worker was refused. Fall back to the blocking load rather than
 		# failing to boot; the loading screen is still up, it just stops moving.
 		_screen.set_stage(
@@ -858,9 +896,10 @@ func _load_main_scene(startup_generation: int) -> PackedScene:
 		) as PackedScene
 		_note_stage("resources", "Loading station data")
 		return fallback
-	while worker.is_alive():
+	var texture_worker := _texture_worker
+	while worker.is_alive() or (texture_worker != null and texture_worker.is_alive()):
 		# Yielding here is the point: the window repaints and pumps input while the
-		# owned worker loads. A cancelled Boot still joins the worker in
+		# owned workers load. A cancelled Boot still joins them in
 		# `_exit_tree()`; this continuation then observes that its ownership was
 		# retired and returns without a second join or a stale scene attachment.
 		await tree.process_frame
@@ -870,10 +909,16 @@ func _load_main_scene(startup_generation: int) -> PackedScene:
 		return null
 	var loaded: Variant = worker.wait_to_finish()
 	_resource_worker = null
+	var warmed: Dictionary = {}
+	if texture_worker != null:
+		_texture_worker = null
+		warmed = texture_worker.wait_to_finish() as Dictionary
 	if not _is_startup_current(startup_generation):
 		return null
 	var resources := loaded as Dictionary
-	_startup_textures.assign(resources.get("textures", []))
+	if resources.get("scene") != null:
+		_startup_textures.assign(warmed.get("textures", []))
+		_prewarmed_textures.assign(warmed.get("prewarmed", []))
 	_screen.set_stage(
 		"Loading station data", PHASE_RESOURCES, "Station scene loaded",
 		"MUDDS SHIPYARDS", "Station data", 1, 3
@@ -891,26 +936,47 @@ static func _load_main_scene_resource() -> Dictionary:
 		"PackedScene",
 		ResourceLoader.CACHE_MODE_REUSE
 	) as PackedScene
-	var textures: Array[Texture2D] = []
-	if scene != null:
-		for path: String in STARTUP_TEXTURE_PATHS:
-			var texture := ResourceLoader.load(
-				path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE
-			) as Texture2D
-			if texture != null:
-				textures.append(texture)
-	# The result retains the resources until the owning main thread joins. This
+	# The result retains the resource until the owning main thread joins. This
 	# worker never instantiates scenes or changes a texture/material's state.
-	return {"scene": scene, "textures": textures}
+	return {"scene": scene}
+
+
+## Runs on the texture worker, beside the scene worker rather than after it.
+## The engine compiles scripts one at a time, so the scene worker cannot use a
+## second core; decoding these images can. They carry no script, so this worker
+## never needs the compiler the scene worker is holding, and a `preload()` of
+## the same image on that worker simply waits for this decode to finish.
+static func _load_startup_textures() -> Dictionary:
+	var textures: Array[Texture2D] = []
+	for path: String in STARTUP_TEXTURE_PATHS:
+		var texture := ResourceLoader.load(
+			path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE
+		) as Texture2D
+		if texture != null:
+			textures.append(texture)
+	var prewarmed: Array[Texture2D] = []
+	for path: String in STARTUP_PREWARM_TEXTURE_PATHS:
+		if not ResourceLoader.exists(path, "Texture2D"):
+			continue
+		var texture := ResourceLoader.load(
+			path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE
+		) as Texture2D
+		if texture != null:
+			prewarmed.append(texture)
+	# The result retains the textures until the owning main thread joins.
+	return {"textures": textures, "prewarmed": prewarmed}
 
 
 func _retire_resource_worker() -> void:
-	if _resource_worker == null:
-		return
-	var worker := _resource_worker
+	var workers: Array[Thread] = []
+	for worker: Thread in [_resource_worker, _texture_worker]:
+		if worker != null:
+			workers.append(worker)
 	_resource_worker = null
-	if worker.is_started():
-		worker.wait_to_finish()
+	_texture_worker = null
+	for worker in workers:
+		if worker.is_started():
+			worker.wait_to_finish()
 
 
 ## Progress sink handed to [method GameFlow.run_staged_startup]. `ratio` is the
@@ -943,6 +1009,7 @@ func _is_startup_current(startup_generation: int) -> bool:
 func _finish_startup(startup_generation: int) -> void:
 	if startup_generation == _startup_generation:
 		_startup_textures.clear()
+		_prewarmed_textures.clear()
 		_running = false
 
 
