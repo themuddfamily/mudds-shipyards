@@ -128,21 +128,35 @@ static func apply(mesh: TextMesh, em_metres := REFERENCE_EM_METRES) -> TextMesh:
 	# text keeps its glyph cache, so each new sign costs it a layout pass instead
 	# of a full tessellation. The probes carry the sign's own layout properties
 	# and the same font size, pixel size and depth the duplicate carried, so the
-	# two widths — and therefore the pixel size written below — are bit-for-bit
-	# what the direct measurement produced. `mesh` then receives its final
-	# settings once, instead of being rebuilt at an intermediate pixel size.
+	# two widths — and therefore the pixel size written below — are what the
+	# direct measurement produced, to the last place or two of a float (see
+	# `PROBE_CURVE_STEP`). `mesh` then receives its final settings once, instead
+	# of being rebuilt at an intermediate pixel size.
 	var authored_width := _probe_width(mesh, 0, em / float(AUTHORED_FONT_SIZE))
 	var budgeted_width := _probe_width(mesh, 1, em / float(FONT_SIZE))
 	# Read back from the probe: the value as a `TextMesh` stores it.
 	var pixel_size := _probes[1].pixel_size
 	if authored_width > 0.0 and budgeted_width > authored_width:
 		pixel_size *= authored_width / budgeted_width
-	# Depth first: on a mesh the renderer already consumed every setter rebuilds
-	# immediately, and a depth change alone keeps the glyph cache.
+	# On a mesh the renderer already consumed every setter rebuilds immediately,
+	# and both size setters drop the glyph cache, so a sign that changes more
+	# than one setting used to triangulate its whole text once per setting. Its
+	# text is set aside while the settings change - an empty `TextMesh` rebuilds
+	# to nothing - and written back last, so the lettering is triangulated once,
+	# at its final settings. A mesh no renderer has consumed rebuilds for none
+	# of this.
+	var changes := int(mesh.depth != DEPTH) + int(mesh.font_size != FONT_SIZE) \
+		+ int(mesh.pixel_size != pixel_size)
+	var text := mesh.text
+	var set_aside := changes > 1 and not text.is_empty()
+	if set_aside:
+		mesh.text = ""
 	mesh.depth = DEPTH
 	mesh.font_size = FONT_SIZE
 	if mesh.pixel_size != pixel_size:
 		mesh.pixel_size = pixel_size
+	if set_aside:
+		mesh.text = text
 	return mesh
 
 
@@ -157,7 +171,6 @@ const _PROBE_LAYOUT_PROPERTIES: Array[StringName] = [
 	&"autowrap_mode",
 	&"justification_flags",
 	&"width",
-	&"curve_step",
 	&"offset",
 	&"text_direction",
 	&"language",
@@ -166,6 +179,22 @@ const _PROBE_LAYOUT_PROPERTIES: Array[StringName] = [
 	&"text",
 ]
 const _PROBE_FONT_SIZES: Array[int] = [AUTHORED_FONT_SIZE, FONT_SIZE]
+
+## Curve tessellation step of the measuring probes, in font pixels.
+##
+## A probe exists to report one number, the glyph block's width, and that width
+## does not depend on how finely the curves between a glyph's outline points are
+## cut: a font places its outline points at every extreme of every contour, so
+## the widest and narrowest x a glyph reaches are outline points at any step.
+## Measured on every legend the station builds and on every printable ASCII
+## glyph, at both probe font sizes, the width at this step and the width at the
+## 0.5 a sign is drawn with agree to within two units in the last place of a
+## float (2.4e-7 m on a 0.45 m block), and where they differ it is the fine
+## step that carries the rounding, from curve samples beside an extreme point.
+## What the step does decide is how many triangles a probe rebuilds, and uploads
+## to the renderer, per sign: about a sixth of them at this step, which made the
+## two measurements cost more than the sign they measure.
+const PROBE_CURVE_STEP := 8.0
 
 ## `[authored, budgeted]` measuring meshes and the pixel size each was last
 ## asked for. Never handed out, never bound to a renderer.
@@ -180,6 +209,7 @@ static func _probe_width(mesh: TextMesh, probe_index: int, pixel_size: float) ->
 		probe = TextMesh.new()
 		probe.font_size = _PROBE_FONT_SIZES[probe_index]
 		probe.depth = DEPTH
+		probe.curve_step = PROBE_CURVE_STEP
 		_probes[probe_index] = probe
 		_probe_requested_pixel_size[probe_index] = -1.0
 	# Every setter on an already-built `TextMesh` rebuilds it at once, and the
