@@ -3121,7 +3121,7 @@ func _common_chair_surface(surface_index: int) -> Array:
 		if int(part.surface_index) != surface_index:
 			continue
 		var mesh := part.mesh as Mesh
-		var source := mesh.surface_get_arrays(0)
+		var source := StationSurfaceKit.surface_arrays(mesh, 0)
 		var positions: PackedVector3Array = source[Mesh.ARRAY_VERTEX]
 		var source_normals: PackedVector3Array = source[Mesh.ARRAY_NORMAL]
 		var source_tangents: PackedFloat32Array = source[Mesh.ARRAY_TANGENT]
@@ -4627,24 +4627,34 @@ func _arch_colour_arc_mesh(recipe: Array) -> ArrayMesh:
 	for piece: Array in recipe:
 		var mesh: ArrayMesh = piece[0]
 		var placement: Transform3D = piece[1]
-		var arrays := mesh.surface_get_arrays(0)
+		# The arrays the kit committed, not a read-back of them from the renderer.
+		var arrays := StationSurfaceKit.surface_arrays(mesh, 0)
 		var source_vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var source_normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 		var source_uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 		var source_tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
 		var normal_basis := placement.basis.inverse().transposed()
-		for vertex_index in source_vertices.size():
-			vertices.append(placement * source_vertices[vertex_index])
-			normals.append((normal_basis * source_normals[vertex_index]).normalized())
+		vertices.append_array(placement * source_vertices)
+		var placed_normals: PackedVector3Array = \
+			Transform3D(normal_basis, Vector3.ZERO) * source_normals
+		# A rigid placement keeps unit normals unit; only a scaled one has to
+		# renormalise what the inverse transpose stretched.
+		if not placement.basis.is_equal_approx(placement.basis.orthonormalized()):
+			for vertex_index in placed_normals.size():
+				placed_normals[vertex_index] = placed_normals[vertex_index].normalized()
+		normals.append_array(placed_normals)
 		uvs.append_array(source_uvs)
-		for tangent_index in source_vertices.size():
-			var offset := tangent_index * 4
-			var tangent := placement.basis * Vector3(
-				source_tangents[offset], source_tangents[offset + 1], source_tangents[offset + 2]
-			)
-			tangents.append_array(PackedFloat32Array([
-				tangent.x, tangent.y, tangent.z, source_tangents[offset + 3]
-			]))
+		var tangent_base := tangents.size()
+		tangents.append_array(source_tangents)
+		if placement.basis != Basis.IDENTITY:
+			for tangent_index in source_vertices.size():
+				var offset := tangent_index * 4
+				var tangent := placement.basis * Vector3(
+					source_tangents[offset], source_tangents[offset + 1], source_tangents[offset + 2]
+				)
+				tangents[tangent_base + offset] = tangent.x
+				tangents[tangent_base + offset + 1] = tangent.y
+				tangents[tangent_base + offset + 2] = tangent.z
 	var merged_arrays := []
 	merged_arrays.resize(Mesh.ARRAY_MAX)
 	merged_arrays[Mesh.ARRAY_VERTEX] = vertices

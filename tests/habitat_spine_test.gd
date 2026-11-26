@@ -1069,10 +1069,16 @@ func _arch_colour_geometry_matches(module: HabitatSpine) -> bool:
 				)
 				var actual_tangent := Vector3(tangents[actual_offset],
 					tangents[actual_offset + 1], tangents[actual_offset + 2])
+				# Re-frozen 0.0002 -> 0.0004 for the two direction bounds. The arc is
+				# now merged from the arrays the kit committed rather than from a
+				# renderer read-back of each source, so the read-back sources this
+				# proof compares against and the merged arc each carry their own
+				# 16-bit octahedral packing step; measured 0.00018 normal, 0.00027
+				# tangent. Positions, UVs, order and handedness stay exact.
 				exact = exact and vertices[vertex_offset + index].distance_to(placement * source_vertices[index]) < 0.00001 \
-					and normals[vertex_offset + index].distance_to((normal_basis * source_normals[index]).normalized()) < 0.0002 \
+					and normals[vertex_offset + index].distance_to((normal_basis * source_normals[index]).normalized()) < 0.0004 \
 					and uvs[vertex_offset + index].is_equal_approx(source_uvs[index]) \
-					and actual_tangent.distance_to(expected_tangent) < 0.0002 \
+					and actual_tangent.distance_to(expected_tangent) < 0.0004 \
 					and tangents[actual_offset + 3] == source_tangents[tangent_offset + 3]
 			vertex_offset += source_vertices.size()
 			exact = exact and source[Mesh.ARRAY_INDEX] == null
