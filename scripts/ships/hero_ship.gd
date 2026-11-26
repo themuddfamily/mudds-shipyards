@@ -7880,6 +7880,18 @@ func _build_cockpit() -> void:
 ## Four-millimetre woven tape swept along authored contact stations. Rounded
 ## transitions keep it pliable; metric UVs retain the shared fabric detail.
 func _cockpit_harness_webbing(belt_name: String, stations: Array[Vector3], width: float) -> void:
+	var recipe := [&"HeroShip.harness_webbing", stations, width]
+	var arrays := ShipMeshRecipes.find(recipe)
+	if arrays.is_empty():
+		arrays = ShipMeshRecipes.keep(recipe, _cockpit_harness_webbing_arrays(stations, width))
+	var belt := MeshInstance3D.new()
+	belt.name = belt_name
+	belt.mesh = ShipMeshRecipes.mesh(arrays, _materials.restraint)
+	belt.material_override = _materials.restraint
+	_cockpit_root.add_child(belt)
+
+
+func _cockpit_harness_webbing_arrays(stations: Array[Vector3], width: float) -> Array:
 	var points: Array[Vector3] = []
 	for index in range(stations.size() - 1):
 		for step in 4:
@@ -7889,7 +7901,6 @@ func _cockpit_harness_webbing(belt_name: String, stations: Array[Vector3], width
 	points.append(stations[-1])
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_material(_materials.restraint)
 	var rings: Array[PackedVector3Array] = []
 	for index in points.size():
 		var tangent := (points[mini(index + 1, points.size() - 1)] - points[maxi(index - 1, 0)]).normalized()
@@ -7922,11 +7933,7 @@ func _cockpit_harness_webbing(belt_name: String, stations: Array[Vector3], width
 	tool.index()
 	tool.generate_normals()
 	tool.generate_tangents()
-	var belt := MeshInstance3D.new()
-	belt.name = belt_name
-	belt.mesh = tool.commit()
-	belt.material_override = _materials.restraint
-	_cockpit_root.add_child(belt)
+	return tool.commit_to_arrays()
 
 
 func _cockpit_seat_fitting(
