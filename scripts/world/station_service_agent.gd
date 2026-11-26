@@ -1168,17 +1168,7 @@ func _materials_match_build_contract() -> bool:
 
 
 func _resource_storage_fingerprint(resource: Resource) -> PackedStringArray:
-	var result := PackedStringArray()
-	if resource == null:
-		return result
-	for property_value in resource.get_property_list():
-		var property := property_value as Dictionary
-		if int(property.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
-			continue
-		var property_name := StringName(property.get("name", &""))
-		result.append("%s=%d" % [property_name, hash(resource.get(property_name))])
-	result.sort()
-	return result
+	return StationResourceFingerprint.hashed(resource)
 
 
 ## Bind the registered station panel/normal/roughness recipe to the courier's

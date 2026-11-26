@@ -2005,13 +2005,7 @@ func _resource_storage_fingerprint(resource: Resource) -> PackedStringArray:
 		and _build_mesh_fingerprints_frame == Engine.get_process_frames()
 	if memoised and _build_mesh_fingerprints.has(resource):
 		return (_build_mesh_fingerprints[resource] as PackedStringArray).duplicate()
-	for property_value in resource.get_property_list():
-		var property := property_value as Dictionary
-		if int(property.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
-			continue
-		var property_name := StringName(property.get("name", &""))
-		result.append("%s=%d" % [property_name, hash(resource.get(property_name))])
-	result.sort()
+	result = StationResourceFingerprint.hashed(resource)
 	if memoised:
 		_build_mesh_fingerprints[resource] = result.duplicate()
 	return result

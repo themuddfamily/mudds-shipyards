@@ -984,13 +984,14 @@ func _storage_property_snapshot(
 	var result: Dictionary = {}
 	if not is_instance_valid(object):
 		return result
-	for descriptor in object.get_property_list():
-		if int(descriptor.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
-			continue
-		var property_name := String(descriptor.get("name", ""))
+	# The stored-property roster comes from the object's class rather than from
+	# `get_property_list()`, which rebuilt a dictionary per property for each of
+	# the forty-odd objects a berth snapshots when it builds.
+	for stored_name in StationResourceFingerprint.storage_property_names(object):
+		var property_name := String(stored_name)
 		if property_name.is_empty() or excluded.has(property_name):
 			continue
-		result[property_name] = _stable_contract_value(object.get(property_name))
+		result[property_name] = _stable_contract_value(object.get(stored_name))
 	return result
 
 

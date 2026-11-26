@@ -1492,17 +1492,7 @@ func _materials_match_build_contract() -> bool:
 
 
 func _resource_storage_fingerprint(resource: Resource) -> PackedStringArray:
-	var result := PackedStringArray()
-	if resource == null:
-		return result
-	for property_value in resource.get_property_list():
-		var property := property_value as Dictionary
-		if int(property.get("usage", 0)) & PROPERTY_USAGE_STORAGE == 0:
-			continue
-		var property_name := StringName(property.get("name", &""))
-		result.append("%s=%s" % [property_name, var_to_str(resource.get(property_name))])
-	result.sort()
-	return result
+	return StationResourceFingerprint.verbatim(resource)
 
 
 func _task_light_matches_build_contract() -> bool:
