@@ -21,9 +21,9 @@ extends Node3D
 ##    decodes the lazily loaded hull textures at the same time: script
 ##    compilation is serial inside the engine, so that decode is otherwise paid
 ##    after it, or on the main thread during construction. Both workers are
-##    always joined before either handoff or cancellation; unlike the engine's
-##    global threaded-request queue, they cannot leave request state alive at
-##    shutdown.
+##    always joined before handoff. On cancellation the texture worker is
+##    joined and a scene worker that is still loading is retired, then joined
+##    from the main loop once its load returns.
 ## 2. **Construction.** Scene-tree mutation must stay on the main thread, so it
 ##    is chunked instead: [GameFlow] hands back its authored children before it
 ##    enters the tree and re-adds them a frame at a time, and [ShipyardWorld]
@@ -121,9 +121,9 @@ var _early_cli_exit_code := 0
 var _reflection_reentry_requested := false
 var _dedicated_server_requested: bool = false
 ## The scene resource load has one explicit owner. Keeping this handle on Boot
-## lets `_exit_tree()` join it even if Boot is cancelled while the worker is in
-## ResourceLoader, so no thread or returned Resource can outlive the scene that
-## requested it.
+## lets `_exit_tree()` settle it when Boot is cancelled: a finished worker is
+## joined there, and one still inside ResourceLoader is retired and joined from
+## the main loop as soon as its load returns.
 var _resource_worker: Thread
 ## Decodes the startup textures beside the scene worker. It has the same owner
 ## and the same join-before-handoff-or-cancellation lifetime.
@@ -132,6 +132,10 @@ var _texture_worker: Thread
 ## textures alive until construction transfers ownership to ship materials.
 var _startup_textures: Array[Texture2D] = []
 var _prewarmed_textures: Array[Texture2D] = []
+## True only for the scene worker this loader started itself. That worker ends
+## inside `ResourceLoader.load()`, which cannot return on a user thread until
+## the main loop has run again; see [method _retire_resource_worker].
+var _scene_worker_needs_main_loop := false
 ## Construction-phase pacing. Engine state changed here is process-global, so
 ## every way out of startup - handoff, failure, cancellation - restores it.
 var _loading_pacing_active := false
@@ -898,6 +902,7 @@ func _start_resource_workers() -> bool:
 	if worker.start(_load_main_scene_resource) != OK:
 		return false
 	_resource_worker = worker
+	_scene_worker_needs_main_loop = true
 	var texture_worker := Thread.new()
 	if texture_worker.start(_load_startup_textures) == OK:
 		_texture_worker = texture_worker
@@ -930,9 +935,9 @@ func _load_main_scene(startup_generation: int, scene_worker_started: bool) -> Pa
 	var texture_worker := _texture_worker
 	while worker.is_alive() or (texture_worker != null and texture_worker.is_alive()):
 		# Yielding here is the point: the window repaints and pumps input while the
-		# owned workers load. A cancelled Boot still joins them in
-		# `_exit_tree()`; this continuation then observes that its ownership was
-		# retired and returns without a second join or a stale scene attachment.
+		# owned workers load. A cancelled Boot retires them in `_exit_tree()`;
+		# this continuation then observes that its ownership was retired and
+		# returns without a second join or a stale scene attachment.
 		await tree.process_frame
 		if _resource_worker != worker:
 			return null
@@ -940,6 +945,7 @@ func _load_main_scene(startup_generation: int, scene_worker_started: bool) -> Pa
 		return null
 	var loaded: Variant = worker.wait_to_finish()
 	_resource_worker = null
+	_scene_worker_needs_main_loop = false
 	var warmed: Dictionary = {}
 	if texture_worker != null:
 		_texture_worker = null
@@ -999,15 +1005,45 @@ static func _load_startup_textures() -> Dictionary:
 
 
 func _retire_resource_worker() -> void:
-	var workers: Array[Thread] = []
-	for worker: Thread in [_resource_worker, _texture_worker]:
-		if worker != null:
-			workers.append(worker)
+	var scene_worker := _resource_worker
+	var texture_worker := _texture_worker
+	var scene_worker_needs_main_loop := _scene_worker_needs_main_loop
 	_resource_worker = null
 	_texture_worker = null
-	for worker in workers:
-		if worker.is_started():
-			worker.wait_to_finish()
+	_scene_worker_needs_main_loop = false
+	# The texture worker only decodes images. Nothing it waits for is on this
+	# thread, so it is always joined here.
+	if texture_worker != null and texture_worker.is_started():
+		texture_worker.wait_to_finish()
+	if scene_worker == null or not scene_worker.is_started():
+		return
+	if not scene_worker_needs_main_loop or not scene_worker.is_alive():
+		scene_worker.wait_to_finish()
+		return
+	# The scene worker is still inside `ResourceLoader.load()`, and it cannot be
+	# joined from here. A load made on a user thread finishes by queueing the
+	# scene's resource-changed hookups on the main message queue and waiting for
+	# them to run; this thread, blocked in a join, would never run them. That was
+	# the quit-during-load hang: each thread waiting for the other, forever.
+	# The load cannot be interrupted either, so the worker is retired instead:
+	# it keeps its own reference, touches no node, and is joined from the main
+	# loop as soon as it has returned.
+	_join_retired_scene_worker(get_tree(), scene_worker)
+
+
+## Joins a retired scene worker once it has returned, polling from the main
+## loop. Static, and bound only to the tree and the thread: the Boot that
+## retired the worker is usually freed long before the load finishes. If the
+## process is exiting instead, no timer fires again; engine shutdown fails the
+## remaining loads, and the worker returns without ever having been waited on.
+static func _join_retired_scene_worker(tree: SceneTree, worker: Thread) -> void:
+	if worker.is_alive():
+		tree.create_timer(0.05, true, false, true).timeout.connect(
+			_join_retired_scene_worker.bind(tree, worker)
+		)
+		return
+	# Drops the returned scene: nothing asked for it any more.
+	worker.wait_to_finish()
 
 
 ## Progress sink handed to [method GameFlow.run_staged_startup]. `ratio` is the
