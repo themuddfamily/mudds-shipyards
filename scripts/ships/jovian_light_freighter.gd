@@ -7172,6 +7172,22 @@ func _exterior_lod_macro_mesh(piece: Dictionary) -> ArrayMesh:
 		for surface in source.get_surface_count():
 			runs.append({"surface": surface, "index_start": 0, "index_count": -1})
 	var result := ArrayMesh.new()
+	# The loop below visits every corner of every authored triangle (about 85,000
+	# on this hull) and keeps a few hundred, so what it costs is what each corner
+	# costs. A corner well inside the part's bounds cannot be "on" a bound, which
+	# one box test settles instead of six approximate comparisons; `0.01` is far
+	# outside `is_equal_approx`'s tolerance at any coordinate a hull has. The
+	# three scratch slots are reused rather than allocated per triangle.
+	var grid := Vector3.ONE * 0.25
+	var lower := bounds.position
+	var upper := bounds.end
+	var has_interior := bounds.size.x > 0.02 and bounds.size.y > 0.02 and bounds.size.z > 0.02
+	var interior := AABB(lower + Vector3.ONE * 0.01, bounds.size - Vector3.ONE * 0.02) \
+		if has_interior else AABB()
+	var mirrored := placement.basis.determinant() < 0.0
+	var normal_basis := placement.basis.transposed()
+	var ids := PackedInt32Array([0, 0, 0])
+	var points := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])
 	for run: Dictionary in runs:
 		var surface := int(run.surface)
 		var arrays := source.surface_get_arrays(surface)
@@ -7183,42 +7199,67 @@ func _exterior_lod_macro_mesh(piece: Dictionary) -> ArrayMesh:
 		var count := int(run.index_count)
 		if count < 0:
 			count = indices.size() if not indices.is_empty() else vertices.size()
-		var tool := SurfaceTool.new()
-		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var material: Material = holder.get_active_material(surface) if batched else piece.materials[surface]
-		tool.set_material(material)
-		var emitted := 0
+		# Kept corners are gathered and handed to the tool as whole arrays, which
+		# builds the same vertex list as naming each attribute per corner.
+		var kept_ids := PackedInt32Array()
+		var kept_points := PackedVector3Array()
 		var seen: Dictionary = {}
+		var indexed := not indices.is_empty()
 		for offset in range(int(run.index_start), int(run.index_start) + count, 3):
-			var ids: Array[int] = []
-			var points: Array[Vector3] = []
 			for corner in 3:
-				var index := indices[offset + corner] if not indices.is_empty() else offset + corner
-				ids.append(index)
+				var index := indices[offset + corner] if indexed else offset + corner
+				ids[corner] = index
 				var original := inverse * vertices[index]
-				var coarse := original.snapped(Vector3.ONE * 0.25).clamp(bounds.position, bounds.end)
-				for axis in 3:
-					if is_equal_approx(original[axis], bounds.position[axis]) or is_equal_approx(original[axis], bounds.end[axis]):
-						coarse[axis] = original[axis]
-				points.append(coarse)
+				var coarse := original.snapped(grid).clamp(lower, upper)
+				if not (has_interior and interior.has_point(original)):
+					for axis in 3:
+						if is_equal_approx(original[axis], lower[axis]) or is_equal_approx(original[axis], upper[axis]):
+							coarse[axis] = original[axis]
+				points[corner] = coarse
 			if (points[1] - points[0]).cross(points[2] - points[0]).length_squared() < 0.00000001:
 				continue
-			var key := str(points)
-			if seen.has(key):
+			# Keyed on the coarse corners themselves; the dictionary holds its own
+			# copy, so reusing the scratch slots cannot disturb an earlier key.
+			if seen.has(points):
 				continue
-			seen[key] = true
-			var order := [0, 2, 1] if placement.basis.determinant() < 0.0 else [0, 1, 2]
-			for corner: int in order:
-				var index := ids[corner]
-				if not normals.is_empty():
-					tool.set_normal((placement.basis.transposed() * normals[index]).normalized())
-				if not colors.is_empty():
-					tool.set_color(colors[index])
-				if not uvs.is_empty():
-					tool.set_uv(uvs[index])
-				tool.add_vertex(points[corner])
-			emitted += 3
+			seen[points] = true
+			if mirrored:
+				kept_ids.append(ids[0])
+				kept_ids.append(ids[2])
+				kept_ids.append(ids[1])
+				kept_points.append(points[0])
+				kept_points.append(points[2])
+				kept_points.append(points[1])
+			else:
+				kept_ids.append_array(ids)
+				kept_points.append_array(points)
+		var emitted := kept_ids.size()
 		if emitted > 0:
+			var coarse_arrays: Array = []
+			coarse_arrays.resize(Mesh.ARRAY_MAX)
+			coarse_arrays[Mesh.ARRAY_VERTEX] = kept_points
+			if not normals.is_empty():
+				var kept_normals := PackedVector3Array()
+				kept_normals.resize(emitted)
+				for slot in emitted:
+					kept_normals[slot] = (normal_basis * normals[kept_ids[slot]]).normalized()
+				coarse_arrays[Mesh.ARRAY_NORMAL] = kept_normals
+			if not colors.is_empty():
+				var kept_colors := PackedColorArray()
+				kept_colors.resize(emitted)
+				for slot in emitted:
+					kept_colors[slot] = colors[kept_ids[slot]]
+				coarse_arrays[Mesh.ARRAY_COLOR] = kept_colors
+			if not uvs.is_empty():
+				var kept_uvs := PackedVector2Array()
+				kept_uvs.resize(emitted)
+				for slot in emitted:
+					kept_uvs[slot] = uvs[kept_ids[slot]]
+				coarse_arrays[Mesh.ARRAY_TEX_UV] = kept_uvs
+			var tool := SurfaceTool.new()
+			tool.create_from_arrays(coarse_arrays)
+			tool.set_material(material)
 			tool.index()
 			tool.commit(result)
 	return result
