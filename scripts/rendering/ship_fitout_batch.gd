@@ -1545,9 +1545,30 @@ static func _merge_surface(
 static func _collect_script_referenced_objects(root: Node) -> Dictionary:
 	var referenced := {}
 	var visited := {}
-	var property_names := {}
-	_visit_node_tree(root, referenced, visited, property_names)
+	_visit_node_tree(root, referenced, visited, _declared_names_for_this_frame())
 	return referenced
+
+
+## Declared script-variable rosters, shared by every scan in one process frame.
+##
+## Only the *declarations* are shared, never a value: each scan still reads every
+## variable of every instance. A script's declarations change only when it is
+## reloaded, and a reload is serviced between frames, so a roster read this frame
+## is the roster any later scan in the same frame would read. Main builds nine
+## craft inside one `add_child`, each scanning the whole tree, and rebuilding the
+## same 8,000-entry declaration lists was a quarter of every one of those scans.
+## The roster is dropped on the first scan of any later frame. It is keyed by
+## instance id so this class never holds a script alive.
+static var _declared_names_frame := -1
+static var _declared_names_by_script: Dictionary = {}
+
+
+static func _declared_names_for_this_frame() -> Dictionary:
+	var frame := Engine.get_process_frames()
+	if frame != _declared_names_frame:
+		_declared_names_frame = frame
+		_declared_names_by_script = {}
+	return _declared_names_by_script
 
 
 static func _visit_node_tree(
@@ -1582,16 +1603,18 @@ static func _visit_script_variables(
 				names.append(property["name"])
 	else:
 		var script := value.get_script() as Script
-		# The declaration roster is shared by instances of this script. Keep it
-		# only for this scan: later scans, including after reloads, read fresh declarations,
-		# while instance hooks above always resolve their own property list.
-		if not property_names.has(script):
+		# The declaration roster is shared by instances of this script, and by the
+		# scans of one frame (see `_declared_names_for_this_frame`): scans in a
+		# later frame, including after reloads, read fresh declarations, while
+		# instance hooks above always resolve their own property list.
+		var script_id := script.get_instance_id()
+		if not property_names.has(script_id):
 			var declared: Array[StringName] = []
 			for property in script.get_script_property_list():
 				if int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE:
 					declared.append(property["name"])
-			property_names[script] = declared
-		names = property_names[script]
+			property_names[script_id] = declared
+		names = property_names[script_id]
 	for property_name in names:
 		# Read even scalar getters: they may update later references. Only object
 		# and container values can lead to held identities; skip leaf recursion.
@@ -1621,16 +1644,40 @@ static func _visit_variant(
 			# A ship's helper object can hold the node references instead.
 			_visit_script_variables(object, referenced, visited, property_names)
 		TYPE_ARRAY:
-			for entry in value as Array:
-				match typeof(entry):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
-						_visit_variant(entry, referenced, visited, property_names)
+			var array := value as Array
+			# An array typed to a leaf builtin cannot hold an identity.
+			if _is_leaf_builtin(array.get_typed_builtin()):
+				return
+			for entry in array:
+				var entry_type := typeof(entry)
+				if entry_type == TYPE_OBJECT or entry_type == TYPE_DICTIONARY \
+						or entry_type == TYPE_ARRAY:
+					_visit_variant(entry, referenced, visited, property_names)
 		TYPE_DICTIONARY:
-			for key in value as Dictionary:
-				match typeof(key):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
+			var dictionary := value as Dictionary
+			var leaf_keys := _is_leaf_builtin(dictionary.get_typed_key_builtin())
+			if leaf_keys and _is_leaf_builtin(dictionary.get_typed_value_builtin()):
+				return
+			# Key and value arrays are parallel, so each key is still visited
+			# immediately before its own value.
+			var keys := dictionary.keys()
+			var values := dictionary.values()
+			for index in keys.size():
+				if not leaf_keys:
+					var key: Variant = keys[index]
+					var key_type := typeof(key)
+					if key_type == TYPE_OBJECT or key_type == TYPE_DICTIONARY \
+							or key_type == TYPE_ARRAY:
 						_visit_variant(key, referenced, visited, property_names)
-				var entry: Variant = (value as Dictionary)[key]
-				match typeof(entry):
-					TYPE_OBJECT, TYPE_ARRAY, TYPE_DICTIONARY:
-						_visit_variant(entry, referenced, visited, property_names)
+				var entry: Variant = values[index]
+				var entry_type := typeof(entry)
+				if entry_type == TYPE_OBJECT or entry_type == TYPE_DICTIONARY \
+						or entry_type == TYPE_ARRAY:
+					_visit_variant(entry, referenced, visited, property_names)
+
+
+## Whether a container's declared element type rules out every identity this
+## scan follows. `TYPE_NIL` is an untyped container, which can hold anything.
+static func _is_leaf_builtin(builtin: int) -> bool:
+	return builtin != TYPE_NIL and builtin != TYPE_OBJECT \
+		and builtin != TYPE_DICTIONARY and builtin != TYPE_ARRAY
