@@ -73,9 +73,11 @@ func next_command(timestamp_usec: int = -1) -> ShipCommand:
 		_next_sequence += 1
 	var safe_timestamp := _resolve_timestamp(timestamp_usec)
 
-	var command := ShipCommandType.neutral(sequence, safe_timestamp, command_stream_id)
-	if consuming:
-		var production_generation := _delivery_generation
+	if not consuming:
+		return ShipCommandType.neutral(sequence, safe_timestamp, command_stream_id)
+	var production_generation := _delivery_generation
+	var command := _sample_command(sequence, safe_timestamp, command_stream_id)
+	if command == null:
 		var values := _sample_controls()
 		if values == null:
 			values = {}
@@ -86,25 +88,26 @@ func next_command(timestamp_usec: int = -1) -> ShipCommand:
 		values["timestamp_usec"] = safe_timestamp
 		values["stream_id"] = command_stream_id
 		command = ShipCommandType.from_dictionary(values)
-		if (
-			command.is_valid()
-			and command.has_game_flow_edge()
-			and not _delivery_exhausted
-		):
-			_pending_commands.append(command.detached_copy())
-		# Non-owners may request a neutral snapshot for prediction bookkeeping,
-		# but only the configured owner may publish. Clone at this signal boundary
-		# so a listener cannot mutate the snapshot returned to the caller.
-		var published := ShipCommandType.from_dictionary(command.to_dictionary())
-		command_produced.emit(published, get_authority_peer_id())
-		# Signals are synchronous and may re-enter a focus/tree boundary. Never hand
-		# the caller an actionable snapshot from the generation just revoked.
-		if (
-			production_generation != _delivery_generation
-			or command_stream_id < _stream_id
-			or _stream_exhausted
-		):
-			return ShipCommandType.neutral(sequence, safe_timestamp, command_stream_id)
+	if (
+		command.is_valid()
+		and command.has_game_flow_edge()
+		and not _delivery_exhausted
+	):
+		_pending_commands.append(command.detached_copy())
+	# Non-owners may request a neutral snapshot for prediction bookkeeping,
+	# but only the configured owner may publish. Clone at this signal boundary
+	# so a listener cannot mutate the snapshot returned to the caller. With no
+	# listener there is nobody to hand a clone to.
+	if command_produced.has_connections():
+		command_produced.emit(command.detached_copy(), get_authority_peer_id())
+	# Signals are synchronous and may re-enter a focus/tree boundary. Never hand
+	# the caller an actionable snapshot from the generation just revoked.
+	if (
+		production_generation != _delivery_generation
+		or command_stream_id < _stream_id
+		or _stream_exhausted
+	):
+		return ShipCommandType.neutral(sequence, safe_timestamp, command_stream_id)
 	return command
 
 
@@ -235,6 +238,18 @@ func reset_stream(next_sequence: int = 0, timestamp_usec: int = -1, new_stream_i
 ## Subclasses return control values only; the base owns sequence and timestamp.
 func _sample_controls() -> Dictionary:
 	return {}
+
+
+## Optional per-tick fast path. A producer that can build its sanitized command
+## directly returns it here, stamped with exactly the metadata it was given, and
+## must produce the same values `_sample_controls()` would have. Returning null
+## (the default) selects the dictionary path above.
+func _sample_command(
+		_command_sequence: int,
+		_command_timestamp_usec: int,
+		_command_stream_id: int,
+	) -> ShipCommand:
+	return null
 
 
 func _on_consumption_state_changed(_consuming: bool) -> void:

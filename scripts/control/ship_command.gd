@@ -261,7 +261,33 @@ func has_lifecycle_edge() -> bool:
 ## GDScript's underscore storage is private only by convention. Every queue and
 ## listener boundary therefore receives a serialized clone, never this instance.
 func detached_copy() -> ShipCommand:
-	return ShipCommand.from_dictionary(to_dictionary())
+	# Field-for-field equivalent of from_dictionary(to_dictionary()) without the
+	# intermediate wire dictionary: every value re-enters the sanitizing
+	# constructor, and a rejected snapshot's deserialization error is dropped
+	# exactly as the serialized round trip drops it.
+	return ShipCommand.new(
+		_sequence,
+		_timestamp_usec,
+		_stream_id,
+		_throttle,
+		_yaw,
+		_pitch,
+		_roll,
+		_look_yaw_delta,
+		_look_pitch_delta,
+		_boost,
+		_brake,
+		_hover,
+		_fire,
+		_barrel_roll,
+		_engine_start,
+		_engine_stop,
+		_landing,
+		_interact,
+		_camera_toggle,
+		_camera_distance_delta,
+		_fire_pressed
+	)
 
 
 ## Commands are ordered lexicographically by epoch then sequence. Gaps are legal;
@@ -299,8 +325,26 @@ func get_validation_errors() -> PackedStringArray:
 	return errors
 
 
+## Allocation-free form of `get_validation_errors().is_empty()`; the two must
+## stay in step. Commands are validated on every sampled physics tick.
 func is_valid() -> bool:
-	return get_validation_errors().is_empty()
+	return (
+		_deserialization_error.is_empty()
+		and _sequence >= 0 and _sequence <= MAX_SAFE_SERIALIZED_INTEGER
+		and _timestamp_usec >= 0 and _timestamp_usec <= MAX_SAFE_SERIALIZED_INTEGER
+		and _stream_id >= 0 and _stream_id <= MAX_SAFE_SERIALIZED_INTEGER
+		and _is_valid_axis(_throttle)
+		and _is_valid_axis(_yaw)
+		and _is_valid_axis(_pitch)
+		and _is_valid_axis(_roll)
+		and _is_valid_axis(_look_yaw_delta)
+		and _is_valid_axis(_look_pitch_delta)
+		and _is_valid_axis(_camera_distance_delta)
+	)
+
+
+static func _is_valid_axis(value: float) -> bool:
+	return is_finite(value) and value >= -1.0 and value <= 1.0
 
 
 static func _sanitize_axis(value: float) -> float:

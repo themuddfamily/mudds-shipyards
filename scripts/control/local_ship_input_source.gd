@@ -171,6 +171,9 @@ var _input_transform_physics_delta := 1.0 / 60.0
 var _input_configuration_errors := PackedStringArray()
 var _transform_boundary_committed := false
 var _production_input_profile_active := false
+## Bank generation whose frame schema the mapper has strictly validated for the
+## current sampler; -1 forces strict validation of the next frame.
+var _strictly_mapped_generation := -1
 
 
 func _init() -> void:
@@ -513,28 +516,8 @@ func get_input_integration_audit() -> Dictionary:
 
 
 func _sample_controls() -> Dictionary:
-	if (
-		not _is_input_sampling_active()
-		or not is_input_configuration_valid()
-		or not _action_contract_matches_mapper()
-	):
-		return {}
-	var generation := _input_transform_bank.get_generation()
-	var prime_physical_state := _edge_reprime_pending
-	var frame := _input_transform_sampler.sample_physics_frame(
-		_input_transform_physics_delta,
-		generation,
-		prime_physical_state,
-	)
-	if not bool(frame.accepted):
-		return {}
-	if prime_physical_state:
-		_edge_reprime_pending = false
-	var mapped := _ship_command_mapper.map_frame(frame, generation, 0, 0, 0)
-	if not bool(mapped.accepted):
-		return {}
-	var command := mapped.command as ShipCommand
-	if command == null or not command.is_valid():
+	var command := _sample_mapped_command(0, 0, 0, false)
+	if command == null:
 		return {}
 
 	# Motion events remain source-owned and are consumed only after the complete
@@ -557,6 +540,159 @@ func _sample_controls() -> Dictionary:
 	values["engine_start"] = false
 	values["engine_stop"] = false
 	return values
+
+
+## Per-tick form of `_sample_controls()`: the same sampling, validation order and
+## command values, built without the intermediate wire dictionaries.
+func _sample_command(
+		command_sequence: int,
+		command_timestamp_usec: int,
+		command_stream_id: int,
+	) -> ShipCommand:
+	var command := _sample_mapped_command(
+		command_sequence, command_timestamp_usec, command_stream_id, true
+	)
+	if command == null:
+		return ShipCommandType.neutral(command_sequence, command_timestamp_usec, command_stream_id)
+	if (
+		_pending_look_motion == Vector2.ZERO
+		and _pending_camera_distance_delta == 0.0
+		and _pending_explicit_edges.is_empty()
+	):
+		# Nothing source-owned is queued: the mapped command already carries the
+		# exact look and camera values the consuming path below would produce.
+		return command
+	var look := _consume_look_deltas()
+	_pending_camera_distance_delta = clampf(
+		_pending_camera_distance_delta + command.camera_distance_delta,
+		-MAX_PENDING_CAMERA_DISTANCE_STEPS,
+		MAX_PENDING_CAMERA_DISTANCE_STEPS,
+	)
+	var camera_distance_delta := _consume_camera_distance_delta()
+	var edges := _pending_explicit_edges
+	if bool(edges.get(camera_distance_in_action, false)):
+		camera_distance_delta = clampf(camera_distance_delta - 1.0, -1.0, 1.0)
+	if bool(edges.get(camera_distance_out_action, false)):
+		camera_distance_delta = clampf(camera_distance_delta + 1.0, -1.0, 1.0)
+	var sampled := ShipCommandType.new(
+		command_sequence,
+		command_timestamp_usec,
+		command_stream_id,
+		command.throttle,
+		command.yaw,
+		command.pitch,
+		command.roll,
+		look.x,
+		look.y,
+		command.boost,
+		command.brake,
+		command.hover,
+		command.fire,
+		command.barrel_roll or bool(edges.get(barrel_roll_action, false)),
+		# Deprecated fields stay false even if a malformed provider exposes retired
+		# action names or an automation caller tries to queue them explicitly.
+		false,
+		false,
+		command.landing or bool(edges.get(landing_action, false)),
+		command.interact or bool(edges.get(interact_action, false)),
+		command.camera_toggle or bool(edges.get(camera_toggle_action, false)),
+		camera_distance_delta,
+		command.fire_pressed or bool(edges.get(fire_action, false))
+	)
+	_pending_explicit_edges.clear()
+	return sampled
+
+
+## Samples one complete transformed action frame and maps it to a command that
+## carries the given metadata, or returns null when this tick must be neutral.
+## The mapper strictly validates the first frame of every bank generation and
+## sampler; later frames of that same pairing take its checked fast path, and
+## anything the fast path will not vouch for returns to strict validation.
+## `neutral_look` embeds the look deltas an empty motion backlog produces.
+func _sample_mapped_command(
+		command_sequence: int,
+		command_timestamp_usec: int,
+		command_stream_id: int,
+		neutral_look: bool,
+	) -> ShipCommand:
+	if (
+		not _is_input_sampling_active()
+		or not is_input_configuration_valid()
+		or not _action_contract_matches_mapper()
+	):
+		return null
+	var generation := _input_transform_bank.get_generation()
+	var prime_physical_state := _edge_reprime_pending
+	var frame := _input_transform_sampler.sample_physics_frame(
+		_input_transform_physics_delta,
+		generation,
+		prime_physical_state,
+	)
+	if not bool(frame.accepted):
+		return null
+	if prime_physical_state:
+		_edge_reprime_pending = false
+	# An empty motion backlog yields 0 / divisor * pitch_sign: a signed zero.
+	var neutral_pitch := (0.0 * (1.0 if invert_look_y else -1.0)) if neutral_look else 0.0
+	var command: ShipCommand = null
+	if generation == _strictly_mapped_generation:
+		command = _ship_command_mapper.map_trusted_frame(
+			frame,
+			generation,
+			command_sequence,
+			command_timestamp_usec,
+			command_stream_id,
+			0.0,
+			neutral_pitch,
+		)
+	if command == null:
+		var mapped := _ship_command_mapper.map_frame(frame, generation, 0, 0, 0)
+		if not bool(mapped.accepted):
+			_strictly_mapped_generation = -1
+			return null
+		_strictly_mapped_generation = generation
+		command = _ship_command_mapper.map_trusted_frame(
+			frame,
+			generation,
+			command_sequence,
+			command_timestamp_usec,
+			command_stream_id,
+			0.0,
+			neutral_pitch,
+		)
+		if command == null:
+			# The strict path accepted a frame the fast path will not vouch for
+			# (for example an integer-typed value): keep its exact command.
+			_strictly_mapped_generation = -1
+			var strict := mapped.command as ShipCommand
+			if strict == null:
+				return null
+			command = ShipCommandType.new(
+				command_sequence,
+				command_timestamp_usec,
+				command_stream_id,
+				strict.throttle,
+				strict.yaw,
+				strict.pitch,
+				strict.roll,
+				0.0,
+				neutral_pitch,
+				strict.boost,
+				strict.brake,
+				strict.hover,
+				strict.fire,
+				strict.barrel_roll,
+				false,
+				false,
+				strict.landing,
+				strict.interact,
+				strict.camera_toggle,
+				strict.camera_distance_delta,
+				strict.fire_pressed
+			)
+	if not command.is_valid():
+		return null
+	return command
 
 
 func _on_consumption_state_changed(consuming: bool) -> void:
@@ -721,6 +857,7 @@ func _make_authored_compatibility_profile(captured: InputBindingProfile) -> Inpu
 
 
 func _rebuild_input_transform_sampler() -> void:
+	_strictly_mapped_generation = -1
 	if _input_transform_bank == null:
 		_input_transform_sampler = null
 		return

@@ -159,6 +159,89 @@ func map_frame(
 	)
 
 
+## Hot-path mapping for a frame the caller obtained synchronously from its own
+## retained sampler and bank, once `map_frame()` has strictly accepted a frame of
+## that exact bank generation. The frame schema and every action's options are
+## fixed for a bank generation, so the per-tick work is reduced to the fields a
+## command actually consumes: each one is still type- and range-checked here.
+## Returns null whenever anything consumed is not exactly as expected; the caller
+## must then fall back to `map_frame()` for the precise rejection. Command values
+## are identical to `map_frame()` for every frame both accept.
+func map_trusted_frame(
+		frame: Dictionary,
+		expected_frame_generation: int,
+		sequence: int,
+		timestamp_usec: int,
+		stream_id: int,
+		look_yaw_delta: float = 0.0,
+		look_pitch_delta: float = 0.0,
+	) -> ShipCommand:
+	var accepted: Variant = frame.get("accepted")
+	var generation: Variant = frame.get("generation")
+	var raw_actions: Variant = frame.get("actions")
+	var reason: Variant = frame.get("reason")
+	if (
+		not accepted is bool
+		or not accepted
+		or not generation is int
+		or generation != expected_frame_generation
+		or expected_frame_generation < 0
+		or not raw_actions is Dictionary
+		or not reason is StringName
+		or reason != &"sampled"
+	):
+		return null
+	var actions := raw_actions as Dictionary
+	var throttle := _trusted_value(actions, &"move_forward") - _trusted_value(actions, &"move_back")
+	var yaw := _trusted_value(actions, &"move_right") - _trusted_value(actions, &"move_left")
+	var pitch := _trusted_value(actions, &"pitch_up") - _trusted_value(actions, &"pitch_down")
+	var roll := _trusted_value(actions, &"roll_right") - _trusted_value(actions, &"roll_left")
+	# A rejected field is NAN, which survives the subtraction above.
+	if is_nan(throttle) or is_nan(yaw) or is_nan(pitch) or is_nan(roll):
+		return null
+	var boost := _trusted_flag(actions, &"sprint_boost", "pressed")
+	var brake := _trusted_flag(actions, &"brake", "pressed")
+	var hover := _trusted_flag(actions, &"hover", "pressed")
+	var fire := _trusted_flag(actions, &"fire", "pressed")
+	var fire_pressed := _trusted_flag(actions, &"fire", "physical_just_pressed")
+	var barrel_roll := _trusted_flag(actions, &"barrel_roll", "physical_just_pressed")
+	var landing := _trusted_flag(actions, &"landing_assist", "physical_just_pressed")
+	var interact := _trusted_flag(actions, &"interact", "physical_just_pressed")
+	var camera_toggle := _trusted_flag(actions, &"toggle_ship_camera_view", "physical_just_pressed")
+	var camera_out := _trusted_flag(actions, &"camera_distance_out", "physical_just_pressed")
+	var camera_in := _trusted_flag(actions, &"camera_distance_in", "physical_just_pressed")
+	if (
+		boost < 0 or brake < 0 or hover < 0 or fire < 0 or fire_pressed < 0
+		or barrel_roll < 0 or landing < 0 or interact < 0 or camera_toggle < 0
+		or camera_out < 0 or camera_in < 0
+	):
+		return null
+	return ShipCommandType.new(
+		sequence,
+		timestamp_usec,
+		stream_id,
+		clampf(throttle, -1.0, 1.0),
+		clampf(yaw, -1.0, 1.0),
+		clampf(pitch, -1.0, 1.0),
+		clampf(roll, -1.0, 1.0),
+		look_yaw_delta,
+		look_pitch_delta,
+		boost > 0,
+		brake > 0,
+		hover > 0,
+		fire > 0,
+		barrel_roll > 0,
+		# Automatic propulsion deliberately has no player start/stop actions.
+		false,
+		false,
+		landing > 0,
+		interact > 0,
+		camera_toggle > 0,
+		(1.0 if camera_out > 0 else 0.0) - (1.0 if camera_in > 0 else 0.0),
+		fire_pressed > 0
+	)
+
+
 func audit() -> Dictionary:
 	return {
 		"valid": true,
@@ -381,6 +464,28 @@ func _edge(actions: Dictionary, action_id: StringName) -> float:
 	# A valid toggle option may change a held action's logical latch, but must not
 	# make landing/camera/etc. fire only on every other physical press.
 	return 1.0 if bool((actions[action_id] as Dictionary).physical_just_pressed) else 0.0
+
+
+## NAN marks a missing, mistyped, non-finite, or out-of-range action value.
+func _trusted_value(actions: Dictionary, action_id: StringName) -> float:
+	var snapshot: Variant = actions.get(action_id)
+	if not snapshot is Dictionary:
+		return NAN
+	var value: Variant = (snapshot as Dictionary).get("value")
+	if not value is float or not (value >= -1.0 and value <= 1.0):
+		return NAN
+	return value
+
+
+## -1 marks a missing or mistyped action flag; otherwise 0 or 1.
+func _trusted_flag(actions: Dictionary, action_id: StringName, field: String) -> int:
+	var snapshot: Variant = actions.get(action_id)
+	if not snapshot is Dictionary:
+		return -1
+	var flag: Variant = (snapshot as Dictionary).get(field)
+	if not flag is bool:
+		return -1
+	return 1 if flag else 0
 
 
 func _transform_scalar(raw_scalar: float, deadzone: float, curve: StringName) -> float:
