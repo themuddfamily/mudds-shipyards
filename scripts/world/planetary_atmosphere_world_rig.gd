@@ -162,6 +162,13 @@ var _cloud_mesh_instance_id := 0
 var _cloud_material_instance_id := 0
 var _cloud_shader_instance_id := 0
 var _cloud_shader_source := ""
+## The uniform roster is derived from the shader's source text alone, so its
+## verdict is kept against the exact text it was derived from. The scene guard
+## runs five times per presented observation; this is the one part of it that
+## asks the renderer to enumerate a shader.
+var _uniform_contract_code := ""
+var _uniform_contract_checked := false
+var _uniform_contract_verdict := false
 
 
 func _ready() -> void:
@@ -640,7 +647,23 @@ func _scene_contract_errors(configured_scale: bool) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if scene_file_path != RIG_SCENE_PATH:
 		errors.append("rig_scene_identity_drift")
-	if get_child_count() != 6 or _count_nodes(self) != 7:
+	# With exactly six children and no child, internal or not, below any of
+	# them, the subtree is those six nodes and nothing else. Its node count and
+	# both descendant type searches are then decided by the six themselves, with
+	# the same answers the full traversals give; any other shape takes them.
+	var six_leaf_children := get_child_count() == 6 and get_child_count(true) == 6
+	var leaf_world_environment := false
+	var leaf_collision_object := false
+	if six_leaf_children:
+		for child: Node in get_children():
+			if child.get_child_count(true) != 0:
+				six_leaf_children = false
+				break
+			if child is WorldEnvironment:
+				leaf_world_environment = true
+			if child is CollisionObject3D:
+				leaf_collision_object = true
+	if not six_leaf_children and (get_child_count() != 6 or _count_nodes(self) != 7):
 		errors.append("seven_node_topology_drift")
 	var shell := get_cloud_shell()
 	var light := get_sun_light()
@@ -658,9 +681,15 @@ func _scene_contract_errors(configured_scale: bool) -> PackedStringArray:
 			if child.get_parent() != self:
 				errors.append("required_child_reparented")
 				break
-	if not find_children("*", "WorldEnvironment", true, false).is_empty():
+	if (
+		leaf_world_environment if six_leaf_children
+		else not find_children("*", "WorldEnvironment", true, false).is_empty()
+	):
 		errors.append("world_environment_node_added")
-	if not find_children("*", "CollisionObject3D", true, false).is_empty():
+	if (
+		leaf_collision_object if six_leaf_children
+		else not find_children("*", "CollisionObject3D", true, false).is_empty()
+	):
 		errors.append("collision_authority_added")
 	if has_method("_process") or has_method("_physics_process") \
 			or is_processing() or is_physics_processing():
@@ -736,6 +765,16 @@ func _mesh_recipe_is_exact(mesh: SphereMesh) -> bool:
 
 
 func _cloud_uniform_contract_is_exact(shader: Shader) -> bool:
+	var code := shader.code
+	if _uniform_contract_checked and code == _uniform_contract_code:
+		return _uniform_contract_verdict
+	_uniform_contract_code = code
+	_uniform_contract_checked = true
+	_uniform_contract_verdict = _enumerated_cloud_uniforms_are_exact(shader)
+	return _uniform_contract_verdict
+
+
+func _enumerated_cloud_uniforms_are_exact(shader: Shader) -> bool:
 	var actual := {}
 	for entry: Dictionary in shader.get_shader_uniform_list():
 		actual[str(entry.get("name", ""))] = int(entry.get("type", TYPE_NIL))
