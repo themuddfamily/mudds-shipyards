@@ -83,13 +83,15 @@ const PHASE_RESOURCES := 0.45
 const PHASE_CONSTRUCTION := 0.52
 const PHASE_HANDOFF := 0.03
 
-## Longest the opaque loading screen goes without being presented while Main is
-## under construction: at least 12 repaints a second, so the bar still reads as
-## moving. A construction yield is a whole main-loop iteration, and with vsync
-## every presented iteration also waits for the display. The staged builders
-## yield about 160 times, most of them after a few milliseconds of work, so
-## presenting each one spent more of the construction phase waiting on the
-## display than building. See [method _pace_loading_presentation].
+## Longest the opaque loading screen goes unpresented while Main is under
+## construction, measured from the end of one present to the start of the next.
+## With a 60 Hz vsync wait on top that is still more than ten repaints a second,
+## so the bar reads as moving. A construction yield is a whole main-loop
+## iteration, and with vsync every presented iteration also waits for the
+## display. The staged builders yield about 160 times, most of them after a few
+## milliseconds of work, so presenting each one spent more of the construction
+## phase waiting on the display than building. See
+## [method _pace_loading_presentation].
 const LOADING_PRESENT_INTERVAL_USEC := 80_000
 ## Physics steps one construction iteration may run. The engine default lets the
 ## iteration after a long chunk run eight catch-up steps of a half-built yard
@@ -142,6 +144,7 @@ var _scene_worker_needs_main_loop := false
 ## every way out of startup - handoff, failure, cancellation - restores it.
 var _loading_pacing_active := false
 var _last_present_usec := 0
+var _present_end_pending := false
 var _paced_max_physics_steps := 0
 var _construction_iterations := 0
 var _construction_presented := 0
@@ -1112,6 +1115,10 @@ func _begin_loading_pacing() -> void:
 		return
 	_loading_pacing_active = true
 	_last_present_usec = Time.get_ticks_usec()
+	_present_end_pending = false
+	var tree := get_tree()
+	if not tree.process_frame.is_connected(_note_loading_iteration_begun):
+		tree.process_frame.connect(_note_loading_iteration_begun)
 	_construction_iterations = 0
 	_construction_presented = 0
 	_construction_physics_origin = Engine.get_physics_frames()
@@ -1127,6 +1134,11 @@ func _end_loading_pacing() -> void:
 	if not _loading_pacing_active:
 		return
 	_loading_pacing_active = false
+	_present_end_pending = false
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree.process_frame.is_connected(_note_loading_iteration_begun):
+			tree.process_frame.disconnect(_note_loading_iteration_begun)
 	_construction_physics_ticks = Engine.get_physics_frames() - _construction_physics_origin
 	RenderingServer.render_loop_enabled = true
 	# Leave a value some other owner chose in the meantime alone.
@@ -1148,6 +1160,10 @@ func _end_loading_pacing() -> void:
 ## reflection probe faces) is spread out instead of landing on the frame the
 ## player first sees the yard. Until a camera exists there is no 3D to warm, the
 ## only thing on screen is the loading screen, and it is repainted on a clock.
+##
+## That clock starts when a present has finished, not when it was requested, so
+## a display that is slow to present gets the full interval of construction
+## between presents instead of presenting on every iteration.
 func _pace_loading_presentation(now_usec: int) -> void:
 	_construction_iterations += 1
 	var viewport := get_viewport()
@@ -1157,9 +1173,18 @@ func _pace_loading_presentation(now_usec: int) -> void:
 	)
 	if present:
 		_last_present_usec = now_usec
+		_present_end_pending = true
 		_construction_presented += 1
 	if RenderingServer.render_loop_enabled != present:
 		RenderingServer.render_loop_enabled = present
+
+
+## First signal of a main-loop iteration. If the previous iteration was
+## presented, its draw has only just returned: restart the present clock here.
+func _note_loading_iteration_begun() -> void:
+	if _present_end_pending:
+		_present_end_pending = false
+		_last_present_usec = Time.get_ticks_usec()
 
 
 func _release_mouse() -> void:
