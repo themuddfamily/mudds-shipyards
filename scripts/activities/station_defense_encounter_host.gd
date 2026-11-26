@@ -356,6 +356,22 @@ func unregister_audio_director() -> Dictionary:
 	return _audio_binding.unregister_audio_director()
 
 
+## Exactly the `activity` record of [method get_snapshot], for observers that
+## read the activity's own state and need neither the spawn roster nor the
+## per-hostile entity lookups that the full snapshot walks.
+func get_activity_snapshot() -> Dictionary:
+	if _activity != null:
+		return _activity.get_snapshot()
+	return {
+		"state": StationDefenseActivity.State.IDLE,
+		"state_id": "idle",
+		"generation": 0,
+		"attached": is_inside_tree(),
+		"wave_count": 0,
+		"remaining_hostile_count": 0,
+	}
+
+
 func get_snapshot() -> Dictionary:
 	var activity_snapshot := (
 		_activity.get_snapshot()

@@ -26586,7 +26586,14 @@ func _collect_combat_music_sources() -> Dictionary:
 			"outcome": director.get_outcome(),
 			"hostile_count": director.get_roster().size(),
 		}
-	sources["station_defense"] = _station_defense_nearby_activity_snapshot()
+	# The observer reads the defence activity's own state, generation and wave
+	# counts. Those host fields pass through the HUD decoration unchanged, so the
+	# five-times-a-second music sample takes them without building it.
+	var defense_content := _get_station_defense_content()
+	sources["station_defense"] = (
+		defense_content.get_undecorated_host_activity_snapshot()
+		if is_instance_valid(defense_content) else {}
+	)
 	if is_instance_valid(cinder_convoy_threat):
 		sources["convoy_threat"] = cinder_convoy_threat.get_snapshot()
 	return sources

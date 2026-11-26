@@ -708,6 +708,17 @@ func get_host_activity_snapshot() -> Dictionary:
 	return (decorated.host_snapshot as Dictionary).get("activity", {}) as Dictionary
 
 
+## The host's own activity record before this content decorates it with tactic
+## and protected-asset feedback. Every field the host publishes is carried
+## through that decoration unchanged, so an observer that reads only host fields
+## (state, generation, wave and hostile counts) gets the same values here
+## without the spawn roster walk and the five feedback evaluations.
+func get_undecorated_host_activity_snapshot() -> Dictionary:
+	if is_instance_valid(_host):
+		return _host.get_activity_snapshot()
+	return {"state_id": "idle", "generation": 0}
+
+
 func _build_decorated_host_snapshot() -> Dictionary:
 	var host_snapshot := (
 		_host.get_snapshot()
