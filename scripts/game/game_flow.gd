@@ -23392,8 +23392,10 @@ func _retire_halyard_crew_semantic_audio_source() -> void:
 		if _halyard_crew_semantic_bound and is_instance_valid(audio) \
 				and audio.has_method(&"unbind_semantic_audio_source"):
 			audio.call(&"unbind_semantic_audio_source", halyard_crew_semantic_audio_binding, &"crew")
-		if bool(halyard_crew_semantic_audio_binding.get_snapshot().get("attached", false)):
-			halyard_crew_semantic_audio_binding.detach()
+		# This runs every frame the active craft is not a Halyard. `detach()`
+		# already refuses, without effect, when nothing is attached, so the whole
+		# detached snapshot is not built just to read that one flag first.
+		halyard_crew_semantic_audio_binding.detach()
 	_halyard_crew_semantic_bound = false
 	_halyard_crew_audio_source_instance_id = 0
 	_last_halyard_crew_event_sequence = -2
