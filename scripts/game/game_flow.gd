@@ -5178,9 +5178,12 @@ func _initialize_minimap_topology() -> void:
 	# The declared graph contains connection claims only. Retain every module's
 	# published internal route marker as a map landmark without inventing edges
 	# between them; physical route authority remains outside the minimap.
-	for candidate in world.find_children("*", "", true, false):
+	# The scene tree already keeps the module group in tree order, which is the
+	# order a recursive walk of the world visits them, so the twelve thousand
+	# nodes under the yard are not each asked whether they belong to it.
+	for candidate in get_tree().get_nodes_in_group(&"station_modules"):
 		if (
-			not candidate.is_in_group(&"station_modules")
+			not world.is_ancestor_of(candidate)
 			or not candidate.has_method(&"get_module_id")
 			or not candidate.has_method(&"get_route_transforms")
 		):
