@@ -21387,9 +21387,13 @@ func _sync_cinder_convoy_stream_presence() -> void:
 	if _network_session_mode == &"client":
 		cinder_convoy_host.visible = false
 		return
-	var stream := _get_cinder_stream_snapshot()
-	var loaded_instance_id := int(stream.get("loaded_instance_id", 0))
-	var loaded_generation := int(stream.get("loaded_generation", -1))
+	# Polled every physics tick: read the two loaded-identity facts directly
+	# instead of deep-copying the bootstrap's whole diagnostic snapshot.
+	var loaded_instance_id := 0
+	var loaded_generation := -1
+	if is_instance_valid(cinder_streaming_bootstrap):
+		loaded_instance_id = cinder_streaming_bootstrap.get_loaded_instance_id()
+		loaded_generation = cinder_streaming_bootstrap.get_loaded_generation()
 	cinder_convoy_host.visible = loaded_instance_id > 0
 	if not _convoy_is_running():
 		return
