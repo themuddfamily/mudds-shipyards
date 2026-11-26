@@ -350,6 +350,21 @@ func classify_position(world_position: Vector3) -> Dictionary:
 ## Whether a candidate centre with the supplied physical margin stands clear of
 ## the bore and of every published lane outside this component.
 func is_placeable(world_position: Vector3, visual_reach: float, collision_radius: float) -> bool:
+	return _is_placeable_against(
+		world_position, visual_reach, collision_radius, get_threading_checkpoints()
+	)
+
+
+## `is_placeable` against an already resolved gate roster. The roster is a pure
+## function of the authored lane constants, and placement asks this question
+## some fourteen thousand times while the sector streams in, so the placement
+## loop resolves it once instead of rebuilding it per candidate.
+func _is_placeable_against(
+		world_position: Vector3,
+		visual_reach: float,
+		collision_radius: float,
+		checkpoints: PackedVector3Array
+	) -> bool:
 	var lane_distance := distance_to_lane_axis(world_position)
 	# The bore is reserved against the *visual* reach: a lobe hanging into the
 	# lane makes the opening unreadable even though the hull would pass.
@@ -357,7 +372,7 @@ func is_placeable(world_position: Vector3, visual_reach: float, collision_radius
 		return false
 	if lane_distance > OUTER_RADIUS - collision_radius:
 		return false
-	for checkpoint in get_threading_checkpoints():
+	for checkpoint in checkpoints:
 		if world_position.distance_to(checkpoint) < GATE_POCKET_RADIUS + collision_radius:
 			return false
 	for segment_spec in OUTBOUND_GUARD_SEGMENTS:
@@ -374,13 +389,18 @@ func _place_asteroids() -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = FIELD_SEED
 	var attempts := 0
+	# Lane frame and gate roster are constants of the authored lane; every
+	# candidate below is measured against these same values.
+	var checkpoints := get_threading_checkpoints()
+	var starboard := get_lane_starboard_axis()
+	var up := get_lane_up_axis()
 	while _asteroids.size() < ASTEROID_COUNT and attempts < ASTEROID_COUNT * 800:
 		attempts += 1
 		var extent := random.randf_range(MINIMUM_EXTENT, MAXIMUM_EXTENT)
-		var candidate := _sample_belt_position(random)
+		var candidate := _sample_belt_position(random, starboard, up)
 		var visual_reach := extent * VISUAL_REACH_PROPORTION
 		var collision_radius := extent * COLLISION_PROPORTION
-		if not is_placeable(candidate, visual_reach, collision_radius):
+		if not _is_placeable_against(candidate, visual_reach, collision_radius, checkpoints):
 			continue
 		if not _is_clear_of_sector_content(candidate, collision_radius):
 			continue
@@ -436,7 +456,9 @@ func _is_clear_of_sector_content(world_position: Vector3, collision_radius: floa
 
 ## Uniform-by-volume sample of the belt tube: a length along the axis and a
 ## radius biased so area, not radius, is uniform across the annulus.
-func _sample_belt_position(random: RandomNumberGenerator) -> Vector3:
+func _sample_belt_position(
+		random: RandomNumberGenerator, starboard: Vector3, up: Vector3
+	) -> Vector3:
 	var along := random.randf()
 	var angle := random.randf_range(-PI, PI)
 	var radius := sqrt(
@@ -444,8 +466,8 @@ func _sample_belt_position(random: RandomNumberGenerator) -> Vector3:
 	)
 	return (
 		get_lane_point(along)
-		+ get_lane_starboard_axis() * (radius * cos(angle))
-		+ get_lane_up_axis() * (radius * sin(angle))
+		+ starboard * (radius * cos(angle))
+		+ up * (radius * sin(angle))
 	)
 
 
