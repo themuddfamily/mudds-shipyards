@@ -22633,9 +22633,9 @@ func _station_defense_nearby_activity_snapshot() -> Dictionary:
 	var content := _get_station_defense_content()
 	if not is_instance_valid(content):
 		return {}
-	var content_snapshot := content.get_snapshot()
-	var host := content_snapshot.get("host", {}) as Dictionary
-	var activity := (host.get("activity", {}) as Dictionary).duplicate(true)
+	# Only the decorated activity record is read here; the content's full
+	# snapshot also instantiates a contract and walks its authored subtree.
+	var activity := content.get_host_activity_snapshot().duplicate(true)
 	if activity.is_empty():
 		return {}
 	activity["sortie_armed"] = bool(_get_station_defense_launch_arm().get("armed", false))

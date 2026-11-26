@@ -675,6 +675,40 @@ func get_evidence_metadata() -> Dictionary:
 
 ## HUD-safe primitive snapshot. Node and Resource references never escape.
 func get_snapshot() -> Dictionary:
+	var decorated := _build_decorated_host_snapshot()
+	var host_snapshot := decorated.host_snapshot as Dictionary
+	var tactic_feedback := decorated.tactic_feedback as Dictionary
+	var breaker_feint_feedback := decorated.breaker_feint_feedback as Dictionary
+	var hit_and_fade_feedback := decorated.hit_and_fade_feedback as Dictionary
+	var heavy_picket_feedback := decorated.heavy_picket_feedback as Dictionary
+	var integrity_feedback := decorated.integrity_feedback as Dictionary
+	var contract_snapshot: Dictionary = (
+		contract_definition.instantiate_contract().get_snapshot()
+		if contract_definition != null
+		else {}
+	)
+	return _compose_snapshot(
+		host_snapshot,
+		contract_snapshot,
+		tactic_feedback,
+		breaker_feint_feedback,
+		hit_and_fade_feedback,
+		heavy_picket_feedback,
+		integrity_feedback,
+	)
+
+
+## Exactly the `host.activity` record of [method get_snapshot]: the host's
+## activity with this content's tactic, objective and integrity decoration.
+## Periodic presentation polls (music, launch arming) read only this record, so
+## they skip the contract instance, staging, roster audit and node census that
+## the full snapshot also builds.
+func get_host_activity_snapshot() -> Dictionary:
+	var decorated := _build_decorated_host_snapshot()
+	return (decorated.host_snapshot as Dictionary).get("activity", {}) as Dictionary
+
+
+func _build_decorated_host_snapshot() -> Dictionary:
 	var host_snapshot := (
 		_host.get_snapshot()
 		if is_instance_valid(_host)
@@ -741,11 +775,25 @@ func get_snapshot() -> Dictionary:
 	activity["next_step"] = objective
 	activity["objective_text"] = objective
 	host_snapshot["activity"] = activity
-	var contract_snapshot: Dictionary = (
-		contract_definition.instantiate_contract().get_snapshot()
-		if contract_definition != null
-		else {}
-	)
+	return {
+		"host_snapshot": host_snapshot,
+		"tactic_feedback": tactic_feedback,
+		"breaker_feint_feedback": breaker_feint_feedback,
+		"hit_and_fade_feedback": hit_and_fade_feedback,
+		"heavy_picket_feedback": heavy_picket_feedback,
+		"integrity_feedback": integrity_feedback,
+	}
+
+
+func _compose_snapshot(
+	host_snapshot: Dictionary,
+	contract_snapshot: Dictionary,
+	tactic_feedback: Dictionary,
+	breaker_feint_feedback: Dictionary,
+	hit_and_fade_feedback: Dictionary,
+	heavy_picket_feedback: Dictionary,
+	integrity_feedback: Dictionary,
+) -> Dictionary:
 	if is_instance_valid(_protected_asset):
 		contract_snapshot["protected_asset_handles"] = [
 			_protected_asset.get_asset_handle(),

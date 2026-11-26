@@ -2155,21 +2155,37 @@ func _apply_hull_frame_stage(stage: StringName, health_ratio: float) -> void:
 			corner_radius = 0
 		_:
 			stage = &"healthy"
-	frame.border_width_left = horizontal_width
-	frame.border_width_right = horizontal_width
-	frame.border_width_top = vertical_width
-	frame.border_width_bottom = vertical_width
+	# Telemetry arrives every physics tick and the stage rarely changes. A
+	# StyleBoxFlat setter emits `changed` even for an identical value, and each
+	# emission makes the panel re-theme, re-measure and redraw, so only real
+	# differences are written.
+	if frame.border_width_left != horizontal_width:
+		frame.border_width_left = horizontal_width
+	if frame.border_width_right != horizontal_width:
+		frame.border_width_right = horizontal_width
+	if frame.border_width_top != vertical_width:
+		frame.border_width_top = vertical_width
+	if frame.border_width_bottom != vertical_width:
+		frame.border_width_bottom = vertical_width
 	# StyleBoxFlat otherwise derives content padding from border thickness. Keep
 	# the authored one-pixel inset stable so the heavier rails never shift or
 	# crowd the telemetry controls they surround.
-	frame.content_margin_left = 1.0
-	frame.content_margin_right = 1.0
-	frame.content_margin_top = 1.0
-	frame.content_margin_bottom = 1.0
-	frame.corner_radius_top_left = corner_radius
-	frame.corner_radius_top_right = corner_radius
-	frame.corner_radius_bottom_left = corner_radius
-	frame.corner_radius_bottom_right = corner_radius
+	if frame.content_margin_left != 1.0:
+		frame.content_margin_left = 1.0
+	if frame.content_margin_right != 1.0:
+		frame.content_margin_right = 1.0
+	if frame.content_margin_top != 1.0:
+		frame.content_margin_top = 1.0
+	if frame.content_margin_bottom != 1.0:
+		frame.content_margin_bottom = 1.0
+	if frame.corner_radius_top_left != corner_radius:
+		frame.corner_radius_top_left = corner_radius
+	if frame.corner_radius_top_right != corner_radius:
+		frame.corner_radius_top_right = corner_radius
+	if frame.corner_radius_bottom_left != corner_radius:
+		frame.corner_radius_bottom_left = corner_radius
+	if frame.corner_radius_bottom_right != corner_radius:
+		frame.corner_radius_bottom_right = corner_radius
 	_hull_frame_profile = {
 		"stage": stage,
 		"health_ratio": clampf(health_ratio, 0.0, 1.0),

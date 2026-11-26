@@ -335,14 +335,15 @@ func launch_armed(actor: Node, current_content: StationDefenseEncounterContent, 
 
 func get_launch_arm_snapshot() -> Dictionary:
 	var actor := _armed_actor.get_ref() as Node if _armed_actor != null else null
-	var activity: Dictionary = {}
-	if is_instance_valid(_content):
-		activity = (_content.get_snapshot().get("host", {}) as Dictionary).get("activity", {}) as Dictionary
+	# The content's activity record is a read-only observation, so it is only
+	# built once every cheaper condition already holds. A disarmed board, which
+	# is polled for the music layer and the HUD, never builds it at all.
 	var armed: bool = _armed_generation >= 0 and is_inside_tree() and not is_queued_for_deletion() \
 		and is_instance_valid(actor) and actor.is_inside_tree() and not actor.is_queued_for_deletion() \
 		and is_instance_valid(_content) and _content.is_inside_tree() and not _content.is_queued_for_deletion() \
 		and _content.get_parent() == get_parent() and _content.is_content_ready() \
-		and _content.get_generation() == _armed_generation and activity.get("state_id") == &"idle"
+		and _content.get_generation() == _armed_generation \
+		and _content.get_host_activity_snapshot().get("state_id") == &"idle"
 	return {
 		"armed": armed,
 		"arm_id": _launch_arm_serial if armed else 0,
