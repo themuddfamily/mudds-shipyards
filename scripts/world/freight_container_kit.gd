@@ -527,24 +527,12 @@ static func commit_boxes(mesh: ArrayMesh, boxes: Array[Dictionary]) -> void:
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for entry in boxes:
 		var size := entry["size"] as Vector3
-		var part := ShipChamferedStock.box_mesh(
-			size, ShipChamferedStock.fleet_box_bevel(size)
-		)
 		var offset := entry["position"] as Vector3
-		var arrays := part.surface_get_arrays(0)
-		var vertices := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-		var normals := arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
-		var uvs := arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array
-		# The two stock builders differ here: the chamfered-box path commits an
-		# unindexed surface while the rolled-edge path indexes its. Walk whichever
-		# one the part actually carries so both recipes fuse identically.
-		var indices := PackedInt32Array()
-		if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
-			indices = arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
-		else:
-			indices.resize(vertices.size())
-			for position in vertices.size():
-				indices[position] = position
+		var stock := _stock_box_streams(size)
+		var vertices := stock[0] as PackedVector3Array
+		var normals := stock[1] as PackedVector3Array
+		var uvs := stock[2] as PackedVector2Array
+		var indices := stock[3] as PackedInt32Array
 		for index in indices:
 			tool.set_normal(normals[index])
 			tool.set_uv(uvs[index])
@@ -552,6 +540,47 @@ static func commit_boxes(mesh: ArrayMesh, boxes: Array[Dictionary]) -> void:
 	tool.index()
 	tool.generate_tangents()
 	tool.commit(mesh)
+
+
+## Committed vertex streams of one stock box, keyed by its exact size.
+##
+## A container is mostly repeats: every rib on a face, every casting and every
+## rail of a given unit is the same box, and a yard stacks the same few units.
+## Building each repeat as its own throwaway `ArrayMesh` and reading its surface
+## back cost a mesh upload and a renderer read-back per box. The streams are a
+## pure function of `size`, so they are resolved once and read back once; what
+## is cached is exactly what `surface_get_arrays()` returned, including the
+## renderer's own attribute encoding, so the fused surface is unchanged.
+const STOCK_BOX_STREAM_LIMIT := 1024
+static var _stock_box_stream_cache := {}
+
+
+static func _stock_box_streams(size: Vector3) -> Array:
+	if _stock_box_stream_cache.has(size):
+		return _stock_box_stream_cache[size]
+	var part := ShipChamferedStock.box_mesh(
+		size, ShipChamferedStock.fleet_box_bevel(size)
+	)
+	var arrays := part.surface_get_arrays(0)
+	var vertices := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	# The two stock builders differ here: the chamfered-box path commits an
+	# unindexed surface while the rolled-edge path indexes its. Walk whichever
+	# one the part actually carries so both recipes fuse identically.
+	var indices := PackedInt32Array()
+	if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
+		indices = arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+	else:
+		indices = PackedInt32Array(range(vertices.size()))
+	var streams := [
+		vertices,
+		arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array,
+		arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array,
+		indices,
+	]
+	if _stock_box_stream_cache.size() >= STOCK_BOX_STREAM_LIMIT:
+		_stock_box_stream_cache.clear()
+	_stock_box_stream_cache[size] = streams
+	return streams
 
 
 ## Two quads. The side plate lies in the flat bay left in the corrugation; the
