@@ -4009,6 +4009,36 @@ func _persist_solo_safe_recovery_context(context: Dictionary) -> void:
 		_solo_safe_recovery_retry_remaining_seconds = SESSION_DIAGNOSTICS_RETRY_DELAY_SECONDS
 
 
+## Every fleet cabin frame, re-read from the craft twice a second and whenever
+## the fleet roster changes. The walking capture below runs every physics tick
+## and can only select a craft whose frame holds the player, so the per-craft
+## cabin reports are only built on the ticks where one of these frames does.
+const SOLO_SAFE_RECOVERY_CABIN_FRAME_REFRESH_TICKS := 30
+var _solo_safe_recovery_cabin_frames: Array[MovingInteriorFrame] = []
+var _solo_safe_recovery_cabin_frames_roster_hash := 0
+var _solo_safe_recovery_cabin_frames_ticks_remaining := 0
+
+
+func _player_occupies_a_fleet_cabin_frame() -> bool:
+	var roster_hash := ships.hash()
+	_solo_safe_recovery_cabin_frames_ticks_remaining -= 1
+	if _solo_safe_recovery_cabin_frames_ticks_remaining <= 0 \
+			or roster_hash != _solo_safe_recovery_cabin_frames_roster_hash:
+		_solo_safe_recovery_cabin_frames = []
+		for candidate: HeroShip in ships:
+			if not is_instance_valid(candidate):
+				continue
+			var frame := candidate.get_in_flight_cabin_report().get("frame") as MovingInteriorFrame
+			if is_instance_valid(frame):
+				_solo_safe_recovery_cabin_frames.append(frame)
+		_solo_safe_recovery_cabin_frames_roster_hash = roster_hash
+		_solo_safe_recovery_cabin_frames_ticks_remaining = SOLO_SAFE_RECOVERY_CABIN_FRAME_REFRESH_TICKS
+	for frame: MovingInteriorFrame in _solo_safe_recovery_cabin_frames:
+		if is_instance_valid(frame) and frame.is_occupant_registered(player):
+			return true
+	return false
+
+
 ## Capture only settled live ownership. Unsupported and unfinished handoffs
 ## invalidate the preference once, rather than retaining an older seat claim.
 func _capture_solo_safe_recovery_context() -> void:
@@ -4048,7 +4078,9 @@ func _capture_solo_safe_recovery_context() -> void:
 			# Jumps keep the last settled preference without saving airborne poses.
 			if not player.is_on_floor():
 				return
-			for candidate: HeroShip in ships:
+			for candidate: HeroShip in (
+				ships if _player_occupies_a_fleet_cabin_frame() else ([] as Array[HeroShip])
+			):
 				if not is_instance_valid(candidate) or not candidate.is_inside_tree() \
 						or candidate.is_queued_for_deletion() or not is_ancestor_of(candidate) \
 						or candidate.is_destroyed() or not candidate.is_boardable():
