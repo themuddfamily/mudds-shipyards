@@ -344,8 +344,18 @@ static func _build_chamfered_box_arrays(
 		bevel * CHAMFER_INSET_FRACTION,
 		minf(half.x, minf(half.y, half.z)) * 0.999
 	)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Six faces, twelve edge quads and eight corner facets are always emitted, so
+	# the vertex stream has a fixed length. It is written straight into packed
+	# arrays and handed to the tool whole: the same vertices in the same order as
+	# naming each attribute per vertex, without 400 calls and 150 small arrays
+	# per box. Main asks for 466 distinct boxes.
+	var positions := PackedVector3Array()
+	positions.resize(CHAMFERED_BOX_VERTEX_COUNT)
+	var normals := PackedVector3Array()
+	normals.resize(CHAMFERED_BOX_VERTEX_COUNT)
+	var uvs := PackedVector2Array()
+	uvs.resize(CHAMFERED_BOX_VERTEX_COUNT)
+	var cursor := 0
 
 	for face: Array in FACES:
 		var normal_axis: Vector3 = face[0]
@@ -354,14 +364,15 @@ static func _build_chamfered_box_arrays(
 		var centre := normal_axis * half
 		var u_reach := _extent(u_axis, half) - inset
 		var v_reach := _extent(v_axis, half) - inset
-		var corners: Array[Vector3] = [
+		cursor = _emit_quad(
+			positions, normals, uvs, cursor,
 			centre - u_axis * u_reach - v_axis * v_reach,
 			centre + u_axis * u_reach - v_axis * v_reach,
 			centre + u_axis * u_reach + v_axis * v_reach,
 			centre - u_axis * u_reach + v_axis * v_reach,
-		]
-		var normals: Array[Vector3] = [normal_axis, normal_axis, normal_axis, normal_axis]
-		_emit_quad(tool, corners, normals, half, uv_mode)
+			normal_axis, normal_axis, normal_axis, normal_axis,
+			half, uv_mode
+		)
 
 	# One quad per edge, spanning the two faces whose extents meet there.
 	for first in 3:
@@ -382,10 +393,10 @@ static func _build_chamfered_box_arrays(
 						first_normal * (_component(half, first) - inset)
 						+ second_normal * _component(half, second)
 					)
-					_emit_quad(
-						tool,
-						[on_first + near, on_first + far, on_second + far, on_second + near],
-						[first_normal, first_normal, second_normal, second_normal],
+					cursor = _emit_quad(
+						positions, normals, uvs, cursor,
+						on_first + near, on_first + far, on_second + far, on_second + near,
+						first_normal, first_normal, second_normal, second_normal,
 						half, uv_mode
 					)
 
@@ -399,27 +410,41 @@ static func _build_chamfered_box_arrays(
 					signs.y * (half.y - inset),
 					signs.z * (half.z - inset)
 				)
-				var facet: Array[Vector3] = [
-					Vector3(signs.x * half.x, inner.y, inner.z),
-					Vector3(inner.x, signs.y * half.y, inner.z),
-					Vector3(inner.x, inner.y, signs.z * half.z),
-				]
-				var facet_normals: Array[Vector3] = [
-					Vector3(signs.x, 0.0, 0.0),
-					Vector3(0.0, signs.y, 0.0),
-					Vector3(0.0, 0.0, signs.z),
-				]
-				var facet_uvs: Array[Vector2] = [
-					Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)
-				]
+				var facet_x := Vector3(signs.x * half.x, inner.y, inner.z)
+				var facet_y := Vector3(inner.x, signs.y * half.y, inner.z)
+				var facet_z := Vector3(inner.x, inner.y, signs.z * half.z)
+				var normal_x := Vector3(signs.x, 0.0, 0.0)
+				var normal_y := Vector3(0.0, signs.y, 0.0)
+				var normal_z := Vector3(0.0, 0.0, signs.z)
 				if uv_mode == StockUV.FACE_GRID:
-					facet_uvs = []
-					for index in 3:
-						facet_uvs.append(_face_uv(facet_normals[index], facet[index], half))
-				_emit_triangle(tool, facet, facet_normals, facet_uvs)
+					cursor = _emit_triangle(
+						positions, normals, uvs, cursor,
+						facet_x, facet_y, facet_z, normal_x, normal_y, normal_z,
+						_face_uv(normal_x, facet_x, half),
+						_face_uv(normal_y, facet_y, half),
+						_face_uv(normal_z, facet_z, half)
+					)
+				else:
+					cursor = _emit_triangle(
+						positions, normals, uvs, cursor,
+						facet_x, facet_y, facet_z, normal_x, normal_y, normal_z,
+						Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)
+					)
 
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = positions
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var tool := SurfaceTool.new()
+	tool.create_from_arrays(arrays)
 	tool.generate_tangents()
 	return tool.commit_to_arrays()
+
+
+## Six face quads and twelve edge quads at six vertices each, eight corner
+## facets at three.
+const CHAMFERED_BOX_VERTEX_COUNT := 132
 
 
 static func _axis(index: int) -> Vector3:
@@ -438,40 +463,66 @@ static func _extent(axis: Vector3, half: Vector3) -> float:
 
 ## Position-linear UV across the face the vertex's normal belongs to, using the
 ## same in-plane axes `FACES` gives that face.
+##
+## `FACES` is written out here by component: every face normal and in-plane axis
+## in that table is a signed unit axis, so "the first face the normal leans
+## towards" is a comparison on one component and each dot product is the
+## component it selects. Same faces in the same order, same arithmetic.
 static func _face_uv(normal: Vector3, point: Vector3, half: Vector3) -> Vector2:
-	for face: Array in FACES:
-		if (face[0] as Vector3).dot(normal) > 0.5:
-			var u_axis: Vector3 = face[1]
-			var v_axis: Vector3 = face[2]
-			var u_extent := _extent(u_axis, half)
-			var v_extent := _extent(v_axis, half)
-			return Vector2(
-				0.5 if u_extent <= 0.0 else (point.dot(u_axis) + u_extent) / (2.0 * u_extent),
-				0.5 if v_extent <= 0.0 else (point.dot(v_axis) + v_extent) / (2.0 * v_extent)
-			)
+	if normal.x > 0.5:
+		return _unit_uv(point.y, half.y, point.z, half.z)
+	if normal.x < -0.5:
+		return _unit_uv(point.z, half.z, point.y, half.y)
+	if normal.y > 0.5:
+		return _unit_uv(point.z, half.z, point.x, half.x)
+	if normal.y < -0.5:
+		return _unit_uv(point.x, half.x, point.z, half.z)
+	if normal.z > 0.5:
+		return _unit_uv(point.x, half.x, point.y, half.y)
+	if normal.z < -0.5:
+		return _unit_uv(point.y, half.y, point.x, half.x)
 	return Vector2(0.5, 0.5)
 
 
+static func _unit_uv(u: float, u_extent: float, v: float, v_extent: float) -> Vector2:
+	return Vector2(
+		0.5 if u_extent <= 0.0 else (u + u_extent) / (2.0 * u_extent),
+		0.5 if v_extent <= 0.0 else (v + v_extent) / (2.0 * v_extent)
+	)
+
+
 static func _emit_quad(
-		tool: SurfaceTool,
-		points: Array[Vector3],
-		normals: Array[Vector3],
+		positions: PackedVector3Array,
+		normals: PackedVector3Array,
+		uvs: PackedVector2Array,
+		cursor: int,
+		point_a: Vector3,
+		point_b: Vector3,
+		point_c: Vector3,
+		point_d: Vector3,
+		normal_a: Vector3,
+		normal_b: Vector3,
+		normal_c: Vector3,
+		normal_d: Vector3,
 		half: Vector3,
 		uv_mode: StockUV
-	) -> void:
-	var uvs: Array[Vector2] = []
-	if uv_mode == StockUV.UNIT_PER_QUAD:
-		uvs = [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
-	else:
-		for index in 4:
-			uvs.append(_face_uv(normals[index], points[index], half))
-	_emit_triangle(
-		tool, [points[0], points[1], points[2]],
-		[normals[0], normals[1], normals[2]], [uvs[0], uvs[1], uvs[2]]
+	) -> int:
+	var uv_a := Vector2(0, 0)
+	var uv_b := Vector2(1, 0)
+	var uv_c := Vector2(1, 1)
+	var uv_d := Vector2(0, 1)
+	if uv_mode != StockUV.UNIT_PER_QUAD:
+		uv_a = _face_uv(normal_a, point_a, half)
+		uv_b = _face_uv(normal_b, point_b, half)
+		uv_c = _face_uv(normal_c, point_c, half)
+		uv_d = _face_uv(normal_d, point_d, half)
+	cursor = _emit_triangle(
+		positions, normals, uvs, cursor,
+		point_a, point_b, point_c, normal_a, normal_b, normal_c, uv_a, uv_b, uv_c
 	)
-	_emit_triangle(
-		tool, [points[0], points[2], points[3]],
-		[normals[0], normals[2], normals[3]], [uvs[0], uvs[2], uvs[3]]
+	return _emit_triangle(
+		positions, normals, uvs, cursor,
+		point_a, point_c, point_d, normal_a, normal_c, normal_d, uv_a, uv_c, uv_d
 	)
 
 
@@ -481,26 +532,52 @@ static func _emit_quad(
 ## and the same defect it had to fix. Rather than hand-order twenty-six polygons
 ## across six face frames, the geometric normal is measured against the outward
 ## direction here and the two trailing vertices are swapped when it disagrees.
+##
+## Writes three vertices at `cursor` and returns the cursor after them. Packed
+## arrays are shared with the caller, so the writes land in its stream.
 static func _emit_triangle(
-		tool: SurfaceTool,
-		points: Array[Vector3],
-		normals: Array[Vector3],
-		uvs: Array[Vector2]
-	) -> void:
-	var order: Array[int] = [0, 1, 2]
-	var geometric := (points[1] - points[0]).cross(points[2] - points[0])
-	var outward := (normals[0] + normals[1] + normals[2]) / 3.0
-	if geometric.dot(outward) > 0.0:
-		order = [0, 2, 1]
+		positions: PackedVector3Array,
+		normals: PackedVector3Array,
+		uvs: PackedVector2Array,
+		cursor: int,
+		point_a: Vector3,
+		point_b: Vector3,
+		point_c: Vector3,
+		normal_a: Vector3,
+		normal_b: Vector3,
+		normal_c: Vector3,
+		uv_a: Vector2,
+		uv_b: Vector2,
+		uv_c: Vector2
+	) -> int:
+	var geometric := (point_b - point_a).cross(point_c - point_a)
+	var outward := (normal_a + normal_b + normal_c) / 3.0
+	var swapped := geometric.dot(outward) > 0.0
 	# A seam triangle whose atlas coordinates collapse (see
 	# `DEGENERATE_FACET_UV_AREA`) falls back to the unit triangle, which is what
 	# `UNIT_PER_QUAD` would have given it and is never degenerate. Only the
 	# collapsed triangles move; every polygon whose atlas mapping is a real
 	# triangle keeps exactly the coordinates it had.
-	var uv_area := absf((uvs[1] - uvs[0]).cross(uvs[2] - uvs[0]))
+	var uv_area := absf((uv_b - uv_a).cross(uv_c - uv_a))
 	if uv_area <= DEGENERATE_FACET_UV_AREA:
-		uvs = [Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.0, 1.0)]
-	for index in order:
-		tool.set_normal(normals[index])
-		tool.set_uv(uvs[index])
-		tool.add_vertex(points[index])
+		uv_a = Vector2(0.0, 0.0)
+		uv_b = Vector2(1.0, 0.0)
+		uv_c = Vector2(0.0, 1.0)
+	positions[cursor] = point_a
+	normals[cursor] = normal_a
+	uvs[cursor] = uv_a
+	if swapped:
+		positions[cursor + 1] = point_c
+		normals[cursor + 1] = normal_c
+		uvs[cursor + 1] = uv_c
+		positions[cursor + 2] = point_b
+		normals[cursor + 2] = normal_b
+		uvs[cursor + 2] = uv_b
+	else:
+		positions[cursor + 1] = point_b
+		normals[cursor + 1] = normal_b
+		uvs[cursor + 1] = uv_b
+		positions[cursor + 2] = point_c
+		normals[cursor + 2] = normal_c
+		uvs[cursor + 2] = uv_c
+	return cursor + 3
