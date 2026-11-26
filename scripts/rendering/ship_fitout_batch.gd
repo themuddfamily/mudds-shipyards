@@ -1523,9 +1523,11 @@ static func _merge_surface(
 		vertices.append_array(placement * source_vertices)
 		# Four pieces in five are placed by translation alone. Their normals and
 		# tangents are the unit vectors the source surface already stores, so
-		# they are carried across as they are: renormalising a unit vector can
-		# only move it by a rounding step far below the 16-bit encoding both
-		# surfaces are stored in.
+		# they are carried across as they are rather than renormalised. Both
+		# surfaces store them in a 16-bit octahedral encoding, and the two routes
+		# can land one encoding step apart: measured across the nine craft, 2.4%
+		# of merged normals and 1.7% of tangents differ, by at most 0.006 and
+		# 0.008 degrees. Positions, UVs, indices and tangent signs are identical.
 		var translated_only := placement.basis == Basis.IDENTITY
 		if translated_only:
 			normals.append_array(source_normals)
