@@ -128,6 +128,7 @@ func _batches(root: Node) -> Array[MeshInstance3D]:
 
 func _run() -> void:
 	_test_inherited_dynamic_and_mutated_references()
+	_test_reloaded_declarations_are_reread()
 	_test_merge_is_lossless_and_local()
 	_test_authority_is_never_folded()
 	_test_shared_stock_and_bands_stand()
@@ -143,6 +144,34 @@ func _run() -> void:
 		_failures.size(), _assertions
 	])
 	quit(1)
+
+
+## Declaration rosters are retained between scans, so a path-backed script that
+## is reloaded with a new variable must have that variable read by the next scan.
+func _test_reloaded_declarations_are_reread() -> void:
+	var script := GDScript.new()
+	script.source_code = "extends Node\nvar first: Node\n"
+	script.reload()
+	script.take_over_path("res://tests/__ship_fitout_batch_reload_fixture__.gd")
+	var holder := Node.new()
+	holder.set_script(script)
+	var first_target := Node3D.new()
+	var second_target := Node3D.new()
+	holder.set("first", first_target)
+	var before: Dictionary = BATCH._collect_script_referenced_objects(holder)
+	_check(before.has(first_target.get_instance_id())
+		and BATCH._stamped_declared_names.has(script.get_instance_id()),
+		"a path-backed script's declaration roster is retained after its first scan")
+	script.source_code = "extends Node\nvar first: Node\nvar second: Node\n"
+	script.reload(true)
+	holder.set("second", second_target)
+	var after: Dictionary = BATCH._collect_script_referenced_objects(holder)
+	_check(after.has(first_target.get_instance_id())
+		and after.has(second_target.get_instance_id()),
+		"a scan after a reload reads the reloaded script's new declarations")
+	holder.free()
+	first_target.free()
+	second_target.free()
 
 
 ## The merge is triangle-for-triangle at the former local placement, and it is

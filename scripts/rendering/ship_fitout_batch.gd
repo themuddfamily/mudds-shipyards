@@ -1545,30 +1545,62 @@ static func _merge_surface(
 static func _collect_script_referenced_objects(root: Node) -> Dictionary:
 	var referenced := {}
 	var visited := {}
-	_visit_node_tree(root, referenced, visited, _declared_names_for_this_frame())
+	var property_names := {}
+	_visit_node_tree(root, referenced, visited, property_names)
 	return referenced
 
 
-## Declared script-variable rosters, shared by every scan in one process frame.
+## Declared script-variable rosters retained between scans, each with the stamp
+## it was read under: `script instance id -> [stamp, names]`.
 ##
-## Only the *declarations* are shared, never a value: each scan still reads every
-## variable of every instance. A script's declarations change only when it is
-## reloaded, and a reload is serviced between frames, so a roster read this frame
-## is the roster any later scan in the same frame would read. Main builds nine
-## craft inside one `add_child`, each scanning the whole tree, and rebuilding the
-## same 8,000-entry declaration lists was a quarter of every one of those scans.
-## The roster is dropped on the first scan of any later frame. It is keyed by
-## instance id so this class never holds a script alive.
-static var _declared_names_frame := -1
-static var _declared_names_by_script: Dictionary = {}
+## Only *declarations* are retained, never a value: every scan still reads every
+## variable of every instance. Main builds nine craft, each scanning the whole
+## tree, and rebuilding the same 8,000-entry declaration lists was a quarter of
+## every one of those scans. Keyed by instance id so this class never holds a
+## script alive.
+static var _stamped_declared_names: Dictionary = {}
 
 
-static func _declared_names_for_this_frame() -> Dictionary:
-	var frame := Engine.get_process_frames()
-	if frame != _declared_names_frame:
-		_declared_names_frame = frame
-		_declared_names_by_script = {}
-	return _declared_names_by_script
+## The declared script-variable names of `script`, inherited ones included.
+##
+## A retained roster is reused only while `_declaration_stamp` still matches, so
+## a scan after a reload reads fresh declarations exactly as before.
+static func _declared_variable_names(script: Script) -> Array[StringName]:
+	var stamp := _declaration_stamp(script)
+	var script_id := script.get_instance_id()
+	if not stamp.is_empty():
+		var retained: Array = _stamped_declared_names.get(script_id, [])
+		if retained.size() == 2 and retained[0] == stamp:
+			return retained[1]
+	var declared: Array[StringName] = []
+	for property in script.get_script_property_list():
+		if int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			declared.append(property["name"])
+	if not stamp.is_empty():
+		_stamped_declared_names[script_id] = [stamp, declared]
+	return declared
+
+
+## What a script's declarations depend on: its own source text and that of every
+## script it inherits from, by identity.
+##
+## Declarations change only when one of those scripts is reloaded from changed
+## source, which changes the stamp. Exported scripts carry no source text and
+## cannot be reloaded, so their stamp is constant. An empty stamp means "do not
+## retain": an inner class or a script built at run time has no resource path
+## and no source text of its own, so nothing here could notice it changing.
+static func _declaration_stamp(script: Script) -> PackedInt64Array:
+	var stamp := PackedInt64Array()
+	var current := script
+	while current != null:
+		if current.resource_path.is_empty():
+			return PackedInt64Array()
+		var source := current.source_code
+		stamp.append(current.get_instance_id())
+		stamp.append(source.length())
+		stamp.append(source.hash())
+		current = current.get_base_script()
+	return stamp
 
 
 static func _visit_node_tree(
@@ -1603,18 +1635,13 @@ static func _visit_script_variables(
 				names.append(property["name"])
 	else:
 		var script := value.get_script() as Script
-		# The declaration roster is shared by instances of this script, and by the
-		# scans of one frame (see `_declared_names_for_this_frame`): scans in a
-		# later frame, including after reloads, read fresh declarations, while
-		# instance hooks above always resolve their own property list.
-		var script_id := script.get_instance_id()
-		if not property_names.has(script_id):
-			var declared: Array[StringName] = []
-			for property in script.get_script_property_list():
-				if int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE:
-					declared.append(property["name"])
-			property_names[script_id] = declared
-		names = property_names[script_id]
+		# The declaration roster is shared by instances of this script. It is
+		# resolved once per scan, so later scans, including after reloads, read
+		# fresh declarations (see `_declared_variable_names`), while instance
+		# hooks above always resolve their own property list.
+		if not property_names.has(script):
+			property_names[script] = _declared_variable_names(script)
+		names = property_names[script]
 	for property_name in names:
 		# Read even scalar getters: they may update later references. Only object
 		# and container values can lead to held identities; skip leaf recursion.
