@@ -828,7 +828,7 @@ func _consolidate_cargo_fitout() -> void:
 	_fitout_consolidation_report = ShipFitoutBatch.consolidate(
 		[get_variant_visual_root(), _walkable_interior],
 		ShipFitoutBatch.PROTECTED_FITOUT_NAMES,
-		get_tree().root if is_inside_tree() else self
+		self
 	)
 
 

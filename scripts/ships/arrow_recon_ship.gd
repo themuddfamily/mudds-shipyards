@@ -770,7 +770,7 @@ func _consolidate_arrow_fitout() -> void:
 	_fitout_consolidation_report = ShipFitoutBatch.consolidate(
 		[_arrow_visual],
 		ShipFitoutBatch.PROTECTED_FITOUT_NAMES,
-		get_tree().root if is_inside_tree() else self
+		self
 	)
 
 

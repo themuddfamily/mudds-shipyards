@@ -2806,7 +2806,7 @@ func _consolidate_halyard_fitout() -> void:
 	_fitout_consolidation_report = ShipFitoutBatch.consolidate(
 		[_halyard_visual, _walkable_interior],
 		ShipFitoutBatch.PROTECTED_FITOUT_NAMES,
-		get_tree().root if is_inside_tree() else self
+		self
 	)
 
 

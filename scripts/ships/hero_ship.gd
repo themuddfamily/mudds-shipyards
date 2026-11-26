@@ -6364,7 +6364,7 @@ func _consolidate_torrent_fitout() -> void:
 	_torrent_fitout_consolidation_report = ShipFitoutBatch.consolidate(
 		[_visual_root],
 		ShipFitoutBatch.PROTECTED_FITOUT_NAMES,
-		get_tree().root if is_inside_tree() else self
+		self
 	)
 
 

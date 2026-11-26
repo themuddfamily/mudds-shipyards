@@ -481,9 +481,21 @@ const PROTECTED_FITOUT_NAMES: Array[String] = [
 ## Roots that are null or already freed are skipped, so a caller can hand over
 ## the compartments it may or may not have built. `protected` names are never
 ## folded, at any depth. `reference_root` is the widest node whose script
-## variables must be scanned before anything is freed; pass the craft itself when
-## it is still detached, or the scene root once it is in the tree. Returns a
-## report with the exact node arithmetic so a caller or test can assert it.
+## variables must be scanned before anything is freed, and whose renderers are
+## counted to decide which meshes are shared stock.
+##
+## Every craft passes **itself**, attached or not. A craft consolidates as the
+## last step of its own build, over renderers that build has just created: the
+## only holders they can have are the craft, its children and the helper objects
+## its variables reach, all of which a scan rooted at the craft visits. Rooting
+## the scan at the scene root instead made every craft re-read every script
+## variable of the whole station (294 ms per craft against 7-12 ms in a finished
+## Main) and made the outcome depend on what else happened to be in the tree,
+## which is exactly what "identical whether parked, in flight or detached"
+## above rules out. A caller that folds renderers something outside its own
+## subtree may already hold must pass a root wide enough to cover that holder.
+## Returns a report with the exact node arithmetic so a caller or test can
+## assert it.
 static func consolidate(
 		roots: Array,
 		protected: Array,
