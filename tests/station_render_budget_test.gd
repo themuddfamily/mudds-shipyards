@@ -81,6 +81,16 @@ func _run() -> void:
 	_check(int(report.merged_sources) == 4 and int(report.merged_triangles) == 4 * 12,
 		"its cell is rebuilt from the casters that stayed put: %d sources" % int(report.merged_sources))
 
+	# Hiding a merged caster is answered at once, not on the next watch pass.
+	bracket.visible = false
+	report = budget.get_report()
+	_check(int(report.released_sources) == 2 and int(report.shadow_chunk_instances) == 1,
+		"a hidden caster is released, and its cell dissolved, in the same frame: %d released, %d instances" % [
+			int(report.released_sources), int(report.shadow_chunk_instances)])
+	world.visible = false
+	world.visible = true
+	_check(int(budget.get_report().released_sources) == 2, "hiding and showing the whole station releases nothing")
+
 	# Freeing the pass hands every caster back and leaves nothing behind.
 	budget.free()
 	_check(crate.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON and is_instance_valid(sealed),

@@ -19,8 +19,8 @@ extends Node3D
 ## positions, so every shadow map receives the same depth; only the number of
 ## draws changes. Each source keeps its `cast_shadow` property and simply stops
 ## casting at the RenderingServer, which is what lets a chunk be dissolved and
-## the source cast for itself again as soon as it is seen to move, hide or be
-## freed. Movers, doors, vehicles, activities, skinned meshes, lettering and
+## the source cast for itself again: in the same frame when it hides or is
+## freed, and within one pass of the rotating watch when it moves. Movers, doors, vehicles, activities, skinned meshes, lettering and
 ## anything that is not plainly opaque are never merged. A source whose mesh
 ## resource is rewritten in place, or whose material turns transparent, keeps
 ## its merged shadow until it next moves or hides: do that to a station piece
@@ -56,7 +56,7 @@ const CELL_METRES: Array[float] = [12.0, 48.0, 192.0]
 const SETTLE_FRAMES := 45
 const REBUILD_DELAY_FRAMES := 30
 const FRAME_BUDGET_USEC := 1500
-const WATCH_SOURCES_PER_FRAME := 16
+const WATCH_SOURCES_PER_FRAME := 32
 
 ## Subtrees whose geometry moves, opens or is replaced at runtime.
 const MOVER_SCRIPT_MARKERS: Array[String] = [
@@ -316,6 +316,10 @@ func _consider_source(source: MeshInstance3D, station_inverse: Transform3D) -> v
 	_source_ids.append(source.get_instance_id())
 	_source_meshes.append(source.mesh.get_instance_id())
 	_source_transforms.append(local)
+	# Hiding and freeing are announced, so they are answered in the same frame;
+	# only a silent transform change waits for the rotating watch.
+	source.visibility_changed.connect(_on_source_changed.bind(index))
+	source.tree_exiting.connect(_on_source_changed.bind(index))
 	for volume in _never_lit:
 		if volume.encloses(bounds):
 			_source_chunks.append(_SOURCE_NEVER_LIT)
@@ -506,12 +510,31 @@ func _watch_step() -> void:
 	var station_inverse := global_transform.affine_inverse()
 	for _step in mini(WATCH_SOURCES_PER_FRAME, _source_ids.size()):
 		_watch_cursor = (_watch_cursor + 1) % _source_ids.size()
-		var chunk := _source_chunks[_watch_cursor]
-		if chunk == _SOURCE_RELEASED or _source_is_unchanged(_watch_cursor, station_inverse):
-			continue
-		_release_source(_watch_cursor)
-		if chunk >= 0 and _chunk_state[chunk] == _CHUNK_BUILT:
-			_dissolve_chunk(chunk)
+		if _source_chunks[_watch_cursor] != _SOURCE_RELEASED \
+				and not _source_is_unchanged(_watch_cursor, station_inverse):
+			_drop_source(_watch_cursor)
+
+
+## A source was hidden, shown or is leaving the tree. The whole station doing
+## so is not a change to any one source: its chunks hide and return with it.
+func _on_source_changed(index: int) -> void:
+	if _source_chunks[index] == _SOURCE_RELEASED or not is_inside_tree() or not is_visible_in_tree():
+		return
+	var source := instance_from_id(_source_ids[index]) as MeshInstance3D
+	if source != null and source.is_inside_tree() and source.is_visible_in_tree() \
+			and not source.is_queued_for_deletion():
+		return
+	var station := get_parent()
+	if source != null and (not station.is_inside_tree() or station.is_queued_for_deletion()):
+		return
+	_drop_source(index)
+
+
+func _drop_source(index: int) -> void:
+	var chunk := _source_chunks[index]
+	_release_source(index)
+	if chunk >= 0 and _chunk_state[chunk] == _CHUNK_BUILT:
+		_dissolve_chunk(chunk)
 
 
 ## Hands every source of `chunk` its own shadow back and queues one rebuild.
