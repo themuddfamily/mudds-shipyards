@@ -36,7 +36,9 @@ extends Node3D
 ## detach/re-add cycle - gets the original synchronous `_ready()`, unchanged.
 
 const LoadingScreenType := preload("res://scripts/ui/loading_screen.gd")
-const SessionDiagnosticFileSinkType := preload("res://scripts/diagnostics/session_diagnostic_file_sink.gd")
+## Loaded on demand: only `--support-export` uses it, and a preload would compile
+## the diagnostic sink and its record types before the first frame of every boot.
+const SESSION_DIAGNOSTIC_FILE_SINK_PATH := "res://scripts/diagnostics/session_diagnostic_file_sink.gd"
 
 const MAIN_SCENE_PATH := "res://scenes/main.tscn"
 ## These three lazy Torrent hull loads account for its cold material stall.
@@ -542,8 +544,12 @@ func _run_early_support_export(export_root: String) -> void:
 	if export_root.is_empty():
 		result = {"accepted": false, "reason": &"support_export_path_missing"}
 	else:
-		var sink := SessionDiagnosticFileSinkType.new("user://diagnostics")
-		result = sink.export_support_bundle_next_generation(export_root)
+		var sink_script := load(SESSION_DIAGNOSTIC_FILE_SINK_PATH) as GDScript
+		if sink_script == null or not sink_script.can_instantiate():
+			result = {"accepted": false, "reason": &"support_export_unavailable"}
+		else:
+			var sink: RefCounted = sink_script.new("user://diagnostics")
+			result = sink.call(&"export_support_bundle_next_generation", export_root)
 	_early_cli_exit_code = 0 if bool(result.get("accepted", false)) else 1
 	print("Support export: %s" % ("completed" if _early_cli_exit_code == 0 else "rejected"))
 	call_deferred("_quit_after_cli_output")
