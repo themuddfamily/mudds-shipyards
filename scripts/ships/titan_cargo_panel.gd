@@ -56,8 +56,10 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not is_instance_valid(custody):
 		return
-	var state := custody.snapshot()
-	_label.text = ("TITAN SUPPLY LOCKER" if loading else "TITAN PARCEL HOLD") + "\nSealed repair kit\nLOCKER %d / 4    TITAN %d / 4\n%s" % [state.locker, state.titan, state.status]
+	# The label shows the two quantities and the status line only. Reading just
+	# those skips the availability proof and the two endpoint-handle copies that
+	# `snapshot()` also assembles, which both panels otherwise repeat every frame.
+	_label.text = ("TITAN SUPPLY LOCKER" if loading else "TITAN PARCEL HOLD") + "\nSealed repair kit\nLOCKER %d / 4    TITAN %d / 4\n%s" % [custody.get_locker_quantity(), custody.get_titan_quantity(), custody.status]
 
 func get_interaction_prompt() -> String:
 	if not is_instance_valid(custody):

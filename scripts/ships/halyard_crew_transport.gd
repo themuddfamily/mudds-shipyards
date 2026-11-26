@@ -4829,7 +4829,7 @@ func _apply_engine_level(engine_level: float, engine_state: StringName) -> void:
 	# Both callers just sampled this state without crossing a callback or mutation.
 	# Reuse that synchronous value instead of rebuilding the full telemetry view.
 	var engine_active := not is_destroyed() and engine_state in [ENGINE_STARTING, ENGINE_ONLINE]
-	var exhaust_profile := get_engine_exhaust_damage_presentation_profile()
+	var exhaust_profile := _get_engine_exhaust_damage_presentation_profile_view()
 	engine_level *= float(exhaust_profile.get("intensity_multiplier", 1.0))
 	var exhaust_geometry := float(exhaust_profile.get("geometry_multiplier", 1.0))
 	for plume in _engine_plumes:

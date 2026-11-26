@@ -5348,7 +5348,7 @@ func _set_interior_operational(enabled: bool) -> void:
 func _update_jovian_presentation(delta: float) -> void:
 	var engine_state := _engine_state
 	var engine_active := not is_destroyed() and engine_state in [ENGINE_STARTING, ENGINE_ONLINE]
-	var exhaust_profile := get_engine_exhaust_damage_presentation_profile()
+	var exhaust_profile := _get_engine_exhaust_damage_presentation_profile_view()
 	var engine_level := 0.0
 	if engine_state == ENGINE_STARTING:
 		engine_level = 0.22 + 0.08 * sin(_elapsed_jovian * 10.0)

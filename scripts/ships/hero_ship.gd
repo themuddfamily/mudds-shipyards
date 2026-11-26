@@ -423,6 +423,9 @@ var _engine_glows: Array[MeshInstance3D] = []
 var _engine_core_glows: Array[MeshInstance3D] = []
 var _engine_lights: Array[OmniLight3D] = []
 var _engine_exhaust_damage_overlay: ShaderMaterial
+var _engine_exhaust_profile_view: Dictionary = {}
+var _engine_exhaust_profile_view_revision := -1
+var _engine_exhaust_profile_view_overlay_allocated := false
 var _engine_exhaust_original_overlays: Dictionary = {}
 var _engine_exhaust_original_light_colors: Dictionary = {}
 var _weapon_component_emitters: Array[MeshInstance3D] = []
@@ -434,6 +437,11 @@ var _weapon_component_damage_overlay: StandardMaterial3D
 var _weapon_component_fallback_mesh: Mesh
 var _weapon_component_fallback_node_count := 0
 var _weapon_component_fallback_mesh_count := 0
+var _weapon_component_profile_view: Dictionary = {}
+var _weapon_component_profile_view_revision := -1
+var _weapon_component_profile_view_emitter_count := -1
+var _weapon_component_profile_view_fallback_node_count := -1
+var _weapon_component_profile_view_fallback_mesh_count := -1
 var _weapon_component_presentation_initialized := false
 var _materials: Dictionary = {}
 var _fire_from_left := true
@@ -472,6 +480,7 @@ var _component_damage: ShipComponentDamage
 ## component mutation permitted while the whole-ship transaction is guarded.
 var _component_damage_owner_capability: RefCounted
 var _last_component_damage_revision := -1
+var _component_repair_nominal_revision := -1
 ## Optional interruption observer only. RepairAuthority retains the reservation
 ## and interruption decision; this binding neither admits repairs nor mutates
 ## hull/component health. Multi-crew variants are also discovered through their
@@ -494,6 +503,7 @@ var _reset_for_reuse_dispatch_active := false
 var _command_source: ShipCommandSource
 var _default_local_command_source: LocalShipInputSource
 var _last_ship_command: ShipCommand = ShipCommandType.neutral()
+var _unpiloted_neutral_command: ShipCommand
 ## Every direct physics effect shares one replay cursor. A command rejected here
 ## becomes neutral before flight, look, fire, barrel roll, audio, camera, or visual
 ## presentation can observe it. Fresh held controls still arrive every physics
@@ -652,13 +662,26 @@ func _physics_process(delta: float) -> void:
 	_impact_cooldown_remaining = maxf(0.0, _impact_cooldown_remaining - delta)
 	# One immutable command is sampled for this entire simulation tick. Flight,
 	# weapon, camera, and presentation consumers all observe the same snapshot.
-	var sampled_command := _sample_ship_command()
-	var direct_command_accepted := _claim_direct_command(sampled_command)
-	var command := (
-		sampled_command
-		if direct_command_accepted
-		else _neutralized_command_snapshot(sampled_command)
-	)
+	var command: ShipCommand
+	var direct_command_accepted := false
+	if _piloted:
+		var sampled_command := _sample_ship_command()
+		direct_command_accepted = _claim_direct_command(sampled_command)
+		command = (
+			sampled_command
+			if direct_command_accepted
+			else _neutralized_command_snapshot(sampled_command)
+		)
+	else:
+		# Nothing samples the source of a craft nobody is flying: every sampler
+		# returns the metadata-free neutral command for it, the direct-command
+		# claim rejects that, and its neutralized snapshot is the same value
+		# again. Parked fleet craft are most of the roster, so they reuse one
+		# retained immutable neutral snapshot instead of allocating two a tick
+		# (and, on the transports, re-reading an access guard whose only effect
+		# is to neutralize a command that is already neutral).
+		_ensure_command_source()
+		command = _get_unpiloted_neutral_command()
 	_last_ship_command = command
 	var camera_changed := (
 		consume_sampled_camera_edges(command)
@@ -917,6 +940,15 @@ func _claim_direct_command(command: ShipCommand) -> bool:
 	_last_direct_command_stream_id = command.stream_id
 	_last_direct_command_sequence = command.sequence
 	return true
+
+
+## The one neutral snapshot an unpiloted tick publishes. `ShipCommand` exposes
+## no mutator, so retaining it is indistinguishable from the fresh
+## `ShipCommand.neutral()` each such tick used to allocate.
+func _get_unpiloted_neutral_command() -> ShipCommand:
+	if _unpiloted_neutral_command == null:
+		_unpiloted_neutral_command = ShipCommandType.neutral()
+	return _unpiloted_neutral_command
 
 
 func _neutralized_command_snapshot(command: ShipCommand) -> ShipCommand:
@@ -5651,7 +5683,7 @@ func _update_presentation(delta: float, command: ShipCommand) -> void:
 			if _camera.global_basis != optical_basis:
 				_camera.global_basis = optical_basis
 	var engine_level := 0.0
-	var exhaust_profile := get_engine_exhaust_damage_presentation_profile()
+	var exhaust_profile := _get_engine_exhaust_damage_presentation_profile_view()
 	if _engine_state == ENGINE_STARTING:
 		# Reduced flash holds the spool-up glow steady instead of a 2.9 Hz pulse.
 		engine_level = 0.25 if _is_engine_glow_reduced_flash() else (
@@ -5798,8 +5830,26 @@ func _sync_component_damage(delta: float) -> void:
 		return
 	if _component_damage == null or not _component_damage.is_configured():
 		return
-	_component_damage.tick_repair(delta, _landed and not _destroyed and not _landing_active)
 	var revision := _component_damage.get_revision()
+	# `tick_repair()` changes nothing unless repair is authorized and at least
+	# one component is below nominal. Every integrity change advances the
+	# model's revision, so a roster measured fully nominal stays nominal - and
+	# the call stays a no-op for any delta - until that revision moves. An
+	# intact parked craft therefore stops walking its whole roster every tick.
+	if (
+		_landed and not _destroyed and not _landing_active
+		and revision != _component_repair_nominal_revision
+	):
+		var repair_report := _component_damage.tick_repair(delta, true)
+		revision = _component_damage.get_revision()
+		# Measure the roster itself: a sub-resolution step also reports
+		# `already_nominal` while a component is still short of whole.
+		_component_repair_nominal_revision = (
+			revision
+			if not bool(repair_report.get("accepted", false))
+				and _component_damage.get_worst_integrity() >= 1.0
+			else -1
+		)
 	if revision == _last_component_damage_revision:
 		return
 	_last_component_damage_revision = revision
@@ -8515,6 +8565,29 @@ func _sync_variant_engine_presentation_immediately() -> void:
 ## Presentation-only grading of the existing propulsion output. Component
 ## integrity remains owned by ShipComponentDamage and actual thrust continues to
 ## use `_get_damage_engine_multiplier()` in the flight integrator.
+## Read-only view of `get_engine_exhaust_damage_presentation_profile()` for the
+## per-tick presentation passes, which consult it several times a tick on every
+## craft and never keep or edit it. The profile is a pure function of the
+## component model's state and of whether the overlay material exists; the model
+## advances its revision on every state change, so the retained dictionary is
+## reused until either moves. Callers must not mutate or retain the result -
+## anything that hands a profile out uses the public function instead.
+func _get_engine_exhaust_damage_presentation_profile_view() -> Dictionary:
+	if _component_damage == null:
+		return get_engine_exhaust_damage_presentation_profile()
+	var revision := _component_damage.get_revision()
+	var overlay_allocated := _engine_exhaust_damage_overlay != null
+	if (
+		revision != _engine_exhaust_profile_view_revision
+		or overlay_allocated != _engine_exhaust_profile_view_overlay_allocated
+		or _engine_exhaust_profile_view.is_empty()
+	):
+		_engine_exhaust_profile_view = get_engine_exhaust_damage_presentation_profile()
+		_engine_exhaust_profile_view_revision = revision
+		_engine_exhaust_profile_view_overlay_allocated = overlay_allocated
+	return _engine_exhaust_profile_view
+
+
 func get_engine_exhaust_damage_presentation_profile() -> Dictionary:
 	var integrity := 1.0
 	var authoritative_state := ShipComponentDamage.ComponentState.NOMINAL
@@ -8636,6 +8709,36 @@ func _ensure_engine_exhaust_damage_overlay() -> void:
 ## Static, authority-free grade for the weaker of the two wing-mounted weapon
 ## sections. HeroShip's existing fire-status and dispatch methods remain the
 ## only firing authority; this snapshot only drives retained emitter geometry.
+## Read-only per-tick view of `get_weapon_component_presentation_profile()`,
+## retained under the same contract as the exhaust view above: the profile is a
+## pure function of the component model's state (one revision per change) and
+## of the three retained-emitter counts it reports.
+func _get_weapon_component_presentation_profile_view() -> Dictionary:
+	if _component_damage == null:
+		return get_weapon_component_presentation_profile()
+	var revision := _component_damage.get_revision()
+	var emitter_count := _weapon_component_emitters.size()
+	if (
+		revision != _weapon_component_profile_view_revision
+		or emitter_count != _weapon_component_profile_view_emitter_count
+		or _weapon_component_fallback_node_count
+			!= _weapon_component_profile_view_fallback_node_count
+		or _weapon_component_fallback_mesh_count
+			!= _weapon_component_profile_view_fallback_mesh_count
+		or _weapon_component_profile_view.is_empty()
+	):
+		_weapon_component_profile_view = get_weapon_component_presentation_profile()
+		_weapon_component_profile_view_revision = revision
+		_weapon_component_profile_view_emitter_count = emitter_count
+		_weapon_component_profile_view_fallback_node_count = (
+			_weapon_component_fallback_node_count
+		)
+		_weapon_component_profile_view_fallback_mesh_count = (
+			_weapon_component_fallback_mesh_count
+		)
+	return _weapon_component_profile_view
+
+
 func get_weapon_component_presentation_profile() -> Dictionary:
 	var integrity := 1.0
 	var authoritative_state := ShipComponentDamage.ComponentState.NOMINAL
@@ -8723,7 +8826,7 @@ func _sync_weapon_component_presentation() -> void:
 	_ensure_weapon_component_emitters()
 	if _weapon_component_emitters.is_empty():
 		return
-	var profile := get_weapon_component_presentation_profile()
+	var profile := _get_weapon_component_presentation_profile_view()
 	var stage := StringName(profile.get("stage", &"nominal"))
 	var geometry_multiplier := float(profile.get("geometry_multiplier", 1.0))
 	var intensity_multiplier := float(profile.get("intensity_multiplier", 1.0))

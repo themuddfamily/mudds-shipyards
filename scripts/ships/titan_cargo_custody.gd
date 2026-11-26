@@ -156,6 +156,15 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and is_instance_valid(_sealed_holder):
 		_sealed_holder.free()
 
+## The two quantities `snapshot()` reports, without its availability proof.
+func get_locker_quantity() -> int:
+	return authority.get_quantity(locker_handle, ITEM) if is_instance_valid(authority) else -1
+
+
+func get_titan_quantity() -> int:
+	return authority.get_quantity(ship_handle, ITEM) if is_instance_valid(authority) else -1
+
+
 func snapshot() -> Dictionary:
 	return {"available": is_available(), "locker": authority.get_quantity(locker_handle, ITEM) if is_instance_valid(authority) else -1,
 		"titan": authority.get_quantity(ship_handle, ITEM) if is_instance_valid(authority) else -1, "status": status,

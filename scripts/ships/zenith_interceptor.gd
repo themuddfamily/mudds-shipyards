@@ -5271,7 +5271,7 @@ static func _transformed_aabb(source: AABB, transform_value: Transform3D) -> AAB
 func _update_zenith_engine_presentation(delta: float) -> void:
 	var engine_state := _engine_state
 	var active := not is_destroyed() and engine_state in [ENGINE_STARTING, ENGINE_ONLINE]
-	var exhaust_profile := get_engine_exhaust_damage_presentation_profile()
+	var exhaust_profile := _get_engine_exhaust_damage_presentation_profile_view()
 	var target_level := 0.0
 	if engine_state == ENGINE_STARTING:
 		target_level = 0.28
