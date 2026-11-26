@@ -53,7 +53,6 @@ var _destination_text := ""
 var _phase_text := ""
 var _phase_index := 0
 var _phase_count := 0
-var _elapsed := 0.0
 var _dismissed := false
 var _backdrop: TextureRect
 var _backdrop_fade_remaining := 0.0
@@ -239,9 +238,11 @@ func _process(delta: float) -> void:
 	if _reduced_motion:
 		_caret.modulate.a = 1.0
 		return
-	_elapsed += delta
-	# A soft two-state caret, not a spinner that implies progress of its own.
-	_caret.modulate.a = 0.35 + 0.65 * (0.5 + 0.5 * sin(TAU * _elapsed / CARET_PERIOD_SECONDS))
+	# A soft two-state caret, not a spinner that implies progress of its own. It
+	# runs on the wall clock: `delta` is clamped to the physics steps an iteration
+	# ran, so across a long construction chunk it would slow the pulse to a crawl.
+	var seconds := Time.get_ticks_msec() / 1000.0
+	_caret.modulate.a = 0.35 + 0.65 * (0.5 + 0.5 * sin(TAU * seconds / CARET_PERIOD_SECONDS))
 
 
 func _advance_backdrop_fade(delta: float) -> void:
