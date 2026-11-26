@@ -1011,6 +1011,10 @@ func _add_cabin_skin(parent: Node3D, label: String, faces: PackedVector3Array) -
 func _cut_cabin_opening(owner: MeshInstance3D, opening: AABB = CABIN_VOID) -> void:
 	var result := ArrayMesh.new()
 	var owner_to_ship := global_transform.affine_inverse() * owner.global_transform
+	# Constant for the whole cut; it used to be inverted again for every vertex.
+	var ship_to_owner := owner_to_ship.affine_inverse()
+	var is_transition := owner.name == &"CockpitPressureTransition"
+	var is_starboard_sidewall := owner.name == &"StarboardSidewall"
 	for surface_index in owner.mesh.get_surface_count():
 		var arrays := owner.mesh.surface_get_arrays(surface_index)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -1021,43 +1025,79 @@ func _cut_cabin_opening(owner: MeshInstance3D, opening: AABB = CABIN_VOID) -> vo
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 		tool.set_material(owner.get_active_material(surface_index))
 		var emitted := 0
-		var count := indices.size() if not indices.is_empty() else vertices.size()
+		var indexed := not indices.is_empty()
+		var count := indices.size() if indexed else vertices.size()
 		for offset in range(0, count, 3):
-			var polygon: Array[Dictionary] = []
-			for edge in 3:
-				var index := indices[offset + edge] if not indices.is_empty() else offset + edge
-				polygon.append({"point": owner_to_ship * vertices[index], "normal": normals[index], "uv": uvs[index]})
-			var pieces: Array = [polygon]
-			var triangle_bounds := AABB(polygon[0].point, Vector3.ZERO).expand(polygon[1].point).expand(polygon[2].point)
+			var first := indices[offset] if indexed else offset
+			var second := indices[offset + 1] if indexed else offset + 1
+			var third := indices[offset + 2] if indexed else offset + 2
+			var first_point := owner_to_ship * vertices[first]
+			var second_point := owner_to_ship * vertices[second]
+			var third_point := owner_to_ship * vertices[third]
+			var triangle_bounds := AABB(first_point, Vector3.ZERO).expand(second_point).expand(third_point)
 			# Preserve triangles outside the opening intact; splitting those at the
 			# infinite cut planes creates needless slivers in the exterior finish.
-			if triangle_bounds.intersects(opening):
-				pieces = []
-				var remaining := polygon
-				for plane in [[0, opening.position.x, true], [0, opening.end.x, false], [2, opening.position.z, true], [2, opening.end.z, false]]:
-					pieces.append(_clip_cabin_polygon(remaining, plane[0], plane[1], plane[2], false))
-					remaining = _clip_cabin_polygon(remaining, plane[0], plane[1], plane[2], true)
+			# They are most of every part, so they are emitted straight from the
+			# source arrays without the per-corner records the clipper works on.
+			if not triangle_bounds.intersects(opening):
+				var whole_area := (second_point - first_point).cross(third_point - first_point)
+				if whole_area.length_squared() <= 0.000000000001:
+					continue
+				_emit_cabin_vertex(tool, normals[first], uvs[first], first_point, opening,
+					is_transition, is_starboard_sidewall, ship_to_owner)
+				_emit_cabin_vertex(tool, normals[second], uvs[second], second_point, opening,
+					is_transition, is_starboard_sidewall, ship_to_owner)
+				_emit_cabin_vertex(tool, normals[third], uvs[third], third_point, opening,
+					is_transition, is_starboard_sidewall, ship_to_owner)
+				emitted += 3
+				continue
+			var polygon: Array[Dictionary] = [
+				{"point": first_point, "normal": normals[first], "uv": uvs[first]},
+				{"point": second_point, "normal": normals[second], "uv": uvs[second]},
+				{"point": third_point, "normal": normals[third], "uv": uvs[third]},
+			]
+			var pieces: Array = []
+			var remaining := polygon
+			for plane in [[0, opening.position.x, true], [0, opening.end.x, false], [2, opening.position.z, true], [2, opening.end.z, false]]:
+				pieces.append(_clip_cabin_polygon(remaining, plane[0], plane[1], plane[2], false))
+				remaining = _clip_cabin_polygon(remaining, plane[0], plane[1], plane[2], true)
 			for piece in pieces:
 				for triangle in range(1, piece.size() - 1):
 					var area: Vector3 = (piece[triangle].point - piece[0].point).cross(piece[triangle + 1].point - piece[0].point)
 					if area.length_squared() <= 0.000000000001:
 						continue
 					for item: Dictionary in [piece[0], piece[triangle], piece[triangle + 1]]:
-						tool.set_normal(item.normal)
-						tool.set_uv(item.uv)
-						var point: Vector3 = item.point
-						if owner.name == &"CockpitPressureTransition" and point.y >= CABIN_FLOOR_Y and point.y < 1.4 \
-								and point.x >= opening.position.x - 0.0001 and point.x <= opening.end.x + 0.0001 \
-								and point.z >= opening.position.z - 0.0001 and point.z <= opening.end.z + 0.0001:
-							point.y = CABIN_FLOOR_Y
-						if owner.name == &"StarboardSidewall" and absf(point.z - opening.position.z) < 0.00001 and is_equal_approx(point.y, 1.40):
-							point.y = CABIN_FLOOR_Y
-						tool.add_vertex(owner_to_ship.affine_inverse() * point)
+						_emit_cabin_vertex(tool, item.normal, item.uv, item.point, opening,
+							is_transition, is_starboard_sidewall, ship_to_owner)
 						emitted += 1
 		if emitted > 0:
 			tool.generate_tangents()
 			tool.commit(result)
 	owner.mesh = result
+
+
+## One cut-skin vertex, with the two authored seams that settle onto the cabin
+## floor, carried back into the owning part's frame.
+func _emit_cabin_vertex(
+		tool: SurfaceTool,
+		normal: Vector3,
+		uv: Vector2,
+		ship_point: Vector3,
+		opening: AABB,
+		is_transition: bool,
+		is_starboard_sidewall: bool,
+		ship_to_owner: Transform3D
+	) -> void:
+	tool.set_normal(normal)
+	tool.set_uv(uv)
+	var point := ship_point
+	if is_transition and point.y >= CABIN_FLOOR_Y and point.y < 1.4 \
+			and point.x >= opening.position.x - 0.0001 and point.x <= opening.end.x + 0.0001 \
+			and point.z >= opening.position.z - 0.0001 and point.z <= opening.end.z + 0.0001:
+		point.y = CABIN_FLOOR_Y
+	if is_starboard_sidewall and absf(point.z - opening.position.z) < 0.00001 and is_equal_approx(point.y, 1.40):
+		point.y = CABIN_FLOOR_Y
+	tool.add_vertex(ship_to_owner * point)
 
 
 func _clip_cabin_polygon(polygon: Array[Dictionary], axis: int, limit: float, greater: bool, inside: bool) -> Array[Dictionary]:

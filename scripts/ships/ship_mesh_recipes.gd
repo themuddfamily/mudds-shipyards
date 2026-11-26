@@ -25,9 +25,10 @@ extends RefCounted
 ## against the kept one, which is how `tests/ship_mesh_recipe_cache_test.gd`
 ## proves that for the whole fleet.
 
-## Upper bound on kept vertices (about 48 bytes each). Overflow clears the cache,
-## which only costs a rebuild.
-const VERTEX_LIMIT := 1_500_000
+## Upper bound on kept vertices (about 48 bytes each, so roughly 29 MiB).
+## Main's whole fleet keeps 285 recipes and 238,884 vertices, about 11 MiB.
+## Overflow clears the cache, which only costs a rebuild.
+const VERTEX_LIMIT := 600_000
 
 static var _payloads: Dictionary = {}
 static var _kept_vertices := 0
