@@ -213,8 +213,13 @@ const SERVICE_LOCAL_BOUNDS := {
 ## piece responsible is `CargoCraneMast`, the cantilever crane's off-pad column,
 ## which carries no collider. Every structural collider on both pads now sits
 ## inside the 28 x 42 m footprint with 0.10 m to spare.
+##
+## Open-decks pass: Dock 04 drops 32.0 -> 30.5 m (it measures 30.75 m) because
+## its two container stacks left the trunk-side strip for the outboard roller
+## line, so nothing reaches pad-local x +13.9 any more. That reach was the wall
+## between the pad and the trunk, and removing it is the point of the move.
 const SERVICE_READABLE_WIDTHS := {
-	&"dock_04_cargo": 32.0,
+	&"dock_04_cargo": 30.5,
 	&"dock_05_bomber": 31.0,
 	&"dock_06_interceptor": 27.5,
 }
@@ -360,19 +365,23 @@ const LAUNCH_FRAME_HEADER_POSITION := Vector3(0.0, 10.0, -16.0)
 ## the same clearance contracts, from the same box primitive and the same four
 ## per-pad materials, by using the space each pad actually owns.
 ##
-## Dock 04 keeps the 3 x 3.6 x 4 container, and now stows seven of them: two
-## three-high stacks on the starboard strip (broken around `CargoTrunkLeg`
-## exactly as before) and one on the roller line under the crane, which is why
-## the crane hoist moved out to that container and grew into a reachable lifting
-## line instead of a stub 5 m above nothing.
+## Dock 04 keeps the 3 x 3.6 x 4 container, and stows seven of them on the
+## outboard roller line: one under the crane, which is why the crane hoist moved
+## out to that container and grew into a reachable lifting line, and two stacks
+## of three beside it. The two stacks used to stand on the starboard strip, the
+## 4 m between the comb trunk's edge and Dock 04's landing clearance, where they
+## walled the pad off from the trunk and left a 1.6 m gap at `CargoTrunkLeg` as
+## the only way in. On the roller line they sit 0.5 m outboard of the landing
+## clearance, rest on the rollers at the same height as the crane's container,
+## and leave the trunk edge open for its whole shared 13.4 m.
 const CARGO_CONTAINER_SIZE := Vector3(3.0, 3.6, 4.0)
 const CARGO_CONTAINER_TRANSFORMS: Array[Transform3D] = [
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, -4.0)),
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 0.3)),
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 5.4, -1.85)),
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 8.6)),
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 12.9)),
-	Transform3D(Basis.IDENTITY, Vector3(12.4, 5.4, 10.75)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, -2.6)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 1.7)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 6.7, -0.45)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 6.1)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 10.4)),
+	Transform3D(Basis.IDENTITY, Vector3(-12.0, 6.7, 8.25)),
 	Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, -7.0)),
 ]
 ## Which `FreightContainerKit.OPERATORS` livery each of the seven wears. Authored
@@ -408,8 +417,10 @@ const CARGO_APRON_KIT: Array[Dictionary] = [
 	{"name": "RollerStand03", "position": Vector3(-12.0, 1.0, 7.0), "size": Vector3(2.2, 0.6, 1.4)},
 	{"name": "ManifestPylon", "position": Vector3(-12.0, 1.2, -12.5), "size": Vector3(1.0, 2.4, 1.0)},
 	{"name": "ManifestPlate", "position": Vector3(-12.0, 3.6, -12.5), "size": Vector3(0.3, 2.4, 5.4)},
-	{"name": "YardKerbSouth", "position": Vector3(10.45, 0.25, -1.0), "size": Vector3(0.7, 0.5, 11.0)},
-	{"name": "YardKerbNorth", "position": Vector3(10.45, 0.25, 10.75), "size": Vector3(0.7, 0.5, 8.5)},
+	# Flush yard lines rather than 0.5 m kerbs: with the stacks moved outboard
+	# nothing stands behind them, and a kerb along the trunk edge is a wall.
+	{"name": "YardKerbSouth", "position": Vector3(10.45, 0.025, -1.0), "size": Vector3(0.7, 0.05, 11.0)},
+	{"name": "YardKerbNorth", "position": Vector3(10.45, 0.025, 10.75), "size": Vector3(0.7, 0.05, 8.5)},
 	{"name": "ApronThresholdBeam", "position": Vector3(0.0, 0.3, 17.6), "size": Vector3(24.0, 0.6, 1.6)},
 ]
 ## Thin emissive cues, all of them carried on a piece of the kit above rather
@@ -417,19 +428,19 @@ const CARGO_APRON_KIT: Array[Dictionary] = [
 ## stripes hanging in vacuum. They share the pad's existing marker material, so
 ## they dim with the berth exactly as the crane hoist and the launch rails do.
 const CARGO_APRON_MARKINGS: Array[Dictionary] = [
-	{"name": "YardLaneLightSouth", "position": Vector3(10.45, 0.62, -1.0), "size": Vector3(0.4, 0.24, 11.0)},
-	{"name": "YardLaneLightNorth", "position": Vector3(10.45, 0.62, 10.75), "size": Vector3(0.4, 0.24, 8.5)},
-	{"name": "StackLampSouth", "position": Vector3(12.4, 7.32, -1.85), "size": Vector3(2.2, 0.24, 3.0)},
-	{"name": "StackLampNorth", "position": Vector3(12.4, 7.32, 10.75), "size": Vector3(2.2, 0.24, 3.0)},
+	{"name": "YardLaneLightSouth", "position": Vector3(10.45, 0.065, -1.0), "size": Vector3(0.4, 0.03, 11.0)},
+	{"name": "YardLaneLightNorth", "position": Vector3(10.45, 0.065, 10.75), "size": Vector3(0.4, 0.03, 8.5)},
+	{"name": "StackLampSouth", "position": Vector3(-12.0, 8.62, -0.45), "size": Vector3(2.2, 0.24, 3.0)},
+	{"name": "StackLampNorth", "position": Vector3(-12.0, 8.62, 8.25), "size": Vector3(2.2, 0.24, 3.0)},
 	{"name": "ApronBeamLightOutboard", "position": Vector3(-13.3, 1.22, 0.0), "size": Vector3(0.45, 0.24, 24.0)},
 	{"name": "ApronBeamLightInboard", "position": Vector3(-10.7, 1.22, 0.0), "size": Vector3(0.45, 0.24, 24.0)},
 	{"name": "ManifestBacklight", "position": Vector3(-11.79, 2.55, -12.5), "size": Vector3(0.12, 0.25, 5.0)},
-	{"name": "ContainerMark00", "position": Vector3(10.88, 3.0, -4.0), "size": Vector3(0.1, 0.35, 3.2)},
-	{"name": "ContainerMark01", "position": Vector3(10.88, 3.0, 0.3), "size": Vector3(0.1, 0.35, 3.2)},
-	{"name": "ContainerMark02", "position": Vector3(10.88, 6.6, -1.85), "size": Vector3(0.1, 0.35, 3.2)},
-	{"name": "ContainerMark03", "position": Vector3(10.88, 3.0, 8.6), "size": Vector3(0.1, 0.35, 3.2)},
-	{"name": "ContainerMark04", "position": Vector3(10.88, 3.0, 12.9), "size": Vector3(0.1, 0.35, 3.2)},
-	{"name": "ContainerMark05", "position": Vector3(10.88, 6.6, 10.75), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark00", "position": Vector3(-10.48, 4.3, -2.6), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark01", "position": Vector3(-10.48, 4.3, 1.7), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark02", "position": Vector3(-10.48, 7.9, -0.45), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark03", "position": Vector3(-10.48, 4.3, 6.1), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark04", "position": Vector3(-10.48, 4.3, 10.4), "size": Vector3(0.1, 0.35, 3.2)},
+	{"name": "ContainerMark05", "position": Vector3(-10.48, 7.9, 8.25), "size": Vector3(0.1, 0.35, 3.2)},
 	{"name": "ThresholdChevronPortInner", "position": Vector3(-4.0, 0.72, 17.6), "size": Vector3(8.0, 0.24, 0.8), "rotation_degrees": Vector3(0.0, 20.0, 0.0)},
 	{"name": "ThresholdChevronStarboardInner", "position": Vector3(4.0, 0.72, 17.6), "size": Vector3(8.0, 0.24, 0.8), "rotation_degrees": Vector3(0.0, -20.0, 0.0)},
 	{"name": "ThresholdChevronPortOuter", "position": Vector3(-2.6, 0.72, 19.4), "size": Vector3(5.0, 0.24, 0.8), "rotation_degrees": Vector3(0.0, 20.0, 0.0)},

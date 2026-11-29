@@ -74,7 +74,7 @@ func _test_integration_audit(world: ShipyardWorld, module: FleetDockComb) -> voi
 	if connector != null:
 		var connector_bodies := connector.find_children("*", "StaticBody3D", true, false)
 		var connector_meshes := connector.find_children("*", "MeshInstance3D", true, false)
-		_check(connector_bodies.size() == 3 and connector_meshes.size() == 3, "connector has one visible collision-backed deck and exactly two visible rails")
+		_check(connector_bodies.size() == 2 and connector_meshes.size() == 2, "connector has one visible collision-backed deck and one short visible rail over the operations-room slot")
 
 
 func _test_continuous_physical_route(world: ShipyardWorld, module: FleetDockComb) -> void:

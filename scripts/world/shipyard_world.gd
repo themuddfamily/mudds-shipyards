@@ -437,7 +437,7 @@ const HALYARD_APRON_RUNG_MAX_X := 38.8
 ## thickness, so the twelve-metre threshold still read as a rectangular slab.
 ## A broad plan radius makes the gateway visible during normal traversal while
 ## leaving the full legacy collider and route-support envelope unchanged.
-const FLEET_DOCK_CONNECTOR_DECK_SIZE := Vector3(12.5, 0.64, 3.6)
+const FLEET_DOCK_CONNECTOR_DECK_SIZE := Vector3(12.5, 0.64, 5.15)
 const FLEET_DOCK_CONNECTOR_CORNER_RADIUS := 0.72
 const FLEET_DOCK_CONNECTOR_CURVE_SEGMENTS := 4
 ## Habitat's world-facing pressure facade keeps its component-owned body,
@@ -1657,7 +1657,7 @@ const PROTECTED_DRESSING_NAMES: Array[String] = [
 	"DispatchScreen03", "DispatchSeat01", "DispatchSeat02", "DispatchSeat03", "DispatchStool01",
 	"DispatchStool02", "DispatchStool03", "DisplayDataBand", "DockPlotTable", "DockStatusBoard",
 	"DockStatusField", "DrumFlange", "DrumFlange2", "DrumPlinth", "DunnageSkipBand", "DutyLogLeaf",
-	"FleetDockCombConnectorPortRail", "FleetDockCombConnectorStarboardRail",
+	"FleetDockCombConnectorPortRail",
 	"FleetRegistryTerminal", "FootPad", "FootPad2", "FootPad3", "FootPad4", "ForwardCowl",
 	"FrontWallPort", "FrontWallStarboard", "GalleyDispenserLens", "GalleyDoor01", "GalleyDoor02",
 	"GalleyDoor03", "GalleyDoor04", "GalleyPan", "GalleyTapLever", "GalleyTaskHousing",
@@ -3399,7 +3399,7 @@ func get_fleet_dock_comb_integration_audit_report() -> Dictionary:
 		"bulwark_berth_transform": bulwark_berth.global_transform if is_instance_valid(bulwark_berth) else Transform3D.IDENTITY,
 		"bulwark_berth_id": BULWARK_FLEET_DOCK_BERTH_ID,
 		"bulwark_ship_id": &"bulwark_heavy_gunship",
-		"connector_local_bounds": AABB(Vector3(-0.25, 3.56, 66.5), Vector3(12.5, 1.94, 3.6)),
+		"connector_local_bounds": AABB(Vector3(-0.25, 3.56, 65.55), Vector3(12.5, 1.94, 5.15)),
 		"assigned_docks": assigned_docks.duplicate(true),
 		"deferred_docks": deferred_docks.duplicate(true),
 		"component": module_audit.duplicate(true),
@@ -7256,8 +7256,12 @@ func _build_architecture() -> void:
 	# The B2-bounded comb is mounted beyond the Aft upper deck rather than across
 	# any live landing volume. This short, visibly modelled bridge is the complete
 	# pedestrian connection—there is no hidden slab beneath the module's large
-	# open voids. Its 1.54/1.38 m guarded mouth is intentionally narrower than the
-	# 2.3 m tug; Fleet Dock is connected for walking circulation, not vehicle use.
+	# open voids. It spans z 65.55 ... 70.7: its north edge stands 4 cm off the
+	# operations room's window wall, whose 0.55 m cap is the parapet there, and
+	# its south edge meets Dock 04's landing deck flush, so the Aft upper deck,
+	# the trunk and Dock 04 read as one floor instead of a 3.6 m railed corridor.
+	# The only drop left is the slot east of the operations room, x 10.8 ... 12.25,
+	# which keeps a short rail.
 	var fleet_comb_connector := Node3D.new()
 	fleet_comb_connector.name = "FleetDockCombConnector"
 	fleet_comb_connector.set_meta("evidence_status", &"modern_interpretation")
@@ -7266,7 +7270,7 @@ func _build_architecture() -> void:
 	_rounded_fleet_connector_deck(
 		fleet_comb_connector,
 		"FleetDockCombConnectorDeck",
-		Vector3(6.0, 3.88, 68.3),
+		Vector3(6.0, 3.88, 68.125),
 		FLEET_DOCK_CONNECTOR_DECK_SIZE,
 		_materials["deck_light"],
 		FLEET_DOCK_CONNECTOR_CORNER_RADIUS,
@@ -7275,15 +7279,8 @@ func _build_architecture() -> void:
 	_box(
 		fleet_comb_connector,
 		"FleetDockCombConnectorPortRail",
-		Vector3(6.0, 4.85, 66.5),
-		Vector3(12.5, 1.3, 0.16),
-		_materials["ivory"]
-	)
-	_box(
-		fleet_comb_connector,
-		"FleetDockCombConnectorStarboardRail",
-		Vector3(6.0, 4.85, 70.1),
-		Vector3(12.5, 1.3, 0.16),
+		Vector3(11.525, 4.85, 65.63),
+		Vector3(1.45, 1.3, 0.16),
 		_materials["ivory"]
 	)
 

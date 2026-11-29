@@ -143,7 +143,7 @@ func _test_service_presentations(berths: Node3D, audit: Dictionary) -> void:
 		"three logical pads and six honest routes freeze at 32 renderers, 29 resources, 117 descendants, six exact walkable boxes, four landing decks and 36 service-structure colliders"
 	)
 	var expected_bounds: Array[AABB] = [
-		AABB(Vector3(-18.75, 0.0, -15.2), Vector3(32.65, 12.0, 35.830929)),
+		AABB(Vector3(-18.75, 0.0, -15.2), Vector3(30.75, 12.0, 35.830929)),
 		AABB(Vector3(-19.5, 0.0, -19.0), Vector3(31.5, 11.0, 17.0)),
 		AABB(Vector3(-13.9, 0.0, -20.3), Vector3(27.8, 10.8, 40.95)),
 	]
@@ -251,7 +251,7 @@ func _test_service_presentations(berths: Node3D, audit: Dictionary) -> void:
 	) as MultiMeshInstance3D
 	if cargo_container_batch == null:
 		return
-	cargo_container_batch.position = Vector3(-18.0, 0.0, 0.0)
+	cargo_container_batch.position = Vector3(18.0, 0.0, 0.0)
 	var clearance_drift: Dictionary = berths.call("get_service_presentation_audit")
 	_check(
 		not bool(clearance_drift.valid)
@@ -289,12 +289,12 @@ func _test_cargo_container_batch(berths: Node3D, audit: Dictionary) -> void:
 	var container_mesh := batch.multimesh.mesh as ArrayMesh \
 		if batch != null and batch.multimesh != null else null
 	var expected_transforms: Array[Transform3D] = [
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, -4.0)),
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 0.3)),
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 5.4, -1.85)),
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 8.6)),
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 1.8, 12.9)),
-		Transform3D(Basis.IDENTITY, Vector3(12.4, 5.4, 10.75)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, -2.6)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 1.7)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 6.7, -0.45)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 6.1)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, 10.4)),
+		Transform3D(Basis.IDENTITY, Vector3(-12.0, 6.7, 8.25)),
 		Transform3D(Basis.IDENTITY, Vector3(-12.0, 3.1, -7.0)),
 	]
 	var authored_transforms := batch.get_meta(&"authored_instance_transforms", []) as Array \

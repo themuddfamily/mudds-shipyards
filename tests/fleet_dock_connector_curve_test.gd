@@ -64,8 +64,8 @@ func _test_curved_geometry(world: ShipyardWorld) -> void:
 			ShipyardWorld.FLEET_DOCK_CONNECTOR_DECK_SIZE
 		)
 		and shape.size.is_equal_approx(ShipyardWorld.FLEET_DOCK_CONNECTOR_DECK_SIZE)
-		and deck.position.is_equal_approx(Vector3(6.0, 3.88, 68.3)),
-		"rounded render bounds, placement and box collider preserve the exact 12.5 x 0.64 x 3.6 m route envelope"
+		and deck.position.is_equal_approx(Vector3(6.0, 3.88, 68.125)),
+		"rounded render bounds, placement and box collider preserve the exact 12.5 x 0.64 x 5.15 m route envelope"
 	)
 	var established_deck := world.get_node_or_null(
 		^"ExposedDockLattice/AftModuleConnector/Mesh"
@@ -81,12 +81,12 @@ func _test_curved_geometry(world: ShipyardWorld) -> void:
 		established_deck != null
 		and visual.material_override == established_deck.material_override
 		and deck.get_child_count() == 2
-		and connector.find_children("*", "", true, false).size() == 9
-		and connector_bodies.size() == 3
-		and connector_meshes.size() == 3
-		and connector_shapes.size() == 3
-		and connector_submissions == 3,
-		"the gateway keeps deck-light material and the 9-node, 3-body/shape/renderer, 3-submission census"
+		and connector.find_children("*", "", true, false).size() == 6
+		and connector_bodies.size() == 2
+		and connector_meshes.size() == 2
+		and connector_shapes.size() == 2
+		and connector_submissions == 2,
+		"the gateway keeps deck-light material and the 6-node, 2-body/shape/renderer, 2-submission census"
 	)
 	_check(
 		deck.collision_layer == PhysicsLayers.WORLD
