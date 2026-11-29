@@ -1,0 +1,57 @@
+Mudd's Shipyards — Windows test checkpoint 0c5c373 — 2026-11-29
+Source: 0c5c3739f (main, exported from an isolated clean checkout)
+Engine: Godot 4.7.1, Windows x86_64 release, embedded game payload.
+
+What changed since a8dee8a (rest of the open-decks pass)
+- Dock 04 (cargo hauler): the two container stacks that walled the pad off
+  from the trunk now stand on the outboard roller line beside the container
+  under the crane. The low kerbs behind them are now flush painted lines. The
+  whole edge between the trunk and Dock 04 is open, where before the only way
+  in was a 1.6 m gap.
+- The bridge from the Aft upper deck to the trunk is 5.15 m wide instead of
+  3.6 m. It meets Dock 04's deck directly, so its two long railings are gone;
+  a short rail remains over the one drop, beside the operations room.
+
+Included from a8dee8a: Dock 05's 7.5 x 16 m apron in place of the 1 m plank,
+light-grey landing decks on Docks 04/05/06, and flat painted lane edges.
+
+Left as is, on purpose
+- Dock 06's trunk edge was already open for about 16 m. Its rails and kerbs
+  are further out, in its launch lane, so moving them would risk take-off
+  for little gain.
+- The operations-room roof is 0.8 m above the upper deck, so it was not
+  turned into a terrace; that would need a ramp or a lower ceiling inside
+  the room.
+
+What to check
+- Walk from the Aft upper deck east onto the trunk and turn south into Dock 04.
+  It should feel like one open floor.
+- Board the cargo hauler on foot and take off. The containers are outboard
+  of its landing area and lane, so parking, boarding and take-off are meant
+  to be unchanged.
+
+Validation
+- These pass: fleet_expansion_berths, fleet_expansion_berths_readability,
+  fleet_expansion_shipyard_integration (expansion berths' landing lanes swept
+  with real hull collision), cinder_cargo_access, station_route_registry_
+  integration, fleet_dock_connector_curve, bulwark_production_integration,
+  aft_junction_stack, station_wayfinding, vertical_slice and launch_signal_
+  gantry_curve.
+- These fail with exactly the same failures as on main before this change
+  (8c47746e5): fleet_dock_comb_integration, halyard_crew_transport, zenith_
+  fleet_dock_integration (berth-registry and ten-craft roster counts),
+  station_navigation_graph, station_traversal_defect_witness, station_
+  walkable_area_census and station_surface_playability. The traversal suite's
+  walk from spawn still reaches all three Cinder craft without a jump.
+- Packaged startup through Linux Godot, headless/Dummy, private profile:
+  exit 0, one STARTUP_MENU_READY_OK, zero ERROR lines.
+- Rendered views checked under Xvfb with a software renderer.
+
+Run
+Extract the ZIP and launch MuddsShipyards-0c5c373.exe. Self-contained, unsigned
+local development checkpoint.
+
+Qualification
+Windows embedded-payload startup through Linux Godot is not native Windows
+execution. Native Windows, native GPU/performance, physical input, real audio
+and human review remain NOT_RUN.

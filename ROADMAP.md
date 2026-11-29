@@ -16,15 +16,18 @@ be observable, its pass condition fixed before work starts, and its dependencies
 actually satisfied. Missing details mean blocked work, not permission to explore
 indefinitely. A completed specification does not count as a completed feature.
 
-Latest playable checkpoint: **a8dee8a** — [Windows ZIP](builds/windows/MuddsShipyards-a8dee8a-checkpoint.zip)
-([notes](builds/windows/MuddsShipyards-a8dee8a-notes.txt)). More open decks around the
-new ships: Dock 05's 1 m bomber plank is now a 7.5 x 16 m apron from the Aft upper
-deck's west gate; the Dock 04/05/06 landing decks use the trunk's light-grey floor;
-on-deck lanes are a darker plate with flat painted edges instead of 70 mm bars.
-Collision heights, boarding points, berth poses and route roster unchanged. Owning
-suites pass; five station-wide suites fail identically on 079574b67. Package startup
-exit 0 with one STARTUP_MENU_READY_OK. No Linux archive. Native Windows/GPU/human
-gates unchanged.
+Latest playable checkpoint: **0c5c373** — [Windows ZIP](builds/windows/MuddsShipyards-0c5c373-checkpoint.zip)
+([notes](builds/windows/MuddsShipyards-0c5c373-notes.txt)). Open decks around the new
+ships: Dock 05's 1 m bomber plank is a 7.5 x 16 m apron; Dock 04/05/06 landing decks
+use the trunk's light-grey floor with flat painted lanes; Dock 04's container stacks
+moved off the trunk edge to the outboard roller line; the Aft-to-trunk bridge is
+5.15 m wide and meets Dock 04's deck without rails. Berth poses, boarding points and
+launch lanes unchanged. Owning suites pass; the station-wide and roster suites fail
+identically on 8c47746e5. Package startup exit 0 with one STARTUP_MENU_READY_OK. No
+Linux archive. Native Windows/GPU/human gates unchanged.
+
+Previous playable checkpoint: **a8dee8a** — [notes](builds/windows/MuddsShipyards-a8dee8a-notes.txt)
+(first half of the open-decks pass).
 
 Previous performance checkpoints: **38e5129** — [notes](builds/windows/MuddsShipyards-38e5129-notes.txt)
 (fastest packaged time-to-menu 8.8 s; static shadow-caster merging held on
