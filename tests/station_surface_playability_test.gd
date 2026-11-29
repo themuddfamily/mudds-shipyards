@@ -1708,10 +1708,10 @@ func _test_fleet_expansion_surface_honesty(world: ShipyardWorld) -> void:
 	var broad_render := world.find_children("ServicePadSurface*", "MeshInstance3D", true, false)
 	var audit := berths.call("get_access_circulation_audit") as Dictionary if berths != null else {}
 	_check(
-		exact and route_bodies.size() == 6 and is_equal_approx(gross, 57.4) \
-		and is_equal_approx(float(audit.get("unique_horizontal_m2", -1.0)), 55.4) \
+		exact and route_bodies.size() == 6 and is_equal_approx(gross, 164.75) \
+		and is_equal_approx(float(audit.get("unique_horizontal_m2", -1.0)), 160.75) \
 		and broad_collision.is_empty() and broad_render.is_empty(),
-		"Fleet exposes only six visible/tagged Box routes at 57.4 gross / 55.4 unique m2 and no undeclared pad top"
+		"Fleet exposes only six visible/tagged Box routes at 164.75 gross / 160.75 unique m2 and no undeclared pad top"
 	)
 
 

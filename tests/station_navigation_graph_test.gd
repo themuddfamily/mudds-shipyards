@@ -1064,8 +1064,8 @@ func _test_production_clearance_and_authority(world: ShipyardWorld) -> void:
 				pad_body != null
 				and pad_body.collision_layer == PhysicsLayers.WORLD
 				and pad_shape != null
-				and pad_shape.size.is_equal_approx(Vector3(13.4, 0.6, 1.0)),
-				"Dock 05 retains its narrow authored access bridge collider while the Aft courier clears it"
+				and pad_shape.size.is_equal_approx(Vector3(16.1, 0.6, 7.5)),
+				"Dock 05 retains its authored access apron collider while the Aft courier clears it"
 			)
 			if pad_shape != null:
 				var pad_half := pad_shape.size * 0.5

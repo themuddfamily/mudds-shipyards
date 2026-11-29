@@ -491,7 +491,7 @@ func _test_fleet_expansion_route_bounds(world: ShipyardWorld) -> void:
 	var expected := {
 		&"CargoTrunkLeg": AABB(Vector3(12.0, 3.6, 70.7), Vector3(1.0, 0.6, 17.9)),
 		&"CargoBoardingLeg": AABB(Vector3(3.5, 3.6, 87.6), Vector3(9.5, 0.6, 1.0)),
-		&"Dock05BomberBridge": AABB(Vector3(-11.3, 3.62, 48.3), Vector3(1.0, 0.6, 13.4)),
+		&"Dock05BomberBridge": AABB(Vector3(-17.8, 3.62, 46.3), Vector3(7.5, 0.6, 16.1)),
 		&"BomberBerthLeg": AABB(Vector3(-11.3, 3.6, 37.6), Vector3(1.0, 0.6, 10.7)),
 		&"BomberBoardingLeg": AABB(Vector3(-11.3, 3.6, 37.6), Vector3(5.3, 0.6, 1.0)),
 		&"InterceptorBoardingToe": AABB(Vector3(45.5, 3.6, 70.7), Vector3(1.0, 0.6, 0.6)),

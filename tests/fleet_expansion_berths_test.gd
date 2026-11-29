@@ -651,12 +651,12 @@ func _test_access_circulation(berths: Node3D, audit: Dictionary) -> void:
 		and int(wayfinding.get("lights", -1)) == 0
 		and int(wayfinding.get("collision_shapes", -1)) == 0
 		and bool(access.get("envelopes_clear", false))
-		and is_equal_approx(float(access.get("gross_horizontal_m2", -1.0)), 57.4)
-		and is_equal_approx(float(access.get("unique_horizontal_m2", -1.0)), 55.4)
+		and is_equal_approx(float(access.get("gross_horizontal_m2", -1.0)), 164.75)
+		and is_equal_approx(float(access.get("unique_horizontal_m2", -1.0)), 160.75)
 		and not bool(access.get("shared_spine", true))
 		and bool(access.get("world_collision_backed", false))
 		and (audit.get("access_circulation", {}) as Dictionary) == access,
-		"six declared route boxes own exactly 57.4 gross / 55.4 unique m2 with dynamic clearances"
+		"six declared route boxes, including the Dock 05 apron, own exactly 164.75 gross / 160.75 unique m2 with dynamic clearances"
 	)
 	var expected_grammars := {
 		&"dock_04_cargo": &"square_cargo_cradle",
@@ -709,7 +709,7 @@ func _test_access_circulation(berths: Node3D, audit: Dictionary) -> void:
 		spine != null and dock04 != null and dock05 != null and branch != null and dock06 != null
 		and spine.position.is_equal_approx(Vector3(-11.35, -0.3, 0.5))
 		and dock04.position.is_equal_approx(Vector3(-19.8, -0.3, -3.75))
-		and dock05.position.is_equal_approx(Vector3(13.3, -0.28, -22.8))
+		and dock05.position.is_equal_approx(Vector3(13.95, -0.28, -26.05))
 		and branch.position.is_equal_approx(Vector3(30.2, -0.3, -20.65))
 		and dock06.position.is_equal_approx(Vector3(-2.7, -0.3, 34.0)),
 		"the compact routes meet both station seams and all three boarding projections"

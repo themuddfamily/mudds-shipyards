@@ -100,8 +100,19 @@ const LANDING_ASSIST_CAPTURE_HALF_EXTENTS := Vector3(12.0, 12.0, 18.0)
 ## The craft are held by their kinematic attachment contracts four metres above
 ## this plane; World collision never supported their hulls. The former broad
 ## 3,220.8 m2 pad plates therefore created player floor without serving the
-## landing physics. Six honest one-metre routes now connect the live trunk/Aft
-## handoff to each exact craft boarding-marker projection.
+## landing physics. Six routes connect the live trunk/Aft handoff to each
+## exact craft boarding-marker projection. Five are one-metre lanes laid on the
+## landing decks; the sixth, `Dock05BomberBridge`, crosses the open gap between
+## the Aft upper floor and Dock 05 and is a full apron rather than a plank: it
+## used to be a 1 m x 13.4 m beam over a 4.2 m drop that met the Aft floor at
+## one corner, which made the bomber feel like a separate island. The apron is
+## 7.5 m wide (world x -17.8 ... -10.3) and 16.1 m long (z 46.3 ... 62.4). Its
+## east edge is the Aft upper floor's west edge, so it meets that floor along
+## the whole 1.8 m gate in `UpperWestRail` and never crosses `UpperSouthRail`
+## or the stair, which stays 2.9 m away. It laps 0.2 m onto Dock 05's deck and
+## keeps the bridge's 20 mm rise so that lap is not coplanar with the deck. It
+## is drawn in the deck finish, not the lane finish, because it is floor rather
+## than a route strip.
 const ACCESS_DECK_THICKNESS := 0.6
 const ACCESS_SURFACE_NAMES := [
 	&"CargoTrunkLeg", &"CargoBoardingLeg", &"Dock05BomberBridge",
@@ -110,13 +121,16 @@ const ACCESS_SURFACE_NAMES := [
 const ACCESS_SURFACE_SPECS: Array[Dictionary] = [
 	{"name": &"CargoTrunkLeg", "top_center": Vector3(-11.35, 0.0, 0.5), "size": Vector3(17.9, 0.6, 1.0)},
 	{"name": &"CargoBoardingLeg", "top_center": Vector3(-19.8, 0.0, -3.75), "size": Vector3(1.0, 0.6, 9.5)},
-	{"name": &"Dock05BomberBridge", "top_center": Vector3(13.3, 0.02, -22.8), "size": Vector3(13.4, 0.6, 1.0)},
+	{"name": &"Dock05BomberBridge", "top_center": Vector3(13.95, 0.02, -26.05), "size": Vector3(16.1, 0.6, 7.5), "material": "pad_deck"},
 	{"name": &"BomberBerthLeg", "top_center": Vector3(25.35, 0.0, -22.8), "size": Vector3(10.7, 0.6, 1.0)},
 	{"name": &"BomberBoardingLeg", "top_center": Vector3(30.2, 0.0, -20.65), "size": Vector3(1.0, 0.6, 5.3)},
 	{"name": &"InterceptorBoardingToe", "top_center": Vector3(-2.7, 0.0, 34.0), "size": Vector3(0.6, 0.6, 1.0)},
 ]
-const ACCESS_GROSS_HORIZONTAL_M2 := 57.4
-const ACCESS_UNIQUE_HORIZONTAL_M2 := 55.4
+## 44.0 m2 of lanes plus the 120.75 m2 Dock 05 apron. The apron's deck-side lap
+## shares 2.0 m2 of projection with `BomberBerthLeg`, on top of the two 1 m2
+## lane corners.
+const ACCESS_GROSS_HORIZONTAL_M2 := 164.75
+const ACCESS_UNIQUE_HORIZONTAL_M2 := 160.75
 const ACCESS_SUPPORT_MESH_COUNT := 11
 ## Six walkable access surfaces, plus one structural body for each pad that
 ## publishes service-structure collision (`_build_service_structure_collision()`:
@@ -1512,7 +1526,8 @@ func _build_access_circulation() -> void:
 
 	for spec in ACCESS_SURFACE_SPECS:
 		_add_access_level(
-			circulation, spec.name, spec.top_center as Vector3, spec.size as Vector3
+			circulation, spec.name, spec.top_center as Vector3, spec.size as Vector3,
+			String(spec.get("material", "access_deck"))
 		)
 	_build_access_underframe(circulation)
 	_build_access_wayfinding(circulation)
@@ -1523,22 +1538,26 @@ func _build_access_circulation() -> void:
 ## cradle, bomber chevron, and interceptor spear remain legible when their
 ## shared station-family material is rendered without colour.
 func _build_access_wayfinding(circulation: Node3D) -> void:
+	# Lane edges and glyphs are 15 mm painted lines on the lane tops, not 70 mm
+	# bars: at bar height they read as trip rails across the open decks. The two
+	# bomber lines run on under the Dock 05 apron, whose top is 5 mm above them,
+	# so they show only where the lane itself is.
 	var boxes := [
-		{"centre": Vector3(-11.35, 0.035, 0.18), "size": Vector3(17.5, 0.07, 0.10)},
-		{"centre": Vector3(-11.35, 0.035, 0.82), "size": Vector3(17.5, 0.07, 0.10)},
-		{"centre": Vector3(-20.12, 0.035, -3.75), "size": Vector3(0.10, 0.07, 8.9)},
-		{"centre": Vector3(-19.48, 0.035, -3.75), "size": Vector3(0.10, 0.07, 8.9)},
-		{"centre": Vector3(18.65, 0.055, -23.12), "size": Vector3(23.7, 0.07, 0.10)},
-		{"centre": Vector3(18.65, 0.055, -22.48), "size": Vector3(23.7, 0.07, 0.10)},
-		{"centre": Vector3(29.88, 0.035, -20.65), "size": Vector3(0.10, 0.07, 4.7)},
-		{"centre": Vector3(30.52, 0.035, -20.65), "size": Vector3(0.10, 0.07, 4.7)},
+		{"centre": Vector3(-11.35, 0.0075, 0.18), "size": Vector3(17.5, 0.015, 0.10)},
+		{"centre": Vector3(-11.35, 0.0075, 0.82), "size": Vector3(17.5, 0.015, 0.10)},
+		{"centre": Vector3(-20.12, 0.0075, -3.75), "size": Vector3(0.10, 0.015, 8.9)},
+		{"centre": Vector3(-19.48, 0.0075, -3.75), "size": Vector3(0.10, 0.015, 8.9)},
+		{"centre": Vector3(18.65, 0.0075, -23.12), "size": Vector3(23.7, 0.015, 0.10)},
+		{"centre": Vector3(18.65, 0.0075, -22.48), "size": Vector3(23.7, 0.015, 0.10)},
+		{"centre": Vector3(29.88, 0.0075, -20.65), "size": Vector3(0.10, 0.015, 4.7)},
+		{"centre": Vector3(30.52, 0.0075, -20.65), "size": Vector3(0.10, 0.015, 4.7)},
 		# Square, chevron, and spear make the three endpoints colour-independent.
-		{"centre": Vector3(-19.8, 0.035, -8.12), "size": Vector3(0.62, 0.07, 0.10)},
-		{"centre": Vector3(30.0, 0.035, -18.35), "size": Vector3(0.62, 0.07, 0.10), "yaw": -PI * 0.25},
-		{"centre": Vector3(30.4, 0.035, -18.35), "size": Vector3(0.62, 0.07, 0.10), "yaw": PI * 0.25},
-		{"centre": Vector3(-2.7, 0.035, 34.0), "size": Vector3(0.38, 0.07, 0.10)},
-		{"centre": Vector3(-2.86, 0.035, 33.86), "size": Vector3(0.30, 0.07, 0.10), "yaw": PI * 0.25},
-		{"centre": Vector3(-2.86, 0.035, 34.14), "size": Vector3(0.30, 0.07, 0.10), "yaw": -PI * 0.25},
+		{"centre": Vector3(-19.8, 0.0075, -8.12), "size": Vector3(0.62, 0.015, 0.10)},
+		{"centre": Vector3(30.0, 0.0075, -18.35), "size": Vector3(0.62, 0.015, 0.10), "yaw": -PI * 0.25},
+		{"centre": Vector3(30.4, 0.0075, -18.35), "size": Vector3(0.62, 0.015, 0.10), "yaw": PI * 0.25},
+		{"centre": Vector3(-2.7, 0.0075, 34.0), "size": Vector3(0.38, 0.015, 0.10)},
+		{"centre": Vector3(-2.86, 0.0075, 33.86), "size": Vector3(0.30, 0.015, 0.10), "yaw": PI * 0.25},
+		{"centre": Vector3(-2.86, 0.0075, 34.14), "size": Vector3(0.30, 0.015, 0.10), "yaw": -PI * 0.25},
 	]
 	boxes.append_array(DOCK05_BOARDING_ALIGNMENT_BOXES)
 	var builder := SurfaceTool.new()
@@ -1610,12 +1629,13 @@ func _append_wayfinding_box(
 
 
 func _add_access_level(
-		parent: Node3D, surface_name: StringName, top_centre: Vector3, size: Vector3
+		parent: Node3D, surface_name: StringName, top_centre: Vector3, size: Vector3,
+		material_key: String = "access_deck"
 	) -> void:
 	var transform := Transform3D(
 		Basis.IDENTITY, top_centre - Vector3.UP * size.y * 0.5
 	)
-	_add_access_surface(parent, surface_name, transform, size, &"level")
+	_add_access_surface(parent, surface_name, transform, size, &"level", material_key)
 
 
 ## The production capsule catches on a vertical face when two independently
@@ -1732,7 +1752,7 @@ func _tapered_prism_mesh(points: PackedVector3Array) -> ArrayMesh:
 
 func _add_access_surface(
 		parent: Node3D, surface_name: StringName, surface_transform: Transform3D,
-		size: Vector3, kind: StringName
+		size: Vector3, kind: StringName, material_key: String = "access_deck"
 	) -> void:
 	var body := StaticBody3D.new()
 	body.name = String(surface_name)
@@ -1761,7 +1781,7 @@ func _add_access_surface(
 	# census read.
 	var mesh := ShipChamferedStock.structural_box_mesh(size)
 	surface.mesh = mesh
-	surface.material_override = _service_materials["access_deck"]
+	surface.material_override = _service_materials[material_key]
 	body.add_child(surface)
 	_access_surfaces[surface_name] = {
 		"transform": surface_transform,
@@ -2303,8 +2323,11 @@ func _guide_light(
 
 func _build_service_materials() -> void:
 	_service_materials = {
+		# Same walked-deck tone as `FleetDockComb`'s trunk and dock slabs, so the
+		# landing decks read as part of the station floor they adjoin instead
+		# of dark pads beside it.
 		"pad_deck": _panel_material(
-			Color("334b55"), 0.7, StationSurfaceKit.PanelFinish.WALKED_DECK
+			Color("8b9698"), 0.16, StationSurfaceKit.PanelFinish.WALKED_DECK
 		),
 		"cargo_frame": _panel_material(
 			Color("8a6a36"), 0.72, StationSurfaceKit.PanelFinish.STRUCTURAL_ALLOY
@@ -2331,8 +2354,10 @@ func _build_service_materials() -> void:
 			Color("31515b"), 0.74, StationSurfaceKit.PanelFinish.STRUCTURAL_ALLOY
 		),
 		"interceptor_marker": _emissive_material(Color("61e4ee")),
+		# Lanes laid on the light decks: a darker plate between the orange edge
+		# inlays, read as a painted walkway on the floor rather than a beam.
 		"access_deck": _panel_material(
-			Color("39545d"), 0.68, StationSurfaceKit.PanelFinish.WALKED_DECK
+			Color("56656a"), 0.4, StationSurfaceKit.PanelFinish.WALKED_DECK
 		),
 		"access_underframe": _panel_material(
 			Color("263d48"), 0.78, StationSurfaceKit.PanelFinish.STRUCTURAL_ALLOY
@@ -2341,6 +2366,7 @@ func _build_service_materials() -> void:
 			Color("a15f2d"), 0.62, StationSurfaceKit.PanelFinish.METAL_TRIM
 		),
 	}
+	(_service_materials["pad_deck"] as StandardMaterial3D).roughness = 0.56
 
 
 ## Apply the same registered panel maps and physical projection used by the

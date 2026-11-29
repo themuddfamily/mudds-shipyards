@@ -103,9 +103,9 @@ func _test_production_baseline(world: Node3D, report: Dictionary) -> void:
 	_check(
 		fleet_owner.size() == 1
 		and int((fleet_owner[0] as Dictionary).surface_count) == 6
-		and _near(float((fleet_owner[0] as Dictionary).gross_projected_horizontal_m2), 57.4)
-		and _near(float((fleet_owner[0] as Dictionary).projected_horizontal_m2), 55.400002),
-		"Fleet declares all six boxes as exactly 57.4 gross / 55.4 unique m2"
+		and _near(float((fleet_owner[0] as Dictionary).gross_projected_horizontal_m2), 164.75)
+		and _near(float((fleet_owner[0] as Dictionary).projected_horizontal_m2), 162.749991),
+		"Fleet declares all six boxes, including the Dock 05 apron, as exactly 164.75 gross / 162.75 unique m2"
 	)
 
 	var identities := PackedStringArray()

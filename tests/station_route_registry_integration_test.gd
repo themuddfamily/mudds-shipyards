@@ -411,8 +411,8 @@ func _test_fleet_internal_routes_stay_out_of_registry(world: ShipyardWorld) -> v
 	_check(
 		routes_are_internal \
 		and bool(audit.get("valid", false)) \
-		and is_equal_approx(float(audit.get("gross_horizontal_m2", -1.0)), 57.4) \
-		and is_equal_approx(float(audit.get("unique_horizontal_m2", -1.0)), 55.4) \
+		and is_equal_approx(float(audit.get("gross_horizontal_m2", -1.0)), 164.75) \
+		and is_equal_approx(float(audit.get("unique_horizontal_m2", -1.0)), 160.75) \
 		and int(report.get("module_count", -1)) == EXPECTED_MODULE_COUNT \
 		and int(report.get("route_marker_count", -1)) == EXPECTED_ROUTE_MARKER_COUNT,
 		"six compact Fleet walking surfaces remain internal physical routes without changing registry topology"
