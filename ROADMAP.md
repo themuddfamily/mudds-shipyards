@@ -16,21 +16,19 @@ be observable, its pass condition fixed before work starts, and its dependencies
 actually satisfied. Missing details mean blocked work, not permission to explore
 indefinitely. A completed specification does not count as a completed feature.
 
-Latest playable checkpoint: **38e5129** — [Windows ZIP](builds/windows/MuddsShipyards-38e5129-checkpoint.zip)
-([notes](builds/windows/MuddsShipyards-38e5129-notes.txt)). Second performance pass, no
-intended gameplay change: recipe-shared ship meshes and craft-scoped fitout scans;
-station kit/dressing/sign builds with far fewer renderer read-backs; paced loading
-presents; quit-during-load hang fixed; halved coordinator/minimap/player/input
-script work; Cinder cluster pre-built in slices before its load; worker-built planet
-terrain; baked sky dust; BC7 Torrent trim; distance-faded far station lights.
-Fastest packaged time-to-menu on the shared Linux box: 13.6s (229997f) → 10.9s
-(c35f94a) → 8.8s; six interleaved runs each, noisy. No GPU result exists. Static
-shadow-caster merging is held unmerged on `worktree-agent-a404054929385f8ab`
-(unexplained wall brightness difference). `game_flow_titan_integration_test` is an
-intermittent pre-existing failure (also 2/4 on 229997ffc). No Linux archive was built.
-Native Windows/GPU/human gates unchanged.
+Latest playable checkpoint: **a8dee8a** — [Windows ZIP](builds/windows/MuddsShipyards-a8dee8a-checkpoint.zip)
+([notes](builds/windows/MuddsShipyards-a8dee8a-notes.txt)). More open decks around the
+new ships: Dock 05's 1 m bomber plank is now a 7.5 x 16 m apron from the Aft upper
+deck's west gate; the Dock 04/05/06 landing decks use the trunk's light-grey floor;
+on-deck lanes are a darker plate with flat painted edges instead of 70 mm bars.
+Collision heights, boarding points, berth poses and route roster unchanged. Owning
+suites pass; five station-wide suites fail identically on 079574b67. Package startup
+exit 0 with one STARTUP_MENU_READY_OK. No Linux archive. Native Windows/GPU/human
+gates unchanged.
 
-Previous performance checkpoint: **c35f94a** — [notes](builds/windows/MuddsShipyards-c35f94a-notes.txt).
+Previous performance checkpoints: **38e5129** — [notes](builds/windows/MuddsShipyards-38e5129-notes.txt)
+(fastest packaged time-to-menu 8.8 s; static shadow-caster merging held on
+`worktree-agent-a404054929385f8ab`) and **c35f94a** — [notes](builds/windows/MuddsShipyards-c35f94a-notes.txt).
 
 Previous playable checkpoint: **c7eb060** — [Windows ZIP](builds/windows/MuddsShipyards-c7eb060-checkpoint.zip)
 ([notes](builds/windows/MuddsShipyards-c7eb060-notes.txt)) and

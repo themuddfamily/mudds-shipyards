@@ -1,0 +1,51 @@
+Mudd's Shipyards — Windows test checkpoint a8dee8a — 2026-11-29
+Source: a8dee8a39 (main, exported from an isolated clean checkout)
+Engine: Godot 4.7.1, Windows x86_64 release, embedded game payload.
+
+What changed since 38e5129 (more open decks around the new ships)
+- Dock 05 (bomber): the 1 m plank from the Aft upper deck is gone. A 7.5 m x
+  16 m deck apron now runs from the Aft upper deck's west gate straight onto
+  the bomber's landing deck.
+- Docks 04, 05 and 06: the landing decks now use the same light-grey floor as
+  the fleet-dock trunk instead of dark teal pads, so they read as part of the
+  station floor you are already standing on.
+- The marked boarding lanes on the decks are a darker painted plate with flat
+  orange edge lines. The old 70 mm orange bars that looked like trip rails
+  are gone.
+
+What to check
+- From spawn, take the Aft stair up and turn west through the gate. The
+  bomber deck should open up in front of you as one wide floor.
+- Walk the trunk past Docks 04 and 06. The decks should look like a
+  continuation of the trunk floor.
+- Board all three Cinder craft (cargo hauler, bomber, interceptor) on foot,
+  then launch each one. Their parking, boarding and take-off are meant to be
+  unchanged.
+
+Not included (suggested follow-ups)
+- Dock 04's container row still walls off most of its trunk edge.
+- Dock 06's lane kerbs, rails and blast deflectors still break up its edge.
+- The 3.6 m railed bridge from the Aft upper deck to the trunk is unchanged.
+
+Validation
+- Focused suites pass: fleet_expansion_berths, fleet_expansion_berths_
+  readability, fleet_expansion_shipyard_integration (includes every expansion
+  berth's landing lane swept with real hull collision), station_route_
+  registry_integration, cinder_cargo_access and fleet_expansion_dock05_
+  boarding_alignment_visual (Xvfb, software Vulkan).
+- station_navigation_graph, station_traversal_defect_witness, station_
+  walkable_area_census, station_surface_playability and geometry_census_
+  scenario fail on this commit with exactly the same failures as on 38e5129's
+  main (079574b67). None of the failures involves the changed decks.
+- Packaged startup through Linux Godot, headless/Dummy, private profile:
+  exit 0, one STARTUP_MENU_READY_OK, zero ERROR lines.
+- Rendered views were checked under Xvfb with a software renderer.
+
+Run
+Extract the ZIP and launch MuddsShipyards-a8dee8a.exe. Self-contained, unsigned
+local development checkpoint.
+
+Qualification
+Windows embedded-payload startup through Linux Godot is not native Windows
+execution. Native Windows, native GPU/performance, physical input, real audio
+and human review remain NOT_RUN.
