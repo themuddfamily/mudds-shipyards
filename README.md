@@ -1,5 +1,7 @@
 # Mudds Shipyards
 
+[Server migration and unfinished work, December 2026](docs/SERVER_HANDOFF.md)
+
 **Mudds Shipyards** is a native Godot 4 fan-remake prototype inspired by ZolarKeth's 2009 Roblox game **Keth Shipyards**. Walk the station, board one of **nine flyable craft**, launch, fight, land, disembark, and recover after a crash in the same world. The guided Torrent sortie sits alongside the fleet sandbox, bounded nearby activities, and expeditions to Ember Moon and Aurora.
 
 Repository: <https://github.com/themuddfamily/mudds-shipyards>
