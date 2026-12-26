@@ -1,0 +1,145 @@
+# Recovered Shipyards source history
+
+This archive keeps 324 historical commits reachable through 132 development tips. The archive commits link these histories together for preservation. Their trees contain an index only. Gameplay on main is unchanged.
+
+Browse the [recovery records](https://github.com/themuddfamily/mudds-shipyards/tree/archive/records) for test evidence and the restore tool. Treat each experiment as unreviewed unless the roadmap records acceptance. Never merge this archive branch into a development branch. To inspect an individual tip locally, fetch the archive and check out a specific commit in a detached worktree.
+
+```sh
+git fetch origin archive/history
+git worktree add --detach ../shipyards-inspect 6f1fb71aac5273130bf81b1e01fa7edba2e302c0
+```
+
+## Historical tips
+
+- 2026-11-18 [d17291fc08](https://github.com/themuddfamily/mudds-shipyards/commit/d17291fc08c9e945095f795f0fd0ef4b7efbd5ee) Exercise foreign Dynamic fire refusal during supported seat reservation
+- 2026-11-18 [af5a29888f](https://github.com/themuddfamily/mudds-shipyards/commit/af5a29888f755b8f96bad14b14ac55a79cf3a84d) Preserve canonical station material audits with synchronized panel renderers
+- 2026-11-18 [8e8e521421](https://github.com/themuddfamily/mudds-shipyards/commit/8e8e521421eb97e6bd013173b6b25dd5f2d1ee11) Reconcile station clearance fixture with the accepted fifteen-craft collision roster
+- 2026-11-18 [88c966811e](https://github.com/themuddfamily/mudds-shipyards/commit/88c966811e72a58e839b5288906905687ace4e5d) Restore parked station panel candidate for current owner diagnosis
+- 2026-11-18 [8337feec17](https://github.com/themuddfamily/mudds-shipyards/commit/8337feec17048bf1f0c6202aa3270e97a68580af) Type Arrow epoch fixture predicates explicitly
+- 2026-11-18 [82e21e1a57](https://github.com/themuddfamily/mudds-shipyards/commit/82e21e1a57f45e659255d5d79f946771faeeed3f) Preserve old-source compilation of final Katana fixture
+- 2026-11-18 [7a33796ad4](https://github.com/themuddfamily/mudds-shipyards/commit/7a33796ad4152bbfbafe77854964a673083dd7f4) Reduce evaluated Arrow far skins with constrained edge collapses
+- 2026-11-18 [712259ad4e](https://github.com/themuddfamily/mudds-shipyards/commit/712259ad4e22a7a33c71397b4610a069ce50c163) Print exact Arrow LOD reentry failure operands
+- 2026-11-18 [5011845e8f](https://github.com/themuddfamily/mudds-shipyards/commit/5011845e8fcbc6e599d5210019bc2a7f2ecc4980) Measure grounded Utopia stair traversal separately from motion exceptions
+- 2026-11-18 [0d61feae36](https://github.com/themuddfamily/mudds-shipyards/commit/0d61feae36b61146258044afb922ba78ead77fab) Select Katana network fixture craft without ternary cast
+- 2026-11-17 [e6b51e0703](https://github.com/themuddfamily/mudds-shipyards/commit/e6b51e070391a86120dea0bc531b95bbe6983dc6) Capture exact walking capsule failure operands without changing berth contract
+- 2026-11-17 [e6ad81a478](https://github.com/themuddfamily/mudds-shipyards/commit/e6ad81a478eb9172b9e756a8517d0dc32476a535) Protect Dynamic destruction visibility and home reuse lifecycle
+- 2026-11-17 [b93856964b](https://github.com/themuddfamily/mudds-shipyards/commit/b93856964b5a8dbf9ca41dd7d0c56e4e337d84c7) Validate actual bounded Cinder stair solver motion in the Utopia journey
+- 2026-11-17 [afd6048bd8](https://github.com/themuddfamily/mudds-shipyards/commit/afd6048bd8f1f6771de6f687d12537720ae5ea4e) Bind late-built station panel surfaces before build completion while preserving activity snapshots
+- 2026-11-17 [7e8c177cad](https://github.com/themuddfamily/mudds-shipyards/commit/7e8c177cad339932da67cc290b77833198360f7b) Preserve exact Predator registry regression with the eleventh station module
+- 2026-11-17 [79c4d82211](https://github.com/themuddfamily/mudds-shipyards/commit/79c4d82211b6c342c1e9ada71ea327b8ffd3300c) Observe bounded uphill walk until its unchanged endpoint
+- 2026-11-17 [723561c54b](https://github.com/themuddfamily/mudds-shipyards/commit/723561c54b0e6e1fc855f4649eeb1f5c4266bc56) Measure Titan cannon observation by completed physics ticks
+- 2026-11-17 [5ff419f615](https://github.com/themuddfamily/mudds-shipyards/commit/5ff419f615cc3b03199a4cec50123b55ef6ed80d) Capture actual healthy home reset receipt and physical ownership operands
+- 2026-11-17 [49217b6fa2](https://github.com/themuddfamily/mudds-shipyards/commit/49217b6fa2d33c76e57c5362d58036f74c5efb0c) Keep Vortex ramp folding inside the physical access envelope
+- 2026-11-17 [1ef02d4a0f](https://github.com/themuddfamily/mudds-shipyards/commit/1ef02d4a0f0f786bdc4ce581b392bc6a1b2b28b9) Show Cinder Light role trade-off in boarding choice heading
+- 2026-11-17 [127cc2b26a](https://github.com/themuddfamily/mudds-shipyards/commit/127cc2b26a97b6496159d03f939e04331cf78778) Keep Cinder terminal platform lip beyond the final approach stair
+- 2026-11-17 [09fe5215c0](https://github.com/themuddfamily/mudds-shipyards/commit/09fe5215c0a76e3fe323ab66fb3b1b756ff27fa5) Add reachable physical Utopia home through supported Titan portal
+- 2026-11-06 [cdf3a14fed](https://github.com/themuddfamily/mudds-shipyards/commit/cdf3a14fed5d1e8a77244530085dcffd39612de9) Add Katana physical port access and exclusive pilot journey
+- 2026-11-06 [bf5834b222](https://github.com/themuddfamily/mudds-shipyards/commit/bf5834b2221bfc9f5976b096cf1da3a4075c51ca) Correct Katana moving leaf surface winding
+- 2026-11-06 [af959e2e51](https://github.com/themuddfamily/mudds-shipyards/commit/af959e2e51b15e3fbd256b52aac03553bc55cf0d) Fit Titan pilot centre cannon through live combat authority
+- 2026-11-06 [9082be6c19](https://github.com/themuddfamily/mudds-shipyards/commit/9082be6c19671d36a8fe8c7b0ed6bd8da4839298) WIP on main: bd7030213 Bound Titan conserved parcel transport and recovery task
+- 2026-11-06 [8675659976](https://github.com/themuddfamily/mudds-shipyards/commit/8675659976fb04fca768b50fedb774547a144963) Wait for physical host helm before remote departure action clock
+- 2026-11-06 [7eed82225f](https://github.com/themuddfamily/mudds-shipyards/commit/7eed82225f01708339229bbe21f2fe4bdd56b7d3) WIP on main: f200a993f Bound Titan passenger seating implementation and proof
+- 2026-11-06 [6f1fb71aac](https://github.com/themuddfamily/mudds-shipyards/commit/6f1fb71aac5273130bf81b1e01fa7edba2e302c0) Count script frame instances through actual GDScript type predicate
+- 2026-11-06 [2c13467d25](https://github.com/themuddfamily/mudds-shipyards/commit/2c13467d25c06f6dd065739abaaad13e772521b4) Fit Titan pilot centre cannon through live combat authority
+- 2026-11-06 [1416c9ecec](https://github.com/themuddfamily/mudds-shipyards/commit/1416c9ecec284051208095a9eda4643294b5efab) Capture Vortex capsule failure contact operands
+- 2026-11-05 [f703d0100a](https://github.com/themuddfamily/mudds-shipyards/commit/f703d0100a876a867d4af5e32ed51afaddd21390) wip: preserve reopened landed crew browser-entry failure
+- 2026-11-05 [f47bb9bd0a](https://github.com/themuddfamily/mudds-shipyards/commit/f47bb9bd0a1d5929afa9949f19500da0276264ad) wip: preserve unaccepted exterior session-loss recovery candidate
+- 2026-11-05 [f441357cbd](https://github.com/themuddfamily/mudds-shipyards/commit/f441357cbd1b7e3f34fdfb841f9ab547a90cf884) test: compile native observer after lazy Boot privacy assertions
+- 2026-11-05 [e5b15c102d](https://github.com/themuddfamily/mudds-shipyards/commit/e5b15c102d1e85e339b1a6037a769b8ed8437207) fix: accept exact signed frame identities in Ember flight checks
+- 2026-11-05 [cfcb7fae40](https://github.com/themuddfamily/mudds-shipyards/commit/cfcb7fae4087ddc20026daaf16e33bcc27a931b0) test: exercise ordinary Halyard restart through a fresh Main
+- 2026-11-05 [ca5a49c174](https://github.com/themuddfamily/mudds-shipyards/commit/ca5a49c174c0130a3c95fc12fcb72d92b9fb37b8) fix: reach clear range centre before Guided flight observations
+- 2026-11-05 [ae24ec5262](https://github.com/themuddfamily/mudds-shipyards/commit/ae24ec5262ebe4049d1a58cc01eb4d6e1376989f) Type Cinder fixture weak references explicitly
+- 2026-11-05 [a2ad76cfd2](https://github.com/themuddfamily/mudds-shipyards/commit/a2ad76cfd2cbc6f3a5579cb30a5830c191609bd3) Handle clipped empty Bulwark stock and snapshot owned weapon resources
+- 2026-11-05 [994d1a8aba](https://github.com/themuddfamily/mudds-shipyards/commit/994d1a8aba2fbf035cccb61e74253da49ada8dfc) wip: archive unaccepted Zenith modern LOD candidate
+- 2026-11-05 [982f116734](https://github.com/themuddfamily/mudds-shipyards/commit/982f116734eeff0ae108bfa90efdb0b60276f61e) wip: preserve unaccepted Jovian cabin readmission candidate
+- 2026-11-05 [8dc9b64964](https://github.com/themuddfamily/mudds-shipyards/commit/8dc9b64964d0652e5c8b9168edde4eebb4b792f7) wip: preserve Cinder Light LOD candidate blocked on capture
+- 2026-11-05 [8c56e9d154](https://github.com/themuddfamily/mudds-shipyards/commit/8c56e9d154a72f265b49fec15b60337131f4678c) fix: wait for full Hauler terminal cooldown before miss pulse
+- 2026-11-05 [75a413ec88](https://github.com/themuddfamily/mudds-shipyards/commit/75a413ec8839cf54700ac69b3f3e146234387fc3) wip: preserve unaccepted Arrow whole-craft LOD candidate
+- 2026-11-05 [6bd8712e57](https://github.com/themuddfamily/mudds-shipyards/commit/6bd8712e575d740f2e1708583d6d5eaf1b5d3168) Preserve existing native route choice order
+- 2026-11-05 [6636492306](https://github.com/themuddfamily/mudds-shipyards/commit/6636492306fc322e3887310b9eed86ad3ced5ba6) Classify retained Halyard Loadmaster cabin cues in LOD census
+- 2026-11-05 [5e50a997e2](https://github.com/themuddfamily/mudds-shipyards/commit/5e50a997e2a59358a3a4601402aadd046769676b) fix: bind Jovian cargo composition to its registered physical berth
+- 2026-11-05 [5982bafd07](https://github.com/themuddfamily/mudds-shipyards/commit/5982bafd07dcf58cdb0c61866052b82bd408ddb9) wip: preserve unaccepted Cinder standing readmission candidate
+- 2026-11-05 [50134b4c21](https://github.com/themuddfamily/mudds-shipyards/commit/50134b4c21fa393524af2ae2b9a34a992ab32b90) Copy constant fleet definitions before negative fixture replacement
+- 2026-11-05 [4221ad72df](https://github.com/themuddfamily/mudds-shipyards/commit/4221ad72df57bd77fce3de7c1156687f15b5b517) candidate: Ember Save integration parked after lifecycle assertion
+- 2026-11-05 [2b5154b5c0](https://github.com/themuddfamily/mudds-shipyards/commit/2b5154b5c05c93611ee1d909e9e93a0f3b999fbe) wip: preserve unaccepted landed crew admission candidate
+- 2026-11-05 [076d8a1c05](https://github.com/themuddfamily/mudds-shipyards/commit/076d8a1c056b8e553b4e7558743d1ceedadf9e85) wip: archive unaccepted physical Cinder guest egress candidate
+- 2026-11-05 [00e48191bc](https://github.com/themuddfamily/mudds-shipyards/commit/00e48191bcf7b54b0064d4ad388a0a39f7905048) wip: preserve unaccepted Halyard physical egress candidate
+- 2026-10-27 [f798869374](https://github.com/themuddfamily/mudds-shipyards/commit/f798869374b339a502d00bfd0f33874e2d023baf) Fix authoritative Cinder Loadmaster receipt caption routing
+- 2026-10-27 [c1488e70bd](https://github.com/themuddfamily/mudds-shipyards/commit/c1488e70bdbf70ae950a20beedcf03425f61a2da) Restore Jovian qualification with physical thrust departure before clearance
+- 2026-10-27 [99658edda5](https://github.com/themuddfamily/mudds-shipyards/commit/99658edda5b185c4ab8d52ef2736db53b9683bac) Type caption walker vector and reach expressions explicitly
+- 2026-10-27 [97d9f9b3bc](https://github.com/themuddfamily/mudds-shipyards/commit/97d9f9b3bc8ec88257ce1bda3609e00d778429c6) Retain fixed Cinder flight endpoints while live handoff follows hull
+- 2026-10-27 [87c51558ee](https://github.com/themuddfamily/mudds-shipyards/commit/87c51558ee170b54bdc3928c00d7950291904b43) Capture pointer through ordinary input before route look
+- 2026-10-27 [8219fa013a](https://github.com/themuddfamily/mudds-shipyards/commit/8219fa013a2957ef46e77ace17522f21cec6b880) Convert Ember HUD clicks using actual viewport and window sizes
+- 2026-10-27 [7caea1fbb7](https://github.com/themuddfamily/mudds-shipyards/commit/7caea1fbb73e40493e5df0c864aede0d31a57c85) Type the two colour observer dictionary snapshots explicitly
+- 2026-10-27 [7afcedcb36](https://github.com/themuddfamily/mudds-shipyards/commit/7afcedcb360c164920b9e688aab4831a5382be11) Keep packaged Linux executables mode 0755 under private umasks
+- 2026-10-27 [639b606b6c](https://github.com/themuddfamily/mudds-shipyards/commit/639b606b6c0c59959db1436cb150b9106a6d4530) Compare Cinder race saves with exact canonical acknowledgement
+- 2026-10-27 [229bfa6c9c](https://github.com/themuddfamily/mudds-shipyards/commit/229bfa6c9c82773ade608be81d6dbbb4a5df098f) Gate Courier Resume input on the live recovery offer
+- 2026-10-27 [2198808781](https://github.com/themuddfamily/mudds-shipyards/commit/219880878111b25b56ee5571ea5b375696d68ccb) wip: preserve parked rollback handoff candidate
+- 2026-10-27 [1b5649cc25](https://github.com/themuddfamily/mudds-shipyards/commit/1b5649cc25520538bab28697ff55d0e66165088b) fix: expose empty Bulwark gunner magazine without lingering charge
+- 2026-10-27 [121580670c](https://github.com/themuddfamily/mudds-shipyards/commit/121580670c7e6674f37efcbd7d07d9626c61e245) Fix viewport draw counter call and check lazy observer compilation
+- 2026-10-26 [f5e6caceea](https://github.com/themuddfamily/mudds-shipyards/commit/f5e6caceea81978c4ba752ed03b07d0163d94382) Retain earned Heavy progress through ordinary crew crash recovery
+- 2026-10-26 [da7d5a9545](https://github.com/themuddfamily/mudds-shipyards/commit/da7d5a95456d767ae341ac843bc45833c3df3df0) Use the authored walking gait on the handback stair-base leg
+- 2026-10-26 [96197bf7a5](https://github.com/themuddfamily/mudds-shipyards/commit/96197bf7a51b385529a445e34df9ccefc4f2d665) Acknowledge physical crew interactions from passive key events
+- 2026-10-26 [8a764b0aba](https://github.com/themuddfamily/mudds-shipyards/commit/8a764b0aba0b92460923ebd0e47408e845132bb7) Keep Zenith admission turn inside its existing floor corner
+- 2026-10-26 [8708e9254d](https://github.com/themuddfamily/mudds-shipyards/commit/8708e9254de40ac5f163c6f8ba16d3d056e16bcb) Count Zenith control pulses through actual consumer release
+- 2026-10-26 [84222cbea5](https://github.com/themuddfamily/mudds-shipyards/commit/84222cbea5a9a7f0879ee4a63f644b18e350daf8) Freeze reviewed Convoy resumption and unchanged full-flight gate
+- 2026-10-26 [7952127e1a](https://github.com/themuddfamily/mudds-shipyards/commit/7952127e1a15f3454bb9c1674d1df67a40f72ae1) Correct Convoy test fixtures after bounded causal review
+- 2026-10-26 [537d7bb46a](https://github.com/themuddfamily/mudds-shipyards/commit/537d7bb46aa8b736826bbc7d743405f68ed0982c) Freeze one passive Popup owner capture within original deadline
+- 2026-10-26 [5171119d53](https://github.com/themuddfamily/mudds-shipyards/commit/5171119d53a3d317c824bddc56aafe3ede19450c) Preserve existing native route ordering while adding core repair
+- 2026-10-26 [262730ec55](https://github.com/themuddfamily/mudds-shipyards/commit/262730ec55447b9b7d52ae20d864fa909afb56f5) WIP on main: 4c3b1b130 Freeze installed retained-save load and ordinary control contract
+- 2026-10-26 [170acfba86](https://github.com/themuddfamily/mudds-shipyards/commit/170acfba86670847d78e6fa3b02de0cf4911878e) Retain existing Habitat bunk discovery shapes in interior census
+- 2026-10-26 [1530b4fc8c](https://github.com/themuddfamily/mudds-shipyards/commit/1530b4fc8c775da010040f75aa19b749255191b0) Observe immutable repair commit before next-tick HUD confirmation
+- 2026-10-26 [0029b8daf0](https://github.com/themuddfamily/mudds-shipyards/commit/0029b8daf029d54e31aff66806f5105d8e9a05a8) Resume Beacon repeat steering after discarded arrival sweep
+- 2026-10-25 [ff3fbab088](https://github.com/themuddfamily/mudds-shipyards/commit/ff3fbab088e1098a410430db20ef52f95b145774) Add explicit ordinary platform Patrol branch qualification
+- 2026-10-25 [f3a5d0bb08](https://github.com/themuddfamily/mudds-shipyards/commit/f3a5d0bb0828ea144875f43bfe2302bdc9aff30c) Check actual silent headless backends in Interact worker
+- 2026-10-25 [dbd44c3b58](https://github.com/themuddfamily/mudds-shipyards/commit/dbd44c3b587c5fb178950d93f6354b0d33a95626) Account for genuine travelling hits in Torrent loss recovery route
+- 2026-10-25 [8616e9a4a7](https://github.com/themuddfamily/mudds-shipyards/commit/8616e9a4a7cbadafeeff32e17bafb5ced22bf0ad) Wait for actual range-fire release before deliberate loss
+- 2026-10-25 [80625c36be](https://github.com/themuddfamily/mudds-shipyards/commit/80625c36bea0f7b40f128c3aa7e588228cfa64bc) test: measure combined caption limits in actual HUD cell
+- 2026-10-25 [78d5432a79](https://github.com/themuddfamily/mudds-shipyards/commit/78d5432a7983e99125072bf3bf9369396997fa93) test: inspect retired client ownership without host simulator
+- 2026-10-25 [7820450057](https://github.com/themuddfamily/mudds-shipyards/commit/782045005702a180132ae3638429ec898d350b59) test: qualify corrupt-primary backup fallback in normal Main
+- 2026-10-25 [75c6fe53d3](https://github.com/themuddfamily/mudds-shipyards/commit/75c6fe53d3c877ff5eb633f412c5410c1801a4d0) Check actual migration audio and display backends
+- 2026-10-25 [70de2ea835](https://github.com/themuddfamily/mudds-shipyards/commit/70de2ea8358edc4f0d4ba47492105ba67d4459af) Level the Hauler with normal hover before home capture
+- 2026-10-25 [6a9bd2ffae](https://github.com/themuddfamily/mudds-shipyards/commit/6a9bd2ffaec1d1935b9de43ad71dc215a3f01539) Qualify sampled remote boost through full Jovian handback route
+- 2026-10-25 [56df45bc2e](https://github.com/themuddfamily/mudds-shipyards/commit/56df45bc2e0503794fc8f41b32f679d78a6de124) Read the actual direct race reward handoff
+- 2026-10-25 [49cba86e36](https://github.com/themuddfamily/mudds-shipyards/commit/49cba86e3682db41f1923bd68dc1d8e55d0c8b6e) Route repeat-race returns through the clear platform gantry lane
+- 2026-10-25 [3e892bb3dc](https://github.com/themuddfamily/mudds-shipyards/commit/3e892bb3dc2da62db5b5e8fa79b3f201342d98a6) Normalize captured postings for published-write reconciliation
+- 2026-10-25 [3772f55e54](https://github.com/themuddfamily/mudds-shipyards/commit/3772f55e54e9c2b16c7a8fc067024931bd013a29) Freeze current damage-flash Reduced flash episode
+- 2026-10-25 [317c3b44fa](https://github.com/themuddfamily/mudds-shipyards/commit/317c3b44fad8960197d0b44c24de0d623f716201) Trace bounded landing-input handoff without qualifying Hold
+- 2026-10-25 [27fbcc1ea6](https://github.com/themuddfamily/mudds-shipyards/commit/27fbcc1ea6468bd42d77a8b0ab6c90a47f6a44e4) Add complete ordinary Aft door board stairs and Zenith return journey
+- 2026-10-25 [06ce01531d](https://github.com/themuddfamily/mudds-shipyards/commit/06ce01531d7141ad50b008b2ec01c664f2440fcd) Fence one unchanged quiescent Aft pause-resume observation
+- 2026-10-24 [026344cedf](https://github.com/themuddfamily/mudds-shipyards/commit/026344cedf734755cd4e7d3707d86628ec0c86d5) Check the correct body-stream ownership for pilot and walking passenger
+- 2026-10-24 [00752bfc24](https://github.com/themuddfamily/mudds-shipyards/commit/00752bfc244888ee39a49517723b8efd73435b60) Verify the surviving pilot from current authority when no echo recipient remains
+- 2026-10-21 [d9a073c98e](https://github.com/themuddfamily/mudds-shipyards/commit/d9a073c98ebf682182a045cf1506b145b3e03dab) Profile the original complete two-crew Rime final approach without changing limits
+- 2026-10-21 [73da7f3401](https://github.com/themuddfamily/mudds-shipyards/commit/73da7f3401b97c9d5c798aaf292a71dd92fb1581) Read Courier dispatch sequence without pruning authority history
+- 2026-10-21 [5f2cafb94a](https://github.com/themuddfamily/mudds-shipyards/commit/5f2cafb94a43eb9a12e6693a11ba8d9a2ad729b9) Capture popup lifetime in the exact original Beacon Home caller
+- 2026-10-21 [4c46535649](https://github.com/themuddfamily/mudds-shipyards/commit/4c4653564916d145c788152db006f6260303dbff) Use ordinary reverse standoff after Courier kill while preserving full home contract
+- 2026-10-21 [24647a1796](https://github.com/themuddfamily/mudds-shipyards/commit/24647a17968db69b0422916e2c28ad656de2d151) Locate the original full Ember surface integration timeout without weakening its checks
+- 2026-10-21 [1c43b44cbf](https://github.com/themuddfamily/mudds-shipyards/commit/1c43b44cbf0968a971813428342bbaddf7269b66) Retain materialless hull recipes in startup measurement
+- 2026-10-21 [12c5184293](https://github.com/themuddfamily/mudds-shipyards/commit/12c5184293c69cf9563e0dd80d01edc406f73273) Capture actual post-clear weapon availability without changing Courier route
+- 2026-10-20 [e5972c139f](https://github.com/themuddfamily/mudds-shipyards/commit/e5972c139f2e32eda8dd3baf836505f26c8b893a) Close Courier source diagnosis and select original host-stall acceptance
+- 2026-10-20 [52c4c8ba36](https://github.com/themuddfamily/mudds-shipyards/commit/52c4c8ba3637faba74de9841a2a90af4b4d11490) Select Habitat arrival view at measured player eye height
+- 2026-10-20 [03e66c35da](https://github.com/themuddfamily/mudds-shipyards/commit/03e66c35da9171ed1fac543188854d2b71f71379) Freeze distinct-process future-save preservation check
+- 2026-10-18 [535c4b01dc](https://github.com/themuddfamily/mudds-shipyards/commit/535c4b01dcf04e6c2cb1b58be04829faaf6beffe) test: qualify ordinary Jovian remote pilot handback
+- 2026-10-17 [ead62724ec](https://github.com/themuddfamily/mudds-shipyards/commit/ead62724ecc6efec111d10e1ccae5220a467cc03) Avoid redundant Rime pad owner checks for supported steps
+- 2026-10-17 [d8feffd52e](https://github.com/themuddfamily/mudds-shipyards/commit/d8feffd52ede0324383c45210c5d2834cdefb403) Record native pipeline compilation observed in station capture stall
+- 2026-10-17 [d83f5c3853](https://github.com/themuddfamily/mudds-shipyards/commit/d83f5c38530364971de45219a1d3e3f9176c6f1e) Keep detached suite supervision alive through launcher exit
+- 2026-10-17 [b5e232c958](https://github.com/themuddfamily/mudds-shipyards/commit/b5e232c958deb082e619c0b54a298602768c7120) Approach Cargo boarding from the clear north apron
+- 2026-10-17 [b0eecc5fcb](https://github.com/themuddfamily/mudds-shipyards/commit/b0eecc5fcbaddfa0932cd60df3d3f744f9198929) Expose Freight Control legend on its real door header
+- 2026-10-17 [a6ca10ce15](https://github.com/themuddfamily/mudds-shipyards/commit/a6ca10ce153c103c06b2cb19bbe1723e695fa803) Synchronize walking and exit-support observations
+- 2026-10-17 [8d471d3e88](https://github.com/themuddfamily/mudds-shipyards/commit/8d471d3e883b21ce67cda0c36f4240b5b917d19d) Streamline full Sandbox walking and visit Bomber at Aft stairs
+- 2026-10-17 [774e39b49d](https://github.com/themuddfamily/mudds-shipyards/commit/774e39b49d966866a49251faa1201c6820d59480) Stage combat beyond launch mast and verify production reticle visibility
+- 2026-10-17 [4dfc145e20](https://github.com/themuddfamily/mudds-shipyards/commit/4dfc145e208b69ae820665d9f73fa48fc77caa64) Filter distant cargo cooling grilles with native mesh LOD
+- 2026-10-17 [470b3c6459](https://github.com/themuddfamily/mudds-shipyards/commit/470b3c6459ae48ee31e27da55981d6eae3182573) Synchronize walking and exit-support observations
+- 2026-10-17 [2d48d4f419](https://github.com/themuddfamily/mudds-shipyards/commit/2d48d4f4194af61d99bb5cad251d5f627b43c22d) Keep detached suite supervision alive through launcher exit
+- 2026-10-17 [240e8acc2d](https://github.com/themuddfamily/mudds-shipyards/commit/240e8acc2dd7a8245d569f4a9bfe301a338bcc23) Reduce full Sandbox foot steering latency through native yaw gain
+- 2026-10-16 [f5f572be76](https://github.com/themuddfamily/mudds-shipyards/commit/f5f572be7645547aa5e30ab99b07451cf99dfa85) Avoid discarded telemetry in Halyard engineer state queries
+- 2026-10-16 [e8af3a5612](https://github.com/themuddfamily/mudds-shipyards/commit/e8af3a561222c017c65dd844793b45601e4d5b3c) Separate optional cargo capture from the input-only route matrix
+- 2026-10-16 [bc6dca0740](https://github.com/themuddfamily/mudds-shipyards/commit/bc6dca07401e0ed2054cc5557458c61559b28c43) Avoid full diagnostic snapshots on surface Host physics ticks
+- 2026-10-16 [b948de4d44](https://github.com/themuddfamily/mudds-shipyards/commit/b948de4d44bed29a4b38b97c0619406409765169) Reuse canonical station activity recipes before geometry emission
+- 2026-10-16 [79f0964aec](https://github.com/themuddfamily/mudds-shipyards/commit/79f0964aec9804a507b31db653ffe8a238f22167) Prepare shared cruise host before launching crew peers
+- 2026-10-16 [7126cc50fd](https://github.com/themuddfamily/mudds-shipyards/commit/7126cc50fd9b79e91c4d7ddae8cb7dd5c788de54) Avoid native property enumeration in ship fitout reference scans
+- 2026-10-16 [5f2aa862c8](https://github.com/themuddfamily/mudds-shipyards/commit/5f2aa862c874d95145d81e2233f6a0256fe75a77) Reuse shared stock direction transforms during station dressing construction
+- 2026-10-16 [5dae8446ae](https://github.com/themuddfamily/mudds-shipyards/commit/5dae8446ae2230ca17775704e917307ec6cc3b1b) Reuse authored cockpit cushion surface data without sharing meshes
+- 2026-10-16 [385c3cf2af](https://github.com/themuddfamily/mudds-shipyards/commit/385c3cf2af5d8859787aa9d94592aaa496357893) Separate optional cargo capture from the input-only route matrix
+- 2026-10-16 [36e872681d](https://github.com/themuddfamily/mudds-shipyards/commit/36e872681d5e5c4b55e4877bf5c41571b9d7d388) Separate optional cargo capture from the input-only route matrix
+- 2026-10-16 [328c27b4dd](https://github.com/themuddfamily/mudds-shipyards/commit/328c27b4dd08258dcdf4dd7df54f24de3b51e319) Keep private gunner peers on the input-only renderer
